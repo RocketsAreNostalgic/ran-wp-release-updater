@@ -27,8 +27,13 @@ final class GitHubArtifactStore {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
 			throw new GitHubArtifactCustodyFailure( $clean, 'A private temporary file could not be created.' );
 		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten temporary file permissions without rejecting Windows/ACL/setgid hosts.
-		@chmod( $path, 0600 );
+		try {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten temporary file permissions without rejecting Windows/ACL/setgid hosts.
+			@chmod( $path, 0600 );
+		} catch ( \Throwable ) {
+			// A host error handler may convert the suppressed warning; the identity re-read decides custody.
+			clearstatcache( true, $path );
+		}
 		$identity = $this->identity( $path );
 		if ( null === $identity ) {
 			$clean = $this->remove( $path, $created_identity );
@@ -50,8 +55,13 @@ final class GitHubArtifactStore {
 			if ( ! is_array( $current ) || $current['dev'] !== $identity['dev'] || $current['ino'] !== $identity['ino'] ) {
 				return ! file_exists( $path ) && ! is_link( $path );
 			}
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the matching device/inode; refreshed existence checks govern success and bounded retry.
-			@unlink( $path );
+			try {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the matching device/inode; refreshed existence checks govern success and bounded retry.
+				@unlink( $path );
+			} catch ( \Throwable ) {
+				// A host error handler may convert the suppressed warning; the refreshed existence check decides.
+				clearstatcache( true, $path );
+			}
 			clearstatcache( true, $path );
 			if ( ! file_exists( $path ) && ! is_link( $path ) ) {
 				return true;

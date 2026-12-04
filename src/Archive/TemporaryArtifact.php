@@ -97,8 +97,13 @@ final class TemporaryArtifact {
 			return false;
 		}
 
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the unchanged owned artifact; refreshed existence checks determine cleanup success.
-		@unlink( $this->path );
+		try {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the unchanged owned artifact; refreshed existence checks determine cleanup success.
+			@unlink( $this->path );
+		} catch ( \Throwable ) {
+			// A host error handler may convert the suppressed warning; the refreshed existence check decides.
+			clearstatcache( true, $this->path );
+		}
 		clearstatcache( true, $this->path );
 		$this->discarded = ! file_exists( $this->path ) && ! is_link( $this->path );
 		return $this->discarded;

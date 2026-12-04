@@ -148,6 +148,12 @@ namespace RAN\WPReleaseUpdater\V1\Provider\GitHub {
 
 	/** Scoped test seam for the service's synchronous two-attempt cleanup. */
 	function unlink( string $path ): bool {
+		if ( ( $GLOBALS['ran_github_unlink_warnings'] ?? 0 ) > 0 ) {
+			--$GLOBALS['ran_github_unlink_warnings'];
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_trigger_error -- Raise the warning a failed native deletion emits so a host error handler can observe it.
+			trigger_error( 'unlink(): Operation not permitted', E_USER_WARNING );
+			return false;
+		}
 		if ( ( $GLOBALS['ran_github_unlink_failures'] ?? 0 ) > 0 ) {
 			--$GLOBALS['ran_github_unlink_failures'];
 			return false;
@@ -210,6 +216,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_lstat_failure_at'] = 0;
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_unlink_failures'] = 0;
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_unlink_warnings'] = 0;
 		}
 
 		// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
@@ -1486,6 +1494,59 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 'release_acquired', $owned['code'] );
 			self::assertTrue( $owned['value']['artifact']->discard() );
 			$this->assert_all_temporary_paths_absent();
+		}
+
+		/** @return array<string,array{int,string,bool}> */
+		public static function throwing_cleanup_provider(): array {
+			return array(
+				'retry removes'    => array( 1, 'complete', false ),
+				'both fail closed' => array( 2, 'failed', true ),
+			);
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		#[\PHPUnit\Framework\Attributes\DataProvider( 'throwing_cleanup_provider' )]
+		public function test_one_shot_cleanup_survives_a_throwing_host_error_handler_and_keeps_the_rejection( int $warnings, string $cleanup, bool $remains ): void {
+			$archive                        = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$release                        = $this->release( 7, 'v1.2.3' );
+			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $archive );
+			$release['assets'][0]['size']   = strlen( $archive ) + 5;
+			$source                         = $this->prospective_source( null, 'plugin', true );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $release ),
+				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
+				$this->response( 200, null, array(), $archive ),
+			);
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_unlink_warnings'] = $warnings;
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
+			set_error_handler(
+				static function ( int $severity, string $message, string $file, int $line ): bool {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
+					throw new \ErrorException( $message, 0, $severity, $file, $line );
+				}
+			);
+			try {
+				$rejected = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+			} finally {
+				restore_error_handler();
+			}
+			self::assertFalse( $rejected['ok'] );
+			self::assertSame( 'package_incompatible', $rejected['code'] );
+			self::assertSame( $cleanup, $rejected['cleanup_status'] );
+			self::assertSame(
+				array(
+					'reason' => 'download_size_mismatch',
+					'detail' => 'downloaded ' . strlen( $archive ) . ' bytes, expected ' . ( strlen( $archive ) + 5 ),
+				),
+				$rejected['rejection']
+			);
+			self::assertSame( 0, $GLOBALS['ran_github_unlink_warnings'] );
+			self::assertCount( 1, $GLOBALS['ran_github_temp_paths'] );
+			self::assertSame( $remains, file_exists( $GLOBALS['ran_github_temp_paths'][0] ) );
 		}
 
 		/** @return array<string,array{string,array<string,mixed>,string,?string}> */
