@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Archive;
 
-use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use RuntimeException;
 
 /** A verified temporary archive whose cleanup remains with this object. */
@@ -92,50 +91,10 @@ final class TemporaryArtifact {
 			return true;
 		}
 
-		// Cleanup never throws: a host error handler may convert any suppressed
-		// filesystem warning, so reads and the deletion are contained. A path
-		// with no entry is discarded; a changed or foreign entry is left alone.
+		// Cleanup never throws, and a changed or foreign entry is left alone.
 		$this->discard_attempted = true;
-		try {
-			$unchanged = $this->is_unchanged();
-		} catch ( \Throwable ) {
-			$unchanged = false;
-		}
-		if ( $unchanged ) {
-			try {
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the unchanged owned artifact; refreshed existence checks determine cleanup success.
-				@unlink( $this->path );
-			} catch ( \Throwable ) {
-				// The refreshed existence check below decides the attempt.
-				clearstatcache( true, $this->path );
-			}
-		}
-		$this->discarded = self::absent( $this->path );
+		$this->discarded         = $this->is_unchanged() ? FileCustody::delete( $this->path ) : FileCustody::absent( $this->path );
 		return $this->discarded;
-	}
-
-	/**
-	 * Positive evidence of absence: an inaccessible parent also hides an entry
-	 * from file_exists(), so absence counts only when the parent can be
-	 * traversed (POSIX) or listed without the entry (Windows).
-	 */
-	private static function absent( string $path ): bool {
-		try {
-			$parent = dirname( $path );
-			clearstatcache( true, $path );
-			clearstatcache( true, $parent );
-			if ( file_exists( $path ) || is_link( $path ) || ! is_dir( $parent ) ) {
-				return false;
-			}
-			if ( 'Windows' !== PHP_OS_FAMILY ) {
-				return is_executable( $parent );
-			}
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- An unreadable parent is an expected unknown observation.
-			$entries = @scandir( $parent );
-			return is_array( $entries ) && ! in_array( basename( $path ), $entries, true );
-		} catch ( \Throwable ) {
-			return false;
-		}
 	}
 
 	private function assert_available(): void {
@@ -170,6 +129,6 @@ final class TemporaryArtifact {
 
 	/** @return array<string, int>|null */
 	private static function file_identity( string $path ): ?array {
-		return RegularFileStat::read( $path );
+		return FileCustody::identity( $path );
 	}
 }

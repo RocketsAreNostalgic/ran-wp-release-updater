@@ -105,12 +105,16 @@ namespace {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function wp_tempnam( string $filename ): string|false {
 			unset( $filename );
-			$path = tempnam( sys_get_temp_dir(), 'ran-github-test-' );
+			$path = tempnam( $GLOBALS['ran_github_temp_directory'] ?? sys_get_temp_dir(), 'ran-github-test-' );
 			if ( is_string( $path ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set real fixture permission bits for archive custody and permission-boundary checks.
 				chmod( $path, 0600 );
 				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 				$GLOBALS['ran_github_temp_paths'][] = $path;
+				$created                            = $GLOBALS['ran_github_tempnam_callback'] ?? null;
+				if ( is_callable( $created ) ) {
+					$created( $path );
+				}
 			}
 			return $path;
 		}
@@ -145,8 +149,11 @@ namespace RAN\WPReleaseUpdater\V1\Provider\GitHub {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- The namespaced test seam delegates to native chmod after the injected permission-failure case.
 		return \chmod( $path, $permissions );
 	}
+}
 
-	/** Scoped test seam for the service's synchronous two-attempt cleanup. */
+// phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- This fixture colocates foreign global stubs and namespaced test or injected provider seams. Keep global WordPress stubs and namespaced test code in the same isolated fixture.
+namespace RAN\WPReleaseUpdater\V1\Archive {
+	/** Scoped test seam for the service's synchronous two-attempt cleanup through the shared file custody. */
 	function unlink( string $path ): bool {
 		if ( ( $GLOBALS['ran_github_unlink_warnings'] ?? 0 ) > 0 ) {
 			--$GLOBALS['ran_github_unlink_warnings'];
@@ -219,6 +226,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_unlink_failures'] = 0;
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_unlink_warnings'] = 0;
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_temp_directory'] = null;
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_tempnam_callback'] = null;
 		}
 
 		// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
@@ -1534,7 +1545,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			} finally {
 				restore_error_handler();
 			}
-			self::assertGreaterThan( 0, $warnings );
+			// The shared file custody probes intercept their own warnings, so the host handler is never reached.
+			self::assertSame( 0, $warnings );
 			self::assertFalse( $limited['ok'] );
 			self::assertSame( 'rate_limited', $limited['code'] );
 			self::assertSame( 30, $limited['retry_after'] );
@@ -1589,6 +1601,71 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				@chmod( $directory, 0700 );
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown tolerates paths already removed by the scenario.
 				@unlink( $path );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Best-effort fixture teardown tolerates paths already removed by the scenario.
+				@rmdir( $directory );
+			}
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_one_shot_allocation_reports_failed_cleanup_when_the_temporary_directory_becomes_inaccessible(): void {
+			if ( 'Windows' === PHP_OS_FAMILY ) {
+				self::markTestSkipped( 'POSIX directory search permission is required.' );
+			}
+			$directory = sys_get_temp_dir() . '/ran-github-allocation-' . bin2hex( random_bytes( 8 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a real temporary directory whose permissions the scenario removes after allocation.
+			self::assertTrue( mkdir( $directory, 0700 ) );
+			try {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Probe whether this process enforces directory permissions before relying on them.
+				chmod( $directory, 0000 );
+				clearstatcache();
+				$enforced = ! is_executable( $directory );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the probe directory permissions.
+				chmod( $directory, 0700 );
+				if ( ! $enforced ) {
+					self::markTestSkipped( 'This process bypasses directory permissions.' );
+				}
+				$source = $this->prospective_source( null, 'plugin', true );
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$GLOBALS['ran_github_responses'] = array(
+					$this->response( 200, array( 'id' => 99 ) ),
+					$this->response( 200, $this->release( 7, 'v1.2.3' ) ),
+					$this->raw_response( 200, str_repeat( 'a', 40 ) ),
+				);
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$GLOBALS['ran_github_temp_directory'] = $directory;
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$GLOBALS['ran_github_tempnam_callback'] = static function () use ( $directory ): void {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the temporary directory inaccessible immediately after the file is created.
+					chmod( $directory, 0000 );
+				};
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
+				set_error_handler(
+					static function ( int $severity, string $message, string $file, int $line ): bool {
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
+						throw new \ErrorException( $message, 0, $severity, $file, $line );
+					}
+				);
+				try {
+					$result = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+				} finally {
+					restore_error_handler();
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the temporary directory after the inaccessible-allocation scenario.
+					chmod( $directory, 0700 );
+				}
+				clearstatcache();
+				self::assertFalse( $result['ok'] );
+				self::assertSame( 'operation_failed', $result['code'] );
+				self::assertSame( 'failed', $result['cleanup_status'] );
+				self::assertCount( 1, $GLOBALS['ran_github_temp_paths'] );
+				self::assertFileExists( $GLOBALS['ran_github_temp_paths'][0] );
+			} finally {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort fixture teardown restores the directory before removing it.
+				@chmod( $directory, 0700 );
+				foreach ( $GLOBALS['ran_github_temp_paths'] as $path ) {
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown tolerates paths already removed by the scenario.
+					@unlink( $path );
+				}
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Best-effort fixture teardown tolerates paths already removed by the scenario.
 				@rmdir( $directory );
 			}
