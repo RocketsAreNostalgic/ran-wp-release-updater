@@ -48,25 +48,43 @@ final class GitHubArtifactStore {
 		return RegularFileStat::read( $path );
 	}
 
-	/** @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity */
+	/**
+	 * Cleanup never throws: a host error handler may convert any suppressed
+	 * filesystem warning, so each read and the deletion are contained and an
+	 * unknown outcome reports the file as remaining.
+	 *
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity
+	 */
 	public function remove( string $path, array $identity ): bool {
 		for ( $attempt = 0; $attempt < 2; ++$attempt ) {
-			$current = $this->identity( $path );
+			try {
+				$current = $this->identity( $path );
+			} catch ( \Throwable ) {
+				$current = null;
+			}
 			if ( ! is_array( $current ) || $current['dev'] !== $identity['dev'] || $current['ino'] !== $identity['ino'] ) {
-				return ! file_exists( $path ) && ! is_link( $path );
+				return self::absent( $path );
 			}
 			try {
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the matching device/inode; refreshed existence checks govern success and bounded retry.
 				@unlink( $path );
 			} catch ( \Throwable ) {
-				// A host error handler may convert the suppressed warning; the refreshed existence check decides.
+				// The refreshed existence check below decides the attempt.
 				clearstatcache( true, $path );
 			}
-			clearstatcache( true, $path );
-			if ( ! file_exists( $path ) && ! is_link( $path ) ) {
+			if ( self::absent( $path ) ) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	private static function absent( string $path ): bool {
+		try {
+			clearstatcache( true, $path );
+			return ! file_exists( $path ) && ! is_link( $path );
+		} catch ( \Throwable ) {
+			return false;
+		}
 	}
 }

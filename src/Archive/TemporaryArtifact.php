@@ -92,21 +92,35 @@ final class TemporaryArtifact {
 			return true;
 		}
 
+		// Cleanup never throws: a host error handler may convert any suppressed
+		// filesystem warning, so reads and the deletion are contained. A path
+		// with no entry is discarded; a changed or foreign entry is left alone.
 		$this->discard_attempted = true;
-		if ( ! $this->is_unchanged() ) {
+		try {
+			$unchanged = $this->is_unchanged();
+		} catch ( \Throwable ) {
+			$unchanged = false;
+		}
+		if ( $unchanged ) {
+			try {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the unchanged owned artifact; refreshed existence checks determine cleanup success.
+				@unlink( $this->path );
+			} catch ( \Throwable ) {
+				// The refreshed existence check below decides the attempt.
+				clearstatcache( true, $this->path );
+			}
+		}
+		$this->discarded = self::absent( $this->path );
+		return $this->discarded;
+	}
+
+	private static function absent( string $path ): bool {
+		try {
+			clearstatcache( true, $path );
+			return ! file_exists( $path ) && ! is_link( $path );
+		} catch ( \Throwable ) {
 			return false;
 		}
-
-		try {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the unchanged owned artifact; refreshed existence checks determine cleanup success.
-			@unlink( $this->path );
-		} catch ( \Throwable ) {
-			// A host error handler may convert the suppressed warning; the refreshed existence check decides.
-			clearstatcache( true, $this->path );
-		}
-		clearstatcache( true, $this->path );
-		$this->discarded = ! file_exists( $this->path ) && ! is_link( $this->path );
-		return $this->discarded;
 	}
 
 	private function assert_available(): void {

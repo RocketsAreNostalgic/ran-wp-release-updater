@@ -119,7 +119,7 @@ PHP;
 		}
 	}
 
-	public function test_discard_survives_a_host_error_handler_that_throws_on_the_suppressed_warning(): void {
+	public function test_discard_and_destructor_survive_a_host_error_handler_that_throws_on_suppressed_warnings(): void {
 		$sha256 = hash_file( 'sha256', $this->path );
 		self::assertIsString( $sha256 );
 		$script     = tempnam( sys_get_temp_dir(), 'ran-core-discard-probe-' );
@@ -164,12 +164,27 @@ namespace {
 	$ran_kept     = file_exists( $ran_facts['path'] );
 	$ran_second   = $ran_artifact->discard();
 	clearstatcache( true, $ran_facts['path'] );
+	$ran_gone     = ! file_exists( $ran_facts['path'] );
+	$ran_vanish   = static function (): array {
+		$path = tempnam( sys_get_temp_dir(), 'ran-core-vanished-' );
+		file_put_contents( $path, 'artifact' );
+		chmod( $path, 0600 );
+		$artifact = new \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact( $path, hash_file( 'sha256', $path ), \RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat::read( $path ) );
+		\unlink( $path );
+		return array( $artifact, $path );
+	};
+	list( $ran_vanished, $ran_vanished_path ) = $ran_vanish();
+	$ran_vanished_discard = $ran_vanished->discard();
+	list( $ran_destructed ) = $ran_vanish();
+	unset( $ran_destructed );
 	echo json_encode(
 		array(
-			'first'  => $ran_first,
-			'kept'   => $ran_kept,
-			'second' => $ran_second,
-			'gone'   => ! file_exists( $ran_facts['path'] ),
+			'first'            => $ran_first,
+			'kept'             => $ran_kept,
+			'second'           => $ran_second,
+			'gone'             => $ran_gone,
+			'vanished_discard' => $ran_vanished_discard,
+			'destructed'       => true,
 		),
 		JSON_THROW_ON_ERROR
 	);
@@ -187,10 +202,12 @@ PHP;
 			$result = json_decode( implode( "\n", $output ), true, 64, JSON_THROW_ON_ERROR );
 			self::assertSame(
 				array(
-					'first'  => false,
-					'kept'   => true,
-					'second' => true,
-					'gone'   => true,
+					'first'            => false,
+					'kept'             => true,
+					'second'           => true,
+					'gone'             => true,
+					'vanished_discard' => true,
+					'destructed'       => true,
 				),
 				$result
 			);

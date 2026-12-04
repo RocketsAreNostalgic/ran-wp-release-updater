@@ -1496,6 +1496,53 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 		}
 
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_one_shot_cleanup_of_a_vanished_stream_file_keeps_the_rate_limit_under_a_throwing_handler(): void {
+			$archive                        = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$release                        = $this->release( 7, 'v1.2.3' );
+			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $archive );
+			$release['assets'][0]['size']   = strlen( $archive );
+			$source                         = $this->prospective_source( null, 'plugin', true );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $release ),
+				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
+				$this->response( 429, null, array( 'retry-after' => '30' ) ),
+			);
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_request_callback'] = static function ( string $url, array $args ): void {
+				if ( isset( $args['filename'] ) && is_string( $args['filename'] ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the streamed file before cleanup so the cleanup identity read observes a missing path.
+					unlink( $args['filename'] );
+				}
+			};
+
+			$warnings = 0;
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
+			set_error_handler(
+				static function ( int $severity, string $message, string $file, int $line ) use ( &$warnings ): bool {
+					++$warnings;
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
+					throw new \ErrorException( $message, 0, $severity, $file, $line );
+				}
+			);
+			try {
+				$limited = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+			} finally {
+				restore_error_handler();
+			}
+			self::assertGreaterThan( 0, $warnings );
+			self::assertFalse( $limited['ok'] );
+			self::assertSame( 'rate_limited', $limited['code'] );
+			self::assertSame( 30, $limited['retry_after'] );
+			self::assertSame( 'complete', $limited['cleanup_status'] );
+			self::assertNull( $limited['rejection'] );
+			self::assertCount( 1, $GLOBALS['ran_github_temp_paths'] );
+			self::assertFileDoesNotExist( $GLOBALS['ran_github_temp_paths'][0] );
+		}
+
 		/** @return array<string,array{int,string,bool}> */
 		public static function throwing_cleanup_provider(): array {
 			return array(
