@@ -187,6 +187,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 	use RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock;
 	use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 	use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
+	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubArtifactStore;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseReadUnavailable;
@@ -1541,6 +1542,56 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertNull( $limited['rejection'] );
 			self::assertCount( 1, $GLOBALS['ran_github_temp_paths'] );
 			self::assertFileDoesNotExist( $GLOBALS['ran_github_temp_paths'][0] );
+		}
+
+		public function test_artifact_store_needs_positive_absence_when_the_parent_becomes_inaccessible(): void {
+			if ( 'Windows' === PHP_OS_FAMILY ) {
+				self::markTestSkipped( 'POSIX directory search permission is required.' );
+			}
+			$directory = sys_get_temp_dir() . '/ran-github-hidden-' . bin2hex( random_bytes( 8 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a real parent directory whose permissions the scenario removes.
+			self::assertTrue( mkdir( $directory, 0700 ) );
+			$path = $directory . '/artifact.zip';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for the hidden archive fixture.
+			file_put_contents( $path, 'archive' );
+			$store    = new GitHubArtifactStore();
+			$identity = $store->identity( $path );
+			self::assertIsArray( $identity );
+			try {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove every permission from the real parent directory to hide the still-present archive.
+				chmod( $directory, 0000 );
+				clearstatcache();
+				if ( file_exists( $path ) ) {
+					self::markTestSkipped( 'This process bypasses directory permissions.' );
+				}
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
+				set_error_handler(
+					static function ( int $severity, string $message, string $file, int $line ): bool {
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
+						throw new \ErrorException( $message, 0, $severity, $file, $line );
+					}
+				);
+				try {
+					$hidden = $store->remove( $path, $identity );
+				} finally {
+					restore_error_handler();
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the real parent directory permissions after the inaccessible-parent scenario.
+				chmod( $directory, 0700 );
+				clearstatcache();
+				self::assertFalse( $hidden );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes to prove the hidden archive was kept intact.
+				self::assertSame( 'archive', file_get_contents( $path ) );
+				self::assertTrue( $store->remove( $path, $identity ) );
+				self::assertFileDoesNotExist( $path );
+			} finally {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort fixture teardown restores the parent before removing it.
+				@chmod( $directory, 0700 );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown tolerates paths already removed by the scenario.
+				@unlink( $path );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Best-effort fixture teardown tolerates paths already removed by the scenario.
+				@rmdir( $directory );
+			}
 		}
 
 		/** @return array<string,array{int,string,bool}> */

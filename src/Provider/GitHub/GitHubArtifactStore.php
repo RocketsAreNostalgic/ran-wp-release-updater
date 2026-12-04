@@ -79,10 +79,25 @@ final class GitHubArtifactStore {
 		return false;
 	}
 
+	/**
+	 * Positive evidence of absence: an inaccessible parent also hides an entry
+	 * from file_exists(), so absence counts only when the parent can be
+	 * traversed (POSIX) or listed without the entry (Windows).
+	 */
 	private static function absent( string $path ): bool {
 		try {
+			$parent = dirname( $path );
 			clearstatcache( true, $path );
-			return ! file_exists( $path ) && ! is_link( $path );
+			clearstatcache( true, $parent );
+			if ( file_exists( $path ) || is_link( $path ) || ! is_dir( $parent ) ) {
+				return false;
+			}
+			if ( 'Windows' !== PHP_OS_FAMILY ) {
+				return is_executable( $parent );
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- An unreadable parent is an expected unknown observation.
+			$entries = @scandir( $parent );
+			return is_array( $entries ) && ! in_array( basename( $path ), $entries, true );
 		} catch ( \Throwable ) {
 			return false;
 		}
