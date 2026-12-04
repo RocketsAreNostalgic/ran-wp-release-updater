@@ -179,16 +179,21 @@ final class GitHubReleaseService {
 				throw $this->operation_failure( $exception ); }
 	}
 
-	/** @return array{inspection:array<string,mixed>,artifact:TemporaryArtifact} @internal Release-source operation. */
-	public function acquire( string $release_identity, string $expected_tag, string $expected_fingerprint ): array {
-		if ( 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) ) {
+	/**
+	 * A null fingerprint acquires in one pass: the same full proof runs and
+	 * the freshly computed fingerprint is returned instead of compared.
+	 *
+	 * @return array{inspection:array<string,mixed>,artifact:TemporaryArtifact} @internal Release-source operation.
+	 */
+	public function acquire( string $release_identity, string $expected_tag, ?string $expected_fingerprint = null ): array {
+		if ( null !== $expected_fingerprint && 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) ) {
 			throw new ReleaseFailure( 'invalid_release' );
 		}
 		try {
 			$this->assert_live();
 			list($release_identity, $expected_tag) = $this->inspect_input( $release_identity, $expected_tag );
 			list($fresh, $artifact)                = $this->prospective_proof( $release_identity, $expected_tag, $this->resolve_credentials(), true );
-			if ( ! $artifact instanceof TemporaryArtifact || ! hash_equals( $expected_fingerprint, $fresh->fingerprint_value() ) ) {
+			if ( ! $artifact instanceof TemporaryArtifact || ( null !== $expected_fingerprint && ! hash_equals( $expected_fingerprint, $fresh->fingerprint_value() ) ) ) {
 				$clean = ! $artifact instanceof TemporaryArtifact || ( $artifact->discard() || $artifact->discard() );
 				throw new ReleaseFailure( 'release_changed', null, $clean ? 'complete' : 'failed' );
 			}

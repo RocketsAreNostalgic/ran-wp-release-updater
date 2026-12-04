@@ -105,12 +105,16 @@ namespace {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function wp_tempnam( string $filename ): string|false {
 			unset( $filename );
-			$path = tempnam( sys_get_temp_dir(), 'ran-github-test-' );
+			$path = tempnam( $GLOBALS['ran_github_temp_directory'] ?? sys_get_temp_dir(), 'ran-github-test-' );
 			if ( is_string( $path ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set real fixture permission bits for archive custody and permission-boundary checks.
 				chmod( $path, 0600 );
 				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 				$GLOBALS['ran_github_temp_paths'][] = $path;
+				$created                            = $GLOBALS['ran_github_tempnam_callback'] ?? null;
+				if ( is_callable( $created ) ) {
+					$created( $path );
+				}
 			}
 			return $path;
 		}
@@ -145,9 +149,18 @@ namespace RAN\WPReleaseUpdater\V1\Provider\GitHub {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- The namespaced test seam delegates to native chmod after the injected permission-failure case.
 		return \chmod( $path, $permissions );
 	}
+}
 
-	/** Scoped test seam for the service's synchronous two-attempt cleanup. */
+// phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- This fixture colocates foreign global stubs and namespaced test or injected provider seams. Keep global WordPress stubs and namespaced test code in the same isolated fixture.
+namespace RAN\WPReleaseUpdater\V1\Archive {
+	/** Scoped test seam for the service's synchronous two-attempt cleanup through the shared file custody. */
 	function unlink( string $path ): bool {
+		if ( ( $GLOBALS['ran_github_unlink_warnings'] ?? 0 ) > 0 ) {
+			--$GLOBALS['ran_github_unlink_warnings'];
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_trigger_error -- Raise the warning a failed native deletion emits so a host error handler can observe it.
+			trigger_error( 'unlink(): Operation not permitted', E_USER_WARNING );
+			return false;
+		}
 		if ( ( $GLOBALS['ran_github_unlink_failures'] ?? 0 ) > 0 ) {
 			--$GLOBALS['ran_github_unlink_failures'];
 			return false;
@@ -181,6 +194,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 	use RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock;
 	use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 	use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
+	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubArtifactStore;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseReadUnavailable;
@@ -210,6 +224,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_lstat_failure_at'] = 0;
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_unlink_failures'] = 0;
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_unlink_warnings'] = 0;
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_temp_directory'] = null;
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_tempnam_callback'] = null;
 		}
 
 		// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
@@ -1369,6 +1389,535 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$rejected['rejection']
 			);
 			$this->assert_all_temporary_paths_absent();
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		#[\PHPUnit\Framework\Attributes\DataProvider( 'prospective_package_type_provider' )]
+		public function test_one_shot_acquisition_runs_the_full_proof_and_returns_a_fresh_fingerprint( string $package_type ): void {
+			$calls   = 0;
+			$header  = ( 'plugin' === $package_type ? 'Plugin Name: Repository' : 'Theme Name: Repository' )
+				. "\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n";
+			$archive = 'plugin' === $package_type
+				? $this->prospective_archive( "<?php\n/*\n" . $header . '*/' )
+				: $this->prospective_theme_archive( $header );
+			$source  = $this->prospective_source(
+				static function () use ( &$calls ): string {
+					++$calls;
+					return 'one-shot-token';
+				},
+				$package_type
+			);
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$owned                           = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+			self::assertTrue( $owned['ok'] );
+			self::assertSame( 'release_acquired', $owned['code'] );
+			self::assertSame( 'retained', $owned['cleanup_status'] );
+			self::assertSame( 1, $calls );
+			self::assertSame(
+				array(
+					'https://api.github.com/repos/owner/repository',
+					'https://api.github.com/repos/owner/repository/releases/7',
+					'https://api.github.com/repos/owner/repository/commits/v1.2.3',
+					'https://api.github.com/repos/owner/repository/releases/assets/8',
+				),
+				array_column( $GLOBALS['ran_github_requests'], 0 )
+			);
+			$inspection = $owned['value']['inspection'];
+			self::assertMatchesRegularExpression( '/\Av2:[a-f0-9]{64}\z/D', $inspection['fingerprint'] );
+			$facts = $inspection;
+			unset( $facts['fingerprint'] );
+			self::assertSame( $inspection['fingerprint'], ProspectiveReleaseInspection::create( $facts )->fingerprint_value() );
+			self::assertSame( hash( 'sha256', $archive ), $inspection['artifact_sha256'] );
+			self::assertSame( '7', $inspection['release_identity'] );
+			self::assertSame( 'v1.2.3', $inspection['tag'] );
+			$artifact = $owned['value']['artifact'];
+			self::assertSame(
+				$archive,
+				$artifact->inspect(
+					static function ( string $path ): string {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes inside the public artifact custody callback.
+						$bytes = file_get_contents( $path );
+						self::assertIsString( $bytes );
+						return $bytes;
+					}
+				)
+			);
+			self::assertTrue( $artifact->discard() );
+			$this->assert_all_temporary_paths_absent();
+
+			// The reviewed path accepts the one-shot fingerprint for the same unchanged release.
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$reviewed                        = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $inspection['fingerprint'] ) );
+			self::assertSame( 'release_acquired', $reviewed['code'] );
+			self::assertSame( $inspection, $reviewed['value']['inspection'] );
+			self::assertTrue( $reviewed['value']['artifact']->discard() );
+			$this->assert_all_temporary_paths_absent();
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_one_shot_acquisition_defaults_the_fingerprint_to_null(): void {
+			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$source  = $this->prospective_source();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$owned                           = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3' ) );
+			self::assertSame( 'release_acquired', $owned['code'] );
+			self::assertTrue( $owned['value']['artifact']->discard() );
+			$this->assert_all_temporary_paths_absent();
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_one_shot_acquisition_is_refused_without_terminal_state_by_an_older_selected_runtime(): void {
+			$source   = $this->prospective_source();
+			$older    = new class() {
+				public int $calls = 0;
+
+				/** @return array<string,mixed> */
+				public function acquire( string $release_id, string $expected_tag, string $expected_fingerprint ): array {
+					++$this->calls;
+					return array(
+						'release_id'           => $release_id,
+						'expected_tag'         => $expected_tag,
+						'expected_fingerprint' => $expected_fingerprint,
+					);
+				}
+			};
+			$selected = new \ReflectionProperty( $source, 'selected' );
+			$real     = $this->prospective_operation( $source, 'list', array() );
+			self::assertNotSame( 'runtime_unavailable', $real['code'] );
+			$current = $selected->getValue( $source );
+			$selected->setValue( $source, $older );
+			$refused = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+			self::assertFalse( $refused['ok'] );
+			self::assertSame( 'invalid_release', $refused['code'] );
+			self::assertSame( 'not_applicable', $refused['cleanup_status'] );
+			self::assertSame( 0, $older->calls );
+			self::assertFalse( ( new \ReflectionProperty( $source, 'terminal' ) )->getValue( $source ) );
+			$selected->setValue( $source, $current );
+			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$owned                           = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+			self::assertSame( 'release_acquired', $owned['code'] );
+			self::assertTrue( $owned['value']['artifact']->discard() );
+			$this->assert_all_temporary_paths_absent();
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_one_shot_cleanup_of_a_vanished_stream_file_keeps_the_rate_limit_under_a_throwing_handler(): void {
+			$archive                        = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$release                        = $this->release( 7, 'v1.2.3' );
+			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $archive );
+			$release['assets'][0]['size']   = strlen( $archive );
+			$source                         = $this->prospective_source( null, 'plugin', true );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $release ),
+				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
+				$this->response( 429, null, array( 'retry-after' => '30' ) ),
+			);
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_request_callback'] = static function ( string $url, array $args ): void {
+				if ( isset( $args['filename'] ) && is_string( $args['filename'] ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the streamed file before cleanup so the cleanup identity read observes a missing path.
+					unlink( $args['filename'] );
+				}
+			};
+
+			$warnings = 0;
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
+			set_error_handler(
+				static function ( int $severity, string $message, string $file, int $line ) use ( &$warnings ): bool {
+					++$warnings;
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
+					throw new \ErrorException( $message, 0, $severity, $file, $line );
+				}
+			);
+			try {
+				$limited = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+			} finally {
+				restore_error_handler();
+			}
+			// The shared file custody probes intercept their own warnings, so the host handler is never reached.
+			self::assertSame( 0, $warnings );
+			self::assertFalse( $limited['ok'] );
+			self::assertSame( 'rate_limited', $limited['code'] );
+			self::assertSame( 30, $limited['retry_after'] );
+			self::assertSame( 'complete', $limited['cleanup_status'] );
+			self::assertNull( $limited['rejection'] );
+			self::assertCount( 1, $GLOBALS['ran_github_temp_paths'] );
+			self::assertFileDoesNotExist( $GLOBALS['ran_github_temp_paths'][0] );
+		}
+
+		public function test_artifact_store_needs_positive_absence_when_the_parent_becomes_inaccessible(): void {
+			if ( 'Windows' === PHP_OS_FAMILY ) {
+				self::markTestSkipped( 'POSIX directory search permission is required.' );
+			}
+			$directory = sys_get_temp_dir() . '/ran-github-hidden-' . bin2hex( random_bytes( 8 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a real parent directory whose permissions the scenario removes.
+			self::assertTrue( mkdir( $directory, 0700 ) );
+			$path = $directory . '/artifact.zip';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for the hidden archive fixture.
+			file_put_contents( $path, 'archive' );
+			$store    = new GitHubArtifactStore();
+			$identity = $store->identity( $path );
+			self::assertIsArray( $identity );
+			try {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove every permission from the real parent directory to hide the still-present archive.
+				chmod( $directory, 0000 );
+				clearstatcache();
+				if ( file_exists( $path ) ) {
+					self::markTestSkipped( 'This process bypasses directory permissions.' );
+				}
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
+				set_error_handler(
+					static function ( int $severity, string $message, string $file, int $line ): bool {
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
+						throw new \ErrorException( $message, 0, $severity, $file, $line );
+					}
+				);
+				try {
+					$hidden = $store->remove( $path, $identity );
+				} finally {
+					restore_error_handler();
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the real parent directory permissions after the inaccessible-parent scenario.
+				chmod( $directory, 0700 );
+				clearstatcache();
+				self::assertFalse( $hidden );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes to prove the hidden archive was kept intact.
+				self::assertSame( 'archive', file_get_contents( $path ) );
+				self::assertTrue( $store->remove( $path, $identity ) );
+				self::assertFileDoesNotExist( $path );
+			} finally {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort fixture teardown restores the parent before removing it.
+				@chmod( $directory, 0700 );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown tolerates paths already removed by the scenario.
+				@unlink( $path );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Best-effort fixture teardown tolerates paths already removed by the scenario.
+				@rmdir( $directory );
+			}
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_one_shot_allocation_reports_failed_cleanup_when_the_temporary_directory_becomes_inaccessible(): void {
+			if ( 'Windows' === PHP_OS_FAMILY ) {
+				self::markTestSkipped( 'POSIX directory search permission is required.' );
+			}
+			$directory = sys_get_temp_dir() . '/ran-github-allocation-' . bin2hex( random_bytes( 8 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a real temporary directory whose permissions the scenario removes after allocation.
+			self::assertTrue( mkdir( $directory, 0700 ) );
+			try {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Probe whether this process enforces directory permissions before relying on them.
+				chmod( $directory, 0000 );
+				clearstatcache();
+				$enforced = ! is_executable( $directory );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the probe directory permissions.
+				chmod( $directory, 0700 );
+				if ( ! $enforced ) {
+					self::markTestSkipped( 'This process bypasses directory permissions.' );
+				}
+				$source = $this->prospective_source( null, 'plugin', true );
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$GLOBALS['ran_github_responses'] = array(
+					$this->response( 200, array( 'id' => 99 ) ),
+					$this->response( 200, $this->release( 7, 'v1.2.3' ) ),
+					$this->raw_response( 200, str_repeat( 'a', 40 ) ),
+				);
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$GLOBALS['ran_github_temp_directory'] = $directory;
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$GLOBALS['ran_github_tempnam_callback'] = static function () use ( $directory ): void {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the temporary directory inaccessible immediately after the file is created.
+					chmod( $directory, 0000 );
+				};
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
+				set_error_handler(
+					static function ( int $severity, string $message, string $file, int $line ): bool {
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
+						throw new \ErrorException( $message, 0, $severity, $file, $line );
+					}
+				);
+				try {
+					$result = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+				} finally {
+					restore_error_handler();
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the temporary directory after the inaccessible-allocation scenario.
+					chmod( $directory, 0700 );
+				}
+				clearstatcache();
+				self::assertFalse( $result['ok'] );
+				self::assertSame( 'operation_failed', $result['code'] );
+				self::assertSame( 'failed', $result['cleanup_status'] );
+				self::assertCount( 1, $GLOBALS['ran_github_temp_paths'] );
+				self::assertFileExists( $GLOBALS['ran_github_temp_paths'][0] );
+			} finally {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort fixture teardown restores the directory before removing it.
+				@chmod( $directory, 0700 );
+				foreach ( $GLOBALS['ran_github_temp_paths'] as $path ) {
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown tolerates paths already removed by the scenario.
+					@unlink( $path );
+				}
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Best-effort fixture teardown tolerates paths already removed by the scenario.
+				@rmdir( $directory );
+			}
+		}
+
+		/** @return array<string,array{int,string,bool}> */
+		public static function throwing_cleanup_provider(): array {
+			return array(
+				'retry removes'    => array( 1, 'complete', false ),
+				'both fail closed' => array( 2, 'failed', true ),
+			);
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		#[\PHPUnit\Framework\Attributes\DataProvider( 'throwing_cleanup_provider' )]
+		public function test_one_shot_cleanup_survives_a_throwing_host_error_handler_and_keeps_the_rejection( int $warnings, string $cleanup, bool $remains ): void {
+			$archive                        = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$release                        = $this->release( 7, 'v1.2.3' );
+			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $archive );
+			$release['assets'][0]['size']   = strlen( $archive ) + 5;
+			$source                         = $this->prospective_source( null, 'plugin', true );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $release ),
+				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
+				$this->response( 200, null, array(), $archive ),
+			);
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_unlink_warnings'] = $warnings;
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
+			set_error_handler(
+				static function ( int $severity, string $message, string $file, int $line ): bool {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
+					throw new \ErrorException( $message, 0, $severity, $file, $line );
+				}
+			);
+			try {
+				$rejected = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+			} finally {
+				restore_error_handler();
+			}
+			self::assertFalse( $rejected['ok'] );
+			self::assertSame( 'package_incompatible', $rejected['code'] );
+			self::assertSame( $cleanup, $rejected['cleanup_status'] );
+			self::assertSame(
+				array(
+					'reason' => 'download_size_mismatch',
+					'detail' => 'downloaded ' . strlen( $archive ) . ' bytes, expected ' . ( strlen( $archive ) + 5 ),
+				),
+				$rejected['rejection']
+			);
+			self::assertSame( 0, $GLOBALS['ran_github_unlink_warnings'] );
+			self::assertCount( 1, $GLOBALS['ran_github_temp_paths'] );
+			self::assertSame( $remains, file_exists( $GLOBALS['ran_github_temp_paths'][0] ) );
+		}
+
+		/** @return array<string,array{string,array<string,mixed>,string,?string}> */
+		public static function one_shot_release_rejection_provider(): array {
+			return array(
+				'draft'            => array( 'v1.2.3', array( 'draft' => true ), 'release_draft', null ),
+				'tag mismatch'     => array( 'v1.2.4', array(), 'tag_mismatch', 'found v1.2.3, expected v1.2.4' ),
+				'channel mismatch' => array( 'v1.2.3', array( 'prerelease' => true ), 'prerelease_not_allowed', 'v1.2.3' ),
+			);
+		}
+
+		/** @param array<string,mixed> $release_changes */
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		#[\PHPUnit\Framework\Attributes\DataProvider( 'one_shot_release_rejection_provider' )]
+		public function test_one_shot_acquisition_rejects_release_facts_before_download( string $expected_tag, array $release_changes, string $reason, ?string $detail ): void {
+			$source = $this->prospective_source( null, 'plugin', true );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, array_replace( $this->release( 7, 'v1.2.3' ), $release_changes ) ),
+			);
+			$rejected                        = $this->prospective_operation( $source, 'acquire', array( '7', $expected_tag, null ) );
+			self::assertFalse( $rejected['ok'] );
+			self::assertSame( 'package_incompatible', $rejected['code'] );
+			self::assertSame( 'not_applicable', $rejected['cleanup_status'] );
+			self::assertNull( $rejected['value'] );
+			self::assertSame(
+				array(
+					'reason' => $reason,
+					'detail' => $detail,
+				),
+				$rejected['rejection']
+			);
+			self::assertCount( 2, $GLOBALS['ran_github_requests'] );
+			self::assertSame( array(), $GLOBALS['ran_github_temp_paths'] );
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_one_shot_acquisition_discards_an_invalid_package_and_reports_the_reason(): void {
+			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
+			$hostile = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
+			$source  = $this->prospective_source( null, 'plugin', true );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $hostile );
+			$rejected                        = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+			self::assertSame( 'package_incompatible', $rejected['code'] );
+			self::assertSame( 'complete', $rejected['cleanup_status'] );
+			self::assertNull( $rejected['value'] );
+			self::assertSame(
+				array(
+					'reason' => 'header_plugin_ambiguous',
+					'detail' => null,
+				),
+				$rejected['rejection']
+			);
+			$this->assert_all_temporary_paths_absent();
+		}
+
+		public function test_one_shot_acquisition_discards_the_artifact_when_the_final_liveness_check_fails(): void {
+			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$checks  = 0;
+			$counted = new GitHubReleaseService(
+				$this->service_configuration( $this->binding() ),
+				null,
+				static function () use ( &$checks ): ?string {
+					++$checks;
+					return null;
+				}
+			);
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$counted_result                  = $counted->acquire( '7', 'v1.2.3', null );
+			self::assertTrue( $counted_result['artifact']->discard() );
+			$total = $checks;
+			self::assertGreaterThan( 1, $total );
+
+			$checks  = 0;
+			$service = new GitHubReleaseService(
+				$this->service_configuration( $this->binding() ),
+				null,
+				static function () use ( &$checks, $total ): ?string {
+					return ++$checks >= $total ? 'runtime_unavailable' : null;
+				}
+			);
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			try {
+				$service->acquire( '7', 'v1.2.3', null );
+				self::fail( 'Runtime loss after the one-shot proof must withhold the artifact.' );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'runtime_unavailable', $failure->release_code );
+				self::assertSame( 'complete', $failure->cleanup_status );
+			}
+			self::assertSame( $total, $checks );
+			self::assertCount( 8, $GLOBALS['ran_github_requests'] );
+			$this->assert_all_temporary_paths_absent();
+		}
+
+		/** @return array<string,array{string}> */
+		public static function malformed_fingerprint_provider(): array {
+			return array(
+				'empty'           => array( '' ),
+				'prefix only'     => array( 'v2:' ),
+				'old version'     => array( 'v1:' . str_repeat( '0', 64 ) ),
+				'uppercase hex'   => array( 'v2:' . str_repeat( 'A', 64 ) ),
+				'short digest'    => array( 'v2:' . str_repeat( '0', 63 ) ),
+				'long digest'     => array( 'v2:' . str_repeat( '0', 65 ) ),
+				'trailing break'  => array( 'v2:' . str_repeat( '0', 64 ) . "\n" ),
+				'unprefixed hash' => array( str_repeat( '0', 64 ) ),
+			);
+		}
+
+		#[\PHPUnit\Framework\Attributes\DataProvider( 'malformed_fingerprint_provider' )]
+		public function test_service_rejects_a_non_null_malformed_fingerprint_before_network_access( string $fingerprint ): void {
+			try {
+				$this->public_service()->acquire( '7', 'v1.2.3', $fingerprint );
+				self::fail( 'A malformed non-null fingerprint must never mean one-shot acquisition.' );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'invalid_release', $failure->release_code );
+				self::assertSame( 'not_applicable', $failure->cleanup_status );
+			}
+			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
+			self::assertSame( array(), $GLOBALS['ran_github_temp_paths'] );
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_public_and_selected_sources_reject_non_null_malformed_fingerprints_before_credentials(): void {
+			$calls       = 0;
+			$source      = $this->prospective_source(
+				static function () use ( &$calls ): string {
+					++$calls;
+					return 'private-token';
+				},
+				'plugin',
+				true
+			);
+			$declaration = ( new \ReflectionProperty( $source, 'declaration' ) )->getValue( $source );
+			self::assertIsArray( $declaration );
+			$broker = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
+			$selected = $broker->release_source( $declaration )['source_handle'];
+			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class, $selected );
+			foreach ( self::malformed_fingerprint_provider() as $row ) {
+				foreach ( array( $source, $selected ) as $handle ) {
+					$rejected = $this->prospective_operation( $handle, 'acquire', array( '7', 'v1.2.3', $row[0] ) );
+					self::assertFalse( $rejected['ok'] );
+					self::assertSame( 'invalid_release', $rejected['code'] );
+					self::assertSame( 'not_applicable', $rejected['cleanup_status'] );
+					self::assertNull( $rejected['rejection'] );
+				}
+			}
+			$invalid_identity = $this->prospective_operation( $selected, 'acquire', array( 'bad release', 'v1.2.3', null ) );
+			self::assertSame( 'invalid_release', $invalid_identity['code'] );
+			self::assertSame( 0, $calls );
+			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
+			self::assertSame( array(), $GLOBALS['ran_github_temp_paths'] );
+		}
+
+		public function test_service_still_requires_a_non_null_fingerprint_to_match(): void {
+			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			try {
+				$this->public_service()->acquire( '7', 'v1.2.3', 'v2:' . str_repeat( '0', 64 ) );
+				self::fail( 'A well-formed but different fingerprint must reject.' );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'release_changed', $failure->release_code );
+				self::assertSame( 'complete', $failure->cleanup_status );
+			}
+			$this->assert_all_temporary_paths_absent();
+		}
+
+		public function test_one_shot_acquisition_keeps_the_protocol_and_release_source_method_set(): void {
+			$root = dirname( __DIR__, 2 );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.json_decode_json_decode -- Read exact local manifest bytes without WordPress filesystem initialization; native JSON preserves the manifest contract.
+			$copy = json_decode( (string) file_get_contents( $root . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
+			self::assertIsArray( $copy );
+			self::assertSame( 11, $copy['runtime_protocol'] );
+			self::assertSame( 11, ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class ) )->newInstanceWithoutConstructor()->protocol_version() );
+			$methods = array();
+			foreach ( ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class ) )->getMethods( \ReflectionMethod::IS_PUBLIC ) as $method ) {
+				if ( ! $method->isConstructor() ) {
+					$methods[] = $method->getName();
+				}
+			}
+			sort( $methods, SORT_STRING );
+			self::assertSame( array( 'acquire', 'inspect', 'list' ), $methods );
+			foreach ( array( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class, GitHubReleaseService::class ) as $class ) {
+				$fingerprint = ( new \ReflectionMethod( $class, 'acquire' ) )->getParameters()[2];
+				self::assertTrue( $fingerprint->allowsNull() );
+				self::assertTrue( $fingerprint->isDefaultValueAvailable() );
+				self::assertNull( $fingerprint->getDefaultValue() );
+			}
 		}
 
 		public function test_two_part_tag_is_inspected_with_a_matching_two_part_or_complete_header(): void {

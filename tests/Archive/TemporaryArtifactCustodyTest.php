@@ -153,6 +153,42 @@ final class TemporaryArtifactCustodyTest extends TestCase {
 		self::assertSame( 'foreign', file_get_contents( $path ) );
 	}
 
+	public function test_discard_needs_positive_absence_when_the_parent_becomes_inaccessible(): void {
+		if ( 'Windows' === PHP_OS_FAMILY ) {
+			self::markTestSkipped( 'POSIX directory search permission is required.' );
+		}
+		$artifact = $this->artifact( 'original' );
+		$path     = $this->path();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove every permission from the real parent directory to hide the still-present archive.
+		chmod( $this->directory, 0000 );
+		clearstatcache();
+		if ( file_exists( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the fixture directory before skipping on hosts that bypass permissions.
+			chmod( $this->directory, 0700 );
+			self::markTestSkipped( 'This process bypasses directory permissions.' );
+		}
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
+		set_error_handler(
+			static function ( int $severity, string $message, string $file, int $line ): bool {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
+				throw new \ErrorException( $message, 0, $severity, $file, $line );
+			}
+		);
+		try {
+			$hidden = $artifact->discard();
+		} finally {
+			restore_error_handler();
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the real parent directory permissions after the inaccessible-parent scenario.
+			chmod( $this->directory, 0700 );
+		}
+		clearstatcache();
+		self::assertFalse( $hidden );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes to prove the hidden archive was kept intact.
+		self::assertSame( 'original', file_get_contents( $path ) );
+		self::assertTrue( $artifact->discard() );
+		self::assertFileDoesNotExist( $path );
+	}
+
 	public function test_failed_clone_leaves_original_artifact_usable(): void {
 		$artifact = $this->artifact( 'original' );
 		try {

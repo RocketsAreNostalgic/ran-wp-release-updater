@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Archive;
 
-use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use RuntimeException;
 
 /** A verified temporary archive whose cleanup remains with this object. */
@@ -92,15 +91,9 @@ final class TemporaryArtifact {
 			return true;
 		}
 
+		// Cleanup never throws, and a changed or foreign entry is left alone.
 		$this->discard_attempted = true;
-		if ( ! $this->is_unchanged() ) {
-			return false;
-		}
-
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the unchanged owned artifact; refreshed existence checks determine cleanup success.
-		@unlink( $this->path );
-		clearstatcache( true, $this->path );
-		$this->discarded = ! file_exists( $this->path ) && ! is_link( $this->path );
+		$this->discarded         = $this->is_unchanged() ? FileCustody::delete( $this->path ) : FileCustody::absent( $this->path );
 		return $this->discarded;
 	}
 
@@ -136,6 +129,6 @@ final class TemporaryArtifact {
 
 	/** @return array<string, int>|null */
 	private static function file_identity( string $path ): ?array {
-		return RegularFileStat::read( $path );
+		return FileCustody::identity( $path );
 	}
 }

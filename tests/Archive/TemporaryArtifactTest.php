@@ -119,6 +119,106 @@ PHP;
 		}
 	}
 
+	public function test_discard_and_destructor_survive_a_host_error_handler_that_throws_on_suppressed_warnings(): void {
+		$sha256 = hash_file( 'sha256', $this->path );
+		self::assertIsString( $sha256 );
+		$script     = tempnam( sys_get_temp_dir(), 'ran-core-discard-probe-' );
+		$facts_file = tempnam( sys_get_temp_dir(), 'ran-core-discard-facts-' );
+		self::assertIsString( $script );
+		self::assertIsString( $facts_file );
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Encode exact fixture facts for an isolated process; WordPress JSON filters must not alter fixture bytes.
+			$encoded = json_encode(
+				array(
+					'bootstrap' => dirname( __DIR__ ) . '/bootstrap.php',
+					'identity'  => $this->identity(),
+					'path'      => $this->path,
+					'sha256'    => $sha256,
+				),
+				JSON_THROW_ON_ERROR
+			);
+			$fixture = <<<'PHP'
+<?php
+namespace RAN\WPReleaseUpdater\V1\Archive {
+	function unlink( string $path ): bool {
+		if ( $GLOBALS['ran_temp_artifact_unlink_warnings'] > 0 ) {
+			--$GLOBALS['ran_temp_artifact_unlink_warnings'];
+			trigger_error( 'unlink(): Operation not permitted', E_USER_WARNING );
+			return false;
+		}
+		return \unlink( $path );
+	}
+}
+namespace {
+	$ran_facts = json_decode( (string) file_get_contents( $argv[1] ), true, 64, JSON_THROW_ON_ERROR );
+	require $ran_facts['bootstrap'];
+	$GLOBALS['ran_temp_artifact_unlink_warnings'] = 1;
+	set_error_handler(
+		static function ( int $severity, string $message, string $file, int $line ): bool {
+			throw new \ErrorException( $message, 0, $severity, $file, $line );
+		}
+	);
+	$ran_artifact = new \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact( $ran_facts['path'], $ran_facts['sha256'], $ran_facts['identity'] );
+	$ran_first    = $ran_artifact->discard();
+	clearstatcache( true, $ran_facts['path'] );
+	$ran_kept     = file_exists( $ran_facts['path'] );
+	$ran_second   = $ran_artifact->discard();
+	clearstatcache( true, $ran_facts['path'] );
+	$ran_gone     = ! file_exists( $ran_facts['path'] );
+	$ran_vanish   = static function (): array {
+		$path = tempnam( sys_get_temp_dir(), 'ran-core-vanished-' );
+		file_put_contents( $path, 'artifact' );
+		chmod( $path, 0600 );
+		$artifact = new \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact( $path, hash_file( 'sha256', $path ), \RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat::read( $path ) );
+		\unlink( $path );
+		return array( $artifact, $path );
+	};
+	list( $ran_vanished, $ran_vanished_path ) = $ran_vanish();
+	$ran_vanished_discard = $ran_vanished->discard();
+	list( $ran_destructed ) = $ran_vanish();
+	unset( $ran_destructed );
+	echo json_encode(
+		array(
+			'first'            => $ran_first,
+			'kept'             => $ran_kept,
+			'second'           => $ran_second,
+			'gone'             => $ran_gone,
+			'vanished_discard' => $ran_vanished_discard,
+			'destructed'       => true,
+		),
+		JSON_THROW_ON_ERROR
+	);
+}
+PHP;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script for the namespaced deletion seam.
+			file_put_contents( $script, $fixture );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact fixture input bytes for the native subprocess.
+			file_put_contents( $facts_file, $encoded );
+			$output = array();
+			$status = 0;
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- A separate native PHP process isolates the namespaced unlink test seam and the throwing host error handler from other test symbol worlds.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( $facts_file ) . ' 2>&1', $output, $status );
+			self::assertSame( 0, $status, implode( "\n", $output ) );
+			$result = json_decode( implode( "\n", $output ), true, 64, JSON_THROW_ON_ERROR );
+			self::assertSame(
+				array(
+					'first'            => false,
+					'kept'             => true,
+					'second'           => true,
+					'gone'             => true,
+					'vanished_discard' => true,
+					'destructed'       => true,
+				),
+				$result
+			);
+		} finally {
+			foreach ( array( $script, $facts_file ) as $cleanup_path ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown tolerates paths already removed by the scenario.
+				@unlink( $cleanup_path );
+			}
+		}
+	}
+
 	public function test_inspect_accepts_non_private_file_permissions_without_rehashing(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set non-0600 fixture permission bits to verify ACL and setgid host compatibility.
 		chmod( $this->path, 0644 );

@@ -87,6 +87,28 @@ final class WindowsPortabilityProofTest extends TestCase {
 		self::assertSame( 'target_active', $result['theme']['code'] );
 	}
 
+	public function test_native_file_custody_proves_deletion_and_absence_case_insensitively(): void {
+		$directory = $this->workspace . DIRECTORY_SEPARATOR . 'php-tmp';
+		$owned     = $directory . DIRECTORY_SEPARATOR . 'owned.zip';
+		$variant   = $directory . DIRECTORY_SEPARATOR . 'CASE.ZIP';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for native file custody fixtures.
+		file_put_contents( $owned, 'archive' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for native file custody fixtures.
+		file_put_contents( $variant, 'archive' );
+		$identity = \RAN\WPReleaseUpdater\V1\Archive\FileCustody::identity( $owned );
+		self::assertIsArray( $identity );
+		$artifact = new \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact( $owned, (string) hash_file( 'sha256', $owned ), $identity );
+		self::assertTrue( $artifact->discard() );
+		self::assertFileDoesNotExist( $owned );
+		self::assertTrue( \RAN\WPReleaseUpdater\V1\Archive\FileCustody::absent( $owned ) );
+		if ( 'Windows' === PHP_OS_FAMILY || file_exists( $directory . DIRECTORY_SEPARATOR . 'case.zip' ) ) {
+			// Names differing only in case are one entry here, so the variant is present.
+			self::assertFalse( \RAN\WPReleaseUpdater\V1\Archive\FileCustody::absent( $directory . DIRECTORY_SEPARATOR . 'case.zip' ) );
+		}
+		self::assertTrue( \RAN\WPReleaseUpdater\V1\Archive\FileCustody::delete( $variant ) );
+		self::assertTrue( \RAN\WPReleaseUpdater\V1\Archive\FileCustody::absent( $variant ) );
+	}
+
 	public function test_runtime_reentry_normalizes_expected_and_loaded_class_paths_via_realpath(): void {
 		$copy      = $this->package_copy();
 		$alias_dir = $this->workspace . '/package-link';

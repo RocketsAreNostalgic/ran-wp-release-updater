@@ -40,8 +40,8 @@ final class ReleaseSource {
 	/**
 	 * @return array<string,mixed>
 	 */
-	public function acquire( string $release_id, string $expected_tag, string $expected_fingerprint ): array {
-		if ( ! $this->opaque( $release_id ) || ! $this->opaque( $expected_tag ) || 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) ) {
+	public function acquire( string $release_id, string $expected_tag, ?string $expected_fingerprint = null ): array {
+		if ( ! $this->opaque( $release_id ) || ! $this->opaque( $expected_tag ) || ( null !== $expected_fingerprint && 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) ) ) {
 			return $this->invalid( 'invalid_release' );
 		}
 		return $this->operate( 'acquire', array( $release_id, $expected_tag, $expected_fingerprint ) );
