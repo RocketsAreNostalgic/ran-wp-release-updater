@@ -467,12 +467,16 @@ return new class( $ran_wp_release_updater_broker ) {
 				return $this->call( 'inspect', array( $release_id, $expected_tag ) );
 			}
 
-			/** @return array<string,mixed> */
-			public function acquire( string $release_id, string $expected_tag, string $expected_fingerprint ): array {
+			/**
+			 * Null acquires in one pass and returns the freshly computed fingerprint.
+			 *
+			 * @return array<string,mixed>
+			 */
+			public function acquire( string $release_id, string $expected_tag, ?string $expected_fingerprint = null ): array {
 				if ( $this->terminal_now() ) {
 					return $this->failure( 'runtime_unavailable' );
 				}
-				if ( ! $this->opaque( $release_id, 191 ) || ! $this->opaque( $expected_tag, 191 ) || 1 !== preg_match( '/\\Av2:[a-f0-9]{64}\\z/D', $expected_fingerprint ) ) {
+				if ( ! $this->opaque( $release_id, 191 ) || ! $this->opaque( $expected_tag, 191 ) || ( null !== $expected_fingerprint && 1 !== preg_match( '/\\Av2:[a-f0-9]{64}\\z/D', $expected_fingerprint ) ) ) {
 					return $this->failure( 'invalid_release' );
 				}
 				return $this->call( 'acquire', array( $release_id, $expected_tag, $expected_fingerprint ) );
@@ -505,6 +509,9 @@ return new class( $ran_wp_release_updater_broker ) {
 					}
 					$this->selected = $resolved['source_handle'];
 				}
+				if ( 'acquire' === $method && null === $arguments[2] && ! $this->one_shot_supported() ) {
+					return $this->failure( 'invalid_release' );
+				}
 				try {
 					$result = $this->selected->{$method}( ...$arguments );
 				} catch ( Throwable ) {
@@ -524,6 +531,19 @@ return new class( $ran_wp_release_updater_broker ) {
 					$this->terminal = true;
 				}
 				return $result;
+			}
+
+			/** An older selected runtime that predates one-shot acquisition refuses it without becoming terminal. */
+			private function one_shot_supported(): bool {
+				if ( ! is_object( $this->selected ) ) {
+					return false;
+				}
+				try {
+					$parameter = ( new ReflectionMethod( $this->selected, 'acquire' ) )->getParameters()[2] ?? null;
+					return null !== $parameter && $parameter->allowsNull();
+				} catch ( Throwable ) {
+					return false;
+				}
 			}
 
 			private function valid_resolution( mixed $value ): bool {

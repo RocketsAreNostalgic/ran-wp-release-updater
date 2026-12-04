@@ -10,6 +10,7 @@ use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use InvalidArgumentException;
 use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage;
+use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
@@ -2237,7 +2238,7 @@ final class NativePackageUpdater {
 	}
 	private function automatic_eligible( IdentityDescriptor $descriptor ): bool {
 		$facts = $descriptor->to_array()['assurance_facts'];
-		return 'automatic' === $this->policy && $this->manual_eligible( $descriptor ) && true === $facts['publication_immutable'] && true === $facts['provenance_verified']; }
+		return 'automatic' === $this->policy && $this->manual_eligible( $descriptor ) && AutomaticEligibility::evaluate( $facts['publication_immutable'], $facts['provenance_verified'] )['eligible']; }
 	private function installed_version(): string {
 		return $this->loaded_headers()['Version'];
 	}

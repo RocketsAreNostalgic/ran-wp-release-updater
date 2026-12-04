@@ -121,6 +121,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 	require_once dirname( __DIR__ ) . '/Support/ControllableReleaseAdapter.php';
 	use PHPUnit\Framework\TestCase;
 	use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
+	use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 	use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 	use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
 	use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
@@ -1131,6 +1132,30 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					)
 				)
 			);
+		}
+		public function test_automatic_offer_agrees_with_the_shared_eligibility_rule(): void {
+			foreach ( array( 'manual', 'automatic' ) as $mode ) {
+				foreach ( array( true, false ) as $publication_immutable ) {
+					foreach ( array( true, false ) as $provenance_verified ) {
+						$archive_path = $this->archive();
+						$facts        = $this->descriptor( $archive_path )->to_array();
+						unset( $facts['fingerprint'] );
+						$facts['assurance_facts'] = array_replace(
+							$facts['assurance_facts'],
+							array(
+								'publication_immutable' => $publication_immutable,
+								'provenance_verified'   => $provenance_verified,
+							)
+						);
+
+						$adapter = new ControllableReleaseAdapter( IdentityDescriptor::create( $facts ), $archive_path, $this->temporary_directory );
+						$updater = NativePackageUpdater::from_configuration( $this->config( $mode, '1.0.0' ), $this->binding( $mode, 'stable' ), $adapter, new FakeOptionDatabase( 100 ), $this->policy() );
+						self::assertInstanceOf( NativePackageUpdater::class, $updater );
+						$expected = 'automatic' === $mode && AutomaticEligibility::evaluate( $publication_immutable, $provenance_verified )['eligible'];
+						self::assertSame( $expected, $this->offer( $updater )['autoupdate'], $mode . ' immutable=' . ( $publication_immutable ? 'true' : 'false' ) . ' attested=' . ( $provenance_verified ? 'true' : 'false' ) );
+					}
+				}
+			}
 		}
 		public function test_eligible_native_discovery_reuses_its_bound_metadata_snapshot(): void {
 			list( $updater, $adapter ) = $this->subject( 'manual', null, 'stable', false, null, true );

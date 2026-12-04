@@ -93,9 +93,11 @@ An older bundled copy does not know the option: asking an older selected runtime
 | --- | --- | --- |
 | `list($conditional = array())` | `releases_listed` or `releases_not_modified` | Lists bounded candidate metadata, optionally using caller-supplied conditional metadata |
 | `inspect($release_id, $expected_tag)` | `release_inspected` | Freshly verifies the selected provider release and returns an opaque fingerprint plus release facts |
-| `acquire($release_id, $expected_tag, $expected_fingerprint)` | `release_acquired` | Re-inspects the release, requires the same fingerprint, and returns a controlled temporary artifact |
+| `acquire($release_id, $expected_tag, $expected_fingerprint = null)` | `release_acquired` | Re-inspects the release, requires the same fingerprint when one is given, and returns a controlled temporary artifact |
 
 The public value path is deliberate. `list()` returns candidate entries carrying the provider `release_identity` and `tag` that identify the release to inspect. Pass those values to `inspect()`. A successful inspection returns the opaque `fingerprint` for that exact inspected release; pass the same release identity/tag together with that fingerprint to `acquire()`.
+
+Passing `null` (or omitting the fingerprint) acquires in one pass. The release identity and tag are still validated before any network access, and the same full proof runs: live repository identity, the exact release, draft, tag and channel checks, the single ZIP asset with its digest and size limit, the tagged commit, a fresh download re-hashed locally, and package validation. The returned `inspection` carries the freshly computed `fingerprint`, so no earlier `inspect()` is required. Only `null` selects this mode: an empty string or any other malformed fingerprint is still `invalid_release` before network access, and a well-formed fingerprint that does not match is still `release_changed`. An older selected runtime that predates one-shot acquisition answers `null` with `invalid_release` and stays usable: inspect first, then acquire with that fingerprint.
 
 `inspect()` is not a metadata-only call: it downloads and validates the full ZIP, then discards those inspection bytes synchronously before returning. A later `acquire()` performs a fresh download and validation rather than reusing the inspection ZIP. Callers should therefore budget one full ZIP transfer for inspection and another for acquisition.
 
@@ -110,7 +112,7 @@ The fingerprint is opaque. Store and replay it unchanged; do not parse it or bui
 | Code | Meaning / caller action |
 | --- | --- |
 | `invalid_configuration` | The source declaration or `list()` conditional metadata is invalid; fix the relevant input rather than retrying |
-| `invalid_release` | The release identifier/tag is invalid, or `acquire()` received a malformed/unsupported fingerprint |
+| `invalid_release` | The release identifier/tag is invalid, or `acquire()` received a non-null malformed/unsupported fingerprint |
 | `runtime_not_ready` | The selected runtime has not reached the operation point yet |
 | `runtime_unavailable` | The request can no longer use the selected runtime; do not retry through the same source |
 | `provider_unavailable` | The requested provider code is not available in the sealed provider catalogue; choose a provider shipped by this package |

@@ -36,7 +36,7 @@ The generated `src/Dependency/ArchiveSafety.php` stays PHPCS-excluded; it, `src/
 `src/Dependency/RepositoryRelativePath.php`, `src/Dependency/InvalidRepositoryPathException.php`,
 `src/Dependency/RegularFileStat.php`, `src/Dependency/WordPressHeaders.php`,
 `src/Dependency/RuntimeVersion.php` and `src/Dependency/PluginFileIdentifier.php` are namespace-only parity checked
-against the locked upstream package. All 42 shipped PHP files, including those generated
+against the locked upstream package. All 43 shipped PHP files, including those generated
 copies, remain directly analysed at PHPStan level 8.
 Analysis defaults to the repository root, including new root/nested PHP and the
 generated helper. Root-relative tests/scripts, dependencies and disposable state
