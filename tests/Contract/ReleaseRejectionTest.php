@@ -33,9 +33,11 @@ final class ReleaseRejectionTest extends TestCase {
 	}
 
 	public function test_detail_is_dropped_for_a_reason_that_takes_none(): void {
-		$failure = ReleaseFailure::rejected( 'no_package_zip', 'unmatched detail' );
-		self::assertSame( 'no_package_zip', $failure->rejection_reason );
-		self::assertNull( $failure->rejection_detail );
+		foreach ( array( 'no_package_zip', 'package_type_mismatch' ) as $reason ) {
+			$failure = ReleaseFailure::rejected( $reason, 'unmatched detail' );
+			self::assertSame( $reason, $failure->rejection_reason );
+			self::assertNull( $failure->rejection_detail );
+		}
 	}
 
 	public function test_detail_is_bounded_printable_and_never_a_digest(): void {

@@ -137,6 +137,23 @@ namespace {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'action', $hook, $callback, $priority, $arguments );
 		}
 	}
+
+	if ( ! function_exists( 'get_current_blog_id' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress site identity seam.
+		function get_current_blog_id(): int {
+			return is_int( $GLOBALS['ran_wp_release_updater_test_blog_id'] ?? null ) ? $GLOBALS['ran_wp_release_updater_test_blog_id'] : 1;
+		}
+	}
+
+	if ( ! function_exists( 'do_action' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress observation seam.
+		function do_action( string $hook, mixed ...$arguments ): void {
+			$GLOBALS['ran_wp_release_updater_test_observations'][] = array( $hook, ...$arguments );
+			if ( true === ( $GLOBALS['ran_wp_release_updater_test_observer_throws'] ?? false ) ) {
+				throw new \RuntimeException( 'Observer failed.' );
+			}
+		}
+	}
 }
 
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- This fixture colocates foreign global stubs and namespaced test or injected provider seams. Keep global WordPress stubs and namespaced test code in the same isolated fixture.
@@ -2427,9 +2444,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, array( 'id' => 100 ) ),
 			);
 
-			$this->expectException( ReleaseFailure::class );
 			try {
 				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7' );
+				self::fail( 'Expected repository identity mismatch failure.' );
+			} catch ( ReleaseFailure $exception ) {
+				self::assertSame( 'repository_identity_changed', $exception->release_code );
+				self::assertNull( $exception->rejection_reason );
+				self::assertNull( $exception->rejection_detail );
 			} finally {
 				self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 				self::assertSame(
@@ -2437,6 +2458,157 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					$GLOBALS['ran_github_requests'][0][0]
 				);
 			}
+		}
+
+		public function test_acquisition_rejects_locator_that_does_not_match_stable_repository_identity(): void {
+			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
+			$descriptor                      = $adapter->inspect( '7', 'v1.2.3' );
+
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_requests'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( 'id' => 100 ) ),
+			);
+
+			try {
+				$adapter->acquire( $descriptor );
+				self::fail( 'Expected repository identity mismatch failure on acquire.' );
+			} catch ( ReleaseFailure $exception ) {
+				self::assertSame( 'repository_identity_changed', $exception->release_code );
+				self::assertSame( 'not_applicable', $exception->cleanup_status );
+				self::assertNull( $exception->retry_after );
+			} finally {
+				self::assertCount( 1, $GLOBALS['ran_github_requests'] );
+				self::assertSame(
+					'https://api.github.com/repos/owner/repository',
+					$GLOBALS['ran_github_requests'][0][0]
+				);
+			}
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_public_release_source_surfaces_repository_identity_changed_on_inspect_and_acquire(): void {
+			$source = $this->prospective_source( null, 'plugin', true );
+
+			// Matching repository ID succeeds cleanly.
+			$archive = $this->prospective_archive( $this->rejection_header() );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$ok                              = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
+			self::assertTrue( $ok['ok'] );
+			self::assertSame( 'release_inspected', $ok['code'] );
+			$fingerprint = $ok['value']['fingerprint'];
+
+			// Live repository ID mismatch emits repository_identity_changed on inspect.
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 100 ) ) );
+			$inspect_mismatch                = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
+			self::assertSame(
+				array(
+					'ok'             => false,
+					'code'           => 'repository_identity_changed',
+					'value'          => null,
+					'retry_after'    => null,
+					'cleanup_status' => 'not_applicable',
+					'rejection'      => null,
+				),
+				$inspect_mismatch
+			);
+
+			// Live repository ID mismatch emits repository_identity_changed on acquire.
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 100 ) ) );
+			$acquire_mismatch                = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $fingerprint ) );
+			self::assertSame(
+				array(
+					'ok'             => false,
+					'code'           => 'repository_identity_changed',
+					'value'          => null,
+					'retry_after'    => null,
+					'cleanup_status' => 'not_applicable',
+					'rejection'      => null,
+				),
+				$acquire_mismatch
+			);
+
+			// Unrelated malformed repository ID and HTTP 500 remain operation_failed.
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => null ) ) );
+			$malformed                       = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
+			self::assertSame( 'operation_failed', $malformed['code'] );
+
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array( $this->response( 500, null ) );
+			$server_error                    = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
+			self::assertSame( 'operation_failed', $server_error['code'] );
+		}
+
+		public function test_native_check_surfaces_repository_identity_changed_from_github_id_mismatch(): void {
+			require_once dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php';
+			$binding       = $this->binding();
+			$configuration = array(
+				'installed_directory'        => dirname( __DIR__, 2 ) . '/.workspaces/absent-target',
+				'headers'                    => array(
+					'Author'      => 'Test',
+					'Description' => 'Test',
+					'Name'        => 'Repository',
+					'PluginURI'   => 'https://github.com/owner/repository',
+					'RequiresPHP' => '8.2',
+					'RequiresWP'  => '6.8',
+					'UpdateURI'   => 'https://github.com/owner/repository',
+					'Version'     => '1.0.0',
+				),
+				'installed_package_identity' => 'repository/repository.php',
+				'policy'                     => 'automatic',
+				'target_type'                => 'plugin',
+				'update_uri'                 => 'https://github.com/owner/repository',
+			);
+			$updater       = GitHubReleaseAdapter::register_from_configuration(
+				$configuration,
+				$binding,
+				null,
+				new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase( 100 ),
+				archive_policy: array(
+					'archive_root'   => 'repository',
+					'theme_template' => '',
+				),
+				selected_runtime_state: null,
+				native_discovery_reuse: false
+			);
+			self::assertNotNull( $updater );
+
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $this->release( 7, 'v2.0.0' ) ) ),
+				$this->response( 200, array( 'id' => 100 ) ),
+			);
+
+			self::assertFalse(
+				$updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => 'https://github.com/owner/repository',
+					),
+					'repository/repository.php',
+					array()
+				)
+			);
+
+			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $events );
+			self::assertSame( 'ran_wp_release_updater_check_started_v1', $events[0][0] );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[1][0] );
+			self::assertSame( 'failed', $events[1][1]['status'] );
+			self::assertSame( 'repository_identity_changed', $events[1][1]['reason'] );
+			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $events[1], 2 ) );
+			self::assertSame( 'candidate_inspection_failed', $updater->status()['candidate_validation_code'] );
 		}
 
 		public function test_mutable_release_remains_manual_only_and_prerelease_theme_is_bound(): void {
@@ -2528,10 +2700,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'Invalid provider metadata must not produce a usable descriptor.' );
 			} catch ( ReleaseFailure $exception ) {
-				self::assertSame(
-					str_contains( $failure, 'repository identity' ) || str_contains( $failure, 'commit identity' ) ? 'operation_failed' : 'package_incompatible',
-					$exception->release_code
-				);
+				$expected_code = match ( true ) {
+					'repository identity changed' === $failure => 'repository_identity_changed',
+					str_contains( $failure, 'repository identity' ) || str_contains( $failure, 'commit identity' ) => 'operation_failed',
+					default => 'package_incompatible',
+				};
+				self::assertSame( $expected_code, $exception->release_code );
 			}
 		}
 
@@ -2544,7 +2718,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				},
 			);
 			yield 'quoted repository identity' => array(
-				'repository identity changed',
+				'repository identity malformed',
 				static function ( array &$repository ): void {
 					$repository['id'] = '99';
 				},
@@ -3340,6 +3514,31 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_public_theme_inspection_reports_package_type_mismatch_for_plugin_zip_with_plain_style_css(): void {
+			$archive = $this->prospective_archive(
+				$this->rejection_header(),
+				array( 'repository/style.css' => "/* Plain plugin styles */\nbody { color: #111; }\n" )
+			);
+			$source  = $this->prospective_source( null, 'theme', true );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
+			self::assertFalse( $result['ok'] );
+			self::assertSame( 'package_incompatible', $result['code'] );
+			self::assertNull( $result['value'] );
+			self::assertSame( 'complete', $result['cleanup_status'] );
+			self::assertSame(
+				array(
+					'reason' => 'package_type_mismatch',
+					'detail' => null,
+				),
+				$result['rejection']
+			);
+			$this->assert_all_temporary_paths_absent();
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_rejection_key_is_absent_unless_the_source_opts_in(): void {
 			$case   = $this->rejection_case( 'multiple_package_zips' );
 			$source = $this->prospective_source();
@@ -3509,6 +3708,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					break;
 				case 'no_package_header':
 					$header = "<?php\n// No plugin header here.";
+					break;
+				case 'package_type_mismatch':
+					$header = "<?php\n// Theme functions without a plugin header.";
+					$extra  = array(
+						'repository/style.css' => "/*\nTheme Name: Repository Theme\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\n*/",
+					);
 					break;
 				case 'header_name_missing':
 					$type   = 'theme';

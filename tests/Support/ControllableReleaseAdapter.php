@@ -13,7 +13,8 @@ final class ControllableReleaseAdapter implements ReleaseAdapter {
 	/** @var list<string> */
 	public array $acquired_paths = array();
 	/** @var array<string,mixed>|null */
-	public ?array $list_response = null;
+	public ?array $list_response     = null;
+	public ?\Throwable $list_failure = null;
 	/** @var array<int|string,IdentityDescriptor|\Throwable> */
 	public array $inspect_outcomes = array();
 	/** @var array<int|string,TemporaryArtifact|\Throwable> */
@@ -31,6 +32,9 @@ final class ControllableReleaseAdapter implements ReleaseAdapter {
 	/** @return array<string,mixed> */
 	public function list_releases( array $conditional = array() ): array {
 		++$this->list_calls;
+		if ( null !== $this->list_failure ) {
+			throw $this->list_failure;
+		}
 		if ( is_array( $this->list_response ) ) {
 			return $this->list_response;
 		}

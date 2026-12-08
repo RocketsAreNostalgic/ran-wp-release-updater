@@ -35,6 +35,7 @@ final class ReleaseRejection {
 		'archive_path_duplicate'     => false,
 		'archive_root_not_single'    => false,
 		'no_package_header'          => false,
+		'package_type_mismatch'      => false,
 		'header_plugin_ambiguous'    => false,
 		'header_name_missing'        => false,
 		'header_version_missing'     => false,

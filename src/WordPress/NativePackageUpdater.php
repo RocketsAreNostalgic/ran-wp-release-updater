@@ -1201,7 +1201,7 @@ final class NativePackageUpdater {
 			$reason                                    = match ( true ) {
 				$failure instanceof InvalidArgumentException,
 				$failure instanceof ReleaseFailure && self::can_reject_candidate( $failure ) => 'candidate_rejected',
-				$failure instanceof ReleaseFailure && 'rate_limited' === $failure->release_code => 'rate_limited',
+				$failure instanceof ReleaseFailure && in_array( $failure->release_code, array( 'rate_limited', 'repository_identity_changed' ), true ) => $failure->release_code,
 				default => 'candidate_inspection_failed',
 			};
 			return null;
@@ -2459,7 +2459,7 @@ final class NativePackageUpdater {
 			$listed     = $this->adapter->list_releases();
 			$candidates = $listed['candidates'] ?? null;
 		} catch ( \Throwable $failure ) {
-			$reason                                    = $failure instanceof ReleaseFailure && 'rate_limited' === $failure->release_code ? 'rate_limited' : 'release_list_failed';
+			$reason                                    = $failure instanceof ReleaseFailure && in_array( $failure->release_code, array( 'rate_limited', 'repository_identity_changed' ), true ) ? $failure->release_code : 'release_list_failed';
 			$this->status['candidate_validation_code'] = 'release_list_failed';
 			return null;
 		}
@@ -2501,7 +2501,7 @@ final class NativePackageUpdater {
 				$descriptor = $this->adapter->inspect( $candidate['release_identity'], $candidate['tag'] );
 				self::assert_descriptor_binding( $descriptor, $this->target_binding );
 			} catch ( ReleaseFailure $failure ) {
-				$reason                                    = 'rate_limited' === $failure->release_code ? 'rate_limited' : 'candidate_inspection_failed';
+				$reason                                    = in_array( $failure->release_code, array( 'rate_limited', 'repository_identity_changed' ), true ) ? $failure->release_code : 'candidate_inspection_failed';
 				$this->status['candidate_validation_code'] = 'candidate_inspection_failed';
 				if ( self::can_reject_candidate( $failure ) ) {
 					$reason = 'candidate_rejected';

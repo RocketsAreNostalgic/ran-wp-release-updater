@@ -1534,6 +1534,124 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				'unknown exception'             => array( new \RuntimeException( 'unexpected' ) ),
 			);
 		}
+		public function test_repository_identity_changed_surfaces_exact_reason_across_native_check_paths(): void {
+			// 1. Inspection mismatch stops before later candidates and surfaces reason repository_identity_changed.
+			list( $updater, $adapter, , $first ) = $this->subject();
+			$second                              = $this->with_release_identity( $first, 'release:3', 'v2.0.1' );
+			$adapter->list_response              = array( 'candidates' => array( $this->candidate( $first ), $this->candidate( $second ) ) );
+			$adapter->inspect_outcomes[ $first->release_identity() ]  = new ReleaseFailure( 'repository_identity_changed' );
+			$adapter->inspect_outcomes[ $second->release_identity() ] = $second;
+			$GLOBALS['ran_wp_release_updater_test_observations']      = array();
+
+			self::assertFalse(
+				$updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+					),
+					'package/package.php',
+					array()
+				)
+			);
+			self::assertSame( array( 1, 1, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
+			self::assertSame( 'candidate_inspection_failed', $updater->status()['candidate_validation_code'] );
+			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $updater->status() ) );
+			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $events );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[1][0] );
+			self::assertSame( 'failed', $events[1][1]['status'] );
+			self::assertSame( 'repository_identity_changed', $events[1][1]['reason'] );
+			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $events[1], 2 ) );
+
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$manual_report                                       = $this->manual_check( $updater );
+			self::assertSame( 'failed', $manual_report['status'] );
+			self::assertSame( 'repository_identity_changed', $manual_report['reason'] );
+			self::assertSame( 'candidate_inspection_failed', $manual_report['candidate_validation_code'] );
+			self::assertFalse( $manual_report['offered'] );
+			$manual_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $manual_events );
+			self::assertSame( 'failed', $manual_events[1][1]['status'] );
+			self::assertSame( 'repository_identity_changed', $manual_events[1][1]['reason'] );
+			self::assertSame( 'candidate_inspection_failed', $manual_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $manual_events[1], 2 ) );
+
+			// 2. Listing mismatch surfaces reason repository_identity_changed with release_list_failed validation code.
+			$this->tearDown();
+			$this->setUp();
+			list( $list_updater, $list_adapter )                 = $this->subject();
+			$list_adapter->list_failure                          = new ReleaseFailure( 'repository_identity_changed' );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+
+			self::assertFalse(
+				$list_updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+					),
+					'package/package.php',
+					array()
+				)
+			);
+			self::assertSame( array( 1, 0, 0 ), array( $list_adapter->list_calls, $list_adapter->inspect_calls, $list_adapter->acquire_calls ) );
+			self::assertSame( 'release_list_failed', $list_updater->status()['candidate_validation_code'] );
+			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $list_updater->status() ) );
+			$list_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $list_events );
+			self::assertSame( 'failed', $list_events[1][1]['status'] );
+			self::assertSame( 'repository_identity_changed', $list_events[1][1]['reason'] );
+			self::assertSame( 'release_list_failed', $list_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $list_events[1], 2 ) );
+
+			$list_report = $this->manual_check( $list_updater );
+			self::assertSame( 'failed', $list_report['status'] );
+			self::assertSame( 'repository_identity_changed', $list_report['reason'] );
+			self::assertSame( 'release_list_failed', $list_report['candidate_validation_code'] );
+
+			// 3. Exhausted-search cached-offer re-inspection mismatch surfaces repository_identity_changed and preserves cached transient.
+			$this->tearDown();
+			$this->setUp();
+			list( $refresh_updater, $refresh_adapter ) = $this->subject( 'manual' );
+			$this->wire_transient_hooks( $refresh_updater );
+			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array(
+				'last_checked' => 1700000499,
+				'checked'      => array( 'package/package.php' => '1.0.0' ),
+				'response'     => array(),
+			);
+			$refresh_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			$GLOBALS['ran_wp_release_updater_test_set_transients'] = array();
+			$GLOBALS['ran_wp_release_updater_test_observations']   = array();
+			$refresh_adapter->list_response                        = array(
+				'candidates'       => array(
+					array(
+						'release_identity' => 'release:1',
+						'tag'              => 'v1.0.0',
+						'version'          => '1.0.0',
+					),
+				),
+				'not_modified'     => false,
+				'search_exhausted' => true,
+			);
+			$refresh_adapter->inspect_outcomes['release:2']        = new ReleaseFailure( 'repository_identity_changed' );
+			$refresh_report                                        = $refresh_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $refresh_report );
+			self::assertSame( 'failed', $refresh_report['status'] );
+			self::assertSame( 'repository_identity_changed', $refresh_report['reason'] );
+			self::assertSame( 'candidate_inspection_failed', $refresh_report['candidate_validation_code'] );
+			self::assertFalse( $refresh_report['offered'] );
+			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'] );
+			self::assertArrayHasKey( 'package/package.php', get_site_transient( 'update_plugins' )->response );
+			$refresh_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $refresh_events );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $refresh_events[1][0] );
+			self::assertSame( 'failed', $refresh_events[1][1]['status'] );
+			self::assertSame( 'repository_identity_changed', $refresh_events[1][1]['reason'] );
+			self::assertSame( 'candidate_inspection_failed', $refresh_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $refresh_events[1], 2 ) );
+		}
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'candidate_local_inspection_failures' )]
 		public function test_candidate_local_inspection_failures_allow_a_later_valid_candidate( ReleaseFailure $failure ): void {
 			list( $updater, $adapter, , $first ) = $this->subject();

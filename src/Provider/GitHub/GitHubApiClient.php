@@ -35,8 +35,8 @@ final class GitHubApiClient {
 	 */
 	public function request(
 		string $url,
-		?string $token,
-		array $headers,
+		#[\SensitiveParameter] ?string $token,
+		#[\SensitiveParameter] array $headers,
 		int $limit,
 		?string $filename = null
 	): array {
@@ -131,7 +131,7 @@ final class GitHubApiClient {
 	 * @param array<string,string> $headers
 	 * @return array<string,mixed>
 	 */
-	private static function send( string $url, array $headers, int $limit, ?string $filename ): array {
+	private static function send( string $url, #[\SensitiveParameter] array $headers, int $limit, ?string $filename ): array {
 		if ( ! function_exists( 'wp_safe_remote_get' ) || ! function_exists( 'is_wp_error' ) ) {
 			throw new GitHubReleaseReadUnavailable( 'WordPress safe HTTP is unavailable.' );
 		}

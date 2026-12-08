@@ -620,6 +620,7 @@ return new class( $ran_wp_release_updater_broker ) {
 					'filesystem_unsupported',
 					'credential_unavailable',
 					'repository_access_unavailable',
+					'repository_identity_changed',
 					'rate_limited',
 					'release_unavailable',
 					'package_incompatible',

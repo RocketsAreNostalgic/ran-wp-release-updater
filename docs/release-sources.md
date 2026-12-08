@@ -78,6 +78,7 @@ By default a rejected release is just `package_incompatible`. A source created w
 | `archive_unreadable`, `archive_entry_limit`, `archive_size_limit`, `archive_path_unsafe`, `archive_path_duplicate` | none |
 | `archive_root_not_single` | none (more than one top-level folder, or a loose top-level file; the folder name is not compared with an expected slug at inspection) |
 | `no_package_header` | none (no plugin main file or `style.css` header) |
+| `package_type_mismatch` | none (archive contains a theme header for a plugin source, or a plugin header for a theme source, and no valid header of the expected type) |
 | `header_plugin_ambiguous` | none (more than one plugin main file) |
 | `header_name_missing`, `header_version_missing`, `header_update_uri_missing` | none |
 | `header_invalid`, `header_duplicate` | the header key, for example `Version` |
@@ -119,14 +120,15 @@ The fingerprint is opaque. Store and replay it unchanged; do not parse it or bui
 | `filesystem_unsupported` | WordPress is not using the supported `direct` filesystem path |
 | `credential_unavailable` | The configured credentials callback did not produce usable material |
 | `repository_access_unavailable` | Provider authentication/authorization or repository access failed |
+| `repository_identity_changed` | The live repository at the configured locator no longer matches the bound stable repository identity |
 | `release_unavailable` | The concrete release/commit/asset is absent; discovery may choose another candidate where appropriate |
 | `package_incompatible` | The candidate/release ZIP does not satisfy the package contract; discovery may choose another candidate |
 | `rate_limited` | Retry is caller-owned; `retry_after` is an integer from 1 to 86,400 seconds |
-| `operation_failed` | Network, malformed provider response, identity mismatch, provider/server failure, or another non-recoverable operation failure |
+| `operation_failed` | Network, malformed provider response, provider/server failure, or another non-recoverable operation failure |
 | `release_changed` | `acquire()` found that the release no longer matches the fingerprint retained from inspection |
 | `cleanup_failed` | The primary operation succeeded or had no stronger error, but owned temporary bytes could not be discharged safely |
 
-Provider-specific HTTP details are intentionally mapped into these neutral codes. For GitHub, ordinary authorization failures remain distinct from rate limits; a rate-limit response is not silently treated as a missing release.
+Provider-specific HTTP details are intentionally mapped into these neutral codes. For GitHub, ordinary authorization failures remain distinct from rate limits; a rate-limit response is not silently treated as a missing release. `repository_identity_changed` was added to the failure-code set in pre-release `1.0.0-beta.27` and is also propagated as the `reason` on native check events (`ran_wp_release_updater_check_completed_v1`) and read-only/refresh check reports.
 
 ## Conditional listing and caller-owned cache
 
