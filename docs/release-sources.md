@@ -78,7 +78,7 @@ By default a rejected release is just `package_incompatible`. A source created w
 | `archive_unreadable`, `archive_entry_limit`, `archive_size_limit`, `archive_path_unsafe`, `archive_path_duplicate` | none |
 | `archive_root_not_single` | none (more than one top-level folder, or a loose top-level file; the folder name is not compared with an expected slug at inspection) |
 | `no_package_header` | none (no plugin main file or `style.css` header) |
-| `package_type_mismatch` | none (archive contains a theme header for a plugin source, or a plugin header for a theme source) |
+| `package_type_mismatch` | none (archive contains a theme header for a plugin source, or a plugin header for a theme source, and no valid header of the expected type) |
 | `header_plugin_ambiguous` | none (more than one plugin main file) |
 | `header_name_missing`, `header_version_missing`, `header_update_uri_missing` | none |
 | `header_invalid`, `header_duplicate` | the header key, for example `Version` |
@@ -128,7 +128,7 @@ The fingerprint is opaque. Store and replay it unchanged; do not parse it or bui
 | `release_changed` | `acquire()` found that the release no longer matches the fingerprint retained from inspection |
 | `cleanup_failed` | The primary operation succeeded or had no stronger error, but owned temporary bytes could not be discharged safely |
 
-Provider-specific HTTP details are intentionally mapped into these neutral codes. For GitHub, ordinary authorization failures remain distinct from rate limits; a rate-limit response is not silently treated as a missing release.
+Provider-specific HTTP details are intentionally mapped into these neutral codes. For GitHub, ordinary authorization failures remain distinct from rate limits; a rate-limit response is not silently treated as a missing release. `repository_identity_changed` was added to the failure-code set in pre-release `1.0.0-beta.27` and is also propagated as the `reason` on native check events (`ran_wp_release_updater_check_completed_v1`) and read-only/refresh check reports.
 
 ## Conditional listing and caller-owned cache
 

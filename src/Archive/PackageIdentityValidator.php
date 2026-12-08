@@ -133,6 +133,10 @@ final class PackageIdentityValidator {
 					continue;
 				}
 				if ( null === $metadata ) {
+					if ( 'theme' === $policy['target_type'] && array() === WordPressHeaders::parse( $contents, array( 'Name' => 'Theme Name' ) ) ) {
+						$theme_name_missing = true;
+						continue;
+					}
 					$header_failure = self::header_rejection( $parsed );
 					if ( 'theme' === $policy['target_type'] && 'header_name_missing' === $header_failure[0] ) {
 						$theme_name_missing = true;

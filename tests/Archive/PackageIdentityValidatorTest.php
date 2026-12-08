@@ -520,6 +520,14 @@ PHP;
 					'example-plugin/style.css'          => "/*\nTheme Name:   \n*/\n",
 					'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
 				),
+				'plain style.css with duplicate Author headers' => array(
+					'example-plugin/style.css'          => "/*\nAuthor: First Author\nAuthor: Second Author\n*/\nbody { color: #111; }\n",
+					'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+				),
+				'plain style.css with duplicate Description and invalid Template' => array(
+					'example-plugin/style.css'          => "/*\nDescription: First\nDescription: Second\nTemplate: ../invalid\n*/\nbody { color: #111; }\n",
+					'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+				),
 			) as $label => $entries
 		) {
 			$archive = $this->archive( $entries );
@@ -659,6 +667,13 @@ PHP;
 				array(
 					'example/plugin.php' => $plugin_php,
 					'example/style.css'  => "/*\nTheme Name: Example Theme\nTheme Name: Again\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/",
+				),
+				'header_duplicate',
+			),
+			'theme duplicate author'    => array(
+				array(
+					'example/plugin.php' => $plugin_php,
+					'example/style.css'  => "/*\nTheme Name: Example Theme\nAuthor: First\nAuthor: Second\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/",
 				),
 				'header_duplicate',
 			),

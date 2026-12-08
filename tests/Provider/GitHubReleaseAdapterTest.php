@@ -137,6 +137,23 @@ namespace {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'action', $hook, $callback, $priority, $arguments );
 		}
 	}
+
+	if ( ! function_exists( 'get_current_blog_id' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress site identity seam.
+		function get_current_blog_id(): int {
+			return is_int( $GLOBALS['ran_wp_release_updater_test_blog_id'] ?? null ) ? $GLOBALS['ran_wp_release_updater_test_blog_id'] : 1;
+		}
+	}
+
+	if ( ! function_exists( 'do_action' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress observation seam.
+		function do_action( string $hook, mixed ...$arguments ): void {
+			$GLOBALS['ran_wp_release_updater_test_observations'][] = array( $hook, ...$arguments );
+			if ( true === ( $GLOBALS['ran_wp_release_updater_test_observer_throws'] ?? false ) ) {
+				throw new \RuntimeException( 'Observer failed.' );
+			}
+		}
+	}
 }
 
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- This fixture colocates foreign global stubs and namespaced test or injected provider seams. Keep global WordPress stubs and namespaced test code in the same isolated fixture.
@@ -2528,6 +2545,70 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_responses'] = array( $this->response( 500, null ) );
 			$server_error                    = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame( 'operation_failed', $server_error['code'] );
+		}
+
+		public function test_native_check_surfaces_repository_identity_changed_from_github_id_mismatch(): void {
+			require_once dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php';
+			$binding       = $this->binding();
+			$configuration = array(
+				'installed_directory'        => dirname( __DIR__, 2 ) . '/.workspaces/absent-target',
+				'headers'                    => array(
+					'Author'      => 'Test',
+					'Description' => 'Test',
+					'Name'        => 'Repository',
+					'PluginURI'   => 'https://github.com/owner/repository',
+					'RequiresPHP' => '8.2',
+					'RequiresWP'  => '6.8',
+					'UpdateURI'   => 'https://github.com/owner/repository',
+					'Version'     => '1.0.0',
+				),
+				'installed_package_identity' => 'repository/repository.php',
+				'policy'                     => 'automatic',
+				'target_type'                => 'plugin',
+				'update_uri'                 => 'https://github.com/owner/repository',
+			);
+			$updater       = GitHubReleaseAdapter::register_from_configuration(
+				$configuration,
+				$binding,
+				null,
+				new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase( 100 ),
+				archive_policy: array(
+					'archive_root'   => 'repository',
+					'theme_template' => '',
+				),
+				selected_runtime_state: null,
+				native_discovery_reuse: false
+			);
+			self::assertNotNull( $updater );
+
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $this->release( 7, 'v2.0.0' ) ) ),
+				$this->response( 200, array( 'id' => 100 ) ),
+			);
+
+			self::assertFalse(
+				$updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => 'https://github.com/owner/repository',
+					),
+					'repository/repository.php',
+					array()
+				)
+			);
+
+			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $events );
+			self::assertSame( 'ran_wp_release_updater_check_started_v1', $events[0][0] );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[1][0] );
+			self::assertSame( 'failed', $events[1][1]['status'] );
+			self::assertSame( 'repository_identity_changed', $events[1][1]['reason'] );
+			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $events[1], 2 ) );
+			self::assertSame( 'candidate_inspection_failed', $updater->status()['candidate_validation_code'] );
 		}
 
 		public function test_mutable_release_remains_manual_only_and_prerelease_theme_is_bound(): void {
