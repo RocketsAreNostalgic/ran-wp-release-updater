@@ -788,8 +788,11 @@ final class GitHubReleaseService {
 			'repository'
 		);
 		$actual     = self::provider_identity( $repository['id'] ?? null );
-		if ( null === $actual || ! hash_equals( $expected, $actual ) ) {
+		if ( null === $actual ) {
 			throw new ReleaseFailure( 'operation_failed' );
+		}
+		if ( ! hash_equals( $expected, $actual ) ) {
+			throw new ReleaseFailure( 'repository_identity_changed' );
 		}
 
 		return $actual;

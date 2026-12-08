@@ -150,6 +150,18 @@ final class ReleaseSourceSchemaTest extends TestCase {
 		$result     = $this->projection( 'inspect', $repository );
 		self::assertSame( 'repository_access_unavailable', $result['code'] );
 		self::assertSame( 'complete', $result['cleanup_status'] );
+
+		$identity_changed = array(
+			'ok'             => false,
+			'code'           => 'repository_identity_changed',
+			'value'          => null,
+			'retry_after'    => null,
+			'cleanup_status' => 'not_applicable',
+		);
+		$identity_result  = $this->projection( 'inspect', $identity_changed );
+		self::assertSame( 'repository_identity_changed', $identity_result['code'] );
+		self::assertSame( 'not_applicable', $identity_result['cleanup_status'] );
+		self::assertSame( 'runtime_unavailable', $this->projection( 'inspect', array_replace( $identity_changed, array( 'retry_after' => 10 ) ) )['code'] );
 	}
 
 	public function test_malformed_acquisition_cleans_the_real_owned_artifact_before_return(): void {

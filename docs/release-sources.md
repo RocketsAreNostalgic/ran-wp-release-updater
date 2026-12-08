@@ -120,10 +120,11 @@ The fingerprint is opaque. Store and replay it unchanged; do not parse it or bui
 | `filesystem_unsupported` | WordPress is not using the supported `direct` filesystem path |
 | `credential_unavailable` | The configured credentials callback did not produce usable material |
 | `repository_access_unavailable` | Provider authentication/authorization or repository access failed |
+| `repository_identity_changed` | The live repository at the configured locator no longer matches the bound stable repository identity |
 | `release_unavailable` | The concrete release/commit/asset is absent; discovery may choose another candidate where appropriate |
 | `package_incompatible` | The candidate/release ZIP does not satisfy the package contract; discovery may choose another candidate |
 | `rate_limited` | Retry is caller-owned; `retry_after` is an integer from 1 to 86,400 seconds |
-| `operation_failed` | Network, malformed provider response, identity mismatch, provider/server failure, or another non-recoverable operation failure |
+| `operation_failed` | Network, malformed provider response, provider/server failure, or another non-recoverable operation failure |
 | `release_changed` | `acquire()` found that the release no longer matches the fingerprint retained from inspection |
 | `cleanup_failed` | The primary operation succeeded or had no stronger error, but owned temporary bytes could not be discharged safely |
 
