@@ -372,7 +372,7 @@ final class GitHubReleaseService {
 		string $installed_package_identity,
 		string $release_identity,
 		?string $expected_tag,
-		?string $token
+		#[\SensitiveParameter] ?string $token
 	): IdentityDescriptor {
 		return IdentityDescriptor::create(
 			array_merge(
@@ -403,7 +403,7 @@ final class GitHubReleaseService {
 	private function acquire_with_token(
 		array $facts,
 		string $artifact_identity,
-		?string $token,
+		#[\SensitiveParameter] ?string $token,
 		bool $repository_verified = false
 	): TemporaryArtifact {
 		if ( ! $repository_verified ) {
@@ -474,7 +474,7 @@ final class GitHubReleaseService {
 	private function prospective_proof(
 		string $release_identity,
 		?string $expected_tag,
-		?string $token,
+		#[\SensitiveParameter] ?string $token,
 		bool $retain_artifact
 	): array {
 		$release           = $this->release_facts( $release_identity, $expected_tag, $token );
@@ -576,7 +576,7 @@ final class GitHubReleaseService {
 	private function release_facts(
 		string $expected_release,
 		?string $expected_tag,
-		?string $token
+		#[\SensitiveParameter] ?string $token
 	): array {
 		$repository_identity = $this->repository_identity( $token );
 		$release             = $this->json_success(
@@ -775,7 +775,7 @@ final class GitHubReleaseService {
 		);
 	}
 
-	private function repository_identity( ?string $token ): string {
+	private function repository_identity( #[\SensitiveParameter] ?string $token ): string {
 		$expected   = $this->binding['stable_repository_identity'];
 		$repository = $this->json_success(
 			$this->client->request(
