@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.0-beta.27](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.26...v1.0.0-beta.27) (2026-12-08)
+
+
+### Features
+
+* **releases:** add one-shot acquire and automatic eligibility ([#243](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/243)) ([a0458c0](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/a0458c0324865c301059573b7868fb1a1d55e48a))
+* **releases:** detect wrong type, repo change, mask tokens ([#248](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/248)) ([86e8f06](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/86e8f0634683a27761e4e91c1f9c4d550d273c47))
+
 ## [1.0.0-beta.26](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.25...v1.0.0-beta.26) (2026-11-28)
 
 
