@@ -3340,6 +3340,31 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_public_theme_inspection_reports_package_type_mismatch_for_plugin_zip_with_plain_style_css(): void {
+			$archive = $this->prospective_archive(
+				$this->rejection_header(),
+				array( 'repository/style.css' => "/* Plain plugin styles */\nbody { color: #111; }\n" )
+			);
+			$source  = $this->prospective_source( null, 'theme', true );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
+			self::assertFalse( $result['ok'] );
+			self::assertSame( 'package_incompatible', $result['code'] );
+			self::assertNull( $result['value'] );
+			self::assertSame( 'complete', $result['cleanup_status'] );
+			self::assertSame(
+				array(
+					'reason' => 'package_type_mismatch',
+					'detail' => null,
+				),
+				$result['rejection']
+			);
+			$this->assert_all_temporary_paths_absent();
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_rejection_key_is_absent_unless_the_source_opts_in(): void {
 			$case   = $this->rejection_case( 'multiple_package_zips' );
 			$source = $this->prospective_source();
@@ -3509,6 +3534,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					break;
 				case 'no_package_header':
 					$header = "<?php\n// No plugin header here.";
+					break;
+				case 'package_type_mismatch':
+					$header = "<?php\n// Theme functions without a plugin header.";
+					$extra  = array(
+						'repository/style.css' => "/*\nTheme Name: Repository Theme\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\n*/",
+					);
 					break;
 				case 'header_name_missing':
 					$type   = 'theme';

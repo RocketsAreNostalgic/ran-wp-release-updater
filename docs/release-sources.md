@@ -78,6 +78,7 @@ By default a rejected release is just `package_incompatible`. A source created w
 | `archive_unreadable`, `archive_entry_limit`, `archive_size_limit`, `archive_path_unsafe`, `archive_path_duplicate` | none |
 | `archive_root_not_single` | none (more than one top-level folder, or a loose top-level file; the folder name is not compared with an expected slug at inspection) |
 | `no_package_header` | none (no plugin main file or `style.css` header) |
+| `package_type_mismatch` | none (archive contains a theme header for a plugin source, or a plugin header for a theme source) |
 | `header_plugin_ambiguous` | none (more than one plugin main file) |
 | `header_name_missing`, `header_version_missing`, `header_update_uri_missing` | none |
 | `header_invalid`, `header_duplicate` | the header key, for example `Version` |

@@ -87,12 +87,14 @@ final class PackageIdentityValidator {
 			if ( ! $scan->is_valid() || ! is_string( $root ) ) {
 				return self::rejected( 'archive_root_mismatch' === $scan->failure_code() ? 'archive_root_not_single' : (string) $scan->failure_code() );
 			}
-			$candidate      = null;
-			$pending        = null;
-			$expanded_bytes = 0;
+			$candidate          = null;
+			$pending            = null;
+			$theme_name_missing = false;
+			$opposite_detected  = false;
+			$expanded_bytes     = 0;
 			foreach ( $scan->entries() as $entry ) {
 				$parts            = explode( '/', $entry['path'] );
-				$is_theme_header  = $root . '/style.css' === $entry['path'];
+				$is_theme_header  = ! $entry['directory'] && $root . '/style.css' === $entry['path'];
 				$is_plugin_header = 2 === count( $parts )
 					&& ! $entry['directory']
 					&& str_ends_with( $parts[1], '.php' );
@@ -103,8 +105,10 @@ final class PackageIdentityValidator {
 						? $parts[1]
 						: null
 					);
+				$opposite_header  = 'theme' === $policy['target_type'] ? $is_plugin_header : $is_theme_header;
 				$expected_size    = $entry['directory'] ? 0 : $entry['size'];
-				$entry_identity   = self::stream_entry( $zip, $entry['name'], $expected_size, null !== $header ? self::MAX_HEADER_BYTES : 0 );
+				$capture_bytes    = ( null !== $header || ( ! $opposite_detected && $opposite_header ) ) ? self::MAX_HEADER_BYTES : 0;
+				$entry_identity   = self::stream_entry( $zip, $entry['name'], $expected_size, $capture_bytes );
 				if (
 					null === $entry_identity
 					|| $entry_identity['size'] > $maximum_expanded_bytes - $expanded_bytes
@@ -113,6 +117,10 @@ final class PackageIdentityValidator {
 				}
 				$expanded_bytes += $entry_identity['size'];
 				if ( null === $header ) {
+					if ( ! $opposite_detected && $opposite_header ) {
+						$opposite_label    = 'theme' === $policy['target_type'] ? 'Plugin Name' : 'Theme Name';
+						$opposite_detected = self::has_non_empty_header( $entry_identity['prefix'], $opposite_label );
+					}
 					continue;
 				}
 				$contents = $entry_identity['prefix'];
@@ -126,6 +134,10 @@ final class PackageIdentityValidator {
 				}
 				if ( null === $metadata ) {
 					$header_failure = self::header_rejection( $parsed );
+					if ( 'theme' === $policy['target_type'] && 'header_name_missing' === $header_failure[0] ) {
+						$theme_name_missing = true;
+						continue;
+					}
 					return self::rejected( $header_failure[0], $header_failure[1] );
 				}
 				$uri       = $parsed['headers']['UpdateURI'] ?? '';
@@ -149,7 +161,16 @@ final class PackageIdentityValidator {
 				);
 			}
 			if ( null === $candidate ) {
-				return null === $pending ? self::rejected( 'no_package_header' ) : self::rejected( $pending[0], $pending[1] );
+				if ( null !== $pending ) {
+					return self::rejected( $pending[0], $pending[1] );
+				}
+				if ( $opposite_detected ) {
+					return self::rejected( 'package_type_mismatch' );
+				}
+				if ( $theme_name_missing ) {
+					return self::rejected( 'header_name_missing' );
+				}
+				return self::rejected( 'no_package_header' );
 			}
 			$outcome = $candidate;
 		} finally {
@@ -171,6 +192,21 @@ final class PackageIdentityValidator {
 			'reason' => $reason,
 			'detail' => $detail,
 		);
+	}
+
+	private static function has_non_empty_header( string $contents, string $label ): bool {
+		$parsed = WordPressHeaders::parse( $contents, array( 'Name' => $label ) );
+		foreach ( $parsed['Name'] ?? array() as $value ) {
+			if (
+				'' !== $value
+				&& strlen( $value ) <= 500
+				&& 1 === preg_match( '//u', $value )
+				&& 0 === preg_match( '/[\\p{Cc}\\p{Cf}]/u', $value )
+			) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

@@ -483,6 +483,222 @@ PHP;
 		);
 	}
 
+	public function test_prospective_inspection_detects_opposite_package_type_for_plugin_and_theme_archives(): void {
+		$validator = new PackageIdentityValidator();
+
+		$theme_archive = $this->archive(
+			array(
+				'example-theme/functions.php' => "<?php\n// Theme functions.\n",
+				'example-theme/style.css'     => $this->header( 'Theme Name', 'Example Theme' ),
+			)
+		);
+		$plugin_result = $validator->inspect_prospective( $this->prospective_policy( $theme_archive, 'plugin' ), $theme_archive );
+		$this->assert_rejected( $plugin_result, 'package_type_mismatch' );
+		self::assertNull( is_array( $plugin_result ) && array_key_exists( 'detail', $plugin_result ) ? $plugin_result['detail'] : 'missing' );
+
+		$plugin_archive = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+			)
+		);
+		$theme_result   = $validator->inspect_prospective( $this->prospective_policy( $plugin_archive, 'theme' ), $plugin_archive );
+		$this->assert_rejected( $theme_result, 'package_type_mismatch' );
+		self::assertNull( is_array( $theme_result ) && array_key_exists( 'detail', $theme_result ) ? $theme_result['detail'] : 'missing' );
+
+		// Plugin ZIP that also carries a plain root style.css (without Theme Name) in either ZIP entry order.
+		foreach (
+			array(
+				'style.css before plugin file' => array(
+					'example-plugin/style.css'          => "/* Plain plugin stylesheet */\nbody { color: #111; }\n",
+					'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+				),
+				'plugin file before style.css' => array(
+					'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+					'example-plugin/style.css'          => "/* Plain plugin stylesheet */\nbody { color: #111; }\n",
+				),
+				'empty theme name in css'      => array(
+					'example-plugin/style.css'          => "/*\nTheme Name:   \n*/\n",
+					'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+				),
+			) as $label => $entries
+		) {
+			$archive = $this->archive( $entries );
+			$result  = $validator->inspect_prospective( $this->prospective_policy( $archive, 'theme' ), $archive );
+			$this->assert_rejected( $result, 'package_type_mismatch' );
+			self::assertNull( is_array( $result ) && array_key_exists( 'detail', $result ) ? $result['detail'] : 'missing', $label );
+		}
+	}
+
+	public function test_prospective_inspection_keeps_no_package_header_and_header_name_missing_when_neither_type_is_present(): void {
+		$validator = new PackageIdentityValidator();
+
+		$neither = $this->archive(
+			array(
+				'example/readme.txt' => 'Just a readme.',
+				'example/helper.php' => "<?php\nreturn true;\n",
+			)
+		);
+		$this->assert_rejected( $validator->inspect_prospective( $this->prospective_policy( $neither, 'plugin' ), $neither ), 'no_package_header' );
+		$this->assert_rejected( $validator->inspect_prospective( $this->prospective_policy( $neither, 'theme' ), $neither ), 'no_package_header' );
+
+		$plain_css_only = $this->archive(
+			array(
+				'example/style.css'  => "/*\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\n",
+				'example/helper.php' => "<?php\nreturn true;\n",
+			)
+		);
+		$this->assert_rejected( $validator->inspect_prospective( $this->prospective_policy( $plain_css_only, 'plugin' ), $plain_css_only ), 'no_package_header' );
+		$this->assert_rejected( $validator->inspect_prospective( $this->prospective_policy( $plain_css_only, 'theme' ), $plain_css_only ), 'header_name_missing' );
+
+		$nested_opposite = $this->archive(
+			array(
+				'example/nested/style.css'  => $this->header( 'Theme Name', 'Nested Theme' ),
+				'example/nested/plugin.php' => $this->header( 'Plugin Name', 'Nested Plugin' ),
+			)
+		);
+		$this->assert_rejected( $validator->inspect_prospective( $this->prospective_policy( $nested_opposite, 'plugin' ), $nested_opposite ), 'no_package_header' );
+		$this->assert_rejected( $validator->inspect_prospective( $this->prospective_policy( $nested_opposite, 'theme' ), $nested_opposite ), 'no_package_header' );
+
+		$empty_opposite = $this->archive(
+			array(
+				'example/style.css'  => "/*\nTheme Name:   \n*/\n",
+				'example/plugin.php' => "<?php\n/*\nPlugin Name:   \n*/\n",
+			)
+		);
+		$this->assert_rejected( $validator->inspect_prospective( $this->prospective_policy( $empty_opposite, 'plugin' ), $empty_opposite ), 'header_name_missing' );
+		$this->assert_rejected( $validator->inspect_prospective( $this->prospective_policy( $empty_opposite, 'theme' ), $empty_opposite ), 'header_name_missing' );
+
+		$empty_theme_only = $this->archive(
+			array(
+				'example/style.css' => "/*\nTheme Name:   \n*/\n",
+			)
+		);
+		$this->assert_rejected( $validator->inspect_prospective( $this->prospective_policy( $empty_theme_only, 'plugin' ), $empty_theme_only ), 'no_package_header' );
+
+		$control_opposite = $this->archive(
+			array(
+				'example/style.css' => "/*\nTheme Name: Bad\x01Theme\n*/\n",
+			)
+		);
+		$this->assert_rejected( $validator->inspect_prospective( $this->prospective_policy( $control_opposite, 'plugin' ), $control_opposite ), 'no_package_header' );
+	}
+
+	public function test_prospective_inspection_preserves_expected_type_header_errors_over_package_type_mismatch(): void {
+		$validator  = new PackageIdentityValidator();
+		$theme_css  = $this->header( 'Theme Name', 'Example Theme' );
+		$plugin_php = $this->header( 'Plugin Name', 'Example Plugin' );
+
+		$plugin_cases = array(
+			'plugin version missing'     => array(
+				array(
+					'example/style.css'  => $theme_css,
+					'example/plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nUpdate URI: https://updates.example.test/owner/package\n*/",
+				),
+				'header_version_missing',
+			),
+			'plugin duplicate header'    => array(
+				array(
+					'example/style.css'  => $theme_css,
+					'example/plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nPlugin Name: Again\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/",
+				),
+				'header_duplicate',
+			),
+			'plugin version mismatch'    => array(
+				array(
+					'example/style.css'  => $theme_css,
+					'example/plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 2.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/",
+				),
+				'header_version_mismatch',
+			),
+			'plugin update uri mismatch' => array(
+				array(
+					'example/style.css'  => $theme_css,
+					'example/plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/other\n*/",
+				),
+				'header_update_uri_mismatch',
+			),
+			'plugin php unmet'           => array(
+				array(
+					'example/style.css'  => $theme_css,
+					'example/plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\nRequires PHP: 9.0\n*/",
+				),
+				'header_requires_php_unmet',
+			),
+			'plugin wp unmet'            => array(
+				array(
+					'example/style.css'  => $theme_css,
+					'example/plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\nRequires at least: 7.5\n*/",
+				),
+				'header_requires_wp_unmet',
+			),
+			'plugin ambiguous'           => array(
+				array(
+					'example/style.css' => $theme_css,
+					'example/a.php'     => $plugin_php,
+					'example/b.php'     => $plugin_php,
+				),
+				'header_plugin_ambiguous',
+			),
+		);
+		foreach ( $plugin_cases as $label => [$entries, $expected_reason] ) {
+			$archive = $this->archive( $entries );
+			$result  = $validator->inspect_prospective( $this->prospective_policy( $archive, 'plugin' ), $archive );
+			$this->assert_rejected( $result, $expected_reason );
+			self::assertSame( $expected_reason, $result['reason'] ?? null, $label );
+		}
+
+		$theme_cases = array(
+			'theme version missing'     => array(
+				array(
+					'example/plugin.php' => $plugin_php,
+					'example/style.css'  => "/*\nTheme Name: Example Theme\nUpdate URI: https://updates.example.test/owner/package\n*/",
+				),
+				'header_version_missing',
+			),
+			'theme duplicate header'    => array(
+				array(
+					'example/plugin.php' => $plugin_php,
+					'example/style.css'  => "/*\nTheme Name: Example Theme\nTheme Name: Again\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/",
+				),
+				'header_duplicate',
+			),
+			'theme version mismatch'    => array(
+				array(
+					'example/plugin.php' => $plugin_php,
+					'example/style.css'  => "/*\nTheme Name: Example Theme\nVersion: 2.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/",
+				),
+				'header_version_mismatch',
+			),
+			'theme update uri mismatch' => array(
+				array(
+					'example/plugin.php' => $plugin_php,
+					'example/style.css'  => "/*\nTheme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/other\n*/",
+				),
+				'header_update_uri_mismatch',
+			),
+			'theme php unmet'           => array(
+				array(
+					'example/plugin.php' => $plugin_php,
+					'example/style.css'  => "/*\nTheme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\nRequires PHP: 9.0\n*/",
+				),
+				'header_requires_php_unmet',
+			),
+			'theme wp unmet'            => array(
+				array(
+					'example/plugin.php' => $plugin_php,
+					'example/style.css'  => "/*\nTheme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\nRequires at least: 7.5\n*/",
+				),
+				'header_requires_wp_unmet',
+			),
+		);
+		foreach ( $theme_cases as $label => [$entries, $expected_reason] ) {
+			$archive = $this->archive( $entries );
+			$result  = $validator->inspect_prospective( $this->prospective_policy( $archive, 'theme' ), $archive );
+			$this->assert_rejected( $result, $expected_reason );
+			self::assertSame( $expected_reason, $result['reason'] ?? null, $label );
+		}
+	}
+
 	public function test_fails_closed_for_digest_size_uri_target_and_metadata_mismatches(): void {
 		$archive    = $this->archive( array( 'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ) ) );
 		$validator  = new PackageIdentityValidator();
