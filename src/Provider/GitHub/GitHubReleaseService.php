@@ -499,7 +499,7 @@ final class GitHubReleaseService {
 				)
 			);
 			if ( ! is_array( $package ) ) {
-				throw new ReleaseFailure( 'package_incompatible' );
+				throw new ReleaseFailure( 'operation_failed' );
 			}
 			if ( isset( $package['reason'] ) ) {
 				throw ReleaseFailure::rejected( $package['reason'], $package['detail'] );

@@ -75,7 +75,8 @@ By default a rejected release is just `package_incompatible`. A source created w
 | `digest_missing` | none (no GitHub `sha256:` digest) |
 | `download_size_mismatch` | `downloaded <n> bytes, expected <n>` |
 | `download_digest_mismatch` | none |
-| `archive_unreadable`, `archive_entry_limit`, `archive_size_limit`, `archive_path_unsafe`, `archive_path_duplicate` | none |
+| `archive_unreadable`, `archive_encrypted`, `archive_entry_limit`, `archive_path_duplicate` | none |
+| `archive_size_limit`, `archive_path_unsafe` | closed `ArchiveSafety` or UTF-8 normalization rule identifier (never archive text), or none |
 | `archive_root_not_single` | none (more than one top-level folder, or a loose top-level file; the folder name is not compared with an expected slug at inspection) |
 | `no_package_header` | none (no plugin main file or `style.css` header) |
 | `package_type_mismatch` | none (archive contains a theme header for a plugin source, or a plugin header for a theme source, and no valid header of the expected type) |

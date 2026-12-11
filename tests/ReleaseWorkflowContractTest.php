@@ -76,11 +76,15 @@ YAML;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for repository contract assertions without requiring WordPress filesystem initialization.
 		$copy = json_decode( (string) file_get_contents( dirname( __DIR__ ) . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for repository contract assertions without requiring WordPress filesystem initialization.
+		$changelog = (string) file_get_contents( dirname( __DIR__ ) . '/CHANGELOG.md' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for repository contract assertions without requiring WordPress filesystem initialization.
 		$attributes = (string) file_get_contents( dirname( __DIR__ ) . '/.gitattributes' );
 
 		self::assertMatchesRegularExpression( '/^[a-f0-9]{40}$/', $config['bootstrap-sha'] );
 		self::assertSame( '0.1.0-beta.1', $config['packages']['.']['initial-version'] );
 		self::assertSame( $manifest['.'], $copy['package_version'] );
+		self::assertSame( 1, preg_match( '/^## \[([^\]]+)\]/m', $changelog, $changelog_match ) );
+		self::assertSame( $manifest['.'], $changelog_match[1] ?? null );
 		foreach ( array( '/.github export-ignore', '/scripts export-ignore', '/tests export-ignore', '/release-please-config.json export-ignore' ) as $rule ) {
 			self::assertStringContainsString( $rule, $attributes );
 		}

@@ -507,6 +507,7 @@ PHP,
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create nested ancestor copy directory for #228 partial-cache control.
 		mkdir( $ancestor_228, 0700, true );
 		$copy_228 = $this->package_copy_at( $ancestor_228 . '/nested', '1.0.0-beta.24' );
+		$this->restore_pre_discovery_files( $copy_228, false, array( 'src/Runtime/RuntimeCopySelector.php' ) );
 		$this->patch_file_strict(
 			$copy_228 . '/src/Runtime/RuntimeCopySelector.php',
 			array(
@@ -592,6 +593,7 @@ PHP,
 			$old_low  => '1.0.0-beta.22',
 			$old_high => '1.0.0-beta.24',
 		) as $old_copy => $version ) {
+			$this->restore_pre_discovery_files( $old_copy, false, array( 'bootstrap.php', 'src/Runtime/RuntimeCopySelector.php' ) );
 			$this->patch_file_strict(
 				$old_copy . '/src/Runtime/RuntimeCopySelector.php',
 				array(
@@ -599,7 +601,6 @@ PHP,
 					"\t\tclearstatcache( true );" => "\t\tclearstatcache( true, \$source_root );\n\t\tclearstatcache( true, \$runtime_file );",
 				)
 			);
-			$this->restore_pre_discovery_files( $old_copy, true );
 			$this->patch_file_strict(
 				$old_copy . '/bootstrap.php',
 				array(
@@ -854,12 +855,12 @@ PHP,
 		yield 'standalone theme gains a parent before first cached read' => array( 'theme', 'valid', 'newer', 'newer', 'became_child', false, false );
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			yield "$type metadata to old broker with new runtime" => array( $type, 'valid', 'older', 'newer', 'valid', true, true );
-			yield "$type metadata to old runtime fallback" => array( $type, 'valid', 'newer', 'older', 'valid', false, false );
+			yield "$type metadata to old runtime fallback" => array( $type, 'valid', 'older', 'older', 'valid', false, false );
 			yield "$type metadata to metadata" => array( $type, 'valid', 'newer', 'newer', 'valid', true, true );
 			yield "$type Core no_update preserves advisory" => array( $type, 'core_no_update', 'newer', 'newer', 'core_no_update', true, true );
-			yield "$type Core no_update stays hidden after rollback" => array( $type, 'core_no_update', 'newer', 'older', 'core_no_update', false, false );
+			yield "$type Core no_update stays hidden after rollback" => array( $type, 'core_no_update', 'older', 'older', 'core_no_update', false, false );
 			yield "$type verified to metadata" => array( $type, 'verified', 'newer', 'newer', 'valid', true, true );
-			yield "$type verified to old runtime fallback" => array( $type, 'verified', 'newer', 'older', 'valid', true, true );
+			yield "$type verified to old runtime fallback" => array( $type, 'verified', 'older', 'older', 'valid', true, true );
 		}
 	}
 
@@ -1173,7 +1174,6 @@ PHP,
 			yield "$type new broker and runtime" => array( $type, 'newer', 'newer', 'explicit', 0, 1, null );
 			yield "$type old broker and new runtime" => array( $type, 'older', 'newer', 'valid', 0, 1, null );
 			yield "$type old broker reports incompatible attempt" => array( $type, 'older', 'newer', 'incompatible_php', 0, 1, 'archive_php_requirement_incompatible' );
-			yield "$type new broker and old runtime" => array( $type, 'newer', 'older', 'valid', 1, 1, null );
 			yield "$type old broker and runtime" => array( $type, 'older', 'older', 'valid', 1, 1, null );
 			yield "$type replaced asset" => array( $type, 'newer', 'newer', 'changed_id', 0, 0, 'remote_release_changed' );
 			yield "$type replaced digest" => array( $type, 'newer', 'newer', 'changed_digest', 0, 0, 'remote_release_changed' );
@@ -1184,7 +1184,8 @@ PHP,
 		}
 	}
 
-	private function restore_pre_discovery_files( string $copy, bool $bootstrap_only = false ): void {
+	/** @param list<string>|null $only_paths */
+	private function restore_pre_discovery_files( string $copy, bool $bootstrap_only = false, ?array $only_paths = null ): void {
 		$fixture = dirname( __DIR__ ) . '/Fixtures/protocol11-pre-discovery/runtime.json.gz.base64';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decode frozen runtime files from the reviewed historical source for separate-process interoperability tests.
 		$compressed = base64_decode( (string) file_get_contents( $fixture ), true );
@@ -1198,6 +1199,9 @@ PHP,
 			self::assertIsString( $path );
 			self::assertIsString( $contents );
 			if ( $bootstrap_only && 'bootstrap.php' !== $path ) {
+				continue;
+			}
+			if ( null !== $only_paths && ! in_array( $path, $only_paths, true ) ) {
 				continue;
 			}
 			$directory = dirname( $copy . '/' . $path );
@@ -1258,6 +1262,7 @@ PHP,
 			$this->patch_file_strict(
 				$old_copy . '/runtime.php',
 				array(
+					"\t'RAN\\\\WPReleaseUpdater\\\\V1\\\\Dependency\\\\RuntimeVersion' => 'src/Dependency/RuntimeVersion.php',\n" => '',
 					"private function same_declaration( array \$first, array \$next ): bool {\n\t\tforeach ( array( 'target_type', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'update_policy', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard', 'native_mutation_begin', 'native_mutation_complete', 'descriptor_admission' ) as \$fact ) {\n\t\t\tif ( \$first[ \$fact ] !== \$next[ \$fact ] ) {\n\t\t\t\treturn false;\n\t\t\t}\n\t\t}\n\t\treturn true;\n\t}"
 						=> "private function same_declaration( array \$first, array \$next ): bool {\n\t\tforeach ( array( 'target_type', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'update_policy', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard', 'native_mutation_begin', 'native_mutation_complete', 'descriptor_admission' ) as \$fact ) {\n\t\t\tif ( \$first[ \$fact ] !== \$next[ \$fact ] ) {\n\t\t\t\treturn false;\n\t\t\t}\n\t\t}\n\t\treturn ( \$first['allow_working_copy'] ?? false ) === ( \$next['allow_working_copy'] ?? false );\n\t}",
 				)
@@ -1533,6 +1538,140 @@ PHP,
 		self::assertSame( 'inactive', $swap_result['activation']['state'] );
 		self::assertSame( 'runtime_load_failed', $swap_result['activation']['code'] );
 		self::assertFileDoesNotExist( $sentinel_swap );
+	}
+
+	public function test_runtime_version_provenance_and_multi_copy_co_residence(): void {
+		// 1. Symlinked src/Dependency/RuntimeVersion.php is rejected by bootstrap provenance.
+		$symlinked = $this->package_copy( 'rv-symlink', '1.0.0-beta.28' );
+		$outside   = $this->parent . '/rv-outside.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Copy real fixture file outside the copy for symlink rejection proof.
+		file_put_contents( $outside, (string) file_get_contents( $symlinked . '/src/Dependency/RuntimeVersion.php' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Replace bundled file with a symlink inside the disposable fixture copy.
+		unlink( $symlinked . '/src/Dependency/RuntimeVersion.php' );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Skip only if the test platform forbids symlink creation.
+		if ( @symlink( $outside, $symlinked . '/src/Dependency/RuntimeVersion.php' ) ) {
+			$this->assert_provenance_rejected( $symlinked );
+		}
+
+		// 2. Two post-#249 copies (lower broker + higher winner) activate cleanly sharing RuntimeVersion from the broker root.
+		$broker_low  = $this->package_copy( 'rv-broker-low', '1.0.0-beta.28' );
+		$winner_high = $this->package_copy( 'rv-winner-high', '1.0.0-beta.29' );
+		$shared      = $this->probe(
+			<<<'PHP'
+require $data['first'] . '/bootstrap.php';
+require $data['second'] . '/bootstrap.php';
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$activation = $broker->activate(array(
+	'php_version' => '8.3.6-0ubuntu0.24.04.1',
+	'runtime_protocol' => 11,
+	'wordpress_version' => '6.8-beta.1',
+));
+$selected_root = (new ReflectionProperty($broker, 'selected_root'))->getValue($broker);
+echo json_encode(array(
+	'loaded' => $activation['loaded'],
+	'state' => $activation['state'],
+	'selected_root' => $selected_root,
+));
+PHP,
+			array(
+				'first'  => $broker_low,
+				'second' => $winner_high,
+			)
+		);
+		self::assertTrue( $shared['loaded'] );
+		self::assertSame( 'active', $shared['state'] );
+		self::assertSame( realpath( $winner_high ), $shared['selected_root'] );
+
+		// 3. A pre-#249 runtime forced to win under a post-#249 broker fails closed.
+		$frozen_old = $this->parent . '/rv-frozen-old';
+		$this->restore_pre_discovery_files( $frozen_old );
+		$this->write_runtime_copy( $frozen_old, '1.0.0-beta.99' );
+		$frozen_result = $this->probe(
+			<<<'PHP'
+require $data['first'] . '/bootstrap.php';
+require $data['second'] . '/bootstrap.php';
+$activation = $GLOBALS['ran_wp_release_updater_v1_broker']->activate(array(
+	'php_version' => '8.3.6-0ubuntu0.24.04.1',
+	'runtime_protocol' => 11,
+	'wordpress_version' => '6.8-beta.1',
+));
+echo json_encode(array(
+	'loaded' => $activation['loaded'],
+	'state' => $activation['state'],
+	'code' => $activation['code'],
+));
+PHP,
+			array(
+				'first'  => $broker_low,
+				'second' => $frozen_old,
+			)
+		);
+		self::assertFalse( $frozen_result['loaded'] );
+		self::assertSame( 'inactive', $frozen_result['state'] );
+		self::assertSame( 'runtime_load_failed', $frozen_result['code'] );
+
+		// 4. RuntimeVersion preloaded from an unrelated directory fails closed in runtime.php.
+		$foreign_dir = $this->parent . '/rv-foreign';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated foreign directory to test runtime.php provenance rejection.
+		mkdir( $foreign_dir, 0700, true );
+		copy( $winner_high . '/src/Dependency/RuntimeVersion.php', $foreign_dir . '/RuntimeVersion.php' );
+		$foreign_result = $this->probe(
+			<<<'PHP'
+require $data['foreign'] . '/RuntimeVersion.php';
+$broker = new class { public function protocol_version(): int { return 11; } };
+$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
+try {
+	require $data['winner'] . '/runtime.php';
+	echo json_encode(array('failed' => false));
+} catch (Throwable) {
+	echo json_encode(array('failed' => true));
+}
+PHP,
+			array(
+				'foreign' => $foreign_dir,
+				'winner'  => $winner_high,
+			)
+		);
+		self::assertTrue( $foreign_result['failed'] );
+	}
+
+	public function test_runtime_copy_selector_normalizes_distro_php_and_wordpress_versions(): void {
+		$copy = $this->package_copy( 'rv-selector', '1.0.0-beta.28' );
+		foreach ( array(
+			array( '8.3.6-0ubuntu0.24.04.1', '6.8-beta.1', true ),
+			array( '8.2.0-2ubuntu1', '6.8-beta.1', true ),
+			array( '8.3.12+deb12u1', '6.8-beta.1', true ),
+			array( '8.1.99-0ubuntu1', '6.8-beta.1', false ),
+			array( '8.3.6-0ubuntu0.24.04.1', '6.4-beta.1', false ),
+		) as $case ) {
+			list( $php_version, $wordpress_version, $expected ) = $case;
+			$result = $this->probe(
+				<<<'PHP'
+require $data['copy'] . '/src/Runtime/RuntimeCopySelector.php';
+$selector  = new \RAN\WPReleaseUpdater\V1\Runtime\RuntimeCopySelector();
+$candidate = $selector->candidate($data['copy'] . '/runtime-copy.json');
+try {
+	$selected = $selector->select(
+		array($candidate),
+		array(
+			'php_version' => $data['php'],
+			'runtime_protocol' => 11,
+			'wordpress_version' => $data['wp'],
+		)
+	);
+	echo json_encode(array('selected' => true, 'version' => $selected['package_version']));
+} catch (RuntimeException) {
+	echo json_encode(array('selected' => false, 'version' => null));
+}
+PHP,
+				array(
+					'copy' => $copy,
+					'php'  => $php_version,
+					'wp'   => $wordpress_version,
+				)
+			);
+			self::assertSame( $expected, $result['selected'], $php_version . ' / ' . $wordpress_version );
+		}
 	}
 
 	/** @param array<string,string> $replacements */

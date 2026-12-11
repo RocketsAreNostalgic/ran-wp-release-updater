@@ -80,6 +80,30 @@ test('runtime-copy version remains a narrow Release Please extra-file', () => {
 	]);
 });
 
+test('runtime-copy.json package_version stays synced with manifest and CHANGELOG', () => {
+	const manifest = JSON.parse(
+		readFileSync(
+			new URL('../.release-please-manifest.json', import.meta.url),
+			'utf8'
+		)
+	);
+	const runtimeCopy = JSON.parse(
+		readFileSync(new URL('../runtime-copy.json', import.meta.url), 'utf8')
+	);
+	const changelog = readFileSync(
+		new URL('../CHANGELOG.md', import.meta.url),
+		'utf8'
+	);
+	const latestChangelog = changelog.match(/^## \[([^\]]+)\]/m);
+
+	assert.equal(runtimeCopy.package_version, manifest['.']);
+	assert.ok(
+		latestChangelog,
+		'CHANGELOG.md must start with a release heading.'
+	);
+	assert.equal(latestChangelog[1], manifest['.']);
+});
+
 test('candidate dispatch runs the normal input-free read-only CI', () => {
 	assert.match(
 		ci,

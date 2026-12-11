@@ -19,7 +19,6 @@ $ran_wp_release_updater_runtime_files = array(
 	'RAN\\WPReleaseUpdater\\V1\\Dependency\\PackageDirectory' => 'src/Dependency/PackageDirectory.php',
 	'RAN\\WPReleaseUpdater\\V1\\Dependency\\RegularFileStat' => 'src/Dependency/RegularFileStat.php',
 	'RAN\\WPReleaseUpdater\\V1\\Dependency\\WordPressHeaders' => 'src/Dependency/WordPressHeaders.php',
-	'RAN\\WPReleaseUpdater\\V1\\Dependency\\RuntimeVersion' => 'src/Dependency/RuntimeVersion.php',
 	'RAN\\WPReleaseUpdater\\V1\\Dependency\\PluginFileIdentifier' => 'src/Dependency/PluginFileIdentifier.php',
 	'RAN\\WPReleaseUpdater\\V1\\Contract\\CanonicalUpdateUri' => 'src/Contract/CanonicalUpdateUri.php',
 	'RAN\\WPReleaseUpdater\\V1\\Contract\\IdentityDescriptor' => 'src/Contract/IdentityDescriptor.php',
@@ -81,17 +80,6 @@ foreach ( $ran_wp_release_updater_runtime_files as $ran_wp_release_updater_runti
 	require_once $ran_wp_release_updater_runtime_expected;
 }
 
-unset(
-	$ran_wp_release_updater_runtime_actual,
-	$ran_wp_release_updater_runtime_class,
-	$ran_wp_release_updater_runtime_expected,
-	$ran_wp_release_updater_runtime_file,
-	$ran_wp_release_updater_runtime_files,
-	$ran_wp_release_updater_runtime_loaded,
-	$ran_wp_release_updater_runtime_relative,
-	$ran_wp_release_updater_runtime_root
-);
-
 $ran_wp_release_updater_broker_origin = static function ( mixed $broker, mixed $provenance ): bool {
 	if ( ! is_object( $broker ) || ! is_array( $provenance ) || ( $provenance['broker'] ?? null ) !== $broker || ( $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null ) !== $broker ) {
 		return false;
@@ -108,6 +96,54 @@ $ran_wp_release_updater_broker_origin = static function ( mixed $broker, mixed $
 	$root = realpath( dirname( $source, 3 ) );
 	return is_string( $root ) && ( $provenance['root'] ?? null ) === $root && realpath( $root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'RequestBroker.php' ) === $source;
 };
+
+$ran_wp_release_updater_version_file     = $ran_wp_release_updater_runtime_root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Dependency' . DIRECTORY_SEPARATOR . 'RuntimeVersion.php';
+$ran_wp_release_updater_version_expected = realpath( $ran_wp_release_updater_version_file );
+if (
+	is_link( $ran_wp_release_updater_version_file )
+	|| ! is_file( $ran_wp_release_updater_version_file )
+	|| ! is_string( $ran_wp_release_updater_version_expected )
+	|| ! hash_equals( $ran_wp_release_updater_version_file, $ran_wp_release_updater_version_expected )
+) {
+	throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.' );
+}
+if ( class_exists( 'RAN\\WPReleaseUpdater\\V1\\Dependency\\RuntimeVersion', false ) ) {
+	$ran_wp_release_updater_version_loaded = ( new ReflectionClass( 'RAN\\WPReleaseUpdater\\V1\\Dependency\\RuntimeVersion' ) )->getFileName();
+	$ran_wp_release_updater_version_actual = is_string( $ran_wp_release_updater_version_loaded ) ? realpath( $ran_wp_release_updater_version_loaded ) : false;
+	$ran_wp_release_updater_broker_version = false;
+	if ( $ran_wp_release_updater_broker_origin( $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null, $GLOBALS['ran_wp_release_updater_v1_broker_provenance'] ?? null ) ) {
+		$ran_wp_release_updater_broker_root    = $GLOBALS['ran_wp_release_updater_v1_broker_provenance']['root'];
+		$ran_wp_release_updater_broker_version = realpath( $ran_wp_release_updater_broker_root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Dependency' . DIRECTORY_SEPARATOR . 'RuntimeVersion.php' );
+	}
+	if (
+		! is_string( $ran_wp_release_updater_version_actual )
+		|| (
+			! hash_equals( $ran_wp_release_updater_version_expected, $ran_wp_release_updater_version_actual )
+			&& ( ! is_string( $ran_wp_release_updater_broker_version ) || ! hash_equals( $ran_wp_release_updater_broker_version, $ran_wp_release_updater_version_actual ) )
+		)
+	) {
+		throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.' );
+	}
+} else {
+	require_once $ran_wp_release_updater_version_expected;
+}
+
+unset(
+	$ran_wp_release_updater_broker_root,
+	$ran_wp_release_updater_broker_version,
+	$ran_wp_release_updater_runtime_actual,
+	$ran_wp_release_updater_runtime_class,
+	$ran_wp_release_updater_runtime_expected,
+	$ran_wp_release_updater_runtime_file,
+	$ran_wp_release_updater_runtime_files,
+	$ran_wp_release_updater_runtime_loaded,
+	$ran_wp_release_updater_runtime_relative,
+	$ran_wp_release_updater_runtime_root,
+	$ran_wp_release_updater_version_actual,
+	$ran_wp_release_updater_version_expected,
+	$ran_wp_release_updater_version_file,
+	$ran_wp_release_updater_version_loaded
+);
 
 /* The sealed catalog is deliberately local to this selected runtime. */
 $ran_wp_release_updater_provider_catalog = array(

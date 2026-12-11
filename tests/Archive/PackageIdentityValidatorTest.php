@@ -1554,18 +1554,68 @@ PHP;
 		$probe = new \ZipArchive();
 		self::assertTrue( $probe->open( $encrypted ) );
 		try {
-			self::assertSame( 'archive_unreadable', \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanner::scan( $probe )->failure_code() );
+			$scan = \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanner::scan( $probe );
+			self::assertSame( 'archive_encrypted', $scan->failure_code() );
+			self::assertSame( 'entry_encrypted', $scan->failure_reason() );
 		} finally {
 			$probe->close();
 		}
 		$this->assert_rejected(
 			$validator->inspect_prospective( $this->prospective_policy( $encrypted, 'plugin' ), $encrypted ),
-			'archive_unreadable'
+			'archive_encrypted'
 		);
 		self::assertSame(
-			'archive_unreadable',
+			'archive_encrypted',
 			$validator->validate( $this->descriptor( $encrypted, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $encrypted )->code()
 		);
+
+		$dot_segment = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+				'example-plugin/../escape.php'      => '<?php',
+			)
+		);
+		$probe       = new \ZipArchive();
+		self::assertTrue( $probe->open( $dot_segment ) );
+		try {
+			$scan = \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanner::scan( $probe );
+			self::assertSame( 'archive_path_unsafe', $scan->failure_code() );
+			self::assertSame( 'path_dot_segment', $scan->failure_reason() );
+		} finally {
+			$probe->close();
+		}
+
+		$collision = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+				'example-plugin/foo'                => 'file',
+				'example-plugin/foo/bar.php'        => 'nested',
+			)
+		);
+		$probe     = new \ZipArchive();
+		self::assertTrue( $probe->open( $collision ) );
+		try {
+			$scan = \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanner::scan( $probe );
+			self::assertSame( 'archive_path_unsafe', $scan->failure_code() );
+			self::assertSame( 'file_parent_collision', $scan->failure_reason() );
+		} finally {
+			$probe->close();
+		}
+
+		$chunk             = bin2hex( random_bytes( 256 ) );
+		$expanded_overflow = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+				'example-plugin/payload.txt'        => str_repeat( $chunk, 12 ),
+			)
+		);
+		$overflow_size     = filesize( $expanded_overflow );
+		self::assertIsInt( $overflow_size );
+		$overflow_policy                           = $this->prospective_policy( $expanded_overflow, 'plugin' );
+		$overflow_policy['maximum_artifact_bytes'] = $overflow_size;
+		$overflow_result                           = $validator->inspect_prospective( $overflow_policy, $expanded_overflow );
+		$this->assert_rejected( $overflow_result, 'archive_size_limit' );
+		self::assertSame( 'archive_expanded_limit', $overflow_result['detail'] ?? null );
 
 		$dir_payload = $this->archive(
 			array(

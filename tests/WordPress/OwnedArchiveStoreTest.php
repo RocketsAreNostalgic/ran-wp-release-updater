@@ -224,4 +224,121 @@ PHP;
 			@rmdir( $symlink_dir );
 		}
 	}
+
+	public function test_copy_distinguishes_file_identity_mismatch_from_io_error(): void {
+		$store     = new OwnedArchiveStore();
+		$source    = tempnam( sys_get_temp_dir(), 'ran-owned-copy-src-' );
+		$link_path = sys_get_temp_dir() . '/ran-owned-copy-link-' . bin2hex( random_bytes( 8 ) );
+		$missing   = sys_get_temp_dir() . '/ran-owned-copy-missing-' . bin2hex( random_bytes( 8 ) );
+		self::assertIsString( $source );
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write real fixture bytes for OwnedArchiveStore::copy() failure classification tests.
+			file_put_contents( $source, 'owned-archive-copy-payload' );
+			$sha256 = hash_file( 'sha256', $source );
+			$size   = filesize( $source );
+			self::assertIsString( $sha256 );
+			self::assertIsInt( $size );
+			$descriptor = IdentityDescriptor::create(
+				array(
+					'artifact_filename'          => 'package.zip',
+					'artifact_identity'          => 'asset:1',
+					'artifact_sha256'            => $sha256,
+					'artifact_size'              => $size,
+					'assurance_facts'            => array(
+						'exact_artifact_identity'       => true,
+						'exact_commit_identity'         => true,
+						'exact_reacquisition_supported' => true,
+						'exact_release_identity'        => true,
+						'provenance_verified'           => true,
+						'publication_immutable'         => true,
+						'repository_identity_stable'    => true,
+						'trusted_digest_source'         => true,
+					),
+					'canonical_update_uri'       => 'https://updates.example.test/owner/package',
+					'channel'                    => 'stable',
+					'commit_identity'            => 'commit:1',
+					'installed_package_identity' => 'example-plugin/example-plugin.php',
+					'prerelease'                 => false,
+					'provider_code'              => 'neutral',
+					'release_identity'           => 'release:1',
+					'repository_identity'        => 'repo:1',
+					'repository_locator'         => 'owner/package',
+					'tag'                        => 'v1.0.0',
+					'target_type'                => 'plugin',
+					'version'                    => '1.0.0',
+				)
+			);
+
+			self::assertTrue( symlink( $source, $link_path ) );
+			$symlink_failure = null;
+			self::assertNull( $store->copy( $link_path, $descriptor, null, $symlink_failure ) );
+			self::assertSame( 'archive_file_identity_mismatch', $symlink_failure );
+
+			$missing_failure = null;
+			self::assertNull( $store->copy( $missing, $descriptor, null, $missing_failure ) );
+			self::assertSame( 'archive_file_identity_mismatch', $missing_failure );
+
+			$script     = tempnam( sys_get_temp_dir(), 'ran-owned-io-probe-' );
+			$facts_file = tempnam( sys_get_temp_dir(), 'ran-owned-io-facts-' );
+			self::assertIsString( $script );
+			self::assertIsString( $facts_file );
+			try {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Encode exact fixture facts for an isolated process; WordPress JSON filters must not alter fixture bytes.
+				$encoded = json_encode(
+					array(
+						'bootstrap'  => dirname( __DIR__ ) . '/bootstrap.php',
+						'descriptor' => $descriptor->to_array(),
+						'path'       => $source,
+					),
+					JSON_THROW_ON_ERROR
+				);
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess fixture data.
+				file_put_contents( $facts_file, $encoded );
+				$fixture = <<<'PHP'
+<?php
+namespace RAN\WPReleaseUpdater\V1\WordPress {
+	function mkdir( string $directory, int $permissions = 0777, bool $recursive = false, mixed $context = null ): bool {
+		unset( $directory, $permissions, $recursive, $context );
+		return false;
+	}
+}
+namespace {
+	$ran_facts = json_decode( (string) file_get_contents( $argv[1] ), true, 64, JSON_THROW_ON_ERROR );
+	require $ran_facts['bootstrap'];
+	$ran_store      = new \RAN\WPReleaseUpdater\V1\WordPress\OwnedArchiveStore();
+	$ran_descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::rehydrate( $ran_facts['descriptor'] );
+	$ran_failure    = null;
+	$ran_copy       = $ran_store->copy( $ran_facts['path'], $ran_descriptor, null, $ran_failure );
+	echo json_encode(
+		array(
+			'copy'    => $ran_copy,
+			'failure' => $ran_failure,
+		),
+		JSON_THROW_ON_ERROR
+	);
+}
+PHP;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+				file_put_contents( $script, $fixture );
+				$output = array();
+				$status = 0;
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated subprocess simulating a local mkdir I/O failure.
+				exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( $facts_file ), $output, $status );
+				self::assertSame( 0, $status, implode( "\n", $output ) );
+				$io_result = json_decode( implode( "\n", $output ), true, 64, JSON_THROW_ON_ERROR );
+				self::assertNull( $io_result['copy'] );
+				self::assertSame( 'acquisition_failed', $io_result['failure'] );
+			} finally {
+				foreach ( array( $script, $facts_file ) as $cleanup ) {
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown.
+					@unlink( $cleanup );
+				}
+			}
+		} finally {
+			foreach ( array( $link_path, $source ) as $path ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown.
+				@unlink( $path );
+			}
+		}
+	}
 }

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Runtime;
 
+use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RuntimeException;
+
+require_once dirname( __DIR__ ) . '/Dependency/RuntimeVersion.php';
 
 /**
  * Internal parser, integrity verifier and deterministic selector for physical runtime copies.
@@ -55,12 +58,16 @@ final class RuntimeCopySelector {
 		$this->version( $facts['package_version'] );
 		$this->version( $facts['php_floor'] );
 		$this->version( $facts['wordpress_floor'] );
-		$source            = $root . DIRECTORY_SEPARATOR . 'src';
-		$runtime_directory = $source . DIRECTORY_SEPARATOR . 'Runtime';
+		$source               = $root . DIRECTORY_SEPARATOR . 'src';
+		$dependency_directory = $source . DIRECTORY_SEPARATOR . 'Dependency';
+		$runtime_directory    = $source . DIRECTORY_SEPARATOR . 'Runtime';
 		if (
 			is_link( $source )
 			|| ! is_dir( $source )
 			|| realpath( $source ) !== $source
+			|| is_link( $dependency_directory )
+			|| ! is_dir( $dependency_directory )
+			|| realpath( $dependency_directory ) !== $dependency_directory
 			|| is_link( $runtime_directory )
 			|| ! is_dir( $runtime_directory )
 			|| realpath( $runtime_directory ) !== $runtime_directory
@@ -71,6 +78,7 @@ final class RuntimeCopySelector {
 		$runtime = $this->regular_file( $root, 'runtime.php' );
 		foreach (
 			array(
+				'src/Dependency/RuntimeVersion.php',
 				'src/Runtime/RequestBroker.php',
 				'src/Runtime/RuntimeCopySelector.php',
 				'src/Runtime/RequestProtocolValidator.php',
@@ -188,28 +196,21 @@ final class RuntimeCopySelector {
 	}
 
 	private function php_version( string $value ): string {
-		if ( 100 < strlen( $value ) ) {
+		$normalized = RuntimeVersion::php( $value );
+		if ( null === $normalized ) {
 			throw new RuntimeException( 'Invalid runtime version.' );
 		}
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\z/D', $value, $matches ) ) {
-			$value = $matches[1] . '.' . $matches[2] . '.0';
-		} elseif ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*)[+~][0-9A-Za-z.+~-]+|\+[0-9A-Za-z.+~-]+)\z/D', $value, $matches ) ) {
-			$value = $matches[1] . '.' . $matches[2] . '.' . $matches[3];
-		} elseif ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)[-~]?(alpha|beta|rc)([1-9]\d*)(?:[+~-][0-9A-Za-z.+~-]+)?\z/Di', $value, $matches ) ) {
-			$value = $matches[1] . '.' . $matches[2] . '.' . $matches[3] . '-' . strtolower( $matches[4] ) . '.' . $matches[5];
-		} elseif ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)(?:[+~][0-9A-Za-z.+~-]+)?\z/D', $value, $matches ) ) {
-			$value = $matches[1] . '.' . $matches[2] . '.' . $matches[3] . '-' . $matches[4];
-		}
-		$this->version( $value );
-		return $value;
+		$this->version( $normalized );
+		return $normalized;
 	}
 
 	private function wordpress_version( string $value ): string {
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\z/D', $value ) ) {
-			$value .= '.0';
+		$normalized = RuntimeVersion::wordpress( $value );
+		if ( null === $normalized ) {
+			throw new RuntimeException( 'Invalid runtime version.' );
 		}
-		$this->version( $value );
-		return $value;
+		$this->version( $normalized );
+		return $normalized;
 	}
 
 	/** @return array{core:list<string>,prerelease:list<string>} */

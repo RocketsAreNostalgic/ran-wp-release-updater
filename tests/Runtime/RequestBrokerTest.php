@@ -410,9 +410,88 @@ PHP
 		self::assertTrue( $result['active']['loaded'] );
 		self::assertSame( 'runtime_handoff_invalid', $result['registered']['code'] );
 		self::assertSame( 'inactive', $result['status']['state'] );
+		self::assertFalse( $result['status']['declaration_accepted'] );
 		self::assertSame( 'runtime_handoff_invalid', $result['status']['code'] );
 		self::assertFalse( $result['again']['loaded'] );
 		self::assertSame( 'runtime_handoff_invalid', $result['again']['code'] );
+	}
+
+	public function test_project_status_reports_declaration_accepted_false_for_rejected_submissions(): void {
+		$copy = $this->copy( 'rejected-status', '0.1.0-beta.2', 'r' );
+		$this->replace_runtime(
+			$copy,
+			<<<'PHP'
+<?php
+return new class {
+	private function reject(array $submission): array {
+		return array(
+			'submission_id' => $submission['submission_id'],
+			'accepted'      => false,
+			'code'          => 'installed_header_missing',
+			'target_key'    => null,
+			'target_handle' => null,
+		);
+	}
+	public function boot(array $environment, array $submissions): array {
+		unset($environment);
+		return array(
+			'accepted' => true,
+			'code'     => 'runtime_active',
+			'results'  => array_map(fn(array $submission): array => $this->reject($submission), $submissions),
+		);
+	}
+	public function register_target(array $submission): array {
+		return $this->reject($submission);
+	}
+	public function release_source(array $declaration): array {
+		unset($declaration);
+		return array('accepted' => false, 'code' => 'provider_unavailable', 'source_handle' => null);
+	}
+};
+PHP
+		);
+		$result = $this->probe(
+			<<<'PHP'
+require $data['copy'] . '/bootstrap.php';
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$declaration = array(
+	'target_type' => 'plugin',
+	'installed_file' => '/registered.php',
+	'provider_code' => 'github',
+	'repository_locator' => 'acme/example',
+	'repository_identity' => '123',
+	'channel' => 'stable',
+	'update_policy' => 'manual',
+	'credential_resolver' => null,
+	'maximum_artifact_bytes' => 52428800,
+	'operation_guard' => null,
+	'native_mutation_begin' => null,
+	'native_mutation_complete' => null,
+	'descriptor_admission' => null,
+);
+$pre = $broker->register_target($declaration);
+$broker->activate(array(
+	'php_version' => '8.2.0',
+	'runtime_protocol' => 11,
+	'wordpress_version' => '6.8.0',
+));
+$post = $broker->register_target($declaration);
+echo json_encode(array(
+	'pre_status'    => $broker->target_status($pre['submission_id']),
+	'post_accepted' => $post['accepted'],
+	'post_status'   => $broker->target_status($post['submission_id']),
+));
+PHP,
+			array( 'copy' => $copy )
+		);
+
+		self::assertSame( 'inactive', $result['pre_status']['state'] );
+		self::assertFalse( $result['pre_status']['declaration_accepted'] );
+		self::assertSame( 'installed_header_missing', $result['pre_status']['code'] );
+		self::assertFalse( $result['post_accepted'] );
+		self::assertSame( 'inactive', $result['post_status']['state'] );
+		self::assertFalse( $result['post_status']['declaration_accepted'] );
+		self::assertSame( 'installed_header_missing', $result['post_status']['code'] );
 	}
 
 	public function test_projects_runtime_liveness_loss_status_and_diagnostics_from_an_active_target(): void {
@@ -569,7 +648,9 @@ PHP
 		$root = $this->parent . '/' . $name;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
 		mkdir( $root . '/src/Runtime', 0700, true );
-		foreach ( array( 'bootstrap.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/RuntimeCopySelector.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
+		mkdir( $root . '/src/Dependency', 0700, true );
+		foreach ( array( 'bootstrap.php', 'src/Dependency/RuntimeVersion.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/RuntimeCopySelector.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
 			copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.

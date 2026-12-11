@@ -23,7 +23,6 @@ final class P03NegativeCompositionTest extends TestCase {
 		string $headers,
 		string $expected_code
 	): void {
-		unset( $expected_code );
 		$file   = 'plugin' === $type ? $this->plugin( $headers ) : $this->theme( $headers );
 		$result = $this->probe(
 			<<<'PHP'
@@ -70,7 +69,7 @@ PHP,
 		self::assertTrue( $result['before']['hooks_registered'] );
 		self::assertSame( 'plugin' === $type ? 19 : 18, $result['hooks'] );
 		self::assertFalse( $result['answer'] );
-		self::assertSame( 'runtime_package_identity_invalid', $result['status']['native']['failure_code'] );
+		self::assertSame( $expected_code, $result['status']['native']['failure_code'] );
 		self::assertSame( 0, $result['credentials'] );
 		self::assertSame( 0, $result['http'] );
 		self::assertSame( 0, $result['database'] );

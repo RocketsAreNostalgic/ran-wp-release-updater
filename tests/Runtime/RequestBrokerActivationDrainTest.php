@@ -365,9 +365,12 @@ PHP;
 		$root = $this->root . '/' . $name;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
 		mkdir( $root . '/src/Runtime', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Include the shared RuntimeVersion dependency loaded during bootstrap.
+		mkdir( $root . '/src/Dependency', 0700, true );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Include the real version validator needed by non-null outcome fixtures.
 		mkdir( $root . '/src/Contract', 0700, true );
 		copy( dirname( __DIR__, 2 ) . '/src/Contract/ReleaseVersion.php', $root . '/src/Contract/ReleaseVersion.php' );
+		copy( dirname( __DIR__, 2 ) . '/src/Dependency/RuntimeVersion.php', $root . '/src/Dependency/RuntimeVersion.php' );
 		copy( dirname( __DIR__, 2 ) . '/bootstrap.php', $root . '/bootstrap.php' );
 		copy( dirname( __DIR__, 2 ) . '/src/Runtime/RequestBroker.php', $root . '/src/Runtime/RequestBroker.php' );
 		copy( dirname( __DIR__, 2 ) . '/src/Runtime/RuntimeCopySelector.php', $root . '/src/Runtime/RuntimeCopySelector.php' );
@@ -409,7 +412,7 @@ PHP;
 	}
 
 	private function identity( string $root ): string {
-		$files = array( 'bootstrap.php', 'runtime.php', 'src/Contract/ReleaseVersion.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/RuntimeCopySelector.php', 'src/Runtime/SelectedRuntimeState.php' );
+		$files = array( 'bootstrap.php', 'runtime.php', 'src/Contract/ReleaseVersion.php', 'src/Dependency/RuntimeVersion.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/RuntimeCopySelector.php', 'src/Runtime/SelectedRuntimeState.php' );
 		sort( $files, SORT_STRING );
 		$payload = '';
 		foreach ( $files as $file ) {

@@ -3343,6 +3343,125 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 		}
 
+		public function test_stream_redirect_fails_closed_when_stream_target_cannot_be_reset(): void {
+			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
+			$descriptor                      = $adapter->inspect( '7' );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response(
+					302,
+					null,
+					array( 'location' => 'https://release-assets.githubusercontent.com/one' )
+				),
+				$this->response( 200, null, array(), 'zip-data' ),
+			);
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture callback removes the stream target before redirect reset.
+			$GLOBALS['ran_github_request_callback'] = static function ( string $url, array $args ): void {
+				unset( $url );
+				if ( isset( $args['filename'] ) && is_string( $args['filename'] ) && file_exists( $args['filename'] ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete the owned temp file during the 302 response so reset_stream_target() must fail closed.
+					unlink( $args['filename'] );
+				}
+			};
+			try {
+				$adapter->acquire( $descriptor );
+				self::fail( 'An unresettable stream target must fail closed during redirect handling.' );
+			} catch ( ReleaseFailure $error ) {
+				self::assertSame( 'operation_failed', $error->release_code );
+				$this->assert_all_temporary_paths_absent();
+			} finally {
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reset controlled shared provider fixture callback.
+				$GLOBALS['ran_github_request_callback'] = null;
+			}
+		}
+
+		public function test_prospective_proof_reports_operation_failed_when_zip_extension_is_unavailable(): void {
+			$archive                        = $this->prospective_archive(
+				"<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\n*/"
+			);
+			$release                        = $this->release( 7, 'v1.2.3' );
+			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $archive );
+			$release['assets'][0]['size']   = strlen( $archive );
+			$script                         = tempnam( sys_get_temp_dir(), 'ran-github-nozip-' );
+			$payload                        = tempnam( sys_get_temp_dir(), 'ran-github-nozip-data-' );
+			self::assertIsString( $script );
+			self::assertIsString( $payload );
+			try {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Serialize binary archive bytes into an isolated subprocess fixture without altering bytes.
+				$encoded = json_encode(
+					array(
+						'bootstrap' => dirname( __DIR__ ) . '/bootstrap.php',
+						// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Preserve exact binary ZIP fixture bytes across JSON serialization to the isolated subprocess.
+						'archive'   => base64_encode( $archive ),
+						'release'   => $release,
+						'binding'   => $this->service_configuration( $this->binding() ),
+					),
+					JSON_THROW_ON_ERROR
+				);
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess fixture data.
+				file_put_contents( $payload, $encoded );
+				$code = <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace RAN\WPReleaseUpdater\V1\Archive {
+	function class_exists( string $class, bool $autoload = true ): bool {
+		return '\\ZipArchive' === $class || 'ZipArchive' === $class ? false : \class_exists( $class, $autoload );
+	}
+}
+namespace {
+	$data = json_decode( (string) file_get_contents( $argv[1] ), true, 64, JSON_THROW_ON_ERROR );
+	require $data['bootstrap'];
+	$GLOBALS['ran_nozip_responses'] = array(
+		array( 'body' => json_encode( array( 'id' => 99 ), JSON_THROW_ON_ERROR ), 'headers' => array(), 'response' => array( 'code' => 200 ) ),
+		array( 'body' => json_encode( $data['release'], JSON_THROW_ON_ERROR ), 'headers' => array(), 'response' => array( 'code' => 200 ) ),
+		array( 'body' => str_repeat( 'a', 40 ), 'headers' => array(), 'response' => array( 'code' => 200 ) ),
+		array( 'body' => '', 'headers' => array(), 'response' => array( 'code' => 200 ), 'file' => base64_decode( $data['archive'], true ) ),
+	);
+	function is_wp_error( mixed $value ): bool { unset( $value ); return false; }
+	function get_temp_dir(): string { return realpath( sys_get_temp_dir() ) . DIRECTORY_SEPARATOR; }
+	function wp_tempnam( string $filename = '' ): string { unset( $filename ); return (string) tempnam( get_temp_dir(), 'ran-nozip-' ); }
+	function wp_safe_remote_get( string $url, array $args ): array {
+		unset( $url );
+		$response = array_shift( $GLOBALS['ran_nozip_responses'] );
+		if ( isset( $args['filename'], $response['file'] ) ) {
+			file_put_contents( $args['filename'], $response['file'] );
+			chmod( $args['filename'], 0600 );
+		}
+		return $response;
+	}
+	function wp_remote_retrieve_response_code( array $response ): int { return $response['response']['code']; }
+	function wp_remote_retrieve_header( array $response, string $name ): string { unset( $response, $name ); return ''; }
+	function wp_remote_retrieve_body( array $response ): string { return $response['body']; }
+	$service = new \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService( $data['binding'], null, static fn (): ?string => null );
+	try {
+		$service->inspect_prospective( '7', 'v1.2.3' );
+		echo json_encode( array( 'thrown' => false ) );
+	} catch ( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure $failure ) {
+		echo json_encode( array( 'thrown' => true, 'code' => $failure->release_code ) );
+	}
+}
+PHP;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+				file_put_contents( $script, $code );
+				$output = array();
+				$status = 0;
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated subprocess simulating missing ZipArchive extension.
+				exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( $payload ), $output, $status );
+				self::assertSame( 0, $status, implode( "\n", $output ) );
+				$result = json_decode( implode( "\n", $output ), true, 64, JSON_THROW_ON_ERROR );
+				self::assertTrue( $result['thrown'] ?? false );
+				self::assertSame( 'operation_failed', $result['code'] ?? null );
+			} finally {
+				foreach ( array( $script, $payload ) as $cleanup ) {
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown.
+					@unlink( $cleanup );
+				}
+			}
+		}
+
 		public function test_acquisition_rate_limit_is_distinct_and_cleans_owned_file(): void {
 			$adapter = new GitHubReleaseAdapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
@@ -3688,11 +3807,15 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				case 'archive_unreadable':
 					$raw = 'this is not a ZIP archive';
 					break;
+				case 'archive_encrypted':
+					$raw = $this->prospective_encrypted_archive( $header );
+					break;
 				case 'archive_entry_limit':
 					$raw = "PK\x05\x06" . str_repeat( "\0", 18 );
 					break;
 				case 'archive_path_unsafe':
-					$extra = array( 'repository/../evil.php' => '<?php' );
+					$extra  = array( 'repository/../evil.php' => '<?php' );
+					$detail = 'path_dot_segment';
 					break;
 				case 'archive_path_duplicate':
 					$extra = array(
@@ -3704,7 +3827,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					$extra = array( 'other/readme.txt' => 'x' );
 					break;
 				case 'archive_size_limit':
-					$extra = array( 'repository/zeros.bin' => str_repeat( "\0", 300000 ) );
+					$extra  = array( 'repository/zeros.bin' => str_repeat( "\0", 300000 ) );
+					$detail = 'entry_compression_ratio';
 					break;
 				case 'no_package_header':
 					$header = "<?php\n// No plugin header here.";
@@ -3933,6 +4057,23 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			foreach ( $additional_entries as $name => $contents ) {
 				self::assertTrue( $zip->addFromString( $name, $contents ) );
 			}
+			$zip->close();
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for provider response and archive fixtures without requiring WordPress filesystem initialization.
+			$archive = file_get_contents( $path );
+			self::assertIsString( $archive );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
+			self::assertTrue( unlink( $path ) );
+			return $archive;
+		}
+
+		private function prospective_encrypted_archive( string $header ): string {
+			$path = tempnam( sys_get_temp_dir(), 'ran-github-prospective-' );
+			self::assertIsString( $path );
+			$zip = new \ZipArchive();
+			self::assertTrue( $zip->open( $path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
+			self::assertTrue( $zip->addFromString( 'repository/repository.php', $header ) );
+			self::assertTrue( $zip->addFromString( 'repository/secret.txt', 'classified' ) );
+			self::assertTrue( $zip->setEncryptionName( 'repository/secret.txt', \ZipArchive::EM_AES_256, 'password' ) );
 			$zip->close();
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for provider response and archive fixtures without requiring WordPress filesystem initialization.
 			$archive = file_get_contents( $path );

@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Runtime;
 
+use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
+
+require_once dirname( __DIR__ ) . '/Dependency/RuntimeVersion.php';
+
 /**
  * Request-local ownership of the selected protocol-11 broker.
  */
 final class SelectedRuntimeState {
-
-	private const MAX_WORDPRESS_VERSION_LENGTH = 100;
 
 	/** @var array<string,true> */
 	private array $operations = array();
@@ -124,53 +126,14 @@ final class SelectedRuntimeState {
 			|| ( ! defined( 'FS_METHOD' ) && ( ( $GLOBALS['wp_filesystem'] ?? null ) instanceof \WP_Filesystem_Direct ) );
 	}
 
-	/** @internal Normalizes runtime PHP version strings including Debian/Ubuntu/Sury distro suffixes. */
+	/** @internal Normalizes runtime PHP version strings via the shared RuntimeVersion parser. */
 	public static function normalize_php_version( mixed $value ): ?string {
-		if ( ! is_string( $value ) || self::MAX_WORDPRESS_VERSION_LENGTH < strlen( $value ) ) {
-			return null;
-		}
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\z/D', $value, $matches ) ) {
-			return $matches[1] . '.' . $matches[2] . '.0';
-		}
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\z/D', $value ) ) {
-			return $value;
-		}
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*)[+~][0-9A-Za-z.+~-]+|\+[0-9A-Za-z.+~-]+)\z/D', $value, $matches ) ) {
-			return $matches[1] . '.' . $matches[2] . '.' . $matches[3];
-		}
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)[-~]?(alpha|beta|rc)([1-9]\d*)(?:[+~-][0-9A-Za-z.+~-]+)?\z/Di', $value, $matches ) ) {
-			return $matches[1] . '.' . $matches[2] . '.' . $matches[3] . '-' . strtolower( $matches[4] ) . '.' . $matches[5];
-		}
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)(?:[+~][0-9A-Za-z.+~-]+)?\z/D', $value, $matches ) ) {
-			return $matches[1] . '.' . $matches[2] . '.' . $matches[3] . '-' . $matches[4];
-		}
-		return null;
+		return is_string( $value ) ? RuntimeVersion::php( $value ) : null;
 	}
 
-	/** @internal Normalizes WordPress core's bounded development-version forms. */
+	/** @internal Normalizes WordPress core runtime version strings via the shared RuntimeVersion parser. */
 	public static function normalize_word_press_version( mixed $value ): ?string {
-		if ( ! is_string( $value ) || self::MAX_WORDPRESS_VERSION_LENGTH < strlen( $value ) ) {
-			return null;
-		}
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\z/D', $value, $matches ) ) {
-			return $matches[1] . '.' . $matches[2] . '.0';
-		}
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?-src\z/D', $value, $matches ) ) {
-			return $matches[1] . '.' . $matches[2] . '.' . ( '' !== ( $matches[3] ?? '' ) ? $matches[3] : '0' ) . '-src';
-		}
-		if (
-			1 === preg_match(
-				'/\A(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?-(?:(alpha)([1-9]\d*)?|(beta|rc)([1-9]\d*))(?:-(?:[1-9]\d*|src)(?:-src)?)?\z/Di',
-				$value,
-				$matches
-			)
-		) {
-			$prerelease = '' !== ( $matches[4] ?? '' )
-				? 'alpha.' . ( '' !== ( $matches[5] ?? '' ) ? $matches[5] : '0' )
-				: strtolower( $matches[6] ?? '' ) . '.' . ( $matches[7] ?? '' );
-			return $matches[1] . '.' . $matches[2] . '.' . ( '' !== ( $matches[3] ?? '' ) ? $matches[3] : '0' ) . '-' . $prerelease;
-		}
-		return 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?\z/D', $value ) ? $value : null;
+		return is_string( $value ) ? RuntimeVersion::wordpress( $value ) : null;
 	}
 
 	private function valid_type( string $type ): bool {
