@@ -6,6 +6,8 @@ namespace RAN\WPReleaseUpdater\V1\Runtime;
 
 use RuntimeException;
 
+require_once __DIR__ . '/SelectedRuntimeState.php';
+
 /**
  * Internal parser, integrity verifier and deterministic selector for physical runtime copies.
  *
@@ -188,28 +190,21 @@ final class RuntimeCopySelector {
 	}
 
 	private function php_version( string $value ): string {
-		if ( 100 < strlen( $value ) ) {
+		$normalized = SelectedRuntimeState::normalize_php_version( $value );
+		if ( null === $normalized ) {
 			throw new RuntimeException( 'Invalid runtime version.' );
 		}
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\z/D', $value, $matches ) ) {
-			$value = $matches[1] . '.' . $matches[2] . '.0';
-		} elseif ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*)[+~][0-9A-Za-z.+~-]+|\+[0-9A-Za-z.+~-]+)\z/D', $value, $matches ) ) {
-			$value = $matches[1] . '.' . $matches[2] . '.' . $matches[3];
-		} elseif ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)[-~]?(alpha|beta|rc)([1-9]\d*)(?:[+~-][0-9A-Za-z.+~-]+)?\z/Di', $value, $matches ) ) {
-			$value = $matches[1] . '.' . $matches[2] . '.' . $matches[3] . '-' . strtolower( $matches[4] ) . '.' . $matches[5];
-		} elseif ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)(?:[+~][0-9A-Za-z.+~-]+)?\z/D', $value, $matches ) ) {
-			$value = $matches[1] . '.' . $matches[2] . '.' . $matches[3] . '-' . $matches[4];
-		}
-		$this->version( $value );
-		return $value;
+		$this->version( $normalized );
+		return $normalized;
 	}
 
 	private function wordpress_version( string $value ): string {
-		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\z/D', $value ) ) {
-			$value .= '.0';
+		$normalized = SelectedRuntimeState::normalize_word_press_version( $value );
+		if ( null === $normalized ) {
+			throw new RuntimeException( 'Invalid runtime version.' );
 		}
-		$this->version( $value );
-		return $value;
+		$this->version( $normalized );
+		return $normalized;
 	}
 
 	/** @return array{core:list<string>,prerelease:list<string>} */

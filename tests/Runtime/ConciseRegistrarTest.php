@@ -281,7 +281,7 @@ PHP
 		self::assertSame( 'target_active', $result['equal'] );
 		self::assertNull( $result['equal_failure'] );
 		self::assertSame( 'target_active', $result['different'] );
-		self::assertSame( 'runtime_package_identity_invalid', $result['different_failure'] );
+		self::assertSame( 'installed_update_uri_mismatch', $result['different_failure'] );
 	}
 
 	public function test_dot_repository_names_are_rejected_before_composition(): void {

@@ -85,7 +85,7 @@ final class PackageIdentityValidator {
 			$scan                   = ArchiveScanner::scan( $zip, null, $maximum_expanded_bytes );
 			$root                   = $scan->root();
 			if ( ! $scan->is_valid() || ! is_string( $root ) ) {
-				return self::rejected( 'archive_root_mismatch' === $scan->failure_code() ? 'archive_root_not_single' : (string) $scan->failure_code() );
+				return self::rejected( 'archive_root_mismatch' === $scan->failure_code() ? 'archive_root_not_single' : (string) $scan->failure_code(), $scan->failure_reason() );
 			}
 			$candidate          = null;
 			$pending            = null;
@@ -109,11 +109,11 @@ final class PackageIdentityValidator {
 				$expected_size    = $entry['directory'] ? 0 : $entry['size'];
 				$capture_bytes    = ( null !== $header || ( ! $opposite_detected && $opposite_header ) ) ? self::MAX_HEADER_BYTES : 0;
 				$entry_identity   = self::stream_entry( $zip, $entry['name'], $expected_size, $capture_bytes );
-				if (
-					null === $entry_identity
-					|| $entry_identity['size'] > $maximum_expanded_bytes - $expanded_bytes
-				) {
+				if ( null === $entry_identity ) {
 					return self::rejected( 'archive_unreadable' );
+				}
+				if ( $entry_identity['size'] > $maximum_expanded_bytes - $expanded_bytes ) {
+					return self::rejected( 'archive_size_limit', 'archive_expanded_limit' );
 				}
 				$expanded_bytes += $entry_identity['size'];
 				if ( null === $header ) {

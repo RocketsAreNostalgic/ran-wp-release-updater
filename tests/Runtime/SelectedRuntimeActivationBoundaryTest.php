@@ -196,10 +196,11 @@ PHP,
 			'6.9.1-rc1-src'        => '6.9.1-rc.1',
 			'6.9.3-src'            => '6.9.3-src',
 			'6.9.0-beta.1'         => '6.9.0-beta.1',
+			'6.8-beta.1'           => '6.8.0-beta.1',
+			'6.9-alpha0'           => '6.9.0-alpha.0',
 		) as $input => $expected ) {
 			self::assertSame( $expected, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::normalize_word_press_version( $input ), $input );
 		}
-		self::assertNull( \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::normalize_word_press_version( '6.9-alpha0' ) );
 		self::assertNull( \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::normalize_word_press_version( '6.9-beta1-60740-unsafe' ) );
 		self::assertNull( \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::normalize_word_press_version( str_repeat( '1', 101 ) ) );
 	}
@@ -241,14 +242,17 @@ PHP,
 		foreach ( array(
 			'8.2.28-0+deb12u1'                      => '8.2.28',
 			'8.2.28-1+ubuntu22.04.1+deb.sury.org+1' => '8.2.28',
+			'8.3.6-0ubuntu0.24.04.1'                => '8.3.6',
+			'8.2.0-2ubuntu1'                        => '8.2.0',
+			'8.3.12+deb12u1'                        => '8.3.12',
 			'8.2.28~deb12u1'                        => '8.2.28~deb12u1',
-			'8.5.7-dev'                             => '8.5.7-dev',
-			'8.5.7-dev~deb13u1'                     => '8.5.7-dev',
+			'8.5.7-dev'                             => '8.5.7-dev.0',
+			'8.5.7-dev~deb13u1'                     => '8.5.7-dev~deb13u1',
 			'8.5.0~alpha4-1'                        => '8.5.0-alpha.4',
 			'8.2.0~rc1-1'                           => '8.2.0-rc.1',
 			'8.4.0RC1'                              => '8.4.0-rc.1',
 			'8.4.0RC1-1+ubuntu24.04.1'              => '8.4.0-rc.1',
-			'8.4.0RC0'                              => '8.4.0RC0',
+			'8.4.0RC0'                              => '8.4.0-rc.0',
 			'8.5.7-dev_custom'                      => '8.5.7-dev_custom',
 			'not-a-php-version'                     => 'not-a-php-version',
 		) as $raw_php => $expected_php ) {
@@ -259,13 +263,16 @@ PHP,
 			'8.2.28-0+deb12u1'                      => 'active',
 			'8.2.28-1+ubuntu22.04.1+deb.sury.org+1' => 'active',
 			'8.2.28-1~deb12u1'                      => 'active',
+			'8.3.6-0ubuntu0.24.04.1'                => 'active',
+			'8.2.0-2ubuntu1'                        => 'active',
+			'8.3.12+deb12u1'                        => 'active',
 			'8.2.28~deb12u1'                        => 'inactive',
 			'8.5.7-dev'                             => 'active',
 			'8.5.0~alpha4-1'                        => 'active',
 			'8.2.0~rc1-1'                           => 'inactive',
 			'8.2.0RC1'                              => 'inactive',
 			'8.2.0-dev'                             => 'inactive',
-			'8.4.0RC0'                              => 'inactive',
+			'8.4.0RC0'                              => 'active',
 			'8.5.7-dev_custom'                      => 'inactive',
 			'8.1.29-0+deb12u1'                      => 'inactive',
 			'not-a-php-version'                     => 'inactive',
@@ -285,6 +292,74 @@ PHP,
 
 			self::assertSame( $expected_state, $result['state'], $php_version );
 			self::assertSame( 'active' === $expected_state, $result['loaded'], $php_version );
+		}
+	}
+
+	public function test_broker_runtime_version_normalization_matches_dependency_runtime_version_exactly(): void {
+		require_once dirname( __DIR__, 2 ) . '/src/Dependency/RuntimeVersion.php';
+		require_once dirname( __DIR__, 2 ) . '/src/Runtime/SelectedRuntimeState.php';
+
+		$php_inputs = array(
+			'8.2',
+			'8.2.0',
+			'8.3.6-0ubuntu0.24.04.1',
+			'8.2.0-2ubuntu1',
+			'8.3.12+deb12u1',
+			'8.2.28-0+deb12u1',
+			'8.2.28-1+ubuntu22.04.1+deb.sury.org+1',
+			'8.2.28-1~deb12u1',
+			'8.2.28~deb12u1',
+			'8.5.7-dev',
+			'8.5.7-dev~deb13u1',
+			'8.5.0~alpha4-1',
+			'8.2.0~rc1-1',
+			'8.4.0RC1',
+			'8.4.0RC1-1+ubuntu24.04.1',
+			'8.4.0RC0',
+			'8.5.7-dev_custom',
+			'not-a-php-version',
+			'',
+			'08.2.0',
+			'8.2.0-beta.01',
+			str_repeat( '1', 101 ),
+		);
+		foreach ( $php_inputs as $input ) {
+			self::assertSame(
+				\RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::php( $input ),
+				\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::normalize_php_version( $input ),
+				'PHP parity mismatch for: ' . $input
+			);
+		}
+
+		$wordpress_inputs = array(
+			'6.5',
+			'6.8.0',
+			'6.8-beta.1',
+			'6.9-beta1-60740',
+			'6.9-beta1',
+			'6.9-alpha-60740-src',
+			'6.9-alpha0',
+			'6.9-alpha1',
+			'6.9-alpha1-60740',
+			'6.9-alpha1-60740-src',
+			'6.9.1-alpha2-src',
+			'6.9-RC1-src',
+			'6.9-rc1',
+			'6.9.1-rc1-src',
+			'6.9.3-src',
+			'6.9.0-beta.1',
+			'6.9-beta1-60740-unsafe',
+			'6.9-rc01',
+			'not-a-wp-version',
+			'',
+			str_repeat( '1', 101 ),
+		);
+		foreach ( $wordpress_inputs as $input ) {
+			self::assertSame(
+				\RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::wordpress( $input ),
+				\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::normalize_word_press_version( $input ),
+				'WordPress parity mismatch for: ' . $input
+			);
 		}
 	}
 

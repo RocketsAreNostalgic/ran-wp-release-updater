@@ -1,5 +1,12 @@
 <?php
 
+/**
+ * Pre-selection request broker and registrar entrypoint.
+ *
+ * Registers this physical copy as a runtime candidate without loading
+ * selected-root lifecycle symbols ahead of broker selection.
+ */
+
 declare(strict_types=1);
 
 use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
@@ -410,11 +417,19 @@ return new class( $ran_wp_release_updater_broker ) {
 	public function __construct( private object $broker ) {
 	}
 
+	/**
+	 * Declares a plugin update target; $allow_working_copy is kept only for signature compatibility
+	 * and intentionally ignored because version-control working copies are never overwritten.
+	 */
 	public function plugin( string $provider, string $plugin_file, string $repository, string $repository_id, string $channel = 'stable', string $update_policy = 'manual', ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800, bool $allow_working_copy = false ): object {
 		unset( $allow_working_copy );
 		return $this->target( 'plugin', $plugin_file, $provider, $repository, $repository_id, $channel, $update_policy, $credentials, $maximum_artifact_bytes );
 	}
 
+	/**
+	 * Declares a theme update target; $allow_working_copy is kept only for signature compatibility
+	 * and intentionally ignored because version-control working copies are never overwritten.
+	 */
 	public function theme( string $provider, string $stylesheet_file, string $repository, string $repository_id, string $channel = 'stable', string $update_policy = 'manual', ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800, bool $allow_working_copy = false ): object {
 		unset( $allow_working_copy );
 		return $this->target( 'theme', $stylesheet_file, $provider, $repository, $repository_id, $channel, $update_policy, $credentials, $maximum_artifact_bytes );

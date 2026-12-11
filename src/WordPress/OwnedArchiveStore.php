@@ -11,19 +11,25 @@ use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 final class OwnedArchiveStore {
 
 	/**
+	 * Copies a verified local archive into an updater-owned private directory, setting $failure_code
+	 * to distinguish source identity/digest mismatches from local I/O failures when returning null.
+	 *
 	 * @param (\Closure(string,string): void)|null $on_allocate
 	 * @return array{directory:string,identity:array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int},path:string}|null
 	 */
-	public function copy( string $source, IdentityDescriptor $descriptor, ?\Closure $on_allocate = null ): ?array {
-		$facts  = $descriptor->to_array();
-		$before = $this->stat_identity( $source, $descriptor );
+	public function copy( string $source, IdentityDescriptor $descriptor, ?\Closure $on_allocate = null, ?string &$failure_code = null ): ?array {
+		$failure_code = null;
+		$facts        = $descriptor->to_array();
+		$before       = $this->stat_identity( $source, $descriptor );
 		if ( null === $before ) {
+			$failure_code = 'archive_file_identity_mismatch';
 			return null;
 		}
 
 		try {
 			$suffix = bin2hex( random_bytes( 16 ) );
 		} catch ( \Throwable ) {
+			$failure_code = 'acquisition_failed';
 			return null;
 		}
 
@@ -31,6 +37,7 @@ final class OwnedArchiveStore {
 		$directory = rtrim( $temp_root, '/\\' ) . DIRECTORY_SEPARATOR . 'ran-wp-release-updater-' . $suffix;
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an owned local directory or reject the copy.
 		if ( ! @mkdir( $directory, 0700 ) ) {
+			$failure_code = 'acquisition_failed';
 			return null;
 		}
 		$path = $directory . DIRECTORY_SEPARATOR . 'package.zip';
@@ -49,6 +56,7 @@ final class OwnedArchiveStore {
 				fclose( $output );
 			}
 			$this->remove( $path, $directory );
+			$failure_code = 'acquisition_failed';
 			return null;
 		}
 
@@ -94,6 +102,7 @@ final class OwnedArchiveStore {
 			|| null === $copy
 		) {
 			$this->remove( $path, $directory );
+			$failure_code = ! $ok || null === $copy ? 'acquisition_failed' : 'archive_file_identity_mismatch';
 			return null;
 		}
 

@@ -29,7 +29,7 @@ final class RequestBroker {
 	private bool $activation_attempted = false;
 	private string $state              = 'collecting';
 	private int $next_submission_id    = 1;
-	/** @var array<int,array{declaration:array<string,mixed>,key?:string,handle?:object,last_status?:array<string,mixed>,terminal_code?:string}> */
+	/** @var array<int,array{declaration:array<string,mixed>,accepted?:bool,key?:string,handle?:object,last_status?:array<string,mixed>,terminal_code?:string}> */
 	private array $submissions     = array();
 	private ?object $handoff       = null;
 	private ?string $selected_root = null;
@@ -242,6 +242,7 @@ final class RequestBroker {
 				}
 				$this->apply_composition( $id, $result );
 			} catch ( Throwable ) {
+				$this->submissions[ $id ]['accepted'] = false;
 				$this->disable( 'runtime_handoff_invalid' );
 				return array(
 					'accepted'      => false,
@@ -493,7 +494,7 @@ final class RequestBroker {
 			}
 			return $this->status(
 				'inactive',
-				true,
+				! isset( $item['terminal_code'] ) && false !== ( $item['accepted'] ?? true ),
 				true === ( $last['hooks_registered'] ?? false ),
 				$item['terminal_code'] ?? $this->terminal_code ?? 'runtime_handoff_invalid',
 				$last['native'] ?? null
@@ -561,7 +562,11 @@ final class RequestBroker {
 	}
 
 	private function terminal( int $id, string $code ): void {
+		if ( ! isset( $this->submissions[ $id ] ) ) {
+			return;
+		}
 		$this->submissions[ $id ]['terminal_code'] = $code;
+		$this->submissions[ $id ]['accepted']      = false;
 	}
 
 	/** @return array<string,mixed> */

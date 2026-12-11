@@ -11,11 +11,12 @@ final readonly class ArchiveScanResult {
 	private function __construct(
 		private ?string $failure_code,
 		private ?string $root,
-		private array $entries
+		private array $entries,
+		private ?string $failure_reason = null
 	) {}
 
-	public static function blocked( string $failure_code ): self {
-		return new self( $failure_code, null, array() );
+	public static function blocked( string $failure_code, ?string $failure_reason = null ): self {
+		return new self( $failure_code, null, array(), $failure_reason );
 	}
 
 	/** @param list<array{name:string,path:string,directory:bool,size:int,compressed_size:int}> $entries */
@@ -29,6 +30,11 @@ final readonly class ArchiveScanResult {
 
 	public function failure_code(): ?string {
 		return $this->failure_code;
+	}
+
+	/** Returns the granular ArchiveSafety or normalization reason when available. */
+	public function failure_reason(): ?string {
+		return $this->failure_reason;
 	}
 
 	public function root(): ?string {

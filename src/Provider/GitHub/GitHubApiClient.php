@@ -159,13 +159,16 @@ final class GitHubApiClient {
 	/** Clears any 3xx redirect response bytes written to the stream target before following Location. */
 	private static function reset_stream_target( string $filename ): void {
 		$stat = RegularFileStat::read( $filename );
-		if ( null === $stat || 0 === $stat['size'] ) {
+		if ( null === $stat ) {
+			throw new RuntimeException( 'The GitHub stream target cannot be reset.' );
+		}
+		if ( 0 === $stat['size'] ) {
 			return;
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Truncate the verified local stream target in place before following a redirect.
 		$handle = @fopen( $filename, 'r+b' );
 		if ( ! is_resource( $handle ) ) {
-			return;
+			throw new RuntimeException( 'The GitHub stream target cannot be reset.' );
 		}
 		try {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Confirm the opened descriptor matches the verified regular file before truncating in place.
@@ -175,10 +178,10 @@ final class GitHubApiClient {
 				|| 0100000 !== ( (int) $open['mode'] & 0170000 )
 				|| (int) $open['dev'] !== (int) $stat['dev']
 				|| (int) $open['ino'] !== (int) $stat['ino']
+				|| ! ftruncate( $handle, 0 )
 			) {
-				return;
+				throw new RuntimeException( 'The GitHub stream target cannot be reset.' );
 			}
-			ftruncate( $handle, 0 );
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exact native stream opened for redirect target reset.
 			fclose( $handle );
