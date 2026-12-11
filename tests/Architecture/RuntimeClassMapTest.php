@@ -10,7 +10,6 @@ final class RuntimeClassMapTest extends TestCase {
 
 	/** Loaded by bootstrap.php from the elected root before runtime.php runs. */
 	private const BOOTSTRAP_LOADED = array(
-		'src/Dependency/RuntimeVersion.php',
 		'src/Runtime/RequestBroker.php',
 		'src/Runtime/RequestProtocolValidator.php',
 		'src/Runtime/RuntimeCopySelector.php',

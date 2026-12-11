@@ -1,8 +1,14 @@
 <?php
 
+/**
+ * Pre-selection request broker and registrar entrypoint.
+ *
+ * Registers this physical copy as a runtime candidate without loading
+ * selected-root lifecycle symbols ahead of broker selection.
+ */
+
 declare(strict_types=1);
 
-use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
@@ -54,16 +60,12 @@ $ran_wp_release_updater_package_origin          = static function ( string $root
 		) {
 			return null;
 		}
-		$source_directory     = $root . DIRECTORY_SEPARATOR . 'src';
-		$dependency_directory = $source_directory . DIRECTORY_SEPARATOR . 'Dependency';
-		$runtime_directory    = $source_directory . DIRECTORY_SEPARATOR . 'Runtime';
+		$source_directory  = $root . DIRECTORY_SEPARATOR . 'src';
+		$runtime_directory = $source_directory . DIRECTORY_SEPARATOR . 'Runtime';
 		if (
 			is_link( $source_directory )
 			|| ! is_dir( $source_directory )
 			|| realpath( $source_directory ) !== $source_directory
-			|| is_link( $dependency_directory )
-			|| ! is_dir( $dependency_directory )
-			|| realpath( $dependency_directory ) !== $dependency_directory
 			|| is_link( $runtime_directory )
 			|| ! is_dir( $runtime_directory )
 			|| realpath( $runtime_directory ) !== $runtime_directory
@@ -73,7 +75,6 @@ $ran_wp_release_updater_package_origin          = static function ( string $root
 		$files   = array(
 			'bootstrap.php',
 			'runtime.php',
-			'src/Dependency/RuntimeVersion.php',
 			'src/Runtime/RequestBroker.php',
 			'src/Runtime/RuntimeCopySelector.php',
 			'src/Runtime/RequestProtocolValidator.php',
@@ -104,32 +105,7 @@ if ( is_array( $ran_wp_release_updater_current_package_origin ) && 11 !== $ran_w
 	$ran_wp_release_updater_current_package_origin = null;
 }
 if ( $ran_wp_release_updater_request_broker_unloaded && is_array( $ran_wp_release_updater_current_package_origin ) ) {
-	$ran_wp_release_updater_version_source   = $ran_wp_release_updater_current_package_origin['root'] . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Dependency' . DIRECTORY_SEPARATOR . 'RuntimeVersion.php';
-	$ran_wp_release_updater_version_expected = realpath( $ran_wp_release_updater_version_source );
-	if (
-		is_link( $ran_wp_release_updater_version_source )
-		|| ! is_file( $ran_wp_release_updater_version_source )
-		|| ! is_string( $ran_wp_release_updater_version_expected )
-		|| $ran_wp_release_updater_version_expected !== $ran_wp_release_updater_version_source
-	) {
-		$ran_wp_release_updater_current_package_origin = null;
-	} else {
-		if ( ! class_exists( RuntimeVersion::class, false ) ) {
-			require_once $ran_wp_release_updater_version_expected;
-		}
-		try {
-			$ran_wp_release_updater_loaded_version_source = ( new ReflectionClass( RuntimeVersion::class ) )->getFileName();
-			$ran_wp_release_updater_loaded_version_source = is_string( $ran_wp_release_updater_loaded_version_source ) ? realpath( $ran_wp_release_updater_loaded_version_source ) : false;
-			if ( ! is_string( $ran_wp_release_updater_loaded_version_source ) || $ran_wp_release_updater_version_expected !== $ran_wp_release_updater_loaded_version_source ) {
-				$ran_wp_release_updater_current_package_origin = null;
-			}
-		} catch ( Throwable ) {
-			$ran_wp_release_updater_current_package_origin = null;
-		}
-	}
-	if ( is_array( $ran_wp_release_updater_current_package_origin ) ) {
-		require_once $ran_wp_release_updater_current_package_origin['source'];
-	}
+	require_once $ran_wp_release_updater_current_package_origin['source'];
 }
 $ran_wp_release_updater_broker_origin            = static function ( object|string $broker ) use ( $ran_wp_release_updater_current_package_origin, $ran_wp_release_updater_package_origin ): ?array {
 	if ( is_string( $broker ) && ! class_exists( $broker, false ) ) {

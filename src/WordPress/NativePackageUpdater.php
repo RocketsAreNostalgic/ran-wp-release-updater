@@ -104,6 +104,7 @@ final class NativePackageUpdater {
 	private ?\Theme_Upgrader $theme_error_upgrader  = null;
 	private ?\WP_Error $theme_error_original        = null;
 	private ?\WP_Error $theme_error_outgoing        = null;
+	private ?\WP_Error $preserved_incoming_error    = null;
 	private ?IdentityDescriptor $attempt_descriptor = null;
 	/** @var array{outcome:string,source:string,wordpress_code:string|null}|null */
 	private ?array $attempt_outcome = null;
@@ -483,7 +484,7 @@ final class NativePackageUpdater {
 		$entry   = $cached['offer'] ?? null;
 		$package = $this->entry_package( $entry );
 		if (
-			( 'plugin' === $this->target_type ? ! is_object( $entry ) : ! is_array( $entry ) )
+			( 'plugin' === $this->target_type ? ! is_object( $entry ) || ! self::is_cloneable_object( $entry ) : ! is_array( $entry ) )
 			|| ! is_string( $package )
 			|| ! str_starts_with( $package, self::METADATA_TOKEN_PREFIX )
 			|| ! $this->ensure_headers_loaded()
@@ -543,7 +544,15 @@ final class NativePackageUpdater {
 		$checked    = is_string( $checked ) ? $checked : $this->installed_version();
 		$descriptor = $this->parse_token( $package );
 		$property   = self::METADATA_CACHE;
-		if ( self::supports_metadata_cache( $transient ) && '' !== $checked && null !== $descriptor && $this->live() && ! $this->policy_blocked() && ! isset( $this->authorized_fingerprints[ $descriptor->fingerprint_value() ] ) ) {
+		if (
+			self::supports_metadata_cache( $transient )
+			&& ( ! is_object( $entry ) || self::is_cloneable_object( $entry ) )
+			&& '' !== $checked
+			&& null !== $descriptor
+			&& $this->live()
+			&& ! $this->policy_blocked()
+			&& ! isset( $this->authorized_fingerprints[ $descriptor->fingerprint_value() ] )
+		) {
 			$advisories                              = $transient->$property ?? null;
 			$advisories                              = is_array( $advisories ) ? $advisories : array();
 			$advisories[ $this->installed_identity ] = array(
@@ -562,18 +571,22 @@ final class NativePackageUpdater {
 		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) || ! is_array( $transient->$property ?? null ) || ! $this->direct_filesystem() ) {
 			return $transient;
 		}
-		if ( ! $transient instanceof \stdClass && ! ( new \ReflectionObject( $transient ) )->isCloneable() ) {
+		if ( ! self::is_cloneable_object( $transient ) ) {
 			return $transient;
 		}
 		$cached = $this->valid_metadata_offer( $transient->{$property}[ $this->installed_identity ] ?? null );
 		if ( null === $cached ) {
 			return $transient;
 		}
+		$offer = $cached['offer'];
+		if ( is_object( $offer ) && ! self::is_cloneable_object( $offer ) ) {
+			return $transient;
+		}
 		// Leave the raw cache untouched. A later save can repack this view or drop a removed offer.
 		$view                                     = clone $transient;
 		$response                                 = is_array( $view->response ?? null ) ? $view->response : array();
 		$checked_map                              = is_array( $view->checked ?? null ) ? $view->checked : array();
-		$response[ $this->installed_identity ]    = is_object( $cached['offer'] ) ? clone $cached['offer'] : $cached['offer'];
+		$response[ $this->installed_identity ]    = is_object( $offer ) ? clone $offer : $offer;
 		$checked_map[ $this->installed_identity ] = $cached['checked'];
 		self::set_transient_property( $view, 'response', $response );
 		self::set_transient_property( $view, 'checked', $checked_map );
@@ -585,6 +598,11 @@ final class NativePackageUpdater {
 			self::set_transient_property( $view, self::METADATA_CACHE, $advisories );
 		}
 		return $view;
+	}
+
+	/** Checks whether a transient or cached offer object can be cloned safely without throwing Error. */
+	private static function is_cloneable_object( object $value ): bool {
+		return $value instanceof \stdClass || ( new \ReflectionObject( $value ) )->isCloneable();
 	}
 
 	/** Writes a WordPress update-transient property on stdClass or custom magic/dynamic transient objects. */
@@ -662,7 +680,7 @@ final class NativePackageUpdater {
 		if ( null === $installed ) {
 			$installed = $headers_loaded ? $this->installed_version() : '';
 		}
-		$this->status['installed_version'] = $installed;
+		$this->status['installed_version'] = '' !== $installed ? $installed : null;
 		$this->status['last_check']        = time();
 		if (
 			! $headers_loaded
@@ -1067,7 +1085,7 @@ final class NativePackageUpdater {
 		}
 		$headers_loaded                    = $this->ensure_headers_loaded();
 		$installed                         = $headers_loaded ? $this->installed_version() : '';
-		$this->status['installed_version'] = $installed;
+		$this->status['installed_version'] = '' !== $installed ? $installed : null;
 		$this->status['last_check']        = time();
 		if ( ! $headers_loaded || null === ReleaseVersion::normalize_header( $installed ) ) {
 			$reason   = ! $headers_loaded && null !== $this->header_failure_code ? $this->header_failure_code : 'runtime_identity_invalid';
@@ -1131,12 +1149,13 @@ final class NativePackageUpdater {
 
 	/** @return array{status:string,reason:string,policy:string,relationship:string|null,installed_version:string|null,candidate_version:string|null,offered_version?:string|null,candidate_validation_code:string|null,offered:bool} */
 	private function refresh_single_target(): array {
-		$this->authorized_offer        = null;
-		$this->authorized_fingerprint  = null;
-		$this->authorized_fingerprints = array();
-		$this->candidate_headers       = array();
-		$this->diagnostics             = array();
-		$this->descriptor              = null;
+		$this->authorized_offer         = null;
+		$this->authorized_fingerprint   = null;
+		$this->authorized_fingerprints  = array();
+		$this->candidate_headers        = array();
+		$this->preserved_incoming_error = null;
+		$this->diagnostics              = array();
+		$this->descriptor               = null;
 		if ( null !== $this->header_loader ) {
 			$this->headers             = null;
 			$this->header_failure_code = null;
@@ -1479,6 +1498,7 @@ final class NativePackageUpdater {
 		if ( ! $this->matches_target_identity( $hook_extra ) ) {
 			return $reply;
 		}
+		$this->preserved_incoming_error = null;
 		if ( null !== $this->exact_install ) {
 			return $this->exact_pre_download( $this->exact_install, $reply, $package, $upgrader, $hook_extra );
 		}
@@ -1722,6 +1742,7 @@ final class NativePackageUpdater {
 		$this->observe_wordpress_error( $source );
 		if ( $source instanceof \WP_Error ) {
 			$this->clear_pending();
+			$this->preserved_incoming_error = $source;
 			return $source;
 		}
 		if ( ! $this->live() ) {
@@ -1782,6 +1803,7 @@ final class NativePackageUpdater {
 		$this->observe_wordpress_error( $response );
 		if ( $response instanceof \WP_Error ) {
 			$this->clear_pending();
+			$this->preserved_incoming_error = $response;
 			return $response;
 		}
 		if ( ! $this->live() ) {
@@ -1819,6 +1841,14 @@ final class NativePackageUpdater {
 	public function capture_install_package_result( mixed $result, array $hook_extra ): mixed {
 		if ( ! $this->matches_operation( $hook_extra ) || null !== $this->exact_install?->finalization ) {
 			return $result;
+		}
+		if ( null !== $this->preserved_incoming_error ) {
+			$preserved                      = $this->preserved_incoming_error;
+			$this->preserved_incoming_error = null;
+			if ( $result === $preserved ) {
+				$this->clear_pending();
+				return $result;
+			}
 		}
 		$this->observe_wordpress_error( $result );
 		if ( $result instanceof \WP_Error && 'ran_wp_release_updater_target_is_working_copy' === $result->get_error_code() ) {
@@ -1927,8 +1957,9 @@ final class NativePackageUpdater {
 	}
 	/** Finalization is deliberately after Core rollback and backup cleanup. */
 	public function finalize_pending_install(): void {
-		$exact    = $this->exact_install;
-		$shutdown = null !== $exact && doing_action( 'shutdown' );
+		$this->preserved_incoming_error = null;
+		$exact                          = $this->exact_install;
+		$shutdown                       = null !== $exact && doing_action( 'shutdown' );
 		if ( ! $this->shutdown_scheduled || ( null !== $exact && ! $exact->ready_to_commit && ! $shutdown ) ) {
 			return;
 		}
@@ -2048,10 +2079,11 @@ final class NativePackageUpdater {
 		if ( null !== $this->exact_install || $this->native_beginning || null !== $this->native_owner ) {
 			return false;
 		}
-		$this->authorized_offer        = null;
-		$this->authorized_fingerprint  = null;
-		$this->authorized_fingerprints = array();
-		$this->candidate_headers       = array();
+		$this->authorized_offer         = null;
+		$this->authorized_fingerprint   = null;
+		$this->authorized_fingerprints  = array();
+		$this->candidate_headers        = array();
+		$this->preserved_incoming_error = null;
 		if ( ! $this->live() ) {
 			$this->clear_pending();
 			return false;

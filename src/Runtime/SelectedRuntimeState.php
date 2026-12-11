@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Runtime;
 
-use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
-
-require_once dirname( __DIR__ ) . '/Dependency/RuntimeVersion.php';
-
 /**
  * Request-local ownership of the selected protocol-11 broker.
  */
 final class SelectedRuntimeState {
+
+	private const MAX_VERSION_BYTES = 100;
+	private const VERSION_NUMBER    = '(?:0|[1-9][0-9]*)';
+	private const VERSION_CORE      = '(' . self::VERSION_NUMBER . '\.' . self::VERSION_NUMBER . ')(?:\.(' . self::VERSION_NUMBER . '))?';
+	private const VERSION_SERIAL    = '(?:\.?(' . self::VERSION_NUMBER . '))?';
+	private const PHP_STAGE         = 'dev|alpha|beta|rc';
+	private const PHP_BUILD         = '(?!-(?:' . self::PHP_STAGE . ')(?=[0-9.+_~-]|\z))[-+][A-Za-z0-9]+(?:[.+_~-][A-Za-z0-9]+)*';
 
 	/** @var array<string,true> */
 	private array $operations = array();
@@ -126,14 +129,49 @@ final class SelectedRuntimeState {
 			|| ( ! defined( 'FS_METHOD' ) && ( ( $GLOBALS['wp_filesystem'] ?? null ) instanceof \WP_Filesystem_Direct ) );
 	}
 
-	/** @internal Normalizes runtime PHP version strings via the shared RuntimeVersion parser. */
+	/**
+	 * Normalizes runtime PHP version strings using the same generic rule as Dependency\RuntimeVersion
+	 * so pre-selection code never loads selected-root lifecycle symbols ahead of broker selection.
+	 *
+	 * @internal
+	 */
 	public static function normalize_php_version( mixed $value ): ?string {
-		return is_string( $value ) ? RuntimeVersion::php( $value ) : null;
+		if ( ! is_string( $value ) || strlen( $value ) > self::MAX_VERSION_BYTES ) {
+			return null;
+		}
+		// The PHP_BUILD lookahead reserves upstream stage spellings, including malformed serials.
+		$pattern = '/\A' . self::VERSION_CORE . '(?:[-~]?(' . self::PHP_STAGE . ')' . self::VERSION_SERIAL . ')?(?:' . self::PHP_BUILD . ')?\z/i';
+		if ( 1 !== preg_match( $pattern, $value, $matches, PREG_UNMATCHED_AS_NULL ) ) {
+			return null;
+		}
+
+		return self::format_runtime_version( $matches[1], $matches[2], $matches[3], $matches[4] );
 	}
 
-	/** @internal Normalizes WordPress core runtime version strings via the shared RuntimeVersion parser. */
+	/**
+	 * Normalizes WordPress core runtime version strings using the same generic rule as Dependency\RuntimeVersion.
+	 *
+	 * @internal
+	 */
 	public static function normalize_word_press_version( mixed $value ): ?string {
-		return is_string( $value ) ? RuntimeVersion::wordpress( $value ) : null;
+		if ( ! is_string( $value ) || strlen( $value ) > self::MAX_VERSION_BYTES ) {
+			return null;
+		}
+		$pattern = '/\A' . self::VERSION_CORE . '(?:-(?:(alpha|beta|rc)' . self::VERSION_SERIAL . '(?:-[1-9][0-9]*)?(?:-src)?|(src)))?\z/i';
+		if ( 1 !== preg_match( $pattern, $value, $matches, PREG_UNMATCHED_AS_NULL ) ) {
+			return null;
+		}
+
+		return self::format_runtime_version( $matches[1], $matches[2], $matches[3] ?? $matches[5], $matches[4] );
+	}
+
+	private static function format_runtime_version( string $major_minor, ?string $patch, ?string $stage, ?string $serial ): ?string {
+		$core = $major_minor . '.' . ( $patch ?? '0' );
+		if ( null !== $stage ) {
+			$stage = strtolower( $stage );
+			$core .= '-' . $stage . ( 'src' === $stage ? '' : '.' . ( $serial ?? '0' ) );
+		}
+		return strlen( $core ) <= self::MAX_VERSION_BYTES ? $core : null;
 	}
 
 	private function valid_type( string $type ): bool {

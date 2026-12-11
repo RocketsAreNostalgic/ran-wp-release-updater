@@ -295,6 +295,74 @@ PHP,
 		}
 	}
 
+	public function test_broker_runtime_version_normalization_matches_dependency_runtime_version_exactly(): void {
+		require_once dirname( __DIR__, 2 ) . '/src/Dependency/RuntimeVersion.php';
+		require_once dirname( __DIR__, 2 ) . '/src/Runtime/SelectedRuntimeState.php';
+
+		$php_inputs = array(
+			'8.2',
+			'8.2.0',
+			'8.3.6-0ubuntu0.24.04.1',
+			'8.2.0-2ubuntu1',
+			'8.3.12+deb12u1',
+			'8.2.28-0+deb12u1',
+			'8.2.28-1+ubuntu22.04.1+deb.sury.org+1',
+			'8.2.28-1~deb12u1',
+			'8.2.28~deb12u1',
+			'8.5.7-dev',
+			'8.5.7-dev~deb13u1',
+			'8.5.0~alpha4-1',
+			'8.2.0~rc1-1',
+			'8.4.0RC1',
+			'8.4.0RC1-1+ubuntu24.04.1',
+			'8.4.0RC0',
+			'8.5.7-dev_custom',
+			'not-a-php-version',
+			'',
+			'08.2.0',
+			'8.2.0-beta.01',
+			str_repeat( '1', 101 ),
+		);
+		foreach ( $php_inputs as $input ) {
+			self::assertSame(
+				\RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::php( $input ),
+				\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::normalize_php_version( $input ),
+				'PHP parity mismatch for: ' . $input
+			);
+		}
+
+		$wordpress_inputs = array(
+			'6.5',
+			'6.8.0',
+			'6.8-beta.1',
+			'6.9-beta1-60740',
+			'6.9-beta1',
+			'6.9-alpha-60740-src',
+			'6.9-alpha0',
+			'6.9-alpha1',
+			'6.9-alpha1-60740',
+			'6.9-alpha1-60740-src',
+			'6.9.1-alpha2-src',
+			'6.9-RC1-src',
+			'6.9-rc1',
+			'6.9.1-rc1-src',
+			'6.9.3-src',
+			'6.9.0-beta.1',
+			'6.9-beta1-60740-unsafe',
+			'6.9-rc01',
+			'not-a-wp-version',
+			'',
+			str_repeat( '1', 101 ),
+		);
+		foreach ( $wordpress_inputs as $input ) {
+			self::assertSame(
+				\RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::wordpress( $input ),
+				\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::normalize_word_press_version( $input ),
+				'WordPress parity mismatch for: ' . $input
+			);
+		}
+	}
+
 	public function test_scheduled_activation_keeps_word_press_prereleases_below_the_stable_floor(): void {
 		foreach ( array( '6.5-RC1-60740', '6.5-alpha1', '6.5-alpha1-60740-src' ) as $version ) {
 			$result = $this->probe(

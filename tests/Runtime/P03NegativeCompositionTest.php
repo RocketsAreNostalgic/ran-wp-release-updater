@@ -75,6 +75,72 @@ PHP,
 		self::assertSame( 0, $result['database'] );
 	}
 
+	public function test_header_refresh_failure_keeps_broker_active_and_projects_null_installed_version(): void {
+		$file   = $this->plugin( "Plugin Name: Broken\nVersion: 1.0.0\n" );
+		$result = $this->probe(
+			<<<'PHP'
+$registrar = require $data['bootstrap'];
+$handle    = $registrar->plugin( 'github', $data['installed'], 'acme/example', '123456789', 'stable', 'manual' );
+$handle->register();
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker->activate(
+	array(
+		'php_version'       => PHP_VERSION,
+		'runtime_protocol'  => 11,
+		'wordpress_version' => '6.8.0',
+	)
+);
+$check_report   = null;
+$refresh_report = null;
+foreach ( $GLOBALS['p03_hooks'] as $entry ) {
+	if ( 'ran_wp_release_updater_check_releases_v1' === $entry['hook'] ) {
+		$check_report = ( $entry['callback'] )( null, 'plugin', 'plugin/main.php' );
+	}
+}
+$after_check = array(
+	'broker_state' => $broker->diagnostics()['state'],
+	'status'       => $handle->status(),
+);
+foreach ( $GLOBALS['p03_hooks'] as $entry ) {
+	if ( 'ran_wp_release_updater_refresh_target_v1' === $entry['hook'] ) {
+		$refresh_report = ( $entry['callback'] )( null, 'plugin', 'plugin/main.php' );
+	}
+}
+$after_refresh = array(
+	'broker_state' => $broker->diagnostics()['state'],
+	'status'       => $handle->status(),
+);
+echo json_encode(
+	array(
+		'check_report'   => $check_report,
+		'after_check'    => $after_check,
+		'refresh_report' => $refresh_report,
+		'after_refresh'  => $after_refresh,
+	)
+);
+PHP,
+			array( 'installed' => $file )
+		);
+
+		self::assertSame( 'failed', $result['check_report']['status'] );
+		self::assertSame( 'installed_header_missing', $result['check_report']['reason'] );
+		self::assertNull( $result['check_report']['installed_version'] );
+		self::assertSame( 'active', $result['after_check']['broker_state'] );
+		self::assertSame( 'active', $result['after_check']['status']['state'] );
+		self::assertSame( 'target_active', $result['after_check']['status']['code'] );
+		self::assertNull( $result['after_check']['status']['native']['installed_version'] );
+		self::assertSame( 'installed_header_missing', $result['after_check']['status']['native']['failure_code'] );
+
+		self::assertSame( 'failed', $result['refresh_report']['status'] );
+		self::assertSame( 'installed_header_missing', $result['refresh_report']['reason'] );
+		self::assertNull( $result['refresh_report']['installed_version'] );
+		self::assertSame( 'active', $result['after_refresh']['broker_state'] );
+		self::assertSame( 'active', $result['after_refresh']['status']['state'] );
+		self::assertSame( 'target_active', $result['after_refresh']['status']['code'] );
+		self::assertNull( $result['after_refresh']['status']['native']['installed_version'] );
+		self::assertSame( 'installed_header_missing', $result['after_refresh']['status']['native']['failure_code'] );
+	}
+
 	/** @return array<string,array{string,string,string}> */
 	public static function malformed_installed_package_cases(): array {
 		return array(

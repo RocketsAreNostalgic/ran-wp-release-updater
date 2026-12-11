@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Runtime;
 
-use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RuntimeException;
 
-require_once dirname( __DIR__ ) . '/Dependency/RuntimeVersion.php';
+require_once __DIR__ . '/SelectedRuntimeState.php';
 
 /**
  * Internal parser, integrity verifier and deterministic selector for physical runtime copies.
@@ -58,16 +57,12 @@ final class RuntimeCopySelector {
 		$this->version( $facts['package_version'] );
 		$this->version( $facts['php_floor'] );
 		$this->version( $facts['wordpress_floor'] );
-		$source               = $root . DIRECTORY_SEPARATOR . 'src';
-		$dependency_directory = $source . DIRECTORY_SEPARATOR . 'Dependency';
-		$runtime_directory    = $source . DIRECTORY_SEPARATOR . 'Runtime';
+		$source            = $root . DIRECTORY_SEPARATOR . 'src';
+		$runtime_directory = $source . DIRECTORY_SEPARATOR . 'Runtime';
 		if (
 			is_link( $source )
 			|| ! is_dir( $source )
 			|| realpath( $source ) !== $source
-			|| is_link( $dependency_directory )
-			|| ! is_dir( $dependency_directory )
-			|| realpath( $dependency_directory ) !== $dependency_directory
 			|| is_link( $runtime_directory )
 			|| ! is_dir( $runtime_directory )
 			|| realpath( $runtime_directory ) !== $runtime_directory
@@ -78,7 +73,6 @@ final class RuntimeCopySelector {
 		$runtime = $this->regular_file( $root, 'runtime.php' );
 		foreach (
 			array(
-				'src/Dependency/RuntimeVersion.php',
 				'src/Runtime/RequestBroker.php',
 				'src/Runtime/RuntimeCopySelector.php',
 				'src/Runtime/RequestProtocolValidator.php',
@@ -196,7 +190,7 @@ final class RuntimeCopySelector {
 	}
 
 	private function php_version( string $value ): string {
-		$normalized = RuntimeVersion::php( $value );
+		$normalized = SelectedRuntimeState::normalize_php_version( $value );
 		if ( null === $normalized ) {
 			throw new RuntimeException( 'Invalid runtime version.' );
 		}
@@ -205,7 +199,7 @@ final class RuntimeCopySelector {
 	}
 
 	private function wordpress_version( string $value ): string {
-		$normalized = RuntimeVersion::wordpress( $value );
+		$normalized = SelectedRuntimeState::normalize_word_press_version( $value );
 		if ( null === $normalized ) {
 			throw new RuntimeException( 'Invalid runtime version.' );
 		}

@@ -300,6 +300,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				$result = 'pre_install' === $stage ? $updater->filter_pre_install( $error, $this->extra() ) : $updater->filter_source_selection( $error, '/tmp', null, $this->extra() );
 				self::assertInstanceOf( \WP_Error::class, $result );
 				self::assertSame( $error, $result );
+				// WordPress Core passes the same WP_Error through upgrader_install_package_result next.
+				$final = $updater->capture_install_package_result( $result, $this->extra() );
+				self::assertSame( $error, $final );
+				self::assertNotContains( 'unverified_install_result', $updater->diagnostics() );
 				$updater->finalize_pending_install();
 				self::assertSame( 'foreign_guard_refused', $this->retained_outcome( $updater )['wordpress_code'] );
 				self::assertSame( 'extraction_admitted', $this->retained_outcome( $updater )['last_observed_step'] );
@@ -5551,6 +5555,47 @@ PHP;
 			$projected_dynamic = $updater->filter_cached_update( $stored_dynamic );
 			self::assertInstanceOf( $dynamic_transient::class, $projected_dynamic );
 			self::assertArrayHasKey( 'package/package.php', $projected_dynamic->response );
+		}
+
+		public function test_non_cloneable_custom_offer_object_fails_closed_without_throwing(): void {
+			list( $updater )   = $this->subject();
+			$offer             = $this->offer( $updater );
+			$uncloneable_offer = new class( (string) $offer['package'] ) {
+				public function __construct( public string $package ) {
+				}
+				private function __clone() {
+				}
+			};
+
+			// 1. Storing a transient containing an uncloneable offer omits it from metadata cache without throwing.
+			$to_store = (object) array(
+				'checked'  => array( 'package/package.php' => '1.0.0' ),
+				'response' => array( 'package/package.php' => $uncloneable_offer ),
+			);
+			$stored   = $updater->filter_store_update( $to_store );
+			self::assertInstanceOf( \stdClass::class, $stored );
+			self::assertArrayNotHasKey( 'package/package.php', $stored->response );
+			self::assertFalse( isset( $stored->ran_wp_release_updater_metadata_offers['package/package.php'] ) );
+
+			// 2. Reading a cached transient already holding an uncloneable offer does not throw Error on clone.
+			$pre_cached = (object) array(
+				'checked'                                => array(),
+				'response'                               => array(),
+				'ran_wp_release_updater_metadata_offers' => array(
+					'package/package.php' => array(
+						'offer'   => $uncloneable_offer,
+						'checked' => '1.0.0',
+					),
+				),
+			);
+			$projected  = $updater->filter_cached_update( $pre_cached );
+			self::assertSame( $pre_cached, $projected );
+			self::assertSame( array(), $projected->response );
+
+			// 3. Re-saving that transient prunes the uncloneable cached entry cleanly.
+			$pruned = $updater->filter_store_update( $pre_cached );
+			self::assertInstanceOf( \stdClass::class, $pruned );
+			self::assertSame( array(), $pruned->ran_wp_release_updater_metadata_offers );
 		}
 		/** @return array<string,mixed> */
 		private function retained_outcome( NativePackageUpdater $updater ): array {
