@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.28](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.27...v1.0.0-beta.28) (2026-12-11)
+
+
+### Bug Fixes
+
+* harden runtime selection, version sync, and error handling ([#252](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/252)) ([9122318](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/91223188c68f0483b15a232e161e687a443f62b1))
+
 ## [1.0.0-beta.27](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.26...v1.0.0-beta.27) (2026-12-08)
 
 
