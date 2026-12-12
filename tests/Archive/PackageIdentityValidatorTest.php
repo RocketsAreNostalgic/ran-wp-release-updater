@@ -287,12 +287,22 @@ PHP;
 	}
 
 	/** @param array<string,mixed>|null $result */
-	private function assert_rejected( ?array $result, ?string $reason = null ): void {
+	private function assert_rejected( ?array $result, ?string $reason = null, ?string $detail = null, bool $check_detail = false ): void {
 		self::assertIsArray( $result );
 		self::assertArrayNotHasKey( 'package_root', $result );
-		self::assertIsString( $result['reason'] ?? null );
+		self::assertIsArray( $result['rejections'] ?? null );
+		self::assertNotSame( array(), $result['rejections'] );
+		self::assertTrue( array_is_list( $result['rejections'] ) );
+		$first = $result['rejections'][0];
+		self::assertIsArray( $first );
+		self::assertIsString( $first['reason'] ?? null );
 		if ( null !== $reason ) {
-			self::assertSame( $reason, $result['reason'] );
+			self::assertCount( 1, $result['rejections'] );
+			self::assertSame( $reason, $first['reason'] );
+		}
+		if ( $check_detail ) {
+			self::assertArrayHasKey( 'detail', $first );
+			self::assertSame( $detail, $first['detail'] );
 		}
 	}
 
@@ -401,6 +411,119 @@ PHP;
 		}
 	}
 
+	public function test_prospective_inspection_reports_every_independent_header_failure_in_check_order(): void {
+		$validator = new PackageIdentityValidator();
+
+		$all_four_plugin = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 2.0.0\nUpdate URI: https://updates.example.test/owner/other\nRequires PHP: 9.0\nRequires at least: 7.5\n*/",
+			)
+		);
+		self::assertSame(
+			array(
+				'rejections' => array(
+					array(
+						'reason' => 'header_update_uri_mismatch',
+						'detail' => 'https://updates.example.test/owner/other',
+					),
+					array(
+						'reason' => 'header_version_mismatch',
+						'detail' => 'found 2.0.0, expected 1.0.0',
+					),
+					array(
+						'reason' => 'header_requires_php_unmet',
+						'detail' => '9.0',
+					),
+					array(
+						'reason' => 'header_requires_wp_unmet',
+						'detail' => '7.5',
+					),
+				),
+			),
+			$this->prospective_plugin( $all_four_plugin )
+		);
+
+		$all_four_theme = $this->archive(
+			array(
+				'example-theme/style.css' => "/*\nTheme Name: Example Theme\nVersion: 0.9.0\nUpdate URI: https://updates.example.test/owner/wrong-theme\nRequires PHP: 8.9\nRequires at least: 7.2\n*/",
+			)
+		);
+		self::assertSame(
+			array(
+				'rejections' => array(
+					array(
+						'reason' => 'header_update_uri_mismatch',
+						'detail' => 'https://updates.example.test/owner/wrong-theme',
+					),
+					array(
+						'reason' => 'header_version_mismatch',
+						'detail' => 'found 0.9.0, expected 1.0.0',
+					),
+					array(
+						'reason' => 'header_requires_php_unmet',
+						'detail' => '8.9',
+					),
+					array(
+						'reason' => 'header_requires_wp_unmet',
+						'detail' => '7.2',
+					),
+				),
+			),
+			$validator->inspect_prospective( $this->prospective_policy( $all_four_theme, 'theme' ), $all_four_theme )
+		);
+
+		$uri_and_version = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.1\nUpdate URI: https://evil.example.test/owner/package\nRequires PHP: 8.2\nRequires at least: 6.8\n*/",
+			)
+		);
+		self::assertSame(
+			array(
+				'rejections' => array(
+					array(
+						'reason' => 'header_update_uri_mismatch',
+						'detail' => null,
+					),
+					array(
+						'reason' => 'header_version_mismatch',
+						'detail' => 'found 1.0.1, expected 1.0.0',
+					),
+				),
+			),
+			$this->prospective_plugin( $uri_and_version )
+		);
+
+		$php_and_wp = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\nRequires PHP: 8.4\nRequires at least: 6.9\n*/",
+			)
+		);
+		self::assertSame(
+			array(
+				'rejections' => array(
+					array(
+						'reason' => 'header_requires_php_unmet',
+						'detail' => '8.4',
+					),
+					array(
+						'reason' => 'header_requires_wp_unmet',
+						'detail' => '6.9',
+					),
+				),
+			),
+			$this->prospective_plugin( $php_and_wp )
+		);
+
+		// Blocking archive failure stops immediately without evaluating header comparisons.
+		$unsafe_with_bad_headers = $this->archive(
+			array(
+				'example-plugin/../evil.php'        => '<?php',
+				'example-plugin/example-plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 2.0.0\nUpdate URI: https://updates.example.test/owner/other\nRequires PHP: 9.0\nRequires at least: 7.5\n*/",
+			)
+		);
+		$this->assert_rejected( $this->prospective_plugin( $unsafe_with_bad_headers ), 'archive_path_unsafe' );
+	}
+
 	/** @return array<string,array{string,?string}> */
 	public static function update_uri_detail_provider(): array {
 		return array(
@@ -418,8 +541,7 @@ PHP;
 		$header  = "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: " . $uri . "\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
 		$archive = $this->archive( array( 'example-plugin/example-plugin.php' => $header ) );
 		$result  = $this->prospective_plugin( $archive );
-		$this->assert_rejected( $result, 'header_update_uri_mismatch' );
-		self::assertSame( $detail, is_array( $result ) && array_key_exists( 'detail', $result ) ? $result['detail'] : 'missing' );
+		$this->assert_rejected( $result, 'header_update_uri_mismatch', $detail, true );
 	}
 
 	/** @return array<string,array{string,string,?string}> */
@@ -442,8 +564,7 @@ PHP;
 		$header  = str_replace( "\n", $ending, "<?php\n/*\n" . $body . '*/' );
 		$archive = $this->archive( array( 'example-plugin/example-plugin.php' => $header ) );
 		$result  = $this->prospective_plugin( $archive );
-		$this->assert_rejected( $result, $reason );
-		self::assertSame( $detail, is_array( $result ) && array_key_exists( 'detail', $result ) ? $result['detail'] : 'missing' );
+		$this->assert_rejected( $result, $reason, $detail, true );
 	}
 
 	public function test_prospective_inspection_keeps_cross_type_headers_and_rejects_replacement(): void {
@@ -493,8 +614,7 @@ PHP;
 			)
 		);
 		$plugin_result = $validator->inspect_prospective( $this->prospective_policy( $theme_archive, 'plugin' ), $theme_archive );
-		$this->assert_rejected( $plugin_result, 'package_type_mismatch' );
-		self::assertNull( is_array( $plugin_result ) && array_key_exists( 'detail', $plugin_result ) ? $plugin_result['detail'] : 'missing' );
+		$this->assert_rejected( $plugin_result, 'package_type_mismatch', null, true );
 
 		$plugin_archive = $this->archive(
 			array(
@@ -502,8 +622,7 @@ PHP;
 			)
 		);
 		$theme_result   = $validator->inspect_prospective( $this->prospective_policy( $plugin_archive, 'theme' ), $plugin_archive );
-		$this->assert_rejected( $theme_result, 'package_type_mismatch' );
-		self::assertNull( is_array( $theme_result ) && array_key_exists( 'detail', $theme_result ) ? $theme_result['detail'] : 'missing' );
+		$this->assert_rejected( $theme_result, 'package_type_mismatch', null, true );
 
 		// Plugin ZIP that also carries a plain root style.css (without Theme Name) in either ZIP entry order.
 		foreach (
@@ -532,8 +651,7 @@ PHP;
 		) {
 			$archive = $this->archive( $entries );
 			$result  = $validator->inspect_prospective( $this->prospective_policy( $archive, 'theme' ), $archive );
-			$this->assert_rejected( $result, 'package_type_mismatch' );
-			self::assertNull( is_array( $result ) && array_key_exists( 'detail', $result ) ? $result['detail'] : 'missing', $label );
+			$this->assert_rejected( $result, 'package_type_mismatch', null, true );
 		}
 	}
 
@@ -652,7 +770,7 @@ PHP;
 			$archive = $this->archive( $entries );
 			$result  = $validator->inspect_prospective( $this->prospective_policy( $archive, 'plugin' ), $archive );
 			$this->assert_rejected( $result, $expected_reason );
-			self::assertSame( $expected_reason, $result['reason'] ?? null, $label );
+			self::assertSame( $expected_reason, $result['rejections'][0]['reason'] ?? null, $label );
 		}
 
 		$theme_cases = array(
@@ -710,7 +828,7 @@ PHP;
 			$archive = $this->archive( $entries );
 			$result  = $validator->inspect_prospective( $this->prospective_policy( $archive, 'theme' ), $archive );
 			$this->assert_rejected( $result, $expected_reason );
-			self::assertSame( $expected_reason, $result['reason'] ?? null, $label );
+			self::assertSame( $expected_reason, $result['rejections'][0]['reason'] ?? null, $label );
 		}
 	}
 
@@ -985,7 +1103,7 @@ PHP;
 			$prospective_83['php_runtime_version'] = $php_version;
 			$rejected                              = $validator->inspect_prospective( $prospective_83, $archive_83 );
 			self::assertIsArray( $rejected );
-			self::assertSame( 'header_requires_php_unmet', $rejected['reason'] ?? null, $php_version );
+			self::assertSame( 'header_requires_php_unmet', $rejected['rejections'][0]['reason'] ?? null, $php_version );
 		}
 	}
 
@@ -1013,7 +1131,7 @@ PHP;
 		$split_php_zip    = $this->archive( array( 'example-plugin/example-plugin.php' => $split_php_header ) );
 		$prospective_php  = $this->prospective_plugin( $split_php_zip );
 		self::assertIsArray( $prospective_php );
-		self::assertSame( 'header_requires_php_unmet', $prospective_php['reason'] ?? null );
+		self::assertSame( 'header_requires_php_unmet', $prospective_php['rejections'][0]['reason'] ?? null );
 		self::assertSame(
 			'archive_php_requirement_incompatible',
 			$validator->validate( $this->descriptor( $split_php_zip, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $split_php_zip )->code()
@@ -1023,7 +1141,7 @@ PHP;
 		$split_wp_zip    = $this->archive( array( 'example-plugin/example-plugin.php' => $split_wp_header ) );
 		$prospective_wp  = $this->prospective_plugin( $split_wp_zip );
 		self::assertIsArray( $prospective_wp );
-		self::assertSame( 'header_requires_wp_unmet', $prospective_wp['reason'] ?? null );
+		self::assertSame( 'header_requires_wp_unmet', $prospective_wp['rejections'][0]['reason'] ?? null );
 		self::assertSame(
 			'archive_wordpress_requirement_incompatible',
 			$validator->validate( $this->descriptor( $split_wp_zip, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $split_wp_zip )->code()
@@ -1046,7 +1164,7 @@ PHP;
 		$hash_comment_zip    = $this->archive( array( 'example-plugin/example-plugin.php' => $hash_comment_header ) );
 		$prospective_hash    = $this->prospective_plugin( $hash_comment_zip );
 		self::assertIsArray( $prospective_hash );
-		self::assertSame( 'header_requires_php_unmet', $prospective_hash['reason'] ?? null );
+		self::assertSame( 'header_requires_php_unmet', $prospective_hash['rejections'][0]['reason'] ?? null );
 
 		$attribute_header = "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\n#[AllowDynamicProperties]\n/**\n * Requires PHP: 99.0\n */\nclass Example_Attr {}\n";
 		$attribute_zip    = $this->archive( array( 'example-plugin/example-plugin.php' => $attribute_header ) );
@@ -1614,8 +1732,7 @@ PHP;
 		$overflow_policy                           = $this->prospective_policy( $expanded_overflow, 'plugin' );
 		$overflow_policy['maximum_artifact_bytes'] = $overflow_size;
 		$overflow_result                           = $validator->inspect_prospective( $overflow_policy, $expanded_overflow );
-		$this->assert_rejected( $overflow_result, 'archive_size_limit' );
-		self::assertSame( 'archive_expanded_limit', $overflow_result['detail'] ?? null );
+		$this->assert_rejected( $overflow_result, 'archive_size_limit', 'archive_expanded_limit', true );
 
 		$dir_payload = $this->archive(
 			array(
@@ -1704,7 +1821,7 @@ PHP;
 		);
 	}
 
-	/** @return array{package_root:string,main_file:string}|array{reason:string,detail:?string}|null */
+	/** @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null */
 	private function prospective_plugin( string $archive ): ?array {
 		return ( new PackageIdentityValidator() )->inspect_prospective(
 			$this->prospective_policy( $archive, 'plugin' ),

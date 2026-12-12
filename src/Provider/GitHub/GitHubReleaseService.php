@@ -201,7 +201,7 @@ final class GitHubReleaseService {
 				$this->assert_live();
 			} catch ( ReleaseFailure $failure ) {
 				$clean = $artifact->discard() || $artifact->discard();
-				throw new ReleaseFailure( $failure->release_code, $failure->retry_after, $clean ? 'complete' : 'failed', $failure );
+				throw new ReleaseFailure( $failure->release_code, $failure->retry_after, $clean ? 'complete' : 'failed', $failure, null, null, $failure->rejections );
 			}
 			return array(
 				'inspection' => $fresh->to_array(),
@@ -501,8 +501,8 @@ final class GitHubReleaseService {
 			if ( ! is_array( $package ) ) {
 				throw new ReleaseFailure( 'operation_failed' );
 			}
-			if ( isset( $package['reason'] ) ) {
-				throw ReleaseFailure::rejected( $package['reason'], $package['detail'] );
+			if ( isset( $package['rejections'] ) ) {
+				throw ReleaseFailure::rejected_all( $package['rejections'] );
 			}
 			$inspection = ProspectiveReleaseInspection::create(
 				array(
@@ -840,7 +840,7 @@ final class GitHubReleaseService {
 	private function post_allocation_failure( \Throwable $exception, bool $clean ): ReleaseFailure {
 		$cleanup = $clean ? 'complete' : 'failed';
 		if ( $exception instanceof ReleaseFailure ) {
-			return new ReleaseFailure( $exception->release_code, $exception->retry_after, $cleanup, $exception, $exception->rejection_reason, $exception->rejection_detail );
+			return new ReleaseFailure( $exception->release_code, $exception->retry_after, $cleanup, $exception, null, null, $exception->rejections );
 		}
 		if ( $exception instanceof GitHubReleaseReadUnavailable ) {
 			return new ReleaseFailure( 'operation_failed', null, $cleanup, $exception );
@@ -1095,31 +1095,49 @@ final class GitHubReleaseService {
 			throw ReleaseFailure::rejected( array() === $matches ? 'no_package_zip' : 'multiple_package_zips', (string) count( $matches ) . ' ZIP assets' );
 		}
 
-		$asset    = $matches[0];
-		$identity = self::provider_identity( $asset['id'] ?? null );
-		$size     = self::provider_positive_integer( $asset['size'] ?? null );
-		$digest   = is_string( $asset['digest'] ?? null )
+		$asset      = $matches[0];
+		$identity   = self::provider_identity( $asset['id'] ?? null );
+		$size       = self::provider_positive_integer( $asset['size'] ?? null );
+		$digest     = is_string( $asset['digest'] ?? null )
 			? strtolower( $asset['digest'] )
 			: '';
+		$sha256     = 1 === preg_match( '/\Asha256:([a-f0-9]{64})\z/D', $digest, $digest_match )
+			? $digest_match[1]
+			: null;
+		$rejections = array();
 		if ( null === $identity || null === $size ) {
-			throw ReleaseFailure::rejected( 'asset_metadata_invalid' );
+			$rejections[] = array(
+				'reason' => 'asset_metadata_invalid',
+				'detail' => null,
+			);
 		}
-		if ( $size > $this->binding['maximum_artifact_bytes'] ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw ReleaseFailure::rejected( 'asset_too_large', $size . ' bytes, limit ' . $this->binding['maximum_artifact_bytes'] );
+		if ( null !== $size && $size > $this->binding['maximum_artifact_bytes'] ) {
+			$rejections[] = array(
+				'reason' => 'asset_too_large',
+				'detail' => $size . ' bytes, limit ' . $this->binding['maximum_artifact_bytes'],
+			);
 		}
 		if ( 'uploaded' !== ( $asset['state'] ?? null ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw ReleaseFailure::rejected( 'asset_not_uploaded', is_string( $asset['state'] ?? null ) ? 'state ' . $asset['state'] : null );
+			$rejections[] = array(
+				'reason' => 'asset_not_uploaded',
+				'detail' => is_string( $asset['state'] ?? null ) ? 'state ' . $asset['state'] : null,
+			);
 		}
-		if ( 1 !== preg_match( '/\Asha256:([a-f0-9]{64})\z/D', $digest, $digest_match ) ) {
-			throw ReleaseFailure::rejected( 'digest_missing' );
+		if ( null === $sha256 ) {
+			$rejections[] = array(
+				'reason' => 'digest_missing',
+				'detail' => null,
+			);
+		}
+		if ( array() !== $rejections || null === $identity || null === $size || null === $sha256 ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			throw ReleaseFailure::rejected_all( $rejections );
 		}
 
 		return array(
 			'identity' => $identity,
 			'name'     => $asset['name'],
-			'sha256'   => $digest_match[1],
+			'sha256'   => $sha256,
 			'size'     => $size,
 		);
 	}

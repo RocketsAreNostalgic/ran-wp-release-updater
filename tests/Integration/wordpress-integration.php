@@ -625,14 +625,15 @@ function ran_wp_release_updater_test_runtime_files( string $source ): array {
 /**
  * @return array<array-key,mixed>
  */
-function ran_wp_release_updater_test_verify_runtime( string $source ): array {
+function ran_wp_release_updater_test_verify_runtime( string $source, int $expected_protocol = 12 ): array {
 	$runtime = ran_wp_release_updater_test_read_json( $source . '/runtime-copy.json' );
 	$payload = '';
 	foreach ( ran_wp_release_updater_test_runtime_files( $source ) as $file ) {
 		$payload .= $file . "\0" . hash_file( 'sha256', $source . '/' . $file ) . "\n";
 	}
+	$protocol = $runtime['runtime_protocol'] ?? null;
 	ran_wp_release_updater_test_require_fact(
-		11 === ( $runtime['runtime_protocol'] ?? null )
+		$expected_protocol === $protocol
 		&& hash( 'sha256', $payload ) === ( $runtime['package_revision'] ?? null ),
 		'Runtime manifest does not match the current source bytes.'
 	);
@@ -1198,7 +1199,7 @@ function ran_wp_release_updater_test_installed_metadata_cache( array $arguments,
 		}
 		ran_wp_release_updater_test_write_file( $path, $bytes );
 	}
-	ran_wp_release_updater_test_verify_runtime( $historical );
+	ran_wp_release_updater_test_verify_runtime( $historical, 11 );
 	foreach ( array( 'write', 'warm', 'historical', 'incompatible', 'install' ) as $phase ) {
 		$output = $metadata_cache . '-' . $phase . '.json';
 		ran_wp_release_updater_test_command(
@@ -1281,6 +1282,15 @@ function ran_wp_release_updater_test_installed_offer_release( string $source, st
 		$site = ran_wp_release_updater_test_create_site( $wordpress, $base . '/site', $database, $socket );
 		ran_wp_release_updater_test_install_wordpress( $wp_command, $site, $password, false );
 		ran_wp_release_updater_test_copy_runtime( $source, $site . '/wp-content/plugins/ran-wp-release-updater' );
+		$peer = $site . '/wp-content/peer-updater';
+		if ( null !== $first ) {
+			ran_wp_release_updater_test_copy_runtime( $source, $peer );
+			$peer_manifest                    = ran_wp_release_updater_test_read_json( $peer . '/runtime-copy.json' );
+			$peer_manifest['package_version'] = '0.1.0-beta.1';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves the exact runtime-copy manifest format.
+			ran_wp_release_updater_test_write_file( $peer . '/runtime-copy.json', json_encode( $peer_manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES ) . "\n" );
+			ran_wp_release_updater_test_verify_runtime( $peer );
+		}
 		$current_boot = "require_once WP_PLUGIN_DIR . '/ran-wp-release-updater/bootstrap.php';\n";
 		$old_boot     = null === $first ? '' : "require_once getenv( 'RAN_UPDATER_METADATA_CACHE_HISTORICAL' ) . '/bootstrap.php';\n";
 		ran_wp_release_updater_test_write_file( $site . '/wp-content/mu-plugins/offer-release-runtime.php', "<?php\n" . ( 'historical' === $first ? $old_boot . $current_boot : $current_boot . $old_boot ) );
@@ -1294,8 +1304,8 @@ function ran_wp_release_updater_test_installed_offer_release( string $source, st
 				'RAN_WP_RELEASE_UPDATER_OFFER_TYPE'      => $type,
 				'RAN_WP_RELEASE_UPDATER_OFFER_MODE'      => $mode,
 				'RAN_WP_RELEASE_UPDATER_OFFER_DIRECTION' => $direction,
-				'RAN_UPDATER_METADATA_CACHE_HISTORICAL'  => $historical,
-				'RAN_UPDATER_BROKER_ROOT'                => 'historical' === $first ? $historical : $site . '/wp-content/plugins/ran-wp-release-updater',
+				'RAN_UPDATER_METADATA_CACHE_HISTORICAL'  => null === $first ? $historical : $peer,
+				'RAN_UPDATER_BROKER_ROOT'                => 'historical' === $first ? $peer : $site . '/wp-content/plugins/ran-wp-release-updater',
 				'RAN_WP_RELEASE_UPDATER_OFFER_OUTPUT'    => $output,
 			)
 		);

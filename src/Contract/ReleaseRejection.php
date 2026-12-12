@@ -15,6 +15,7 @@ final class ReleaseRejection {
 
 	private const LISTING_REASONS = array( 'release_metadata_invalid', 'release_immutable_invalid', 'release_publication_invalid', 'release_page_invalid', 'release_draft', 'tag_not_version', 'prerelease_not_allowed' );
 	public const MAX_DETAIL       = 120;
+	public const MAX_REJECTIONS   = 16;
 	public const REASONS          = array(
 		'release_draft'              => false,
 		'tag_not_version'            => true,
@@ -88,6 +89,45 @@ final class ReleaseRejection {
 
 	public static function valid( string $reason ): bool {
 		return array_key_exists( $reason, self::REASONS );
+	}
+
+	/**
+	 * Normalizes, deduplicates, and screens an ordered list of rejections, preserving first-seen order.
+	 *
+	 * Malformed entries and unknown reasons are dropped; each valid reason has its detail screened
+	 * through detail() (non-string details become null), identical screened (reason, detail) pairs
+	 * are deduplicated before enforcing MAX_REJECTIONS.
+	 *
+	 * @param array<array-key,mixed> $rejections
+	 * @return list<array{reason:string,detail:?string}>
+	 */
+	public static function normalize_list( array $rejections ): array {
+		$normalized = array();
+		$seen       = array();
+		foreach ( $rejections as $item ) {
+			if ( ! is_array( $item ) || ! isset( $item['reason'] ) || ! is_string( $item['reason'] ) ) {
+				continue;
+			}
+			$reason = $item['reason'];
+			if ( ! self::valid( $reason ) ) {
+				continue;
+			}
+			$raw_detail = $item['detail'] ?? null;
+			$detail     = is_string( $raw_detail ) ? self::detail( $reason, $raw_detail ) : null;
+			$key        = $reason . "\0" . ( null === $detail ? '0' : '1' . $detail );
+			if ( isset( $seen[ $key ] ) ) {
+				continue;
+			}
+			$seen[ $key ] = true;
+			$normalized[] = array(
+				'reason' => $reason,
+				'detail' => $detail,
+			);
+			if ( self::MAX_REJECTIONS === count( $normalized ) ) {
+				break;
+			}
+		}
+		return $normalized;
 	}
 
 	/**

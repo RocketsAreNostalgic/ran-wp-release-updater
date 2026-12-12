@@ -34,7 +34,7 @@ final class PackageIdentityValidator {
 
 	/**
 	 * @param array<string,mixed> $policy
-	 * @return array{package_root:string,main_file:string}|array{reason:string,detail:?string}|null A package, a closed rejection reason, or null for a failure with no safe reason.
+	 * @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null A package, ordered closed rejection reasons, or null for a failure with no safe reason.
 	 */
 	public function inspect_prospective( array $policy, string $archive_path ): ?array {
 		if ( count( $policy ) !== count( self::PROSPECTIVE_POLICY_KEYS ) ) {
@@ -148,16 +148,36 @@ final class PackageIdentityValidator {
 				$version   = $parsed['headers']['Version'] ?? '';
 				$php       = '' !== ( $parsed['headers']['RequiresPHP'] ?? '' ) ? $parsed['headers']['RequiresPHP'] : null;
 				$wordpress = '' !== ( $parsed['headers']['RequiresWP'] ?? '' ) ? $parsed['headers']['RequiresWP'] : null;
-				$failed    = match ( true ) {
-					CanonicalUpdateUri::canonicalize( $uri ) !== $policy['canonical_update_uri'] => array( 'header_update_uri_mismatch', self::uri_detail( $uri, $policy['canonical_update_uri'] ) ),
-					0 !== ReleaseVersion::compare( $version, $policy['version'] ) => array( 'header_version_mismatch', 'found ' . $version . ', expected ' . $policy['version'] ),
-					null !== $php && ! self::meets_php_requirement( $policy['php_runtime_version'], $php ) => array( 'header_requires_php_unmet', $php ),
-					null !== $wordpress && ! self::meets_requirement( $policy['wordpress_runtime_version'], $wordpress ) => array( 'header_requires_wp_unmet', $wordpress ),
-					null !== $candidate => array( 'header_plugin_ambiguous', null ),
-					default => null,
-				};
-				if ( null !== $failed ) {
-					return self::rejected( $failed[0], $failed[1] );
+				$failures  = array();
+				if ( CanonicalUpdateUri::canonicalize( $uri ) !== $policy['canonical_update_uri'] ) {
+					$failures[] = array(
+						'reason' => 'header_update_uri_mismatch',
+						'detail' => self::uri_detail( $uri, $policy['canonical_update_uri'] ),
+					);
+				}
+				if ( 0 !== ReleaseVersion::compare( $version, $policy['version'] ) ) {
+					$failures[] = array(
+						'reason' => 'header_version_mismatch',
+						'detail' => 'found ' . $version . ', expected ' . $policy['version'],
+					);
+				}
+				if ( null !== $php && ! self::meets_php_requirement( $policy['php_runtime_version'], $php ) ) {
+					$failures[] = array(
+						'reason' => 'header_requires_php_unmet',
+						'detail' => $php,
+					);
+				}
+				if ( null !== $wordpress && ! self::meets_requirement( $policy['wordpress_runtime_version'], $wordpress ) ) {
+					$failures[] = array(
+						'reason' => 'header_requires_wp_unmet',
+						'detail' => $wordpress,
+					);
+				}
+				if ( array() !== $failures ) {
+					return self::rejected_all( $failures );
+				}
+				if ( null !== $candidate ) {
+					return self::rejected( 'header_plugin_ambiguous' );
 				}
 				$candidate = array(
 					'package_root' => $root,
@@ -190,12 +210,24 @@ final class PackageIdentityValidator {
 		return null !== $canonical && $host( $canonical ) === $host( $expected ) ? $canonical : null;
 	}
 
-	/** @return array{reason:string,detail:?string} */
+	/** @return array{rejections:non-empty-list<array{reason:string,detail:?string}>} */
 	private static function rejected( string $reason, ?string $detail = null ): array {
-		return array(
-			'reason' => $reason,
-			'detail' => $detail,
+		return self::rejected_all(
+			array(
+				array(
+					'reason' => $reason,
+					'detail' => $detail,
+				),
+			)
 		);
+	}
+
+	/**
+	 * @param non-empty-list<array{reason:string,detail:?string}> $rejections
+	 * @return array{rejections:non-empty-list<array{reason:string,detail:?string}>}
+	 */
+	private static function rejected_all( array $rejections ): array {
+		return array( 'rejections' => $rejections );
 	}
 
 	private static function has_non_empty_header( string $contents, string $label ): bool {

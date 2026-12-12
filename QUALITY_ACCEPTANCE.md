@@ -649,11 +649,16 @@ metadata advance together. Purpose-built protocol-7 coexistence fixtures join th
 existing incompatible-generation tests in both load orders. Older validators are
 not widened or bypassed; publication and downstream adoption remain separate gates.
 
-## Prospective rejection reasons (#155)
+## Prospective rejection reasons (#155, historical protocol 7–11 record)
 
-Rejected prospective inspections can name a closed reason and one bounded detail
+Historical record through protocol 11: protocol 12 replaces the singular
+`rejection` envelope key with the ordered `rejections` list, and protocols 11
+and 12 fail closed when loaded together in either physical load order (see
+`Multi-rejection inspection boundary` below).
+
+Rejected prospective inspections could name a closed reason and one bounded detail
 (`Contract\ReleaseRejection`) in an opt-in sixth `rejection` envelope key. The
-runtime protocol stays 7. A protocol-7 bootstrap validates the five-key envelope
+runtime protocol stayed 7 at introduction. A protocol-7 bootstrap validates the five-key envelope
 exactly and latches the runtime unavailable on any other shape, and the broker
 validates the source handle's public methods exactly, so neither an extra key nor
 an extra method can be added unconditionally without breaking mixed copies. The
@@ -712,3 +717,14 @@ native configuration and the public inspection wire. File-name limits and the
 255-byte installed-identity bound remain unchanged. Protocol 11 separates this
 wider wire contract from protocol 10 in both physical load orders. The protocol-10
 fixture preserves the reviewed, unreleased report runtime, not a fabricated release.
+
+
+## Multi-rejection inspection boundary
+
+Protocol 12 changes the opt-in release-source rejection envelope from singular
+`rejection` to ordered non-empty list `rejections` (bounded at 16 items, `null`
+outside known `package_incompatible` failures) so every independent single-asset
+listing failure and every independent package-header comparison failure is reported
+together in check order while blocking failures still stop immediately. Protocol 12
+separates this wire contract from protocol 11 in both physical load orders; the
+protocol-11 fixture preserves the reviewed v1.0.0-beta.28 runtime bytes.
