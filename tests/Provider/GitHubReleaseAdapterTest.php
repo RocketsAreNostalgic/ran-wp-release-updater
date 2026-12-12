@@ -293,7 +293,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => '8.2.0',
-						'runtime_protocol'  => 11,
+						'runtime_protocol'  => 12,
 						'wordpress_version' => '6.8.0',
 					)
 				)
@@ -372,7 +372,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => PHP_VERSION,
-						'runtime_protocol'  => 11,
+						'runtime_protocol'  => 12,
 						'wordpress_version' => '6.8.0',
 					)
 				)['code']
@@ -467,7 +467,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => PHP_VERSION,
-						'runtime_protocol'  => 11,
+						'runtime_protocol'  => 12,
 						'wordpress_version' => '6.8.0',
 					)
 				)['code']
@@ -1209,10 +1209,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$inspected = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame(
 				array(
-					'reason' => 'digest_missing',
-					'detail' => null,
+					array(
+						'reason' => 'digest_missing',
+						'detail' => null,
+					),
 				),
-				$inspected['rejection']
+				$inspected['rejections']
 			);
 			self::assertCount( 3, $GLOBALS['ran_github_requests'] );
 		}
@@ -1357,10 +1359,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 'package_incompatible', $result['code'] );
 			self::assertSame(
 				array(
-					'reason' => 'tag_not_version',
-					'detail' => $detail,
+					array(
+						'reason' => 'tag_not_version',
+						'detail' => $detail,
+					),
 				),
-				$result['rejection']
+				$result['rejections']
 			);
 		}
 
@@ -1375,10 +1379,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame(
 				array(
-					'reason' => 'header_update_uri_mismatch',
-					'detail' => null,
+					array(
+						'reason' => 'header_update_uri_mismatch',
+						'detail' => null,
+					),
 				),
-				$result['rejection']
+				$result['rejections']
 			);
 		}
 
@@ -1400,10 +1406,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 'complete', $rejected['cleanup_status'] );
 			self::assertSame(
 				array(
-					'reason' => 'header_plugin_ambiguous',
-					'detail' => null,
+					array(
+						'reason' => 'header_plugin_ambiguous',
+						'detail' => null,
+					),
 				),
-				$rejected['rejection']
+				$rejected['rejections']
 			);
 			$this->assert_all_temporary_paths_absent();
 		}
@@ -1568,7 +1576,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 'rate_limited', $limited['code'] );
 			self::assertSame( 30, $limited['retry_after'] );
 			self::assertSame( 'complete', $limited['cleanup_status'] );
-			self::assertNull( $limited['rejection'] );
+			self::assertNull( $limited['rejections'] );
 			self::assertCount( 1, $GLOBALS['ran_github_temp_paths'] );
 			self::assertFileDoesNotExist( $GLOBALS['ran_github_temp_paths'][0] );
 		}
@@ -1731,10 +1739,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( $cleanup, $rejected['cleanup_status'] );
 			self::assertSame(
 				array(
-					'reason' => 'download_size_mismatch',
-					'detail' => 'downloaded ' . strlen( $archive ) . ' bytes, expected ' . ( strlen( $archive ) + 5 ),
+					array(
+						'reason' => 'download_size_mismatch',
+						'detail' => 'downloaded ' . strlen( $archive ) . ' bytes, expected ' . ( strlen( $archive ) + 5 ),
+					),
 				),
-				$rejected['rejection']
+				$rejected['rejections']
 			);
 			self::assertSame( 0, $GLOBALS['ran_github_unlink_warnings'] );
 			self::assertCount( 1, $GLOBALS['ran_github_temp_paths'] );
@@ -1768,10 +1778,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertNull( $rejected['value'] );
 			self::assertSame(
 				array(
-					'reason' => $reason,
-					'detail' => $detail,
+					array(
+						'reason' => $reason,
+						'detail' => $detail,
+					),
 				),
-				$rejected['rejection']
+				$rejected['rejections']
 			);
 			self::assertCount( 2, $GLOBALS['ran_github_requests'] );
 			self::assertSame( array(), $GLOBALS['ran_github_temp_paths'] );
@@ -1791,10 +1803,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertNull( $rejected['value'] );
 			self::assertSame(
 				array(
-					'reason' => 'header_plugin_ambiguous',
-					'detail' => null,
+					array(
+						'reason' => 'header_plugin_ambiguous',
+						'detail' => null,
+					),
 				),
-				$rejected['rejection']
+				$rejected['rejections']
 			);
 			$this->assert_all_temporary_paths_absent();
 		}
@@ -1890,7 +1904,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					self::assertFalse( $rejected['ok'] );
 					self::assertSame( 'invalid_release', $rejected['code'] );
 					self::assertSame( 'not_applicable', $rejected['cleanup_status'] );
-					self::assertNull( $rejected['rejection'] );
+					self::assertNull( $rejected['rejections'] );
 				}
 			}
 			$invalid_identity = $this->prospective_operation( $selected, 'acquire', array( 'bad release', 'v1.2.3', null ) );
@@ -1919,8 +1933,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.json_decode_json_decode -- Read exact local manifest bytes without WordPress filesystem initialization; native JSON preserves the manifest contract.
 			$copy = json_decode( (string) file_get_contents( $root . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
 			self::assertIsArray( $copy );
-			self::assertSame( 11, $copy['runtime_protocol'] );
-			self::assertSame( 11, ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class ) )->newInstanceWithoutConstructor()->protocol_version() );
+			self::assertSame( 12, $copy['runtime_protocol'] );
+			self::assertSame( 12, ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class ) )->newInstanceWithoutConstructor()->protocol_version() );
 			$methods = array();
 			foreach ( ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class ) )->getMethods( \ReflectionMethod::IS_PUBLIC ) as $method ) {
 				if ( ! $method->isConstructor() ) {
@@ -2514,7 +2528,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					'value'          => null,
 					'retry_after'    => null,
 					'cleanup_status' => 'not_applicable',
-					'rejection'      => null,
+					'rejections'     => null,
 				),
 				$inspect_mismatch
 			);
@@ -2530,7 +2544,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					'value'          => null,
 					'retry_after'    => null,
 					'cleanup_status' => 'not_applicable',
-					'rejection'      => null,
+					'rejections'     => null,
 				),
 				$acquire_mismatch
 			);
@@ -3617,13 +3631,15 @@ PHP;
 			self::assertFalse( $result['ok'] );
 			self::assertSame( 'package_incompatible', $result['code'] );
 			self::assertNull( $result['value'] );
-			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejection' ), array_keys( $result ) );
+			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections' ), array_keys( $result ) );
 			self::assertSame(
 				array(
-					'reason' => $name,
-					'detail' => $case['detail'],
+					array(
+						'reason' => $name,
+						'detail' => $case['detail'],
+					),
 				),
-				$result['rejection']
+				$result['rejections']
 			);
 			self::assertSame( $case['downloaded'] ? 'complete' : 'not_applicable', $result['cleanup_status'] );
 			if ( $case['downloaded'] ) {
@@ -3648,12 +3664,237 @@ PHP;
 			self::assertSame( 'complete', $result['cleanup_status'] );
 			self::assertSame(
 				array(
-					'reason' => 'package_type_mismatch',
-					'detail' => null,
+					array(
+						'reason' => 'package_type_mismatch',
+						'detail' => null,
+					),
 				),
-				$result['rejection']
+				$result['rejections']
 			);
 			$this->assert_all_temporary_paths_absent();
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_public_inspection_and_acquisition_report_all_independent_header_rejections_in_check_order(): void {
+			$header   = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.0\n"
+				. "Update URI: https://github.com/owner/other\nRequires PHP: 9.0\nRequires at least: 7.9\n*/";
+			$archive  = $this->prospective_archive( $header );
+			$source   = $this->prospective_source( null, 'plugin', true );
+			$expected = array(
+				array(
+					'reason' => 'header_update_uri_mismatch',
+					'detail' => 'https://github.com/owner/other',
+				),
+				array(
+					'reason' => 'header_version_mismatch',
+					'detail' => 'found 1.2.0, expected 1.2.3',
+				),
+				array(
+					'reason' => 'header_requires_php_unmet',
+					'detail' => '9.0',
+				),
+				array(
+					'reason' => 'header_requires_wp_unmet',
+					'detail' => '7.9',
+				),
+			);
+
+			foreach ( array(
+				array( 'inspect', array( '7', 'v1.2.3' ) ),
+				array( 'acquire', array( '7', 'v1.2.3', null ) ),
+			) as [$operation, $arguments] ) {
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+				$result                          = $this->prospective_operation( $source, $operation, $arguments );
+				self::assertFalse( $result['ok'], $operation );
+				self::assertSame( 'package_incompatible', $result['code'], $operation );
+				self::assertSame( 'complete', $result['cleanup_status'], $operation );
+				self::assertSame( $expected, $result['rejections'], $operation );
+				$this->assert_all_temporary_paths_absent();
+			}
+
+			// Hostile Update URI detail is dropped without dropping valid sibling header rejections.
+			$hostile_archive = $this->prospective_archive(
+				"<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.0\n"
+				. "Update URI: https://user:pw@github.com/owner/other?token=abc\nRequires PHP: 9.0\nRequires at least: 7.9\n*/"
+			);
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $hostile_archive );
+			$screened                        = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
+			$expected[0]['detail']           = null;
+			self::assertSame( $expected, $screened['rejections'] );
+			$this->assert_all_temporary_paths_absent();
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_public_inspection_reports_all_independent_listing_asset_rejections_in_check_order(): void {
+			$source = $this->prospective_source( null, 'plugin', true );
+			$cases  = array(
+				'oversized + not uploaded + missing digest' => array(
+					static function ( array $asset ): array {
+						$asset['size']  = 52428801;
+						$asset['state'] = 'starter';
+						unset( $asset['digest'] );
+						return $asset;
+					},
+					array(
+						array(
+							'reason' => 'asset_too_large',
+							'detail' => '52428801 bytes, limit 52428800',
+						),
+						array(
+							'reason' => 'asset_not_uploaded',
+							'detail' => 'state starter',
+						),
+						array(
+							'reason' => 'digest_missing',
+							'detail' => null,
+						),
+					),
+				),
+				'oversized + missing digest' => array(
+					static function ( array $asset ): array {
+						$asset['size'] = 52428801;
+						unset( $asset['digest'] );
+						return $asset;
+					},
+					array(
+						array(
+							'reason' => 'asset_too_large',
+							'detail' => '52428801 bytes, limit 52428800',
+						),
+						array(
+							'reason' => 'digest_missing',
+							'detail' => null,
+						),
+					),
+				),
+				'missing id + oversized + not uploaded + missing digest' => array(
+					static function ( array $asset ): array {
+						unset( $asset['id'], $asset['digest'] );
+						$asset['size']  = 52428801;
+						$asset['state'] = 'open';
+						return $asset;
+					},
+					array(
+						array(
+							'reason' => 'asset_metadata_invalid',
+							'detail' => null,
+						),
+						array(
+							'reason' => 'asset_too_large',
+							'detail' => '52428801 bytes, limit 52428800',
+						),
+						array(
+							'reason' => 'asset_not_uploaded',
+							'detail' => 'state open',
+						),
+						array(
+							'reason' => 'digest_missing',
+							'detail' => null,
+						),
+					),
+				),
+				'invalid size + not uploaded + missing digest' => array(
+					static function ( array $asset ): array {
+						$asset['size']  = 0;
+						$asset['state'] = 'starter';
+						unset( $asset['digest'] );
+						return $asset;
+					},
+					array(
+						array(
+							'reason' => 'asset_metadata_invalid',
+							'detail' => null,
+						),
+						array(
+							'reason' => 'asset_not_uploaded',
+							'detail' => 'state starter',
+						),
+						array(
+							'reason' => 'digest_missing',
+							'detail' => null,
+						),
+					),
+				),
+			);
+
+			foreach ( $cases as $label => [$mutate_asset, $expected] ) {
+				$release              = $this->release( 7, 'v1.2.3' );
+				$release['assets'][0] = $mutate_asset( $release['assets'][0] );
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$GLOBALS['ran_github_requests'] = array();
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$GLOBALS['ran_github_responses'] = array(
+					$this->response( 200, array( 'id' => 99 ) ),
+					$this->response( 200, $release ),
+				);
+				$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
+				self::assertFalse( $result['ok'], $label );
+				self::assertSame( 'package_incompatible', $result['code'], $label );
+				self::assertSame( 'not_applicable', $result['cleanup_status'], $label );
+				self::assertSame( $expected, $result['rejections'], $label );
+				self::assertCount( 2, $GLOBALS['ran_github_requests'], $label );
+				self::assertSame( array(), $GLOBALS['ran_github_temp_paths'], $label );
+			}
+		}
+
+		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+		public function test_public_inspection_stops_at_blocking_failures_without_downstream_checks(): void {
+			$source = $this->prospective_source( null, 'plugin', true );
+
+			// Draft release with broken asset metadata stops at release_draft.
+			$draft                       = $this->release( 7, 'v1.2.3' );
+			$draft['draft']              = true;
+			$draft['assets'][0]['size']  = 52428801;
+			$draft['assets'][0]['state'] = 'starter';
+			unset( $draft['assets'][0]['digest'] );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_requests'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $draft ),
+			);
+			$draft_result                    = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
+			self::assertSame(
+				array(
+					array(
+						'reason' => 'release_draft',
+						'detail' => null,
+					),
+				),
+				$draft_result['rejections']
+			);
+			self::assertCount( 2, $GLOBALS['ran_github_requests'] );
+
+			// Multiple ZIP assets with broken asset metadata stop at multiple_package_zips.
+			$multi                       = $this->release( 7, 'v1.2.3' );
+			$multi['assets'][0]['size']  = 52428801;
+			$multi['assets'][0]['state'] = 'starter';
+			unset( $multi['assets'][0]['digest'] );
+			$multi['assets'][] = array_replace( $multi['assets'][0], array( 'name' => 'other.zip' ) );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_requests'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $multi ),
+			);
+			$multi_result                    = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
+			self::assertSame(
+				array(
+					array(
+						'reason' => 'multiple_package_zips',
+						'detail' => '2 ZIP assets',
+					),
+				),
+				$multi_result['rejections']
+			);
+			self::assertCount( 2, $GLOBALS['ran_github_requests'] );
 		}
 
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -3677,13 +3918,13 @@ PHP;
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$ok                              = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertTrue( $ok['ok'] );
-			self::assertNull( $ok['rejection'] );
+			self::assertNull( $ok['rejections'] );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $this->response( 404, null ) );
 			$missing                         = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertFalse( $missing['ok'] );
 			self::assertNotSame( 'package_incompatible', $missing['code'] );
-			self::assertNull( $missing['rejection'] );
+			self::assertNull( $missing['rejections'] );
 		}
 
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -3709,9 +3950,10 @@ PHP;
 					$GLOBALS['ran_github_responses'] = array_replace( $responses, array( 1 => $this->response( 200, $this->release( 7, $value ) ) ) );
 					$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 					self::assertFalse( $result['ok'], $group . ' ' . $label );
-					self::assertIsArray( $result['rejection'], $group . ' ' . $label );
-					self::assertSame( 'tag_not_version', $result['rejection']['reason'], $group . ' ' . $label );
-					self::assertSame( 'benign' === $group ? rtrim( substr( $value, 0, 120 ) ) : null, $result['rejection']['detail'], $group . ' ' . $label );
+					self::assertIsArray( $result['rejections'], $group . ' ' . $label );
+					self::assertCount( 1, $result['rejections'], $group . ' ' . $label );
+					self::assertSame( 'tag_not_version', $result['rejections'][0]['reason'], $group . ' ' . $label );
+					self::assertSame( 'benign' === $group ? rtrim( substr( $value, 0, 120 ) ) : null, $result['rejections'][0]['detail'], $group . ' ' . $label );
 					++$reached[ $group ];
 				}
 			}
@@ -3720,8 +3962,8 @@ PHP;
 				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 				$GLOBALS['ran_github_responses'] = array_replace( $case['responses'], array( 1 => $this->response( 200, $this->release( 7, $value ) ) ) );
 				$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
-				self::assertSame( 'tag_not_version', $result['rejection']['reason'] ?? null, $value );
-				self::assertNull( $result['rejection']['detail'], $value );
+				self::assertSame( 'tag_not_version', $result['rejections'][0]['reason'] ?? null, $value );
+				self::assertNull( $result['rejections'][0]['detail'], $value );
 			}
 		}
 
@@ -3949,7 +4191,7 @@ PHP;
 					$broker->activate(
 						array(
 							'php_version'       => PHP_VERSION,
-							'runtime_protocol'  => 11,
+							'runtime_protocol'  => 12,
 							'wordpress_version' => '6.8.0',
 						)
 					)['code']

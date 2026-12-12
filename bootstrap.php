@@ -54,7 +54,7 @@ $ran_wp_release_updater_package_origin          = static function ( string $root
 			|| ! $ran_wp_release_updater_valid_runtime_version( $copy['package_version'] )
 			|| ! $ran_wp_release_updater_valid_runtime_version( $copy['php_floor'] )
 			|| 'runtime.php' !== $copy['runtime_file']
-			|| ! in_array( $copy['runtime_protocol'], array( 5, 6, 7, 8, 9, 10, 11 ), true )
+			|| ! in_array( $copy['runtime_protocol'], array( 5, 6, 7, 8, 9, 10, 11, 12 ), true )
 			|| ! is_string( $copy['wordpress_floor'] )
 			|| ! $ran_wp_release_updater_valid_runtime_version( $copy['wordpress_floor'] )
 		) {
@@ -101,7 +101,7 @@ $ran_wp_release_updater_package_origin          = static function ( string $root
 };
 $ran_wp_release_updater_request_broker_unloaded = ! class_exists( RequestBroker::class, false );
 $ran_wp_release_updater_current_package_origin  = $ran_wp_release_updater_request_broker_unloaded ? $ran_wp_release_updater_package_origin( __DIR__ ) : null;
-if ( is_array( $ran_wp_release_updater_current_package_origin ) && 11 !== $ran_wp_release_updater_current_package_origin['protocol'] ) {
+if ( is_array( $ran_wp_release_updater_current_package_origin ) && 12 !== $ran_wp_release_updater_current_package_origin['protocol'] ) {
 	$ran_wp_release_updater_current_package_origin = null;
 }
 if ( $ran_wp_release_updater_request_broker_unloaded && is_array( $ran_wp_release_updater_current_package_origin ) ) {
@@ -167,7 +167,7 @@ $ran_wp_release_updater_cached_broker_provenance = $ran_wp_release_updater_cache
 $ran_wp_release_updater_broker_class_origin      = is_array( $ran_wp_release_updater_cached_broker_provenance )
 	? $ran_wp_release_updater_cached_broker_provenance
 	: ( null === $ran_wp_release_updater_existing_broker ? $ran_wp_release_updater_broker_origin( RequestBroker::class ) : null );
-$ran_wp_release_updater_can_create_broker        = is_array( $ran_wp_release_updater_broker_class_origin ) && 11 === ( $ran_wp_release_updater_broker_class_origin['protocol'] ?? null ) && realpath( __DIR__ ) === $ran_wp_release_updater_broker_class_origin['root'];
+$ran_wp_release_updater_can_create_broker        = is_array( $ran_wp_release_updater_broker_class_origin ) && 12 === ( $ran_wp_release_updater_broker_class_origin['protocol'] ?? null ) && realpath( __DIR__ ) === $ran_wp_release_updater_broker_class_origin['root'];
 if ( null === $ran_wp_release_updater_existing_broker && $ran_wp_release_updater_can_create_broker ) {
 	$ran_wp_release_updater_state_source   = $ran_wp_release_updater_broker_class_origin['root'] . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'SelectedRuntimeState.php';
 	$ran_wp_release_updater_state_expected = realpath( $ran_wp_release_updater_state_source );
@@ -263,7 +263,7 @@ $ran_wp_release_updater_broker_compatible            = is_array( $ran_wp_release
 	&& $ran_wp_release_updater_selector_verifies_entrypoint( $ran_wp_release_updater_broker_provenance['root'] );
 if ( $ran_wp_release_updater_broker_compatible ) {
 	try {
-		$ran_wp_release_updater_broker_compatible = 11 === $ran_wp_release_updater_broker->protocol_version();
+		$ran_wp_release_updater_broker_compatible = 12 === $ran_wp_release_updater_broker->protocol_version();
 	} catch ( Throwable ) {
 		$ran_wp_release_updater_broker_compatible = false;
 	}
@@ -286,7 +286,7 @@ if ( ! $ran_wp_release_updater_broker_compatible ) {
 		private array $diagnostics = array( array( 'code' => 'protocol_conflict_inactive' ) );
 
 		public function protocol_version(): int {
-			return 11;
+			return 12;
 		}
 
 		public function register_candidate( string $copy_file ): bool {
@@ -311,7 +311,7 @@ if ( ! $ran_wp_release_updater_broker_compatible ) {
 		/** @return array<string,mixed> */
 		public function diagnostics(): array {
 			return array(
-				'protocol_version'     => 11,
+				'protocol_version'     => 12,
 				'state'                => 'conflict',
 				'activation_attempted' => false,
 				'candidate_count'      => 0,
@@ -587,21 +587,29 @@ return new class( $ran_wp_release_updater_broker ) {
 				return $this->terminal;
 			}
 
-			/** Accepts the opt-in `rejection` key only on a source declared with rejection reasons. */
+			/** Accepts the opt-in `rejections` key only on a source declared with rejection reasons. */
 			private function valid_envelope( string $operation, mixed $result ): bool {
 				if ( true !== ( $this->declaration['rejection_reasons'] ?? false ) ) {
 					return $this->valid_result( $operation, $result );
 				}
-				if ( ! is_array( $result ) || ! array_key_exists( 'rejection', $result ) ) {
+				if ( ! is_array( $result ) || ! array_key_exists( 'rejections', $result ) ) {
 					return false;
 				}
-				$rejection = $result['rejection'];
-				unset( $result['rejection'] );
-				if ( null !== $rejection && ( false !== ( $result['ok'] ?? null ) || 'package_incompatible' !== ( $result['code'] ?? null )
-					|| ! $this->keys( $rejection, array( 'reason', 'detail' ) )
-					|| ! $this->matches( $rejection['reason'], '/\A[a-z][a-z0-9_]{0,63}\z/D' )
-					|| ( null !== $rejection['detail'] && ! $this->matches( $rejection['detail'], '/\A[\x20-\x7E]{1,120}\z/D' ) ) ) ) {
-					return false;
+				$rejections = $result['rejections'];
+				unset( $result['rejections'] );
+				if ( null !== $rejections ) {
+					if ( false !== ( $result['ok'] ?? null ) || 'package_incompatible' !== ( $result['code'] ?? null )
+						|| ! is_array( $rejections ) || array() === $rejections || ! array_is_list( $rejections )
+						|| 16 < count( $rejections ) ) {
+						return false;
+					}
+					foreach ( $rejections as $rejection ) {
+						if ( ! $this->keys( $rejection, array( 'reason', 'detail' ) )
+							|| ! $this->matches( $rejection['reason'], '/\A[a-z][a-z0-9_]{0,63}\z/D' )
+							|| ( null !== $rejection['detail'] && ! $this->matches( $rejection['detail'], '/\A[\x20-\x7E]{1,120}\z/D' ) ) ) {
+							return false;
+						}
+					}
 				}
 				return $this->valid_result( $operation, $result );
 			}
@@ -863,7 +871,7 @@ return new class( $ran_wp_release_updater_broker ) {
 					'retry_after'    => null,
 					'cleanup_status' => $cleanup,
 				);
-				return true === ( $this->declaration['rejection_reasons'] ?? false ) ? $result + array( 'rejection' => null ) : $result;
+				return true === ( $this->declaration['rejection_reasons'] ?? false ) ? $result + array( 'rejections' => null ) : $result;
 			}
 		};
 	}

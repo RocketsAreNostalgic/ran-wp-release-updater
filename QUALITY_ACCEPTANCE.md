@@ -712,3 +712,14 @@ native configuration and the public inspection wire. File-name limits and the
 255-byte installed-identity bound remain unchanged. Protocol 11 separates this
 wider wire contract from protocol 10 in both physical load orders. The protocol-10
 fixture preserves the reviewed, unreleased report runtime, not a fabricated release.
+
+
+## Multi-rejection inspection boundary
+
+Protocol 12 changes the opt-in release-source rejection envelope from singular
+`rejection` to ordered non-empty list `rejections` (bounded at 16 items, `null`
+outside known `package_incompatible` failures) so every independent single-asset
+listing failure and every independent package-header comparison failure is reported
+together in check order while blocking failures still stop immediately. Protocol 12
+separates this wire contract from protocol 11 in both physical load orders; the
+protocol-11 fixture preserves the reviewed v1.0.0-beta.28 runtime bytes.

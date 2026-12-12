@@ -35,7 +35,7 @@ foreach ( array( 'file.php', 'misc.php', 'plugin.php', 'theme.php', 'template.ph
 $activation = $GLOBALS['ran_wp_release_updater_v1_broker']->activate(
 	array(
 		'php_version'       => PHP_VERSION,
-		'runtime_protocol'  => 11,
+		'runtime_protocol'  => 12,
 		'wordpress_version' => $GLOBALS['wp_version'],
 	)
 );

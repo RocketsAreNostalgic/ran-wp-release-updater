@@ -15,6 +15,7 @@ final class ReleaseRejection {
 
 	private const LISTING_REASONS = array( 'release_metadata_invalid', 'release_immutable_invalid', 'release_publication_invalid', 'release_page_invalid', 'release_draft', 'tag_not_version', 'prerelease_not_allowed' );
 	public const MAX_DETAIL       = 120;
+	public const MAX_REJECTIONS   = 16;
 	public const REASONS          = array(
 		'release_draft'              => false,
 		'tag_not_version'            => true,
@@ -88,6 +89,32 @@ final class ReleaseRejection {
 
 	public static function valid( string $reason ): bool {
 		return array_key_exists( $reason, self::REASONS );
+	}
+
+	/**
+	 * Normalizes and screens an ordered list of rejections, preserving check order.
+	 *
+	 * Unknown reasons are dropped; each valid reason has its detail screened through detail().
+	 *
+	 * @param list<array{reason:string,detail?:?string}> $rejections
+	 * @return list<array{reason:string,detail:?string}>
+	 */
+	public static function normalize_list( array $rejections ): array {
+		$normalized = array();
+		foreach ( $rejections as $item ) {
+			$reason = $item['reason'];
+			if ( ! self::valid( $reason ) ) {
+				continue;
+			}
+			$normalized[] = array(
+				'reason' => $reason,
+				'detail' => self::detail( $reason, $item['detail'] ?? null ),
+			);
+			if ( self::MAX_REJECTIONS === count( $normalized ) ) {
+				break;
+			}
+		}
+		return $normalized;
 	}
 
 	/**

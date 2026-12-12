@@ -106,8 +106,9 @@ final class ReleaseSource {
 						$failure->retry_after,
 						null !== $artifact ? $cleanup : $failure->cleanup_status,
 						null,
-						$failure->rejection_reason,
-						$failure->rejection_detail
+						null,
+						null,
+						$failure->rejections
 					)
 				);
 			}
@@ -150,24 +151,21 @@ final class ReleaseSource {
 				'retry_after'    => $retry,
 				'cleanup_status' => $cleanup,
 			),
-			$code === $failure->release_code && null !== $failure->rejection_reason
-				? array(
-					'reason' => $failure->rejection_reason,
-					'detail' => $failure->rejection_detail,
-				)
+			$code === $failure->release_code && array() !== $failure->rejections
+				? $failure->rejections
 				: null
 		);
 	}
 
 	/**
-	 * Adds the opt-in `rejection` key only for a source declared with rejection reasons.
+	 * Adds the opt-in `rejections` key only for a source declared with rejection reasons.
 	 *
 	 * @param array<string,mixed> $result
-	 * @param array{reason:string,detail:?string}|null $rejection
+	 * @param non-empty-list<array{reason:string,detail:?string}>|null $rejections
 	 * @return array<string,mixed>
 	 */
-	private function envelope( array $result, ?array $rejection ): array {
-		return $this->report_rejection ? $result + array( 'rejection' => $rejection ) : $result;
+	private function envelope( array $result, ?array $rejections ): array {
+		return $this->report_rejection ? $result + array( 'rejections' => $rejections ) : $result;
 	}
 
 	/**
