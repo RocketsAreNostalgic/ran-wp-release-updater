@@ -16,7 +16,7 @@ final class ReleaseFailure extends \RuntimeException {
 	public readonly ?string $rejection_detail;
 
 	/**
-	 * @param list<array{reason:string,detail?:?string}> $rejections
+	 * @param array<array-key,mixed> $rejections
 	 */
 	public function __construct(
 		public readonly string $release_code,
@@ -53,7 +53,7 @@ final class ReleaseFailure extends \RuntimeException {
 	/**
 	 * A `package_incompatible` failure carrying every independent closed rejection in check order.
 	 *
-	 * @param list<array{reason:string,detail?:?string}> $rejections
+	 * @param array<array-key,mixed> $rejections
 	 */
 	public static function rejected_all( array $rejections ): self {
 		return new self( 'package_incompatible', null, 'not_applicable', null, null, null, $rejections );

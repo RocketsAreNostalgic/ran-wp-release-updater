@@ -263,6 +263,143 @@ final class ReleaseRejectionTest extends TestCase {
 		self::assertSame( '9.' . ( ReleaseRejection::MAX_REJECTIONS - 1 ), $normalized[ ReleaseRejection::MAX_REJECTIONS - 1 ]['detail'] );
 	}
 
+	public function test_normalize_list_deduplicates_screened_entries_in_first_seen_order_before_capping(): void {
+		$items = array();
+		for ( $index = 0; $index < ReleaseRejection::MAX_REJECTIONS; ++$index ) {
+			$items[] = 0 === $index % 2
+				? array( 'reason' => 'digest_missing' )
+				: array(
+					'reason' => 'digest_missing',
+					'detail' => 'ignored-' . $index,
+				);
+		}
+		$items[] = array(
+			'reason' => 'asset_not_uploaded',
+			'detail' => 'state starter',
+		);
+		$items[] = array(
+			'reason' => 'header_version_mismatch',
+			'detail' => '  found 1.2.0, expected 1.2.3  ',
+		);
+		$items[] = array(
+			'reason' => 'header_version_mismatch',
+			'detail' => 'found 1.2.0, expected 1.2.3',
+		);
+		$items[] = array(
+			'reason' => 'header_requires_php_unmet',
+			'detail' => 'password: hunter2',
+		);
+		$items[] = array(
+			'reason' => 'header_requires_php_unmet',
+			'detail' => null,
+		);
+		$items[] = array(
+			'reason' => 'header_requires_php_unmet',
+			'detail' => '9.0',
+		);
+
+		$expected = array(
+			array(
+				'reason' => 'digest_missing',
+				'detail' => null,
+			),
+			array(
+				'reason' => 'asset_not_uploaded',
+				'detail' => 'state starter',
+			),
+			array(
+				'reason' => 'header_version_mismatch',
+				'detail' => 'found 1.2.0, expected 1.2.3',
+			),
+			array(
+				'reason' => 'header_requires_php_unmet',
+				'detail' => null,
+			),
+			array(
+				'reason' => 'header_requires_php_unmet',
+				'detail' => '9.0',
+			),
+		);
+
+		self::assertSame( $expected, ReleaseRejection::normalize_list( $items ) );
+		$failure = ReleaseFailure::rejected_all( $items );
+		self::assertSame( $expected, $failure->rejections );
+		self::assertSame( 'digest_missing', $failure->rejection_reason );
+		self::assertNull( $failure->rejection_detail );
+	}
+
+	public function test_normalize_list_and_rejected_all_skip_malformed_items_without_throwing(): void {
+		$items = array(
+			null,
+			'digest_missing',
+			42,
+			new \stdClass(),
+			array(),
+			array( 'detail' => 'missing reason' ),
+			array(
+				'reason' => null,
+				'detail' => 'null reason',
+			),
+			array(
+				'reason' => 123,
+				'detail' => 'int reason',
+			),
+			array(
+				'reason' => array( 'digest_missing' ),
+				'detail' => 'array reason',
+			),
+			array(
+				'reason' => 'header_version_mismatch',
+				'detail' => array( 'non-string-detail' ),
+			),
+			array(
+				'reason' => 'header_requires_php_unmet',
+				'detail' => 83,
+			),
+			array(
+				'reason' => 'asset_not_uploaded',
+				'detail' => new \stdClass(),
+			),
+			array(
+				'reason' => 'digest_missing',
+			),
+			array(
+				'reason' => 'header_update_uri_mismatch',
+				'detail' => 'https://github.com/owner/other',
+			),
+		);
+
+		$expected = array(
+			array(
+				'reason' => 'header_version_mismatch',
+				'detail' => null,
+			),
+			array(
+				'reason' => 'header_requires_php_unmet',
+				'detail' => null,
+			),
+			array(
+				'reason' => 'asset_not_uploaded',
+				'detail' => null,
+			),
+			array(
+				'reason' => 'digest_missing',
+				'detail' => null,
+			),
+			array(
+				'reason' => 'header_update_uri_mismatch',
+				'detail' => 'https://github.com/owner/other',
+			),
+		);
+
+		self::assertSame( $expected, ReleaseRejection::normalize_list( $items ) );
+		$failure = ReleaseFailure::rejected_all( $items );
+		self::assertSame( 'package_incompatible', $failure->release_code );
+		self::assertSame( $expected, $failure->rejections );
+		self::assertSame( 'header_version_mismatch', $failure->rejection_reason );
+		self::assertNull( $failure->rejection_detail );
+	}
+
 	public function test_non_incompatible_failure_clears_rejections_list(): void {
 		$failure = new ReleaseFailure(
 			'operation_failed',

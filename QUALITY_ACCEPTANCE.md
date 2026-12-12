@@ -649,11 +649,16 @@ metadata advance together. Purpose-built protocol-7 coexistence fixtures join th
 existing incompatible-generation tests in both load orders. Older validators are
 not widened or bypassed; publication and downstream adoption remain separate gates.
 
-## Prospective rejection reasons (#155)
+## Prospective rejection reasons (#155, historical protocol 7–11 record)
 
-Rejected prospective inspections can name a closed reason and one bounded detail
+Historical record through protocol 11: protocol 12 replaces the singular
+`rejection` envelope key with the ordered `rejections` list, and protocols 11
+and 12 fail closed when loaded together in either physical load order (see
+`Multi-rejection inspection boundary` below).
+
+Rejected prospective inspections could name a closed reason and one bounded detail
 (`Contract\ReleaseRejection`) in an opt-in sixth `rejection` envelope key. The
-runtime protocol stays 7. A protocol-7 bootstrap validates the five-key envelope
+runtime protocol stayed 7 at introduction. A protocol-7 bootstrap validates the five-key envelope
 exactly and latches the runtime unavailable on any other shape, and the broker
 validates the source handle's public methods exactly, so neither an extra key nor
 an extra method can be added unconditionally without breaking mixed copies. The

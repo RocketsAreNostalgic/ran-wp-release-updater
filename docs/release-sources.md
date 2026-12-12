@@ -89,7 +89,7 @@ Each entry's `detail` is `null` or one short printable-ASCII string (at most 120
 | `header_update_uri_mismatch` | the header's `Update URI` |
 | `header_requires_php_unmet`, `header_requires_wp_unmet` | the header value; an absent `Requires PHP` or `Requires at least` header is accepted, a present empty, invalid or unmet one is not |
 
-An older bundled copy does not know the option: asking an older selected runtime for it fails with `invalid_configuration`, so create the source with the option and, on that code, create it again without it.
+Earlier bundled copies (through `1.0.0-beta.28`) supported `rejection_reasons: true` with a singular `rejection` envelope key rather than the ordered `rejections` list; copies from that earlier runtime generation and this generation fail closed when loaded together in the same request rather than mixing envelope shapes. An older standalone copy that predates `rejection_reasons` altogether fails with `invalid_configuration`, so create the source with the option and, on that code, create it again without it.
 
 ## Operations
 

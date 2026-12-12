@@ -92,23 +92,36 @@ final class ReleaseRejection {
 	}
 
 	/**
-	 * Normalizes and screens an ordered list of rejections, preserving check order.
+	 * Normalizes, deduplicates, and screens an ordered list of rejections, preserving first-seen order.
 	 *
-	 * Unknown reasons are dropped; each valid reason has its detail screened through detail().
+	 * Malformed entries and unknown reasons are dropped; each valid reason has its detail screened
+	 * through detail() (non-string details become null), identical screened (reason, detail) pairs
+	 * are deduplicated before enforcing MAX_REJECTIONS.
 	 *
-	 * @param list<array{reason:string,detail?:?string}> $rejections
+	 * @param array<array-key,mixed> $rejections
 	 * @return list<array{reason:string,detail:?string}>
 	 */
 	public static function normalize_list( array $rejections ): array {
 		$normalized = array();
+		$seen       = array();
 		foreach ( $rejections as $item ) {
+			if ( ! is_array( $item ) || ! isset( $item['reason'] ) || ! is_string( $item['reason'] ) ) {
+				continue;
+			}
 			$reason = $item['reason'];
 			if ( ! self::valid( $reason ) ) {
 				continue;
 			}
+			$raw_detail = $item['detail'] ?? null;
+			$detail     = is_string( $raw_detail ) ? self::detail( $reason, $raw_detail ) : null;
+			$key        = $reason . "\0" . ( null === $detail ? '0' : '1' . $detail );
+			if ( isset( $seen[ $key ] ) ) {
+				continue;
+			}
+			$seen[ $key ] = true;
 			$normalized[] = array(
 				'reason' => $reason,
-				'detail' => self::detail( $reason, $item['detail'] ?? null ),
+				'detail' => $detail,
 			);
 			if ( self::MAX_REJECTIONS === count( $normalized ) ) {
 				break;
