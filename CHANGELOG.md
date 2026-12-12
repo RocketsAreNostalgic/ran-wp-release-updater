@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.29](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.28...v1.0.0-beta.29) (2026-12-12)
+
+
+### Features
+
+* **inspection:** report every independent rejection ([#254](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/254)) ([f2a11e1](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/f2a11e1169a899a18b86be859d02c5c70023e655))
+
 ## [1.0.0-beta.28](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.27...v1.0.0-beta.28) (2026-12-11)
 
 
