@@ -2712,12 +2712,45 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 			self::assertSame( 'rejected', $events[1][1]['status'] );
 			self::assertSame( 'candidate_rejected', $events[1][1]['reason'] );
+			self::assertSame( '3.0.0', $events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
 			self::assertSame(
 				array( false, array( 'asset_too_large', 'asset_not_uploaded', 'digest_missing' ) ),
 				array_slice( $events[1], 2 )
 			);
 
-			// 2. When an older release is valid and offered, the earlier rejected candidate's reasons are cleared.
+			// 2. When the newest candidate disappears (HTTP 404 release_unavailable), older 2.0.0 reasons must not leak.
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $oversized_release, $no_zip_release ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 404, array( 'message' => 'Not Found' ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $no_zip_release ),
+			);
+
+			self::assertFalse(
+				$updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => 'https://github.com/owner/repository',
+					),
+					'repository/repository.php',
+					array()
+				)
+			);
+
+			$unavailable_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $unavailable_events );
+			self::assertSame( 'rejected', $unavailable_events[1][1]['status'] );
+			self::assertSame( 'candidate_rejected', $unavailable_events[1][1]['reason'] );
+			self::assertSame( '3.0.0', $unavailable_events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $unavailable_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $unavailable_events[1], 2 ) );
+
+			// 3. When an older release is valid and offered, the earlier rejected candidate's reasons are cleared.
 			$valid_older = $this->release( 7, 'v2.0.0' );
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
