@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.30](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.29...v1.0.0-beta.30) (2026-12-13)
+
+
+### Features
+
+* **observations:** emit rejection reasons on check completion ([#257](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/257)) ([21578ec](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/21578ec60f6269fb486998863623183528ea3892))
+
 ## [1.0.0-beta.29](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.28...v1.0.0-beta.29) (2026-12-12)
 
 
