@@ -647,9 +647,17 @@ are not checks and emit neither action. These hooks do not change runtime select
 handle status shape.
 
 The completion action supplies an optional second argument, `true`, when the
-provider explicitly rate-limited listing or candidate inspection. The first
-argument and read-only report keep their existing failure reason. All other
-completions pass only the original payload.
+provider explicitly rate-limited listing or candidate inspection. When a
+completion has `status` `rejected` and the newest rejected candidate reported
+closed rejection reasons, the completion action supplies `false` as the second
+argument and a deduplicated, first-seen-ordered `list<string>` of closed
+`ReleaseRejection` reason codes (at most 16, with no free-text details) as an
+optional third argument. The first argument's 8-key payload and read-only report
+keep their existing shape and failure reasons. All other completions (including
+`succeeded`, `failed` without rate limiting, `skipped`, and rejected checks
+whose newest rejected candidate carried no closed rejection reasons or where an
+older candidate was admitted) pass only the original payload. Existing 1-arg
+and 2-arg listeners remain compatible.
 
 The start array contains exactly `check_id`, `network_id`, `blog_id`,
 `target_type`, `installed_identity`, `provider_code`, `repository_identity`,

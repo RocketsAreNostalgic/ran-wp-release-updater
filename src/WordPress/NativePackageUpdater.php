@@ -14,6 +14,7 @@ use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
+use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\TargetWorkingCopy;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
@@ -87,6 +88,8 @@ final class NativePackageUpdater {
 	/** @var array{descriptor:IdentityDescriptor,installed:string}|null */
 	private ?array $discovery_snapshot = null;
 	private int $discovery_epoch       = 0;
+	/** @var list<string> */
+	private array $last_rejection_reasons = array();
 	private OwnedArchiveStore $archive_store;
 	private PendingInstallState $pending_install;
 	private WordPressUpdaterLock $updater_lock;
@@ -675,8 +678,9 @@ final class NativePackageUpdater {
 	/** @return array{descriptor:IdentityDescriptor,token:string}|null */
 	private function discover_offer( ?string $installed, ?string $runtime_uri, string &$reason, ?string &$check_id, bool $recheck_on_exhausted, bool &$evict_cached = false ): ?array {
 		$this->begin_operation();
-		$this->status   = self::empty_status();
-		$headers_loaded = $this->ensure_headers_loaded();
+		$this->status                 = self::empty_status();
+		$this->last_rejection_reasons = array();
+		$headers_loaded               = $this->ensure_headers_loaded();
 		if ( null === $installed ) {
 			$installed = $headers_loaded ? $this->installed_version() : '';
 		}
@@ -1052,9 +1056,10 @@ final class NativePackageUpdater {
 		if ( $target_type !== $this->target_type || ! is_string( $installed_identity ) || ! hash_equals( $this->installed_identity, $installed_identity ) ) {
 			return $result;
 		}
-		$previous   = $this->status;
-		$descriptor = $this->descriptor;
-		$snapshot   = $this->discovery_snapshot;
+		$previous            = $this->status;
+		$descriptor          = $this->descriptor;
+		$snapshot            = $this->discovery_snapshot;
+		$previous_rejections = $this->last_rejection_reasons;
 		if ( ! $this->live() ) {
 			return $result;
 		}
@@ -1064,11 +1069,13 @@ final class NativePackageUpdater {
 			// The check leaves native status, descriptor and reusable discovery as the last native check left them.
 			$this->status = $previous;
 			if ( $this->live() ) {
-				$this->descriptor         = $descriptor;
-				$this->discovery_snapshot = $snapshot;
+				$this->descriptor             = $descriptor;
+				$this->discovery_snapshot     = $snapshot;
+				$this->last_rejection_reasons = $previous_rejections;
 			} else {
 				// A displaced runtime keeps no discovery state, exactly as a native call that finds it displaced.
 				$this->descriptor                         = null;
+				$this->last_rejection_reasons             = array();
 				$this->status['offered_release_identity'] = null;
 				$this->status['offered_version']          = null;
 			}
@@ -1077,9 +1084,10 @@ final class NativePackageUpdater {
 
 	/** @return array{status:string,reason:string,policy:string,relationship:string|null,installed_version:string|null,candidate_version:string|null,offered_version?:string|null,candidate_validation_code:string|null,offered:bool} */
 	private function read_only_check(): array {
-		$reason       = 'unexpected_failure';
-		$check_id     = null;
-		$this->status = self::empty_status();
+		$reason                       = 'unexpected_failure';
+		$check_id                     = null;
+		$this->status                 = self::empty_status();
+		$this->last_rejection_reasons = array();
 		if ( null !== $this->exact_install || $this->native_beginning || null !== $this->native_owner || $this->pending_install->active() ) {
 			return $this->check_report( 'runtime_busy' );
 		}
@@ -1283,7 +1291,10 @@ final class NativePackageUpdater {
 				return null;
 			}
 			$this->status['candidate_validation_code'] = 'candidate_inspection_failed';
-			$reason                                    = match ( true ) {
+			if ( $failure instanceof ReleaseFailure && self::can_reject_candidate( $failure ) ) {
+				$this->record_rejection_reasons( $failure );
+			}
+			$reason = match ( true ) {
 				$failure instanceof InvalidArgumentException,
 				$failure instanceof ReleaseFailure && self::can_reject_candidate( $failure ) => 'candidate_rejected',
 				$failure instanceof ReleaseFailure && in_array( $failure->release_code, array( 'rate_limited', 'repository_identity_changed' ), true ) => $failure->release_code,
@@ -1299,6 +1310,7 @@ final class NativePackageUpdater {
 		if ( true !== $this->admit_candidate( $fresh, $candidate, $reason ) ) {
 			return null;
 		}
+		$this->last_rejection_reasons              = array();
 		$this->status['candidate_validation_code'] = null;
 		$this->descriptor                          = $fresh;
 		return $this->live() ? $fresh : null;
@@ -1405,16 +1417,21 @@ final class NativePackageUpdater {
 		if ( null === $check_id ) {
 			return;
 		}
-		$payload = array( 'check_id' => $check_id ) + $this->check_facts( $reason );
-		self::observe_check( 'completed', $payload, 'rate_limited' === $reason );
+		$payload    = array( 'check_id' => $check_id ) + $this->check_facts( $reason );
+		$rejections = 'rejected' === $payload['status'] ? $this->last_rejection_reasons : array();
+		self::observe_check( 'completed', $payload, 'rate_limited' === $reason, $rejections );
 	}
 
 	/**
 	 * @param 'started'|'completed' $stage
-	 * @param array<string,mixed> $payload
+	 * @param array<string,mixed>   $payload
+	 * @param list<string>          $rejections
 	 */
-	private static function observe_check( string $stage, array $payload, bool $rate_limited = false ): void {
-		do_action( 'ran_wp_release_updater_check_' . $stage . '_v1', $payload, ...( $rate_limited ? array( true ) : array() ) );
+	private static function observe_check( string $stage, array $payload, bool $rate_limited = false, array $rejections = array() ): void {
+		$extra = array() !== $rejections
+			? array( $rate_limited, $rejections )
+			: ( $rate_limited ? array( true ) : array() );
+		do_action( 'ran_wp_release_updater_check_' . $stage . '_v1', $payload, ...$extra );
 	}
 
 	public function filter_plugin_information( mixed $result, string $action, mixed $arguments ): mixed {
@@ -1423,6 +1440,7 @@ final class NativePackageUpdater {
 		}
 		$previous_status     = $this->status;
 		$previous_descriptor = $this->descriptor;
+		$previous_rejections = $this->last_rejection_reasons;
 		try {
 			$this->begin_operation();
 			if ( ! $this->direct_filesystem() || ! $this->ensure_headers_loaded() ) {
@@ -1453,9 +1471,11 @@ final class NativePackageUpdater {
 			// Modal rendering is read-only: native check status stays as the last native check left it.
 			$this->status = $previous_status;
 			if ( $this->live() ) {
-				$this->descriptor = $previous_descriptor;
+				$this->descriptor             = $previous_descriptor;
+				$this->last_rejection_reasons = $previous_rejections;
 			} else {
 				$this->descriptor                         = null;
+				$this->last_rejection_reasons             = array();
 				$this->status['offered_release_identity'] = null;
 				$this->status['offered_version']          = null;
 			}
@@ -2554,10 +2574,11 @@ final class NativePackageUpdater {
 	 * @param (\Closure(): void)|null $on_discovery
 	 */
 	private function discover( string $installed, string &$reason = '', ?\Closure $on_discovery = null, bool &$search_exhausted = false ): ?IdentityDescriptor {
-		$reason               = 'release_list_failed';
-		$search_exhausted     = false;
-		$rejected             = false;
-		$normalized_installed = ReleaseVersion::normalize_header( $installed );
+		$this->last_rejection_reasons = array();
+		$reason                       = 'release_list_failed';
+		$search_exhausted             = false;
+		$rejected                     = false;
+		$normalized_installed         = ReleaseVersion::normalize_header( $installed );
 		if ( ! is_string( $normalized_installed ) ) {
 			return null;
 		}
@@ -2620,6 +2641,7 @@ final class NativePackageUpdater {
 				$this->status['candidate_validation_code'] = 'candidate_inspection_failed';
 				if ( self::can_reject_candidate( $failure ) ) {
 					$reason = 'candidate_rejected';
+					$this->record_rejection_reasons( $failure );
 					continue;
 				}
 				return null;
@@ -2635,6 +2657,7 @@ final class NativePackageUpdater {
 				}
 				return null;
 			}
+			$this->last_rejection_reasons              = array();
 			$this->status['candidate_validation_code'] = null;
 			$this->descriptor                          = $descriptor;
 			if ( $this->native_discovery_reuse && $this->live() && $this->discovery_epoch === $discovery_epoch ) {
@@ -2705,6 +2728,24 @@ final class NativePackageUpdater {
 		return in_array( $failure->release_code, array( 'release_unavailable', 'package_incompatible' ), true )
 			&& in_array( $failure->cleanup_status, array( 'not_applicable', 'complete' ), true );
 	}
+
+	/** Captures normalized, deduplicated closed rejection reason codes from the newest rejected candidate. */
+	private function record_rejection_reasons( ReleaseFailure $failure ): void {
+		if ( array() !== $this->last_rejection_reasons || array() === $failure->rejections ) {
+			return;
+		}
+		$reasons = array();
+		foreach ( ReleaseRejection::normalize_list( $failure->rejections ) as $rejection ) {
+			$code = $rejection['reason'];
+			if ( ! in_array( $code, $reasons, true ) ) {
+				$reasons[] = $code;
+				if ( ReleaseRejection::MAX_REJECTIONS === count( $reasons ) ) {
+					break;
+				}
+			}
+		}
+		$this->last_rejection_reasons = $reasons;
+	}
 	private function reusable_discovery( string $installed ): ?IdentityDescriptor {
 		if ( ! $this->live() || ! $this->native_discovery_reuse || ! is_array( $this->discovery_snapshot ) || $this->discovery_snapshot['installed'] !== $installed ) {
 			return null;
@@ -2727,6 +2768,7 @@ final class NativePackageUpdater {
 	private function clear_discovery_snapshot(): void {
 		++$this->discovery_epoch;
 		$this->discovery_snapshot                 = null;
+		$this->last_rejection_reasons             = array();
 		$this->status['offered_release_identity'] = null;
 		$this->status['offered_version']          = null; }
 	private function token( IdentityDescriptor $descriptor, string $prefix = self::METADATA_TOKEN_PREFIX ): ?string {
