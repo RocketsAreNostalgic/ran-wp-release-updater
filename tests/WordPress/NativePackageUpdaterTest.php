@@ -123,6 +123,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 	use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 	use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 	use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+	use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 	use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
 	use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 	use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
@@ -5597,6 +5598,778 @@ PHP;
 			self::assertInstanceOf( \stdClass::class, $pruned );
 			self::assertSame( array(), $pruned->ran_wp_release_updater_metadata_offers );
 		}
+
+		public function test_check_completed_emits_deduplicated_rejection_reasons_from_newest_rejected_candidate(): void {
+			list( $updater, $adapter, , $older )                     = $this->subject();
+			$newest_candidate                                        = array(
+				'release_identity' => 'release:3',
+				'tag'              => 'v3.0.0',
+				'version'          => '3.0.0',
+			);
+			$adapter->list_response                                  = array( 'candidates' => array( $newest_candidate, $this->candidate( $older ) ) );
+			$adapter->inspect_outcomes['release:3']                  = ReleaseFailure::rejected_all(
+				array(
+					array(
+						'reason' => 'header_duplicate',
+						'detail' => 'Version header duplicated',
+					),
+					array(
+						'reason' => 'header_version_mismatch',
+						'detail' => 'found 1.0.0, expected 3.0.0',
+					),
+					array(
+						'reason' => 'header_duplicate',
+						'detail' => 'Update URI header duplicated',
+					),
+					array(
+						'reason' => 'header_update_uri_mismatch',
+						'detail' => 'https://updates.example.test/other/package',
+					),
+					array(
+						'reason' => 'header_requires_php_unmet',
+						'detail' => 'requires 9.0',
+					),
+					array(
+						'reason' => 'not_a_closed_reason',
+						'detail' => 'dropped',
+					),
+				)
+			);
+			$adapter->inspect_outcomes[ $older->release_identity() ] = ReleaseFailure::rejected( 'digest_missing' );
+			$GLOBALS['ran_wp_release_updater_test_observations']     = array();
+
+			self::assertFalse(
+				$updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+					),
+					'package/package.php',
+					array()
+				)
+			);
+
+			$expected_payload_keys = array(
+				'check_id',
+				'status',
+				'reason',
+				'relationship',
+				'installed_version',
+				'candidate_version',
+				'offered_version',
+				'candidate_validation_code',
+			);
+			$expected_reasons      = array(
+				'header_duplicate',
+				'header_version_mismatch',
+				'header_update_uri_mismatch',
+				'header_requires_php_unmet',
+			);
+			$events                = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $events );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[1][0] );
+			self::assertSame( $expected_payload_keys, array_keys( $events[1][1] ) );
+			self::assertSame( 'rejected', $events[1][1]['status'] );
+			self::assertSame( 'candidate_rejected', $events[1][1]['reason'] );
+			self::assertSame( '3.0.0', $events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
+			self::assertSame( array( false, $expected_reasons ), array_slice( $events[1], 2 ) );
+
+			// Read-only checks emit the same 3rd argument and keep native status intact.
+			$native_status                                       = $updater->status();
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$report = $this->manual_check( $updater );
+			self::assertSame( 'rejected', $report['status'] );
+			self::assertSame( 'candidate_rejected', $report['reason'] );
+			self::assertSame( '3.0.0', $report['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $report['candidate_validation_code'] );
+			$manual_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $manual_events );
+			self::assertSame( $expected_payload_keys, array_keys( $manual_events[1][1] ) );
+			self::assertSame( '3.0.0', $manual_events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $manual_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array( false, $expected_reasons ), array_slice( $manual_events[1], 2 ) );
+			self::assertSame( $native_status, $updater->status() );
+
+			// At most ReleaseRejection::MAX_REJECTIONS (16) distinct codes are emitted in first-seen order.
+			$eighteen = array_slice( array_keys( ReleaseRejection::REASONS ), 0, 18 );
+			self::assertCount( 18, $eighteen );
+			$adapter->list_response                              = array( 'candidates' => array( $newest_candidate ) );
+			$adapter->inspect_outcomes['release:3']              = ReleaseFailure::rejected_all(
+				array_map(
+					static fn ( string $code ): array => array(
+						'reason' => $code,
+						'detail' => 'ignored detail for ' . $code,
+					),
+					$eighteen
+				)
+			);
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			self::assertFalse(
+				$updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+					),
+					'package/package.php',
+					array()
+				)
+			);
+			$capped_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $capped_events );
+			self::assertSame(
+				array( false, array_slice( $eighteen, 0, ReleaseRejection::MAX_REJECTIONS ) ),
+				array_slice( $capped_events[1], 2 )
+			);
+		}
+
+		public function test_check_completed_clears_rejection_reasons_when_older_candidate_admitted_or_later_check_succeeds(): void {
+			list( $updater, $adapter, , $older )                     = $this->subject();
+			$newest_candidate                                        = array(
+				'release_identity' => 'release:3',
+				'tag'              => 'v3.0.0',
+				'version'          => '3.0.0',
+			);
+			$adapter->list_response                                  = array( 'candidates' => array( $newest_candidate, $this->candidate( $older ) ) );
+			$adapter->inspect_outcomes['release:3']                  = ReleaseFailure::rejected_all(
+				array(
+					array(
+						'reason' => 'asset_too_large',
+						'detail' => '90000000 bytes',
+					),
+					array(
+						'reason' => 'digest_missing',
+						'detail' => null,
+					),
+				)
+			);
+			$adapter->inspect_outcomes[ $older->release_identity() ] = $older;
+			$GLOBALS['ran_wp_release_updater_test_observations']     = array();
+
+			$offer = $this->offer( $updater );
+			self::assertSame( '2.0.0', $offer['version'] );
+			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $events );
+			self::assertSame( 'succeeded', $events[1][1]['status'] );
+			self::assertSame( 'update_available', $events[1][1]['reason'] );
+			self::assertSame( array(), array_slice( $events[1], 2 ) );
+
+			// Admitting an older candidate that is later ineligible never leaks the earlier candidate's rejection codes.
+			list( $ineligible_updater, $ineligible_adapter, , $base_older ) = $this->subject();
+			$ineligible_facts = $base_older->to_array();
+			unset( $ineligible_facts['fingerprint'] );
+			$ineligible_facts['assurance_facts']['trusted_digest_source'] = false;
+			$ineligible_older                                  = IdentityDescriptor::create( $ineligible_facts );
+			$ineligible_adapter->list_response                 = array( 'candidates' => array( $newest_candidate, $this->candidate( $ineligible_older ) ) );
+			$ineligible_adapter->inspect_outcomes['release:3'] = ReleaseFailure::rejected( 'asset_too_large', 'too big' );
+			$ineligible_adapter->inspect_outcomes[ $ineligible_older->release_identity() ] = $ineligible_older;
+			$GLOBALS['ran_wp_release_updater_test_observations']                           = array();
+
+			self::assertFalse(
+				$ineligible_updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+					),
+					'package/package.php',
+					array()
+				)
+			);
+			$ineligible_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $ineligible_events );
+			self::assertSame( 'rejected', $ineligible_events[1][1]['status'] );
+			self::assertSame( 'candidate_not_eligible', $ineligible_events[1][1]['reason'] );
+			self::assertSame( array(), array_slice( $ineligible_events[1], 2 ) );
+
+			// A rejected check followed by a succeeding check does not retain stale rejection reasons.
+			$adapter->list_response                              = array( 'candidates' => array( $newest_candidate ) );
+			$adapter->inspect_outcomes['release:3']              = ReleaseFailure::rejected( 'no_package_zip' );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			self::assertFalse(
+				$updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+					),
+					'package/package.php',
+					array()
+				)
+			);
+			self::assertSame(
+				array( false, array( 'no_package_zip' ) ),
+				array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 )
+			);
+
+			$adapter->list_response                              = array( 'candidates' => array( $this->candidate( $older ) ) );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$this->offer( $updater );
+			$succeeding_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $succeeding_events );
+			self::assertSame( 'succeeded', $succeeding_events[1][1]['status'] );
+			self::assertSame( array(), array_slice( $succeeding_events[1], 2 ) );
+		}
+
+		public function test_check_completed_omits_rejection_reasons_on_non_rejected_outcomes_and_keeps_listener_compatibility(): void {
+			$newest_candidate = array(
+				'release_identity' => 'release:3',
+				'tag'              => 'v3.0.0',
+				'version'          => '3.0.0',
+			);
+			$recorded         = array();
+
+			// 1. Succeeded (no candidates).
+			list( $ok_updater, $ok_adapter )                     = $this->subject();
+			$ok_adapter->list_response                           = array(
+				'candidates'       => array(),
+				'not_modified'     => false,
+				'search_exhausted' => false,
+			);
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$ok_updater->filter_update(
+				false,
+				array(
+					'Version'   => '1.0.0',
+					'UpdateURI' => $this->uri(),
+				),
+				'package/package.php',
+				array()
+			);
+			$recorded['succeeded'] = $GLOBALS['ran_wp_release_updater_test_observations'][1];
+			self::assertSame( 'succeeded', $recorded['succeeded'][1]['status'] );
+			self::assertSame( array(), array_slice( $recorded['succeeded'], 2 ) );
+
+			// 2. Failed after an earlier rejected candidate in the same check (no stale leakage).
+			list( $failed_updater, $failed_adapter, , $older )              = $this->subject();
+			$failed_adapter->list_response                                  = array( 'candidates' => array( $newest_candidate, $this->candidate( $older ) ) );
+			$failed_adapter->inspect_outcomes['release:3']                  = ReleaseFailure::rejected( 'asset_too_large', 'oversized' );
+			$failed_adapter->inspect_outcomes[ $older->release_identity() ] = new \RuntimeException( 'provider outage' );
+			$GLOBALS['ran_wp_release_updater_test_observations']            = array();
+			$failed_updater->filter_update(
+				false,
+				array(
+					'Version'   => '1.0.0',
+					'UpdateURI' => $this->uri(),
+				),
+				'package/package.php',
+				array()
+			);
+			$recorded['failed'] = $GLOBALS['ran_wp_release_updater_test_observations'][1];
+			self::assertSame( 'failed', $recorded['failed'][1]['status'] );
+			self::assertSame( array(), array_slice( $recorded['failed'], 2 ) );
+
+			// 3. Rate-limited after an earlier rejected candidate keeps 2-arg (payload, true) without leaking rejections.
+			$failed_adapter->inspect_outcomes[ $older->release_identity() ] = new ReleaseFailure( 'rate_limited', 60 );
+			$GLOBALS['ran_wp_release_updater_test_observations']            = array();
+			$failed_updater->filter_update(
+				false,
+				array(
+					'Version'   => '1.0.0',
+					'UpdateURI' => $this->uri(),
+				),
+				'package/package.php',
+				array()
+			);
+			$recorded['rate_limited'] = $GLOBALS['ran_wp_release_updater_test_observations'][1];
+			self::assertSame( 'failed', $recorded['rate_limited'][1]['status'] );
+			self::assertSame( array( true ), array_slice( $recorded['rate_limited'], 2 ) );
+
+			// 4. Skipped (policy disabled).
+			list( $skipped_updater )                             = $this->subject( 'disabled' );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$skipped_updater->filter_update(
+				false,
+				array(
+					'Version'   => '1.0.0',
+					'UpdateURI' => $this->uri(),
+				),
+				'package/package.php',
+				array()
+			);
+			$recorded['skipped'] = $GLOBALS['ran_wp_release_updater_test_observations'][1];
+			self::assertSame( 'skipped', $recorded['skipped'][1]['status'] );
+			self::assertSame( array(), array_slice( $recorded['skipped'], 2 ) );
+
+			// 5. Rejected with multi-rejection reasons passes (payload, false, list<string>).
+			$failed_adapter->list_response                       = array( 'candidates' => array( $newest_candidate ) );
+			$failed_adapter->inspect_outcomes['release:3']       = ReleaseFailure::rejected_all(
+				array(
+					array(
+						'reason' => 'asset_too_large',
+						'detail' => 'oversized',
+					),
+					array(
+						'reason' => 'digest_missing',
+						'detail' => null,
+					),
+				)
+			);
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$failed_updater->filter_update(
+				false,
+				array(
+					'Version'   => '1.0.0',
+					'UpdateURI' => $this->uri(),
+				),
+				'package/package.php',
+				array()
+			);
+			$recorded['rejected'] = $GLOBALS['ran_wp_release_updater_test_observations'][1];
+			self::assertSame( 'rejected', $recorded['rejected'][1]['status'] );
+			self::assertSame( array( false, array( 'asset_too_large', 'digest_missing' ) ), array_slice( $recorded['rejected'], 2 ) );
+
+			// Verify strict-typed 1-arg, 2-arg, and 3-arg WordPress action listeners stay compatible across every outcome.
+			$seen_one_arg   = array();
+			$seen_two_arg   = array();
+			$seen_three_arg = array();
+			/** @param array<string,mixed> $payload */
+			$one_arg = static function ( array $payload ) use ( &$seen_one_arg ): void {
+				$seen_one_arg[] = $payload['status'];
+			};
+			/** @param array<string,mixed> $payload */
+			$two_arg = static function ( array $payload, bool $rate_limited = false ) use ( &$seen_two_arg ): void {
+				$seen_two_arg[] = array( $payload['status'], $rate_limited );
+			};
+			/**
+			 * @param array<string,mixed> $payload
+			 * @param list<string>        $rejections
+			 */
+			$three_arg = static function ( array $payload, bool $rate_limited = false, array $rejections = array() ) use ( &$seen_three_arg ): void {
+				$seen_three_arg[] = array( $payload['status'], $rate_limited, $rejections );
+			};
+
+			foreach ( $recorded as $event ) {
+				$args = array_slice( $event, 1 );
+				$one_arg( ...array_slice( $args, 0, 1 ) );
+				$two_arg( ...array_slice( $args, 0, 2 ) );
+				$three_arg( ...array_slice( $args, 0, 3 ) );
+			}
+
+			self::assertSame( array( 'succeeded', 'failed', 'failed', 'skipped', 'rejected' ), $seen_one_arg );
+			self::assertSame(
+				array(
+					array( 'succeeded', false ),
+					array( 'failed', false ),
+					array( 'failed', true ),
+					array( 'skipped', false ),
+					array( 'rejected', false ),
+				),
+				$seen_two_arg
+			);
+			self::assertSame(
+				array(
+					array( 'succeeded', false, array() ),
+					array( 'failed', false, array() ),
+					array( 'failed', true, array() ),
+					array( 'skipped', false, array() ),
+					array( 'rejected', false, array( 'asset_too_large', 'digest_missing' ) ),
+				),
+				$seen_three_arg
+			);
+		}
+
+		public function test_cached_offer_reinspection_captures_rejection_reasons_on_exhausted_search(): void {
+			list( $updater, $adapter, , $cached ) = $this->subject( 'manual' );
+			$this->wire_transient_hooks( $updater );
+			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array(
+				'last_checked' => 1700000499,
+				'checked'      => array( 'package/package.php' => '1.0.0' ),
+				'response'     => array(),
+			);
+			$seeded = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $seeded );
+			self::assertTrue( $seeded['offered'] );
+
+			// 1. Exhausted search re-inspects cached offer and captures its multi-rejection reasons.
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$adapter->list_response                              = array(
+				'candidates'       => array(
+					array(
+						'release_identity' => 'release:1',
+						'tag'              => 'v1.0.0',
+						'version'          => '1.0.0',
+					),
+				),
+				'not_modified'     => false,
+				'search_exhausted' => true,
+			);
+			$adapter->inspect_outcomes['release:2']              = ReleaseFailure::rejected_all(
+				array(
+					array(
+						'reason' => 'asset_too_large',
+						'detail' => '99999999 bytes',
+					),
+					array(
+						'reason' => 'digest_missing',
+						'detail' => null,
+					),
+				)
+			);
+			$report = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $report );
+			self::assertSame( 'rejected', $report['status'] );
+			self::assertSame( 'candidate_rejected', $report['reason'] );
+			self::assertSame( '2.0.0', $report['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $report['candidate_validation_code'] );
+			self::assertFalse( $report['offered'] );
+			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $events );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[1][0] );
+			self::assertSame( 'rejected', $events[1][1]['status'] );
+			self::assertSame( 'candidate_rejected', $events[1][1]['reason'] );
+			self::assertSame( '2.0.0', $events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
+			self::assertSame( array( false, array( 'asset_too_large', 'digest_missing' ) ), array_slice( $events[1], 2 ) );
+
+			// 2. Listed 3.0.0 oversized + cached 2.0.0 missing digest: newer listed 3.0.0 wins coherently.
+			$adapter->list_response                 = array( 'candidates' => array( $this->candidate( $cached ) ) );
+			$adapter->inspect_outcomes['release:2'] = $cached;
+			$reseeded                               = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $reseeded );
+			self::assertTrue( $reseeded['offered'] );
+
+			$newest_candidate                                    = array(
+				'release_identity' => 'release:3',
+				'tag'              => 'v3.0.0',
+				'version'          => '3.0.0',
+			);
+			$adapter->list_response                              = array(
+				'candidates'       => array( $newest_candidate ),
+				'not_modified'     => false,
+				'search_exhausted' => true,
+			);
+			$adapter->inspect_outcomes['release:3']              = ReleaseFailure::rejected( 'asset_too_large', 'oversized' );
+			$adapter->inspect_outcomes['release:2']              = ReleaseFailure::rejected( 'digest_missing' );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$both_rejected                                       = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $both_rejected );
+			self::assertSame( 'rejected', $both_rejected['status'] );
+			self::assertSame( 'candidate_rejected', $both_rejected['reason'] );
+			self::assertSame( '3.0.0', $both_rejected['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $both_rejected['candidate_validation_code'] );
+			self::assertSame( '3.0.0', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_validation_code'] );
+			self::assertSame(
+				array( false, array( 'asset_too_large' ) ),
+				array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 )
+			);
+
+			// 3. Re-seed cached 2.0.0 and verify admitting it on exhausted search clears newest-listed rejection reasons.
+			$adapter->list_response                 = array( 'candidates' => array( $this->candidate( $cached ) ) );
+			$adapter->inspect_outcomes['release:2'] = $cached;
+			$updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			$adapter->list_response                              = array(
+				'candidates'       => array( $newest_candidate ),
+				'not_modified'     => false,
+				'search_exhausted' => true,
+			);
+			$adapter->inspect_outcomes['release:3']              = ReleaseFailure::rejected( 'no_package_zip' );
+			$adapter->inspect_outcomes['release:2']              = $cached;
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$cached_admitted                                     = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $cached_admitted );
+			self::assertSame( 'succeeded', $cached_admitted['status'] );
+			self::assertTrue( $cached_admitted['offered'] );
+			self::assertSame(
+				array(),
+				array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 )
+			);
+
+			// 4. Listed 2.0.0 missing digest + cached 3.0.0 oversized: newer cached 3.0.0 wins coherently.
+			$cached_three                           = $this->with_release_identity( $cached, 'release:3', 'v3.0.0', '3.0.0' );
+			$adapter->list_response                 = array( 'candidates' => array( $newest_candidate ) );
+			$adapter->inspect_outcomes['release:3'] = $cached_three;
+			$seeded_three                           = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $seeded_three );
+			self::assertTrue( $seeded_three['offered'] );
+			self::assertSame( '3.0.0', $seeded_three['offered_version'] );
+
+			$adapter->list_response                              = array(
+				'candidates'       => array( $this->candidate( $cached ) ),
+				'not_modified'     => false,
+				'search_exhausted' => true,
+			);
+			$adapter->inspect_outcomes['release:2']              = ReleaseFailure::rejected( 'digest_missing' );
+			$adapter->inspect_outcomes['release:3']              = ReleaseFailure::rejected( 'asset_too_large', 'oversized' );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$cached_newer_rejected                               = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $cached_newer_rejected );
+			self::assertSame( 'rejected', $cached_newer_rejected['status'] );
+			self::assertSame( 'candidate_rejected', $cached_newer_rejected['reason'] );
+			self::assertSame( '3.0.0', $cached_newer_rejected['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $cached_newer_rejected['candidate_validation_code'] );
+			self::assertSame( '3.0.0', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_validation_code'] );
+			self::assertSame(
+				array( false, array( 'asset_too_large' ) ),
+				array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 )
+			);
+
+			// 5. Listed 2.0.0 missing digest + cached 3.0.0 admission refused: newer cached 3.0.0 wins with no reasons.
+			$this->tearDown();
+			$this->setUp();
+			$admission_state = (object) array(
+				'admit'         => true,
+				'inspect_count' => 0,
+			);
+			list( $admission_updater, $admission_adapter, , $admission_base ) = $this->subject(
+				'manual',
+				descriptor_admission: static function () use ( $admission_state ): bool {
+					return (bool) $admission_state->admit;
+				}
+			);
+			$this->wire_transient_hooks( $admission_updater );
+			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array(
+				'last_checked' => 1700000500,
+				'checked'      => array( 'package/package.php' => '1.0.0' ),
+				'response'     => array(),
+			);
+			$admission_three                                  = $this->with_release_identity( $admission_base, 'release:3', 'v3.0.0', '3.0.0' );
+			$admission_adapter->list_response                 = array( 'candidates' => array( $newest_candidate ) );
+			$admission_adapter->inspect_outcomes['release:3'] = $admission_three;
+			$seeded_admission                                 = $admission_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $seeded_admission );
+			self::assertTrue( $seeded_admission['offered'] );
+
+			$admission_adapter->list_response                    = array(
+				'candidates'       => array( $this->candidate( $admission_base ) ),
+				'not_modified'     => false,
+				'search_exhausted' => true,
+			);
+			$admission_adapter->inspect_outcomes['release:2']    = ReleaseFailure::rejected( 'digest_missing' );
+			$admission_adapter->inspect_outcomes['release:3']    = $admission_three;
+			$admission_adapter->on_inspect                       = static function () use ( $admission_state ): void {
+				++$admission_state->inspect_count;
+				if ( 2 === $admission_state->inspect_count ) {
+					$admission_state->admit = false;
+				}
+			};
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$cached_admission_refused                            = $admission_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $cached_admission_refused );
+			self::assertSame( 'rejected', $cached_admission_refused['status'] );
+			self::assertSame( 'candidate_rejected', $cached_admission_refused['reason'] );
+			self::assertSame( '3.0.0', $cached_admission_refused['candidate_version'] );
+			self::assertSame( 'candidate_admission_rejected', $cached_admission_refused['candidate_validation_code'] );
+			self::assertSame( '3.0.0', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_version'] );
+			self::assertSame( 'candidate_admission_rejected', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 ) );
+		}
+
+		public function test_check_completed_keeps_newest_rejected_candidate_coherent_across_reasonless_and_mixed_rejections(): void {
+			$newest_candidate = array(
+				'release_identity' => 'release:3',
+				'tag'              => 'v3.0.0',
+				'version'          => '3.0.0',
+			);
+			$package_data     = array(
+				'Version'   => '1.0.0',
+				'UpdateURI' => $this->uri(),
+			);
+
+			// 1. 3.0.0 oversized (asset_too_large), 2.0.0 admission refused -> coherent 3.0.0 inspection failure + reasons.
+			list( $mixed_updater, $mixed_adapter, , $older )               = $this->subject(
+				descriptor_admission: static fn (): bool => false
+			);
+			$mixed_adapter->list_response                                  = array( 'candidates' => array( $newest_candidate, $this->candidate( $older ) ) );
+			$mixed_adapter->inspect_outcomes['release:3']                  = ReleaseFailure::rejected( 'asset_too_large', 'oversized' );
+			$mixed_adapter->inspect_outcomes[ $older->release_identity() ] = $older;
+			$GLOBALS['ran_wp_release_updater_test_observations']           = array();
+			self::assertFalse( $mixed_updater->filter_update( false, $package_data, 'package/package.php', array() ) );
+			$mixed_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $mixed_events );
+			self::assertSame( 'rejected', $mixed_events[1][1]['status'] );
+			self::assertSame( 'candidate_rejected', $mixed_events[1][1]['reason'] );
+			self::assertSame( '3.0.0', $mixed_events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $mixed_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array( false, array( 'asset_too_large' ) ), array_slice( $mixed_events[1], 2 ) );
+
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$mixed_report                                        = $this->manual_check( $mixed_updater );
+			self::assertSame( '3.0.0', $mixed_report['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $mixed_report['candidate_validation_code'] );
+			self::assertSame( '3.0.0', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_validation_code'] );
+			self::assertSame( array( false, array( 'asset_too_large' ) ), array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 ) );
+
+			// 2. 3.0.0 oversized (asset_too_large), 2.0.0 missing digest -> coherent 3.0.0 inspection failure + reasons.
+			$mixed_adapter->inspect_outcomes[ $older->release_identity() ] = ReleaseFailure::rejected( 'digest_missing' );
+			$GLOBALS['ran_wp_release_updater_test_observations']           = array();
+			self::assertFalse( $mixed_updater->filter_update( false, $package_data, 'package/package.php', array() ) );
+			$two_reason_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $two_reason_events );
+			self::assertSame( '3.0.0', $two_reason_events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $two_reason_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array( false, array( 'asset_too_large' ) ), array_slice( $two_reason_events[1], 2 ) );
+
+			// 3. 3.0.0 throws release_unavailable, 2.0.0 throws digest_missing -> 3.0.0 with NO 3rd arg.
+			$mixed_adapter->inspect_outcomes['release:3']        = new ReleaseFailure( 'release_unavailable' );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			self::assertFalse( $mixed_updater->filter_update( false, $package_data, 'package/package.php', array() ) );
+			$unavailable_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $unavailable_events );
+			self::assertSame( 'rejected', $unavailable_events[1][1]['status'] );
+			self::assertSame( 'candidate_rejected', $unavailable_events[1][1]['reason'] );
+			self::assertSame( '3.0.0', $unavailable_events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $unavailable_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $unavailable_events[1], 2 ) );
+
+			// 4. 3.0.0 throws reasonless package_incompatible, 2.0.0 throws digest_missing -> 3.0.0 with NO 3rd arg.
+			$mixed_adapter->inspect_outcomes['release:3']        = new ReleaseFailure( 'package_incompatible' );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			self::assertFalse( $mixed_updater->filter_update( false, $package_data, 'package/package.php', array() ) );
+			$reasonless_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $reasonless_events );
+			self::assertSame( 'rejected', $reasonless_events[1][1]['status'] );
+			self::assertSame( 'candidate_rejected', $reasonless_events[1][1]['reason'] );
+			self::assertSame( '3.0.0', $reasonless_events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $reasonless_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $reasonless_events[1], 2 ) );
+
+			// 5. 3.0.0 admission refused, 2.0.0 throws digest_missing -> 3.0.0 admission failure with NO 3rd arg.
+			$three_descriptor                                    = $this->with_release_identity( $older, 'release:3', 'v3.0.0', '3.0.0' );
+			$mixed_adapter->inspect_outcomes['release:3']        = $three_descriptor;
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			self::assertFalse( $mixed_updater->filter_update( false, $package_data, 'package/package.php', array() ) );
+			$admission_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $admission_events );
+			self::assertSame( 'rejected', $admission_events[1][1]['status'] );
+			self::assertSame( 'candidate_rejected', $admission_events[1][1]['reason'] );
+			self::assertSame( '3.0.0', $admission_events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_admission_rejected', $admission_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $admission_events[1], 2 ) );
+		}
+
+		public function test_nested_reentrant_native_check_in_descriptor_admission_isolates_rejection_attribution_and_status(): void {
+			$package_data = array(
+				'Version'   => '1.0.0',
+				'UpdateURI' => $this->uri(),
+			);
+			$state        = (object) array(
+				'nested_run'  => false,
+				'admit_outer' => false,
+				'inner_mode'  => 'rejected',
+				'updater'     => null,
+				'adapter'     => null,
+				'four'        => null,
+			);
+
+			list( $updater, $adapter, , $two ) = $this->subject(
+				descriptor_admission: static function ( IdentityDescriptor $descriptor ) use ( $state, $package_data ): bool {
+					if ( ! $state->nested_run && '2.0.0' === $descriptor->to_array()['version'] && $state->updater instanceof NativePackageUpdater && $state->adapter instanceof ControllableReleaseAdapter && $state->four instanceof IdentityDescriptor ) {
+						$state->nested_run                = true;
+						$saved_list                       = $state->adapter->list_response;
+						$saved_outcomes                   = $state->adapter->inspect_outcomes;
+						$state->adapter->list_response    = array(
+							'candidates' => array(
+								array(
+									'release_identity' => 'release:4',
+									'tag'              => 'v4.0.0',
+									'version'          => '4.0.0',
+								),
+							),
+						);
+						$state->adapter->inspect_outcomes = array(
+							'release:4' => 'succeeded' === $state->inner_mode
+								? $state->four
+								: ReleaseFailure::rejected( 'digest_missing' ),
+						);
+						$state->updater->filter_update( false, $package_data, 'package/package.php', array() );
+						$state->adapter->list_response    = $saved_list;
+						$state->adapter->inspect_outcomes = $saved_outcomes;
+						return (bool) $state->admit_outer;
+					}
+					return true;
+				}
+			);
+			$state->updater                    = $updater;
+			$state->adapter                    = $adapter;
+			$state->four                       = $this->with_release_identity( $two, 'release:4', 'v4.0.0', '4.0.0' );
+			$three_candidate                   = array(
+				'release_identity' => 'release:3',
+				'tag'              => 'v3.0.0',
+				'version'          => '3.0.0',
+			);
+
+			// 1. Outer rejects 3.0.0 (asset_too_large) then refuses 2.0.0 while nested check rejects 4.0.0 (digest_missing).
+			$adapter->list_response                              = array( 'candidates' => array( $three_candidate, $this->candidate( $two ) ) );
+			$adapter->inspect_outcomes                           = array(
+				'release:3' => ReleaseFailure::rejected( 'asset_too_large', 'oversized' ),
+				'release:2' => $two,
+			);
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			self::assertFalse( $updater->filter_update( false, $package_data, 'package/package.php', array() ) );
+			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 4, $events );
+			$outer_id = $events[0][1]['check_id'];
+			$inner_id = $events[1][1]['check_id'];
+			self::assertNotSame( $outer_id, $inner_id );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[2][0] );
+			self::assertSame( $inner_id, $events[2][1]['check_id'] );
+			self::assertSame( 'rejected', $events[2][1]['status'] );
+			self::assertSame( '4.0.0', $events[2][1]['candidate_version'] );
+			self::assertNull( $events[2][1]['offered_version'] );
+			self::assertSame( 'candidate_inspection_failed', $events[2][1]['candidate_validation_code'] );
+			self::assertSame( array( false, array( 'digest_missing' ) ), array_slice( $events[2], 2 ) );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[3][0] );
+			self::assertSame( $outer_id, $events[3][1]['check_id'] );
+			self::assertSame( 'rejected', $events[3][1]['status'] );
+			self::assertSame( '3.0.0', $events[3][1]['candidate_version'] );
+			self::assertNull( $events[3][1]['offered_version'] );
+			self::assertSame( 'candidate_inspection_failed', $events[3][1]['candidate_validation_code'] );
+			self::assertSame( array( false, array( 'asset_too_large' ) ), array_slice( $events[3], 2 ) );
+
+			// 2. Outer refuses 2.0.0 (reasonless admission refusal) while nested check succeeds with 4.0.0 offer.
+			$state->nested_run                                   = false;
+			$state->admit_outer                                  = false;
+			$state->inner_mode                                   = 'succeeded';
+			$adapter->list_response                              = array( 'candidates' => array( $this->candidate( $two ) ) );
+			$adapter->inspect_outcomes                           = array( 'release:2' => $two );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			self::assertFalse( $updater->filter_update( false, $package_data, 'package/package.php', array() ) );
+			$succeeded_inner_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 4, $succeeded_inner_events );
+			self::assertSame( $succeeded_inner_events[1][1]['check_id'], $succeeded_inner_events[2][1]['check_id'] );
+			self::assertSame( 'succeeded', $succeeded_inner_events[2][1]['status'] );
+			self::assertSame( '4.0.0', $succeeded_inner_events[2][1]['offered_version'] );
+			self::assertSame( array(), array_slice( $succeeded_inner_events[2], 2 ) );
+			self::assertSame( $succeeded_inner_events[0][1]['check_id'], $succeeded_inner_events[3][1]['check_id'] );
+			self::assertSame( 'rejected', $succeeded_inner_events[3][1]['status'] );
+			self::assertSame( '2.0.0', $succeeded_inner_events[3][1]['candidate_version'] );
+			self::assertNull( $succeeded_inner_events[3][1]['offered_version'] );
+			self::assertSame( 'candidate_admission_rejected', $succeeded_inner_events[3][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $succeeded_inner_events[3], 2 ) );
+
+			// 3. Outer admits 2.0.0 after 3.0.0 failed while nested check rejects 4.0.0 -> outer succeeds cleanly with 2.0.0.
+			$state->nested_run                                   = false;
+			$state->admit_outer                                  = true;
+			$state->inner_mode                                   = 'rejected';
+			$adapter->list_response                              = array( 'candidates' => array( $three_candidate, $this->candidate( $two ) ) );
+			$adapter->inspect_outcomes                           = array(
+				'release:3' => ReleaseFailure::rejected( 'asset_too_large', 'oversized' ),
+				'release:2' => $two,
+			);
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$admitted_offer                                      = $updater->filter_update( false, $package_data, 'package/package.php', array() );
+			self::assertIsArray( $admitted_offer );
+			self::assertSame( '2.0.0', $admitted_offer['version'] );
+			$admitted_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 4, $admitted_events );
+			self::assertSame( $admitted_events[1][1]['check_id'], $admitted_events[2][1]['check_id'] );
+			self::assertSame( 'rejected', $admitted_events[2][1]['status'] );
+			self::assertSame( '4.0.0', $admitted_events[2][1]['candidate_version'] );
+			self::assertSame( array( false, array( 'digest_missing' ) ), array_slice( $admitted_events[2], 2 ) );
+			self::assertSame( $admitted_events[0][1]['check_id'], $admitted_events[3][1]['check_id'] );
+			self::assertSame( 'succeeded', $admitted_events[3][1]['status'] );
+			self::assertSame( 'update_available', $admitted_events[3][1]['reason'] );
+			self::assertSame( '2.0.0', $admitted_events[3][1]['candidate_version'] );
+			self::assertSame( '2.0.0', $admitted_events[3][1]['offered_version'] );
+			self::assertNull( $admitted_events[3][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $admitted_events[3], 2 ) );
+		}
 		/** @return array<string,mixed> */
 		private function retained_outcome( NativePackageUpdater $updater ): array {
 			$record = $updater->status()['last_native_outcome'];
@@ -5832,11 +6605,14 @@ PHP;
 				'version'          => $facts['version'],
 			);
 		}
-		private function with_release_identity( IdentityDescriptor $descriptor, string $release_identity, string $tag ): IdentityDescriptor {
+		private function with_release_identity( IdentityDescriptor $descriptor, string $release_identity, string $tag, ?string $version = null ): IdentityDescriptor {
 			$facts = $descriptor->to_array();
 			unset( $facts['fingerprint'] );
 			$facts['release_identity'] = $release_identity;
 			$facts['tag']              = $tag;
+			if ( null !== $version ) {
+				$facts['version'] = $version;
+			}
 			return IdentityDescriptor::create( $facts );
 		}
 		/** @param array<string,mixed> $binding */

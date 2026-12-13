@@ -2625,6 +2625,161 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 'candidate_inspection_failed', $updater->status()['candidate_validation_code'] );
 		}
 
+		public function test_native_check_emits_multi_rejection_reasons_from_github_release_service_without_details(): void {
+			require_once dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php';
+			$binding       = $this->binding();
+			$configuration = array(
+				'installed_directory'        => dirname( __DIR__, 2 ) . '/.workspaces/absent-target',
+				'headers'                    => array(
+					'Author'      => 'Test',
+					'Description' => 'Test',
+					'Name'        => 'Repository',
+					'PluginURI'   => 'https://github.com/owner/repository',
+					'RequiresPHP' => '8.2',
+					'RequiresWP'  => '6.8',
+					'UpdateURI'   => 'https://github.com/owner/repository',
+					'Version'     => '1.0.0',
+				),
+				'installed_package_identity' => 'repository/repository.php',
+				'policy'                     => 'automatic',
+				'target_type'                => 'plugin',
+				'update_uri'                 => 'https://github.com/owner/repository',
+			);
+			$updater       = GitHubReleaseAdapter::register_from_configuration(
+				$configuration,
+				$binding,
+				null,
+				new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase( 100 ),
+				archive_policy: array(
+					'archive_root'   => 'repository',
+					'theme_template' => '',
+				),
+				selected_runtime_state: null,
+				native_discovery_reuse: false
+			);
+			self::assertNotNull( $updater );
+
+			$oversized_release           = $this->release( 9, 'v3.0.0' );
+			$oversized_release['assets'] = array(
+				array(
+					'id'    => 91,
+					'name'  => 'repository.zip',
+					'size'  => 99999999,
+					'state' => 'starter',
+				),
+			);
+			$no_zip_release              = $this->release( 7, 'v2.0.0' );
+			$no_zip_release['assets']    = array();
+
+			// 1. Multi-rejection from real GitHubReleaseService captures only closed reason codes from the newest candidate.
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $oversized_release, $no_zip_release ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $oversized_release ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $no_zip_release ),
+			);
+
+			self::assertFalse(
+				$updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => 'https://github.com/owner/repository',
+					),
+					'repository/repository.php',
+					array()
+				)
+			);
+
+			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $events );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[1][0] );
+			self::assertSame(
+				array(
+					'check_id',
+					'status',
+					'reason',
+					'relationship',
+					'installed_version',
+					'candidate_version',
+					'offered_version',
+					'candidate_validation_code',
+				),
+				array_keys( $events[1][1] )
+			);
+			self::assertSame( 'rejected', $events[1][1]['status'] );
+			self::assertSame( 'candidate_rejected', $events[1][1]['reason'] );
+			self::assertSame( '3.0.0', $events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
+			self::assertSame(
+				array( false, array( 'asset_too_large', 'asset_not_uploaded', 'digest_missing' ) ),
+				array_slice( $events[1], 2 )
+			);
+
+			// 2. When the newest candidate disappears (HTTP 404 release_unavailable), older 2.0.0 reasons must not leak.
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $oversized_release, $no_zip_release ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 404, array( 'message' => 'Not Found' ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $no_zip_release ),
+			);
+
+			self::assertFalse(
+				$updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => 'https://github.com/owner/repository',
+					),
+					'repository/repository.php',
+					array()
+				)
+			);
+
+			$unavailable_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $unavailable_events );
+			self::assertSame( 'rejected', $unavailable_events[1][1]['status'] );
+			self::assertSame( 'candidate_rejected', $unavailable_events[1][1]['reason'] );
+			self::assertSame( '3.0.0', $unavailable_events[1][1]['candidate_version'] );
+			self::assertSame( 'candidate_inspection_failed', $unavailable_events[1][1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $unavailable_events[1], 2 ) );
+
+			// 3. When an older release is valid and offered, the earlier rejected candidate's reasons are cleared.
+			$valid_older = $this->release( 7, 'v2.0.0' );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $oversized_release, $valid_older ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $oversized_release ),
+				...$this->inspection_responses( 7, 'v2.0.0' ),
+			);
+
+			$offer = $updater->filter_update(
+				false,
+				array(
+					'Version'   => '1.0.0',
+					'UpdateURI' => 'https://github.com/owner/repository',
+				),
+				'repository/repository.php',
+				array()
+			);
+			self::assertIsArray( $offer );
+			self::assertSame( '2.0.0', $offer['version'] );
+
+			$offer_events = $GLOBALS['ran_wp_release_updater_test_observations'];
+			self::assertCount( 2, $offer_events );
+			self::assertSame( 'succeeded', $offer_events[1][1]['status'] );
+			self::assertSame( 'update_available', $offer_events[1][1]['reason'] );
+			self::assertSame( array(), array_slice( $offer_events[1], 2 ) );
+		}
+
 		public function test_mutable_release_remains_manual_only_and_prerelease_theme_is_bound(): void {
 			$adapter = new GitHubReleaseAdapter( $this->binding( 'prerelease', 'theme' ) );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
