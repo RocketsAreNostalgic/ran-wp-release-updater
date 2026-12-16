@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.31](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.30...v1.0.0-beta.31) (2026-12-16)
+
+
+### Features
+
+* **native:** preserve failure causes and sync updater-support ([#261](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/261)) ([0ac6794](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/0ac67946d2f3f0511d9e279fda359c51309a68b4))
+
 ## [1.0.0-beta.30](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.29...v1.0.0-beta.30) (2026-12-13)
 
 

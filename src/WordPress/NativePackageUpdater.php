@@ -10,6 +10,7 @@ use RAN\WPReleaseUpdater\V1\Dependency\PluginFileIdentifier;
 use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use InvalidArgumentException;
 use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
+use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage;
 use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
@@ -1578,12 +1579,16 @@ final class NativePackageUpdater {
 		if ( ! $this->live() ) {
 			return $options;
 		}
-		$extra = is_array( $options ) && is_array( $options['hook_extra'] ?? null )
+		$extra    = is_array( $options ) && is_array( $options['hook_extra'] ?? null )
 			? $options['hook_extra']
 			: null;
+		$is_multi = is_array( $options ) && true === ( $options['is_multi'] ?? false );
+		if ( $is_multi && is_array( $extra ) && is_string( $extra[ $this->target_type ] ?? null ) ) {
+			$this->settle_unobserved_bulk_unpack_failure();
+		}
 		if ( is_array( $extra ) && $this->matches_operation( $extra ) ) {
 			$this->begin_operation();
-			$this->queued_multi_run = true === ( $options['is_multi'] ?? false );
+			$this->queued_multi_run = $is_multi;
 		}
 		return $options;
 	}
@@ -1664,14 +1669,16 @@ final class NativePackageUpdater {
 		$acquire_fault  = null;
 		$failure        = $this->acquire_owned_archive( $fresh, $owned, null, $acquire_reason, $acquire_detail, $acquire_fault );
 		if ( null !== $failure || null === $owned ) {
-			if ( is_array( $owned ) ) {
-				$this->archive_store->remove( $owned['path'], $owned['directory'] );
+			if ( is_array( $owned ) && ! $this->archive_store->remove( $owned['path'], $owned['directory'] ) ) {
+				$this->report_cleanup_failure( 'cleanup_incomplete' );
 			}
 			return $this->fail_pending( $failure ?? 'acquisition_identity_invalid', false, $acquire_reason, $acquire_detail, fault: $acquire_fault );
 		}
 		$identity = $owned['identity'];
 		if ( ! $this->verify_mutation_lock() || ! $this->live() ) {
-			$this->archive_store->remove( $owned['path'], $owned['directory'] );
+			if ( ! $this->archive_store->remove( $owned['path'], $owned['directory'] ) ) {
+				$this->report_cleanup_failure( 'cleanup_incomplete' );
+			}
 			return $this->fail_pending( 'binding_fence_lost' );
 		}
 		try {
@@ -1680,7 +1687,9 @@ final class NativePackageUpdater {
 			}
 			$proof = $this->validator->consume_receipt_proof( $owned['proof'], $fresh );
 		} catch ( \Throwable ) {
-			$this->archive_store->remove( $owned['path'], $owned['directory'] );
+			if ( ! $this->archive_store->remove( $owned['path'], $owned['directory'] ) ) {
+				$this->report_cleanup_failure( 'cleanup_incomplete' );
+			}
 			return $this->fail_pending( 'acquisition_identity_invalid' );
 		}
 		$this->pending_install->begin( $owned['path'], $owned['directory'], $identity, $proof, multi_run: $queued_multi_run );
@@ -1828,6 +1837,7 @@ final class NativePackageUpdater {
 		};
 		$failure             = 'acquisition_identity_invalid';
 		$acquisition_failure = 'acquisition_failed';
+		$cleanup_reported    = false;
 		try {
 			$artifact = $this->adapter->acquire( $descriptor );
 			$artifact->inspect(
@@ -1835,13 +1845,17 @@ final class NativePackageUpdater {
 					$owned = $this->validated_copy( $path, $descriptor, $on_allocate, $failure, $failure_reason );
 				}
 			);
-			if ( $artifact->discard() ) {
-				return null === $owned ? $failure : null;
+			if ( ! $this->discard_artifact( $artifact ) ) {
+				$this->report_cleanup_failure( 'cleanup_incomplete' );
 			}
-			$failure_reason = 'cleanup_incomplete';
+			return null === $owned ? $failure : null;
 		} catch ( \Throwable $error ) {
-			if ( null !== $exact && $error instanceof ReleaseFailure && 'failed' === $error->cleanup_status ) {
-				$exact->artifact_cleanup_failed = true;
+			if ( $error instanceof ReleaseFailure && 'failed' === $error->cleanup_status ) {
+				if ( null !== $exact ) {
+					$exact->artifact_cleanup_failed = true;
+				}
+				$this->report_cleanup_failure( 'cleanup_incomplete' );
+				$cleanup_reported = true;
 			}
 			if ( $error instanceof ReleaseFailure ) {
 				$fault = self::check_fault_from_throwable( $error );
@@ -1858,10 +1872,23 @@ final class NativePackageUpdater {
 				}
 			}
 		}
-		if ( null !== $artifact && ! $artifact->discard() && null !== $exact ) {
-			$exact->artifact_cleanup_failed = true;
+		if ( null !== $artifact && ! $this->discard_artifact( $artifact ) ) {
+			if ( null !== $exact ) {
+				$exact->artifact_cleanup_failed = true;
+			}
+			if ( ! $cleanup_reported ) {
+				$this->report_cleanup_failure( 'cleanup_incomplete' );
+			}
 		}
 		return $acquisition_failure;
+	}
+
+	private function discard_artifact( TemporaryArtifact $artifact ): bool {
+		try {
+			return $artifact->discard() || $artifact->discard();
+		} catch ( \Throwable ) {
+			return false;
+		}
 	}
 
 	/** @param list<string> $needed_dirs */
@@ -2080,8 +2107,25 @@ final class NativePackageUpdater {
 		}
 		if ( ( null !== $this->native_owner || $this->live() ) && $this->matches_completion( $hook_extra ) ) {
 			$this->clear_discovery_snapshot();
+			if ( true === ( $hook_extra['bulk'] ?? false ) && $this->settle_unobserved_bulk_unpack_failure() ) {
+				return;
+			}
 			$this->pending_install->observe_completion();
 		}
+	}
+
+	/** Settles a standalone bulk item whose unpack failed before installation started so later bulk targets proceed. */
+	private function settle_unobserved_bulk_unpack_failure(): bool {
+		if (
+			! $this->lock_multi_run
+			|| ! $this->pending_install->active()
+			|| $this->pending_install->staging_verified()
+			|| $this->pending_install->install_result_captured()
+		) {
+			return false;
+		}
+		$this->fail_pending( 'outcome_uncertain' );
+		return true;
 	}
 	/** @param array<string,mixed> $results */
 	public function observe_automatic_results( array $results ): void {
@@ -2872,17 +2916,21 @@ final class NativePackageUpdater {
 			$artifact = $this->adapter->acquire( $descriptor );
 			$proof    = $artifact->inspect( fn( string $path ) => $this->validator->validate( $descriptor, $this->archive_policy, $path ) );
 		} catch ( ReleaseFailure $failure ) {
-			$artifact?->discard();
+			if ( null !== $artifact && ! $this->discard_artifact( $artifact ) ) {
+				$this->report_cleanup_failure( 'cleanup_incomplete' );
+			}
 			if ( null !== $failure->rejection_reason ) {
 				return $failure->rejection_reason;
 			}
 			return ReleaseFailure::valid_code( $failure->release_code ) ? $failure->release_code : 'candidate_validation_failed';
 		} catch ( \Throwable ) {
-			$artifact?->discard();
+			if ( null !== $artifact && ! $this->discard_artifact( $artifact ) ) {
+				$this->report_cleanup_failure( 'cleanup_incomplete' );
+			}
 			return 'candidate_validation_failed';
 		}
-		if ( ! $artifact->discard() ) {
-			return 'candidate_validation_failed';
+		if ( ! $this->discard_artifact( $artifact ) ) {
+			$this->report_cleanup_failure( 'cleanup_incomplete' );
 		}
 		if ( ! $proof->is_valid() ) {
 			return $proof->code();
@@ -3019,9 +3067,13 @@ final class NativePackageUpdater {
 			return null;
 		}
 		$this->remember_candidate_headers( $descriptor, $proof );
-		$copy_failure = null;
-		$copy_reason  = null;
-		$copy         = $this->archive_store->copy( $path, $descriptor, $on_allocate, $copy_failure, $copy_reason );
+		$copy_failure        = null;
+		$copy_reason         = null;
+		$copy_cleanup_failed = false;
+		$copy                = $this->archive_store->copy( $path, $descriptor, $on_allocate, $copy_failure, $copy_reason, $copy_cleanup_failed );
+		if ( $copy_cleanup_failed ) {
+			$this->report_cleanup_failure( 'cleanup_incomplete' );
+		}
 		if ( null === $copy ) {
 			if ( is_string( $copy_failure ) ) {
 				$failure = $copy_failure;
@@ -3108,10 +3160,14 @@ final class NativePackageUpdater {
 		$lock_multi = $this->lock_multi_run;
 		$this->clear_discovery_snapshot();
 		$this->disarm_theme_error_bridge();
-		$this->archive_store->remove( $archive, $directory );
+		$removed = $this->archive_store->remove( $archive, $directory );
 		clearstatcache();
-		$clean = ( null === $archive || ( ! file_exists( $archive ) && ! is_link( $archive ) ) )
+		$clean = $removed
+			&& ( null === $archive || ( ! file_exists( $archive ) && ! is_link( $archive ) ) )
 			&& ( null === $directory || ( ! file_exists( $directory ) && ! is_link( $directory ) ) );
+		if ( ! $clean ) {
+			$this->report_cleanup_failure( 'cleanup_incomplete' );
+		}
 		if ( null !== $exact ) {
 			if ( ! $clean && ! $shutdown ) {
 				$store = $this->archive_store;
@@ -3124,7 +3180,7 @@ final class NativePackageUpdater {
 					0
 				);
 			}
-			$clean                   = $clean && ! $exact->artifact_cleanup_failed;
+			$clean                   = $clean && ( 'verified_success' === $this->native_outcome || ! $exact->artifact_cleanup_failed );
 			$exact->archive          = null;
 			$exact->archive_location = null;
 			$exact->archive_identity = null;
@@ -3138,12 +3194,14 @@ final class NativePackageUpdater {
 			// Keep the exact lock token available if a host callback interrupts this request.
 			$release_fallback = function () use ( $lock_token, $lock_multi ): void {
 				try {
-					if ( $lock_multi ) {
-						$this->updater_lock->release_multi_run( $lock_token );
-					} else {
-						$this->updater_lock->release( $lock_token );
+					$released = $lock_multi
+						? $this->updater_lock->release_multi_run( $lock_token )
+						: $this->updater_lock->release( $lock_token );
+					if ( ! $released ) {
+						$this->report_cleanup_failure( 'lease_release_failed' );
 					}
 				} catch ( \Throwable ) {
+					$this->report_cleanup_failure( 'lease_release_failed' );
 					$this->diagnose( 'outcome_uncertain', null );
 				}
 			};
@@ -3172,6 +3230,9 @@ final class NativePackageUpdater {
 				if ( null === $exact ) {
 					$lock_error = $error;
 				}
+			}
+			if ( 'failed' === $lease ) {
+				$this->report_cleanup_failure( 'lease_release_failed' );
 			}
 			$outcome = 'released' === $lease ? $outcome : 'uncertain';
 		}
@@ -3296,25 +3357,7 @@ final class NativePackageUpdater {
 		$resolved_reason  = ( null !== $reason && FailureText::identifier( $reason ) === $reason ) ? $reason : $code;
 		$screened_detail  = null !== $detail ? FailureText::strict( $detail, ReleaseRejection::MAX_DETAIL ) : null;
 		$screened_wp_code = null !== $wordpress_code ? RequestProtocolValidator::screen_wordpress_code( $wordpress_code ) : null;
-		if ( function_exists( 'do_action' ) ) {
-			try {
-				do_action(
-					'ran_wp_release_updater_operation_failed_v1',
-					array(
-						'target_type'        => $this->target_type,
-						'installed_identity' => $this->installed_identity,
-						'stage'              => $stage ?? self::default_failure_stage( $code ),
-						'failure_code'       => $code,
-						'reason'             => $resolved_reason,
-						'detail'             => $screened_detail,
-						'wordpress_code'     => $screened_wp_code,
-						'fault'              => $fault,
-					)
-				);
-				// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must not suppress the native WP_Error or prevent pending cleanup.
-			} catch ( \Throwable ) {
-			}
-		}
+		$this->emit_operation_failure( $code, $resolved_reason, $screened_detail, $stage, $fault, $screened_wp_code );
 		$data = array(
 			'reason' => $resolved_reason,
 			'detail' => $screened_detail,
@@ -3323,6 +3366,42 @@ final class NativePackageUpdater {
 			$data['wordpress_code'] = $screened_wp_code;
 		}
 		return class_exists( '\\WP_Error' ) ? new \WP_Error( 'ran_wp_release_updater_' . $code, self::failure_message( $code ), $data ) : false;
+	}
+
+	/** Reports an archive or lease cleanup failure separately without altering the primary outcome or protocol-12 status shape. */
+	private function report_cleanup_failure( string $code ): void {
+		$this->emit_operation_failure( $code, $code, null, 'cleanup' );
+	}
+
+	/** @param CheckFault|null $fault */
+	private function emit_operation_failure(
+		string $code,
+		string $reason,
+		?string $detail = null,
+		?string $stage = null,
+		?array $fault = null,
+		?string $wordpress_code = null
+	): void {
+		if ( ! function_exists( 'do_action' ) ) {
+			return;
+		}
+		try {
+			do_action(
+				'ran_wp_release_updater_operation_failed_v1',
+				array(
+					'target_type'        => $this->target_type,
+					'installed_identity' => $this->installed_identity,
+					'stage'              => $stage ?? self::default_failure_stage( $code ),
+					'failure_code'       => $code,
+					'reason'             => $reason,
+					'detail'             => $detail,
+					'wordpress_code'     => $wordpress_code,
+					'fault'              => $fault,
+				)
+			);
+			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must not suppress the native WP_Error or prevent pending cleanup.
+		} catch ( \Throwable ) {
+		}
 	}
 
 	/** @return CheckFault */

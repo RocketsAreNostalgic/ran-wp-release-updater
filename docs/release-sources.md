@@ -143,9 +143,20 @@ Without changing the five-key (or opt-in six-key) `releases()` envelope, the `st
 | HTTP & rate limiting | `http_401`, `http_403`, `http_404`, `http_422`, `http_5xx`, `rate_limited`, `rate_limited_secondary` (with bounded `http_status`, `retry_after` `1..86400` or `null`, `reset_at`, `remaining`, `credential_present`) |
 | Credentials & responses | `credential_resolver_failed`, `credential_format_invalid`, `response_invalid`, `repository_identity_changed` |
 | Check listing states (`v2`) | `search_exhausted`, `not_modified` (while `v1` keeps its allow-listed `release_list_failed`) |
-| Archive, custody & install | `archive_empty` (mapped to `archive_root_mismatch` / `archive_root_not_single`), `archive_root_unexpected`, `archive_root_multiple`, `archive_root_loose_file`, `zip_*` / `archive_open_failed`, `ArchiveSafety` path/type/size identifiers, `temp_unwritable`, `cleanup_incomplete`, `core_install_error` (with screened `wordpress_code`) |
+| Archive, custody & install | `archive_empty` (mapped to `archive_root_mismatch` / `archive_root_not_single`), `archive_root_unexpected`, `archive_root_multiple`, `archive_root_loose_file`, `zip_*` / `archive_open_failed`, `ArchiveSafety` path/type/size identifiers, `temp_unwritable`, `cleanup_incomplete`, `lease_release_failed`, `core_install_error` (with screened `wordpress_code`) |
 
 Every non-closed detail value is screened whole with `FailureText::strict()` before bounding to 120 bytes and dropped (never redacted) on failure. Raw exception text, URLs, credentials, filesystem paths, and markup never travel in reasons or details.
+
+### Deliberate redaction register
+
+The updater deliberately withholds raw internal failure details at its boundaries rather than attempting partial redaction. Every withheld class below is guarded by automated contract tests or PHPCS rules:
+
+| Boundary | Withheld fact | Why it is withheld | Guard |
+| --- | --- | --- | --- |
+| `Runtime/ReleaseSource` | Caught `ReleaseFailure` / `\Throwable` messages, stack traces, and `$previous` causes | Provider/transport/PHP exceptions can carry credentials, Authorization headers, signed download URLs, absolute filesystem paths, or unbounded remote body text | `FailureRedactionContractTest::test_release_failure_and_release_source_never_leak_hostile_exception_text` |
+| `Runtime/ReleaseFailure` | Fixed `'Release operation failed.'` exception message; drops any hostile `rejection_detail` or `fault['detail']` via `FailureText::strict()` | Prevents credentials, signed URLs, digests, paths, or markup from surviving across throw/catch boundaries or being split at a truncation bound | `FailureRedactionContractTest::test_release_failure_and_release_source_never_leak_hostile_exception_text` |
+| Native failure surfaces (`NativePackageUpdater`, `WP_Error`, `status()`, `diagnostics()`, `check_completed_v1`/`v2`, `operation_failed_v1`) | Raw exception text, URLs, tokens, digests, filesystem paths, OS errors, and unscreened WordPress messages | Preserves protocol-12 closed-code contracts and stops secrets, local paths, or attacker-controlled archive text from leaving the package | `NativePackageUpdaterTest::test_hostile_details_are_dropped_whole_across_native_wp_error_operation_and_check_v2_surfaces` |
+| Production `@`-suppressed filesystem calls (`PackageIdentityValidator`, `RegularFileStat`, `WordPressHeaders`, `GitHubApiClient`, `GitHubArtifactStore`, `InstalledPackageResolver`, `NativePackageUpdater`, `OwnedArchiveStore`) | PHP warning / OS `errno` text containing absolute local paths and host filesystem topology | Every `@` suppression is audited: `InstalledPackageResolver` (8 sites: `lstat`, `realpath`, `file_get_contents`), `PackageIdentityValidator` (`hash_file`), `RegularFileStat` (`lstat`), `WordPressHeaders` (`fopen`, `fread`), `GitHubApiClient` (`fopen`, `fstat`), `NativePackageUpdater` (`lstat`, `file_get_contents`), and `OwnedArchiveStore` (`mkdir`, `fopen`, `lstat`, `rmdir`, `unlink`, `hash_file`) all feed fail-closed checks or `cleanup_incomplete` reporting; the three `@chmod` sites (`GitHubArtifactStore`, `OwnedArchiveStore::copy`, `OwnedArchiveStore::remove`) are best-effort permission adjustments governed by subsequent identity or unlink checks | `.phpcs.xml` (`WordPress.PHP.NoSilencedErrors`) |
 
 ## Conditional listing and caller-owned cache
 
