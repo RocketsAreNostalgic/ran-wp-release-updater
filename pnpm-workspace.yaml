@@ -14,6 +14,8 @@ overrides:
   'eslint-plugin-react-hooks>zod': ^4.6.6
   cross-spawn: 7.1.2
   minimatch: 11.0.10
+  'semver@>=6.0.0 <6.3.2': ^6.3.2
+  'semver@>=7.0.0 <7.8.6': ^7.8.6
 
 # pnpm 11 fails closed when a dependency has an undeclared install/build script.
 # These transitive scripts are not required by this repository's lint/format tasks.
