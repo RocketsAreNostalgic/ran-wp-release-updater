@@ -28,7 +28,7 @@ final class RepositoryRelativePath {
 		if ( strlen( $value ) > self::MAX_PATH_BYTES ) {
 			throw self::invalid( 'path_too_long' );
 		}
-		if ( 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+		if ( 0 !== preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
 			throw self::invalid( 'path_control_character' );
 		}
 
@@ -43,7 +43,7 @@ final class RepositoryRelativePath {
 		if ( str_contains( $value, '\\' ) ) {
 			throw self::invalid( 'path_backslash' );
 		}
-		if ( 1 === preg_match( '/^[A-Za-z]:/', $value ) ) {
+		if ( 0 !== preg_match( '/^[A-Za-z]:/', $value ) ) {
 			throw self::invalid( 'path_drive_letter' );
 		}
 
@@ -87,10 +87,10 @@ final class RepositoryRelativePath {
 				|| str_contains( $decoded, '\\' ) ) {
 				throw self::invalid( 'path_encoded_traversal' );
 			}
-			if ( $first_segment && 1 === preg_match( '/^[A-Za-z]:/', $decoded ) ) {
+			if ( $first_segment && 0 !== preg_match( '/^[A-Za-z]:/', $decoded ) ) {
 				throw self::invalid( 'path_encoded_drive_letter' );
 			}
-			if ( 1 === preg_match( '/[\x00-\x1F\x7F]/', $decoded ) ) {
+			if ( 0 !== preg_match( '/[\x00-\x1F\x7F]/', $decoded ) ) {
 				throw self::invalid( 'path_encoded_control_character' );
 			}
 		}

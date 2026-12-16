@@ -560,7 +560,9 @@ The native installer returns `WP_Error` failures using the prefix:
 ran_wp_release_updater_<failure_code>
 ```
 
-The English fallback message is intentionally generic. If your product shows a failure to users, map the code to text in your own text domain; do not parse the fallback message.
+Each failure code carries a fixed per-code English fallback message (never embedding raw exception or archive text) and structured `WP_Error` data (`reason`, screened nullable `detail`, and screened `wordpress_code` when WordPress Core returned a foreign install error). If your product shows a failure to users, map the code or `reason` to text in your own text domain; do not parse the fallback message.
+
+Native failures also emit the additive `ran_wp_release_updater_operation_failed_v1` action with `target_type`, `installed_identity`, `stage`, `failure_code`, `reason`, screened `detail`, screened `wordpress_code`, and optional `fault` metadata.
 
 Important native failure codes include:
 
@@ -658,6 +660,17 @@ keep their existing shape and failure reasons. All other completions (including
 whose newest rejected candidate carried no closed rejection reasons or where an
 older candidate was admitted) pass only the original payload. Existing 1-arg
 and 2-arg listeners remain compatible.
+
+Alongside `v1`, the selected runtime emits the additive
+`ran_wp_release_updater_check_completed_v2` action with the eight `v1` fields
+plus `rejections` (`list<string>`) and `fault` (nullable closed fault metadata
+carrying `code`, `reason`, screened `detail`, `http_status`, `retry_after`,
+`reset_at`, `remaining`, and `credential_present`). On `v2`, check and listing
+failures preserve their underlying cause (`rate_limited`,
+`repository_access_unavailable`, `credential_unavailable`,
+`runtime_unavailable`, `operation_failed`, `search_exhausted`, and
+`not_modified` with status `skipped`) without altering the `v1` payload or its
+28-code allow-list.
 
 The start array contains exactly `check_id`, `network_id`, `blog_id`,
 `target_type`, `installed_identity`, `provider_code`, `repository_identity`,

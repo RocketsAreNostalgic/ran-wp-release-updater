@@ -13,7 +13,11 @@ namespace RAN\WPReleaseUpdater\V1\Archive;
 final readonly class ValidatedPackage {
 
 	/** @param array<string, scalar> $snapshot */
-	private function __construct( private string $code, private array $snapshot ) {}
+	private function __construct(
+		private string $code,
+		private array $snapshot,
+		private ?string $reason = null
+	) {}
 
 	/**
 	 * @internal
@@ -23,8 +27,8 @@ final readonly class ValidatedPackage {
 		return new self( 'archive_identity_verified', $snapshot );
 	}
 
-	public static function blocked( string $code ): self {
-		return new self( $code, array() );
+	public static function blocked( string $code, ?string $reason = null ): self {
+		return new self( $code, array(), $reason );
 	}
 
 	public function is_valid(): bool {
@@ -33,6 +37,11 @@ final readonly class ValidatedPackage {
 
 	public function code(): string {
 		return $this->code;
+	}
+
+	/** Returns the closed finer archive or ZipArchive failure reason when available. */
+	public function reason(): ?string {
+		return $this->reason;
 	}
 
 	/** @return array<string, scalar> */

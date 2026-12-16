@@ -59,8 +59,11 @@ PHP,
 			)
 		);
 
-		self::assertCount( 2, $result['observations'] );
+		self::assertCount( 3, $result['observations'] );
+		self::assertSame( 'ran_wp_release_updater_check_completed_v1', $result['observations'][1][0] );
 		self::assertSame( 'runtime_identity_invalid', $result['observations'][1][1]['reason'] );
+		self::assertSame( 'ran_wp_release_updater_check_completed_v2', $result['observations'][2][0] );
+		self::assertSame( 'runtime_identity_invalid', $result['observations'][2][1]['reason'] );
 		self::assertTrue( $result['activation']['loaded'] );
 		self::assertSame( $first, $result['selected'] );
 		self::assertSame( 'target_active', $result['first']['code'] );

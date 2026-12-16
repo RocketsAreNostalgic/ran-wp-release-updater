@@ -8,10 +8,16 @@ namespace {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound, Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
 		final class WP_Error {
 
-			public function __construct( public string $code, public string $message ) {
+			public function __construct( public string $code, public string $message, public mixed $data = '' ) {
 			}
 			public function get_error_code(): string {
 				return $this->code;
+			}
+			public function get_error_message(): string {
+				return $this->message;
+			}
+			public function get_error_data(): mixed {
+				return $this->data;
 			}
 		}
 	}
@@ -148,6 +154,14 @@ namespace {
 	if ( ! function_exists( 'do_action' ) ) {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress observation seam.
 		function do_action( string $hook, mixed ...$arguments ): void {
+			if ( 'ran_wp_release_updater_check_completed_v2' === $hook ) {
+				$GLOBALS['ran_wp_release_updater_test_observations_v2'][] = array( $hook, ...$arguments );
+				return;
+			}
+			if ( 'ran_wp_release_updater_operation_failed_v1' === $hook ) {
+				$GLOBALS['ran_wp_release_updater_test_operation_failures'][] = array( $hook, ...$arguments );
+				return;
+			}
 			$GLOBALS['ran_wp_release_updater_test_observations'][] = array( $hook, ...$arguments );
 			if ( true === ( $GLOBALS['ran_wp_release_updater_test_observer_throws'] ?? false ) ) {
 				throw new \RuntimeException( 'Observer failed.' );
@@ -2113,12 +2127,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					array( 'retry-after' => '999999' )
 				),
 			);
-			try {
-				$adapter->list_releases();
-				self::fail( 'An over-bound rate-limit delay must stop the operation.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'operation_failed', $failure->release_code );
-			}
+			$over_bound                      = $adapter->list_releases();
+			self::assertSame( array(), $over_bound['candidates'] );
+			self::assertSame(
+				array(
+					'limited'     => true,
+					'remaining'   => null,
+					'reset_at'    => null,
+					'retry_after' => 86400,
+				),
+				$over_bound['rate_limit']
+			);
 		}
 
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'read_unavailable_status_provider' )]
@@ -4208,7 +4227,9 @@ PHP;
 					$raw = $this->prospective_encrypted_archive( $header );
 					break;
 				case 'archive_entry_limit':
-					$raw = "PK\x05\x06" . str_repeat( "\0", 18 );
+					for ( $index = 1; $index <= \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanner::MAX_ENTRIES; ++$index ) {
+						$extra[ 'repository/entry-' . $index ] = '';
+					}
 					break;
 				case 'archive_path_unsafe':
 					$extra  = array( 'repository/../evil.php' => '<?php' );

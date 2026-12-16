@@ -660,7 +660,7 @@ return new class( $ran_wp_release_updater_broker ) {
 					return false;
 				}
 				return 'rate_limited' === $result['code']
-					? is_int( $result['retry_after'] ) && 1 <= $result['retry_after'] && 86400 >= $result['retry_after']
+					? null === $result['retry_after'] || ( is_int( $result['retry_after'] ) && 1 <= $result['retry_after'] && 86400 >= $result['retry_after'] )
 					: null === $result['retry_after'];
 			}
 

@@ -85,7 +85,10 @@ final class PackageIdentityValidator {
 			$scan                   = ArchiveScanner::scan( $zip, null, $maximum_expanded_bytes );
 			$root                   = $scan->root();
 			if ( ! $scan->is_valid() || ! is_string( $root ) ) {
-				return self::rejected( 'archive_root_mismatch' === $scan->failure_code() ? 'archive_root_not_single' : (string) $scan->failure_code(), $scan->failure_reason() );
+				return self::rejected(
+					'archive_root_mismatch' === $scan->failure_code() ? 'archive_root_not_single' : (string) $scan->failure_code(),
+					'archive_root_mismatch' === $scan->failure_code() ? null : $scan->failure_reason()
+				);
 			}
 			$candidate          = null;
 			$pending            = null;
@@ -278,9 +281,10 @@ final class PackageIdentityValidator {
 			return ValidatedPackage::blocked( 'archive_zip_extension_unavailable' );
 		}
 
-		$zip = new \ZipArchive();
-		if ( true !== $zip->open( $archive_path ) ) {
-			return ValidatedPackage::blocked( 'archive_unreadable' );
+		$zip    = new \ZipArchive();
+		$opened = $zip->open( $archive_path );
+		if ( true !== $opened ) {
+			return ValidatedPackage::blocked( 'archive_unreadable', self::zip_open_failure_reason( $opened ) );
 		}
 		try {
 			$outcome = $this->validate_opened_archive( $zip, $descriptor, $descriptor_facts, $policy, $archive_path, $identity );
@@ -316,7 +320,7 @@ final class PackageIdentityValidator {
 		$maximum_expanded_bytes = self::maximum_expanded_bytes( $policy['maximum_artifact_bytes'] );
 		$scan                   = ArchiveScanner::scan( $zip, $policy['archive_root'], $maximum_expanded_bytes );
 		if ( ! $scan->is_valid() ) {
-			return ValidatedPackage::blocked( $scan->failure_code() ?? 'archive_path_unsafe' );
+			return ValidatedPackage::blocked( $scan->failure_code() ?? 'archive_path_unsafe', $scan->failure_reason() );
 		}
 		$header         = null;
 		$expanded_bytes = 0;
@@ -333,7 +337,7 @@ final class PackageIdentityValidator {
 					return ValidatedPackage::blocked( $is_header ? 'archive_header_unreadable' : 'archive_entry_unreadable' );
 				}
 				if ( $entry_identity['size'] > $maximum_expanded_bytes - $expanded_bytes ) {
-					return ValidatedPackage::blocked( 'archive_size_limit' );
+					return ValidatedPackage::blocked( 'archive_size_limit', 'archive_expanded_limit' );
 				}
 				$expanded_bytes += $entry_identity['size'];
 				if ( $is_header ) {
@@ -346,7 +350,7 @@ final class PackageIdentityValidator {
 		}
 		$parsed = self::parse_header( $header, $policy['target_type'] );
 		if ( 'installed_header_verified' !== $parsed['code'] ) {
-			return ValidatedPackage::blocked( self::archive_header_failure_code( $parsed ) );
+			return ValidatedPackage::blocked( self::archive_header_failure_code( $parsed ), self::header_rejection( $parsed )[0] );
 		}
 		$headers             = $parsed['headers'] ?? array();
 		$name                = $headers['Name'] ?? null;
@@ -554,6 +558,22 @@ final class PackageIdentityValidator {
 			'size'   => $size,
 			'prefix' => $prefix,
 		) : null; }
+	/** Maps a ZipArchive::open() error integer to a closed identifier without exposing archive paths. */
+	private static function zip_open_failure_reason( mixed $error ): string {
+		return match ( $error ) {
+			\ZipArchive::ER_NOZIP => 'zip_not_archive',
+			\ZipArchive::ER_INCONS => 'zip_inconsistent',
+			\ZipArchive::ER_CRC => 'zip_crc_error',
+			\ZipArchive::ER_NOENT => 'zip_file_missing',
+			\ZipArchive::ER_OPEN => 'zip_open_error',
+			\ZipArchive::ER_READ => 'zip_read_error',
+			\ZipArchive::ER_SEEK => 'zip_seek_error',
+			\ZipArchive::ER_MEMORY => 'zip_memory_error',
+			\ZipArchive::ER_EXISTS => 'zip_exists_error',
+			default => 'archive_open_failed',
+		};
+	}
+
 	/** @param array{code:string,header?:string} $parsed */
 	private static function archive_header_failure_code( array $parsed ): string {
 		return match ( $parsed['header'] ?? 'Name' ) {

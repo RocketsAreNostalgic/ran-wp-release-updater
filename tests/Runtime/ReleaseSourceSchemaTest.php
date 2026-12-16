@@ -462,6 +462,97 @@ final class ReleaseSourceSchemaTest extends TestCase {
 		}
 	}
 
+	public function test_rate_limited_envelope_accepts_null_and_clamped_retry_after_without_changing_shape(): void {
+		foreach ( array( null, 1, 86400 ) as $retry_after ) {
+			$result = $this->projection(
+				'list',
+				array(
+					'ok'             => false,
+					'code'           => 'rate_limited',
+					'value'          => null,
+					'retry_after'    => $retry_after,
+					'cleanup_status' => 'not_applicable',
+				)
+			);
+			self::assertFalse( $result['ok'] );
+			self::assertSame( 'rate_limited', $result['code'] );
+			self::assertSame( $retry_after, $result['retry_after'] );
+			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status' ), array_keys( $result ) );
+		}
+
+		$too_high = $this->projection(
+			'list',
+			array(
+				'ok'             => false,
+				'code'           => 'rate_limited',
+				'value'          => null,
+				'retry_after'    => 86401,
+				'cleanup_status' => 'not_applicable',
+			)
+		);
+		self::assertSame( 'runtime_unavailable', $too_high['code'] );
+	}
+
+	public function test_release_failure_fault_normalization_drops_hostile_details_whole(): void {
+		$hostile = array(
+			'ghp_1234567890abcdefghijklmnopqrstuvwx',
+			'github_pat_11ABCDEFG_secretvalue',
+			'Bearer secretTokenValue99',
+			'https://user:pass@api.github.com/repos/private/repo?sig=abcdef1234567890',
+			hash( 'sha256', 'secret-digest' ),
+			'/var/www/html/wp-content/plugins/private/main.php',
+			'<script>alert(1)</script>',
+		);
+		foreach ( $hostile as $candidate ) {
+			$failure = new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure(
+				'operation_failed',
+				null,
+				'not_applicable',
+				null,
+				null,
+				null,
+				array(),
+				array(
+					'reason'      => 'http_timeout',
+					'detail'      => $candidate,
+					'http_status' => 504,
+				)
+			);
+			self::assertIsArray( $failure->fault );
+			self::assertSame( 'http_timeout', $failure->fault['reason'], $candidate );
+			self::assertNull( $failure->fault['detail'], $candidate );
+			self::assertSame( 504, $failure->fault['http_status'], $candidate );
+		}
+
+		$safe = new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure(
+			'repository_access_unavailable',
+			null,
+			'not_applicable',
+			null,
+			null,
+			null,
+			array(),
+			array(
+				'reason'             => 'http_401',
+				'detail'             => 'status 401',
+				'http_status'        => 401,
+				'credential_present' => true,
+			)
+		);
+		self::assertSame(
+			array(
+				'reason'             => 'http_401',
+				'detail'             => 'status 401',
+				'http_status'        => 401,
+				'retry_after'        => null,
+				'reset_at'           => null,
+				'remaining'          => null,
+				'credential_present' => true,
+			),
+			$safe->fault
+		);
+	}
+
 	/**
 	 * @param list<array{string,?string}> $items
 	 * @return array<string,mixed>

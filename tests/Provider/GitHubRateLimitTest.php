@@ -27,25 +27,23 @@ namespace {
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- This fixture colocates foreign global stubs and namespaced test or injected provider seams. Keep global WordPress stubs and namespaced test code in the same isolated fixture.
 namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 	use PHPUnit\Framework\TestCase;
-	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
-	use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 
 	// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them.
 	final class GitHubRateLimitTest extends TestCase {
 		/**
 		 * @param array<string,string> $headers
-		 * @param array{limited:bool,remaining:?int,reset_at:?int,retry_after:int} $expected
+		 * @param array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int} $expected
 		 */
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'classification_provider' )]
 		public function test_rate_limit_classification_uses_only_git_hub_signals( int $status, array $headers, int $now, array $expected ): void {
 			self::assertSame( $expected, $this->rate_limit( $status, $headers, $now ) );
 		}
 		/**
-		 * @return array<string,array{int,array<string,string>,int,array{limited:bool,remaining:?int,reset_at:?int,retry_after:int}}>
+		 * @return array<string,array{int,array<string,string>,int,array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int}}>
 		 */
 		public static function classification_provider(): array {
 			return array(
-				'429 without headers uses the bounded fallback' => array(
+				'429 without headers keeps null retry timing' => array(
 					429,
 					array(),
 					1000,
@@ -53,7 +51,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						'limited'     => true,
 						'remaining'   => null,
 						'reset_at'    => null,
-						'retry_after' => 900,
+						'retry_after' => null,
 					),
 				),
 				'403 Retry-After is limited'               => array(
@@ -118,7 +116,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						'retry_after' => 0,
 					),
 				),
-				'zero Retry-After falls back for 429'      => array(
+				'zero Retry-After stays untimed for 429'   => array(
 					429,
 					array( 'retry-after' => '0' ),
 					1000,
@@ -126,10 +124,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						'limited'     => true,
 						'remaining'   => null,
 						'reset_at'    => null,
-						'retry_after' => 900,
+						'retry_after' => null,
 					),
 				),
-				'malformed Retry-After falls back for 429' => array(
+				'malformed Retry-After stays untimed for 429' => array(
 					429,
 					array( 'retry-after' => 'later' ),
 					1000,
@@ -137,7 +135,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						'limited'     => true,
 						'remaining'   => null,
 						'reset_at'    => null,
-						'retry_after' => 900,
+						'retry_after' => null,
 					),
 				),
 				'HTTP date Retry-After is bounded for 429' => array(
@@ -173,7 +171,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						'retry_after' => 86400,
 					),
 				),
-				'elapsed HTTP date uses fallback'          => array(
+				'elapsed HTTP date stays untimed'          => array(
 					403,
 					array( 'retry-after' => 'Thu, 01 Jan 1970 00:10:00 GMT' ),
 					1000,
@@ -181,10 +179,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						'limited'     => true,
 						'remaining'   => null,
 						'reset_at'    => null,
-						'retry_after' => 900,
+						'retry_after' => null,
 					),
 				),
-				'fractional Retry-After falls back for 429' => array(
+				'fractional Retry-After stays untimed for 429' => array(
 					429,
 					array( 'retry-after' => '86400.0' ),
 					1000,
@@ -192,7 +190,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						'limited'     => true,
 						'remaining'   => null,
 						'reset_at'    => null,
-						'retry_after' => 900,
+						'retry_after' => null,
 					),
 				),
 				'conflicting usable timing chooses the later delay' => array(
@@ -224,7 +222,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						'retry_after' => 0,
 					),
 				),
-				'past reset uses fallback'                 => array(
+				'past reset stays untimed'                 => array(
 					403,
 					array(
 						'x-ratelimit-remaining' => '0',
@@ -235,10 +233,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						'limited'     => true,
 						'remaining'   => 0,
 						'reset_at'    => 999,
-						'retry_after' => 900,
+						'retry_after' => null,
 					),
 				),
-				'equal reset uses fallback'                => array(
+				'equal reset stays untimed'                => array(
 					403,
 					array(
 						'x-ratelimit-remaining' => '0',
@@ -249,7 +247,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						'limited'     => true,
 						'remaining'   => 0,
 						'reset_at'    => 1000,
-						'retry_after' => 900,
+						'retry_after' => null,
 					),
 				),
 				'exact reset boundary is retained'         => array(
@@ -268,36 +266,81 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 			);
 		}
-		/** @param array<string,string> $headers */
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'out_of_range_timing_provider' )]
-		public function test_out_of_range_timing_maps_to_operation_failed( array $headers ): void {
-			try {
-				$this->rate_limit( 429, $headers, 1000 );
-				self::fail( 'Expected bounded rate-limit timing to be rejected.' );
-			} catch ( \RuntimeException $exception ) {
-				$method  = new \ReflectionMethod( GitHubReleaseService::class, 'operation_failure' );
-				$failure = $method->invoke( $this->service(), $exception );
-				self::assertInstanceOf( ReleaseFailure::class, $failure );
-				self::assertSame( 'operation_failed', $failure->release_code );
-				self::assertNull( $failure->retry_after );
-			}
+		/**
+		 * @param array<string,string>                                                $headers
+		 * @param array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int}   $expected
+		 */
+		#[\PHPUnit\Framework\Attributes\DataProvider( 'long_delay_timing_provider' )]
+		public function test_long_delay_timing_preserves_rate_limit_and_clamps_to_maximum( int $status, array $headers, array $expected ): void {
+			self::assertSame( $expected, $this->rate_limit( $status, $headers, 1000 ) );
 		}
-		/** @return array<string,array{array<string,string>}> */
-		public static function out_of_range_timing_provider(): array {
+		/** @return array<string,array{int,array<string,string>,array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int}}> */
+		public static function long_delay_timing_provider(): array {
 			return array(
-				'integer above the maximum' => array( array( 'retry-after' => '86401' ) ),
-				'overflowing decimal'       => array( array( 'retry-after' => '999999999999999999999999999999' ) ),
-				'reset above the maximum'   => array(
+				'429 integer above the maximum'   => array(
+					429,
+					array( 'retry-after' => '86401' ),
+					array(
+						'limited'     => true,
+						'remaining'   => null,
+						'reset_at'    => null,
+						'retry_after' => 86400,
+					),
+				),
+				'429 overflowing decimal'         => array(
+					429,
+					array( 'retry-after' => '999999999999999999999999999999' ),
+					array(
+						'limited'     => true,
+						'remaining'   => null,
+						'reset_at'    => null,
+						'retry_after' => 86400,
+					),
+				),
+				'429 reset beyond one day'        => array(
+					429,
 					array(
 						'x-ratelimit-remaining' => '0',
 						'x-ratelimit-reset'     => '87401',
+					),
+					array(
+						'limited'     => true,
+						'remaining'   => 0,
+						'reset_at'    => 87401,
+						'retry_after' => 86400,
+					),
+				),
+				'403 zero remaining reset > 1day' => array(
+					403,
+					array(
+						'x-ratelimit-remaining' => '0',
+						'x-ratelimit-reset'     => '100000',
+					),
+					array(
+						'limited'     => true,
+						'remaining'   => 0,
+						'reset_at'    => 100000,
+						'retry_after' => 86400,
+					),
+				),
+				'403 overflowing reset decimal'   => array(
+					403,
+					array(
+						'x-ratelimit-remaining' => '0',
+						'x-ratelimit-reset'     => '999999999999999999999999999999',
+					),
+					array(
+						'limited'     => true,
+						'remaining'   => 0,
+						'reset_at'    => null,
+						'retry_after' => 86400,
 					),
 				),
 			);
 		}
 		/**
 		 * @param array<string,string> $headers
-		 * @return array{limited:bool,remaining:?int,reset_at:?int,retry_after:int}
+		 * @return array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int}
 		 */
 		private function rate_limit( int $status, array $headers, int $now ): array {
 			$script     = tempnam( sys_get_temp_dir(), 'ran-rate-limit-probe-' );
@@ -370,20 +413,6 @@ PHP;
 					@unlink( $cleanup_path );
 				}
 			}
-		}
-		private function service(): GitHubReleaseService {
-			return new GitHubReleaseService(
-				array(
-					'canonical_repository_locator' => 'owner/package',
-					'canonical_update_uri'         => 'https://github.com/owner/package',
-					'maximum_artifact_bytes'       => 52428800,
-					'php_runtime_version'          => '8.2',
-					'release_channel'              => 'stable',
-					'stable_repository_identity'   => '1',
-					'target_type'                  => 'plugin',
-					'wordpress_runtime_version'    => '6.8',
-				)
-			);
 		}
 	}
 }

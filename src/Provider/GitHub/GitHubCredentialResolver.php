@@ -27,13 +27,13 @@ final class GitHubCredentialResolver {
 			$credential = ( $this->source )();
 		} catch ( \Throwable $exception ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new GitHubReleaseReadUnavailable( 'The GitHub credential is unavailable.', 1001, $exception );
+			throw new GitHubReleaseReadUnavailable( 'The GitHub credential is unavailable.', 1001, $exception, 'credential_resolver_failed' );
 		}
 		if ( null === $credential ) {
 			return null;
 		}
 		if ( ! is_string( $credential ) || 1 > strlen( $credential ) || 512 < strlen( $credential ) || 1 !== preg_match( '/\A[\x21-\x7e]+\z/D', $credential ) ) {
-			throw new GitHubReleaseReadUnavailable( 'The GitHub credential is invalid.', 1001 );
+			throw new GitHubReleaseReadUnavailable( 'The GitHub credential is invalid.', 1001, null, 'credential_format_invalid' );
 		}
 		return $credential;
 	}

@@ -12,24 +12,27 @@ final class OwnedArchiveStore {
 
 	/**
 	 * Copies a verified local archive into an updater-owned private directory, setting $failure_code
-	 * to distinguish source identity/digest mismatches from local I/O failures when returning null.
+	 * and $failure_reason to distinguish source identity/digest mismatches from local temp/I/O faults.
 	 *
 	 * @param (\Closure(string,string): void)|null $on_allocate
 	 * @return array{directory:string,identity:array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int},path:string}|null
 	 */
-	public function copy( string $source, IdentityDescriptor $descriptor, ?\Closure $on_allocate = null, ?string &$failure_code = null ): ?array {
-		$failure_code = null;
-		$facts        = $descriptor->to_array();
-		$before       = $this->stat_identity( $source, $descriptor );
+	public function copy( string $source, IdentityDescriptor $descriptor, ?\Closure $on_allocate = null, ?string &$failure_code = null, ?string &$failure_reason = null ): ?array {
+		$failure_code   = null;
+		$failure_reason = null;
+		$facts          = $descriptor->to_array();
+		$before         = $this->stat_identity( $source, $descriptor );
 		if ( null === $before ) {
-			$failure_code = 'archive_file_identity_mismatch';
+			$failure_code   = 'archive_file_identity_mismatch';
+			$failure_reason = 'archive_file_identity_mismatch';
 			return null;
 		}
 
 		try {
 			$suffix = bin2hex( random_bytes( 16 ) );
 		} catch ( \Throwable ) {
-			$failure_code = 'acquisition_failed';
+			$failure_code   = 'acquisition_failed';
+			$failure_reason = 'temp_unwritable';
 			return null;
 		}
 
@@ -37,7 +40,8 @@ final class OwnedArchiveStore {
 		$directory = rtrim( $temp_root, '/\\' ) . DIRECTORY_SEPARATOR . 'ran-wp-release-updater-' . $suffix;
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an owned local directory or reject the copy.
 		if ( ! @mkdir( $directory, 0700 ) ) {
-			$failure_code = 'acquisition_failed';
+			$failure_code   = 'acquisition_failed';
+			$failure_reason = 'temp_unwritable';
 			return null;
 		}
 		$path = $directory . DIRECTORY_SEPARATOR . 'package.zip';
@@ -47,6 +51,7 @@ final class OwnedArchiveStore {
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Keep native stream identity and access mode; failed opens follow the existing rejection and cleanup path.
 		$output = @fopen( $path, 'x+b' );
 		if ( ! is_resource( $input ) || ! is_resource( $output ) ) {
+			$output_failed = ! is_resource( $output );
 			if ( is_resource( $input ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exact native stream owned by this operation; no WordPress filesystem abstraction applies.
 				fclose( $input );
@@ -56,13 +61,15 @@ final class OwnedArchiveStore {
 				fclose( $output );
 			}
 			$this->remove( $path, $directory );
-			$failure_code = 'acquisition_failed';
+			$failure_code   = 'acquisition_failed';
+			$failure_reason = $output_failed ? 'temp_unwritable' : 'archive_unreadable';
 			return null;
 		}
 
-		$context = hash_init( 'sha256' );
-		$size    = 0;
-		$ok      = true;
+		$context      = hash_init( 'sha256' );
+		$size         = 0;
+		$ok           = true;
+		$write_failed = false;
 		while ( ! feof( $input ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Read bounded bytes from the already opened native stream; existing type, length and identity checks govern acceptance.
 			$chunk = fread( $input, 65536 );
@@ -75,7 +82,8 @@ final class OwnedArchiveStore {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Complete short writes in the bounded loop; failed or zero-progress writes reject the copy.
 				$result = fwrite( $output, substr( $chunk, $written ) );
 				if ( ! is_int( $result ) || 0 === $result ) {
-					$ok = false;
+					$ok           = false;
+					$write_failed = true;
 					break 2;
 				}
 				$written += $result;
@@ -102,7 +110,10 @@ final class OwnedArchiveStore {
 			|| null === $copy
 		) {
 			$this->remove( $path, $directory );
-			$failure_code = ! $ok || null === $copy ? 'acquisition_failed' : 'archive_file_identity_mismatch';
+			$failure_code   = ! $ok || null === $copy ? 'acquisition_failed' : 'archive_file_identity_mismatch';
+			$failure_reason = $write_failed || ( $ok && null === $copy )
+				? 'temp_unwritable'
+				: ( ! $ok ? 'archive_unreadable' : 'archive_file_identity_mismatch' );
 			return null;
 		}
 

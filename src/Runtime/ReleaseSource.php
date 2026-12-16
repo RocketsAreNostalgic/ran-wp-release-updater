@@ -108,7 +108,8 @@ final class ReleaseSource {
 						null,
 						null,
 						null,
-						$failure->rejections
+						$failure->rejections,
+						$failure->fault
 					)
 				);
 			}
@@ -138,7 +139,7 @@ final class ReleaseSource {
 		$cleanup = $failure->cleanup_status;
 		$retry   = $failure->retry_after;
 		if ( ! ReleaseFailure::valid_code( $code ) || ! in_array( $cleanup, array( 'not_applicable', 'complete', 'failed' ), true )
-			|| ( 'rate_limited' === $code ? null === $retry || $retry < 1 || $retry > 86400 : null !== $retry ) ) {
+			|| ( 'rate_limited' === $code ? null !== $retry && ( $retry < 1 || $retry > 86400 ) : null !== $retry ) ) {
 			$code    = 'operation_failed';
 			$retry   = null;
 			$cleanup = in_array( $cleanup, array( 'not_applicable', 'complete', 'failed' ), true ) ? $cleanup : 'failed';

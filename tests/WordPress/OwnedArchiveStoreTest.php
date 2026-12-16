@@ -271,12 +271,16 @@ PHP;
 
 			self::assertTrue( symlink( $source, $link_path ) );
 			$symlink_failure = null;
-			self::assertNull( $store->copy( $link_path, $descriptor, null, $symlink_failure ) );
+			$symlink_reason  = null;
+			self::assertNull( $store->copy( $link_path, $descriptor, null, $symlink_failure, $symlink_reason ) );
 			self::assertSame( 'archive_file_identity_mismatch', $symlink_failure );
+			self::assertSame( 'archive_file_identity_mismatch', $symlink_reason );
 
 			$missing_failure = null;
-			self::assertNull( $store->copy( $missing, $descriptor, null, $missing_failure ) );
+			$missing_reason  = null;
+			self::assertNull( $store->copy( $missing, $descriptor, null, $missing_failure, $missing_reason ) );
 			self::assertSame( 'archive_file_identity_mismatch', $missing_failure );
+			self::assertSame( 'archive_file_identity_mismatch', $missing_reason );
 
 			$script     = tempnam( sys_get_temp_dir(), 'ran-owned-io-probe-' );
 			$facts_file = tempnam( sys_get_temp_dir(), 'ran-owned-io-facts-' );
@@ -308,11 +312,13 @@ namespace {
 	$ran_store      = new \RAN\WPReleaseUpdater\V1\WordPress\OwnedArchiveStore();
 	$ran_descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::rehydrate( $ran_facts['descriptor'] );
 	$ran_failure    = null;
-	$ran_copy       = $ran_store->copy( $ran_facts['path'], $ran_descriptor, null, $ran_failure );
+	$ran_reason     = null;
+	$ran_copy       = $ran_store->copy( $ran_facts['path'], $ran_descriptor, null, $ran_failure, $ran_reason );
 	echo json_encode(
 		array(
 			'copy'    => $ran_copy,
 			'failure' => $ran_failure,
+			'reason'  => $ran_reason,
 		),
 		JSON_THROW_ON_ERROR
 	);
@@ -328,6 +334,7 @@ PHP;
 				$io_result = json_decode( implode( "\n", $output ), true, 64, JSON_THROW_ON_ERROR );
 				self::assertNull( $io_result['copy'] );
 				self::assertSame( 'acquisition_failed', $io_result['failure'] );
+				self::assertSame( 'temp_unwritable', $io_result['reason'] );
 			} finally {
 				foreach ( array( $script, $facts_file ) as $cleanup ) {
 					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown.

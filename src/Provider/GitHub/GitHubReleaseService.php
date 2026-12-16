@@ -35,7 +35,7 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
  *   candidates:list<ListedRelease>,
  *   conditional:array{etag:?string,last_modified:?string},
  *   not_modified:bool,
- *   rate_limit:array{limited:bool,remaining:?int,reset_at:?int,retry_after:int},
+ *   rate_limit:array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int},
  *   diagnostics:array{scanned_count:int,dropped_count:int,drops:list<array{release_identity:?string,tag:?string,reason:string}>,truncated:bool}|null,
  *   search_exhausted:bool
  * }
@@ -153,7 +153,21 @@ final class GitHubReleaseService {
 			$result = $this->list_releases( $conditional, $asset_binding );
 			$this->assert_live();
 			if ( $result['rate_limit']['limited'] ) {
-				throw new ReleaseFailure( 'rate_limited', $result['rate_limit']['retry_after'] );
+				throw new ReleaseFailure(
+					'rate_limited',
+					$result['rate_limit']['retry_after'],
+					'not_applicable',
+					null,
+					null,
+					null,
+					array(),
+					array(
+						'reason'      => 'rate_limited',
+						'retry_after' => $result['rate_limit']['retry_after'],
+						'reset_at'    => $result['rate_limit']['reset_at'],
+						'remaining'   => $result['rate_limit']['remaining'],
+					)
+				);
 			}
 			return $result;
 		} catch ( ReleaseFailure $failure ) {
@@ -201,7 +215,7 @@ final class GitHubReleaseService {
 				$this->assert_live();
 			} catch ( ReleaseFailure $failure ) {
 				$clean = $artifact->discard() || $artifact->discard();
-				throw new ReleaseFailure( $failure->release_code, $failure->retry_after, $clean ? 'complete' : 'failed', $failure, null, null, $failure->rejections );
+				throw new ReleaseFailure( $failure->release_code, $failure->retry_after, $clean ? 'complete' : 'failed', $failure, null, null, $failure->rejections, $failure->fault );
 			}
 			return array(
 				'inspection' => $fresh->to_array(),
@@ -273,7 +287,7 @@ final class GitHubReleaseService {
 						false
 					);
 				}
-				self::require_success( $response );
+				self::require_success( $response, true, null !== $token );
 
 				$body            = GitHubApiClient::response_body( $response, self::RELEASE_RESPONSE_LIMIT );
 				$response_bytes += strlen( $body );
@@ -421,7 +435,7 @@ final class GitHubReleaseService {
 				$this->binding['maximum_artifact_bytes'],
 				$path
 			);
-			$this->require_release_success( $response );
+			$this->require_release_success( $response, null !== $token );
 			$identity = $this->artifact_store->identity( $path );
 			if (
 				null === $identity
@@ -587,7 +601,8 @@ final class GitHubReleaseService {
 				self::RELEASE_RESPONSE_LIMIT
 			),
 			self::RELEASE_RESPONSE_LIMIT,
-			'release'
+			'release',
+			null !== $token
 		);
 		$release_identity    = self::provider_identity( $release['id'] ?? null );
 		if (
@@ -634,10 +649,10 @@ final class GitHubReleaseService {
 			array( 'Accept' => 'application/vnd.github.sha' ),
 			self::COMMIT_RESPONSE_LIMIT
 		);
-		$this->require_release_success( $response );
+		$this->require_release_success( $response, null !== $token );
 		$commit_identity = strtolower( GitHubApiClient::response_body( $response, self::COMMIT_RESPONSE_LIMIT ) );
 		if ( 1 !== preg_match( '/\A[a-f0-9]{40}\z/D', $commit_identity ) ) {
-			throw new ReleaseFailure( 'operation_failed' );
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
 		}
 
 		$immutable = $release['immutable'];
@@ -785,14 +800,15 @@ final class GitHubReleaseService {
 				self::RELEASE_RESPONSE_LIMIT
 			),
 			self::RELEASE_RESPONSE_LIMIT,
-			'repository'
+			'repository',
+			null !== $token
 		);
 		$actual     = self::provider_identity( $repository['id'] ?? null );
 		if ( null === $actual ) {
-			throw new ReleaseFailure( 'operation_failed' );
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
 		}
 		if ( ! hash_equals( $expected, $actual ) ) {
-			throw new ReleaseFailure( 'repository_identity_changed' );
+			throw new ReleaseFailure( 'repository_identity_changed', fault: array( 'reason' => 'repository_identity_changed' ) );
 		}
 
 		return $actual;
@@ -832,7 +848,10 @@ final class GitHubReleaseService {
 			return $exception;
 		}
 		if ( $exception instanceof GitHubReleaseReadUnavailable && 1001 === $exception->getCode() ) {
-			return new ReleaseFailure( 'credential_unavailable', null, 'not_applicable', $exception );
+			return new ReleaseFailure( 'credential_unavailable', null, 'not_applicable', $exception, fault: array( 'reason' => $exception->fault_reason ?? 'credential_resolver_failed' ) );
+		}
+		if ( $exception instanceof GitHubReleaseReadUnavailable && null !== $exception->fault_reason ) {
+			return new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception, fault: array( 'reason' => $exception->fault_reason ) );
 		}
 		return new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
 	}
@@ -840,10 +859,13 @@ final class GitHubReleaseService {
 	private function post_allocation_failure( \Throwable $exception, bool $clean ): ReleaseFailure {
 		$cleanup = $clean ? 'complete' : 'failed';
 		if ( $exception instanceof ReleaseFailure ) {
-			return new ReleaseFailure( $exception->release_code, $exception->retry_after, $cleanup, $exception, null, null, $exception->rejections );
+			return new ReleaseFailure( $exception->release_code, $exception->retry_after, $cleanup, $exception, null, null, $exception->rejections, $exception->fault );
+		}
+		if ( $exception instanceof GitHubReleaseReadUnavailable && 1001 === $exception->getCode() ) {
+			return new ReleaseFailure( 'credential_unavailable', null, $cleanup, $exception, fault: array( 'reason' => $exception->fault_reason ?? 'credential_resolver_failed' ) );
 		}
 		if ( $exception instanceof GitHubReleaseReadUnavailable ) {
-			return new ReleaseFailure( 'operation_failed', null, $cleanup, $exception );
+			return new ReleaseFailure( 'operation_failed', null, $cleanup, $exception, fault: null !== $exception->fault_reason ? array( 'reason' => $exception->fault_reason ) : null );
 		}
 		if ( 1002 === $exception->getCode() ) {
 			return new ReleaseFailure( 'runtime_unavailable', null, $cleanup, $exception );
@@ -858,30 +880,69 @@ final class GitHubReleaseService {
 	private function json_success(
 		array $response,
 		int $limit,
-		string $context
+		string $context,
+		?bool $credential_present = null
 	): array {
 		$rate_limit = self::rate_limit( $response );
 		if ( $rate_limit['limited'] ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new ReleaseFailure( 'rate_limited', $rate_limit['retry_after'] );
+			$failure = self::rate_limit_failure( GitHubApiClient::response_code( $response ), $rate_limit, $credential_present );
+			throw $failure;
 		}
-		self::require_success( $response, 'repository' === $context );
+		self::require_success( $response, 'repository' === $context, $credential_present );
 		try {
 			return self::decode_object( GitHubApiClient::response_body( $response, $limit ) );
 		} catch ( \Throwable $exception ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
+			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception, fault: array( 'reason' => 'response_invalid' ) );
 		}
 	}
 
 	/** @param array<string,mixed> $response */
-	private function require_release_success( array $response ): void {
+	private function require_release_success( array $response, ?bool $credential_present = null ): void {
 		$rate_limit = self::rate_limit( $response );
 		if ( $rate_limit['limited'] ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new ReleaseFailure( 'rate_limited', $rate_limit['retry_after'] );
+			$failure = self::rate_limit_failure( GitHubApiClient::response_code( $response ), $rate_limit, $credential_present );
+			throw $failure;
 		}
-		self::require_success( $response, false );
+		self::require_success( $response, false, $credential_present );
+	}
+
+	/** @param array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int} $rate_limit */
+	private static function rate_limit_failure( int $status, array $rate_limit, ?bool $credential_present ): ReleaseFailure {
+		return new ReleaseFailure(
+			'rate_limited',
+			$rate_limit['retry_after'],
+			'not_applicable',
+			null,
+			null,
+			null,
+			array(),
+			array(
+				'reason'             => 403 === $status && 0 !== $rate_limit['remaining'] ? 'rate_limited_secondary' : 'rate_limited',
+				'http_status'        => $status,
+				'retry_after'        => $rate_limit['retry_after'],
+				'reset_at'           => $rate_limit['reset_at'],
+				'remaining'          => $rate_limit['remaining'],
+				'credential_present' => $credential_present,
+			)
+		);
+	}
+
+	private static function http_failure( string $code, string $reason, int $status, ?bool $credential_present ): ReleaseFailure {
+		return new ReleaseFailure(
+			$code,
+			null,
+			'not_applicable',
+			null,
+			null,
+			null,
+			array(),
+			array(
+				'reason'             => $reason,
+				'http_status'        => $status,
+				'credential_present' => $credential_present,
+			)
+		);
 	}
 
 	private function repository_api_url(): string {
@@ -895,16 +956,29 @@ final class GitHubReleaseService {
 
 
 	/** @param array<string, mixed> $response */
-	private static function require_success( array $response, bool $missing_is_read_unavailable = true ): void {
+	private static function require_success( array $response, bool $missing_is_read_unavailable = true, ?bool $credential_present = null ): void {
 		$status = GitHubApiClient::response_code( $response );
 		if ( in_array( $status, array( 401, 403 ), true ) || ( $missing_is_read_unavailable && 404 === $status ) ) {
-			throw new ReleaseFailure( 'repository_access_unavailable' );
+			$reason = match ( $status ) {
+				401 => 'http_401',
+				403 => 'http_403',
+				default => 'http_404',
+			};
+			$failure = self::http_failure( 'repository_access_unavailable', $reason, $status, $credential_present );
+			throw $failure;
 		}
 		if ( ! $missing_is_read_unavailable && 404 === $status ) {
-			throw new ReleaseFailure( 'release_unavailable' );
+			$failure = self::http_failure( 'release_unavailable', 'http_404', 404, $credential_present );
+			throw $failure;
 		}
 		if ( $status < 200 || $status > 299 ) {
-			throw new ReleaseFailure( 'operation_failed' );
+			$reason = match ( true ) {
+				422 === $status => 'http_422',
+				$status >= 500 && $status <= 599 => 'http_5xx',
+				default => 'response_invalid',
+			};
+			$failure = self::http_failure( 'operation_failed', $reason, $status, $credential_present );
+			throw $failure;
 		}
 	}
 
@@ -912,21 +986,21 @@ final class GitHubReleaseService {
 	private static function decode_list( string $body ): array {
 		$trimmed = ltrim( $body );
 		if ( '' === $trimmed || '[' !== $trimmed[0] ) {
-			throw new RuntimeException( 'The GitHub response is invalid.' );
+			throw new GitHubReleaseReadUnavailable( 'The GitHub response is invalid.', 0, null, 'response_invalid' );
 		}
 		try {
 			$decoded = json_decode( $body, true, 32, JSON_THROW_ON_ERROR );
 		} catch ( \JsonException $exception ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new RuntimeException( 'The GitHub response is invalid.', 0, $exception );
+			throw new GitHubReleaseReadUnavailable( 'The GitHub response is invalid.', 0, $exception, 'response_invalid' );
 		}
 		if ( ! is_array( $decoded ) || ! array_is_list( $decoded ) ) {
-			throw new RuntimeException( 'The GitHub response is invalid.' );
+			throw new GitHubReleaseReadUnavailable( 'The GitHub response is invalid.', 0, null, 'response_invalid' );
 		}
 
 		foreach ( $decoded as $item ) {
 			if ( ! is_array( $item ) || array_is_list( $item ) ) {
-				throw new RuntimeException( 'The GitHub response is invalid.' );
+				throw new GitHubReleaseReadUnavailable( 'The GitHub response is invalid.', 0, null, 'response_invalid' );
 			}
 		}
 
@@ -1005,7 +1079,7 @@ final class GitHubReleaseService {
 	}
 
 	/** @param array<string, mixed> $response
-	 * @return array{limited:bool,remaining:?int,reset_at:?int,retry_after:int}
+	 * @return array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int}
 	 */
 	private static function rate_limit( array $response ): array {
 		$now         = time();
@@ -1033,13 +1107,12 @@ final class GitHubReleaseService {
 			}
 			if ( 0 === $remaining && is_string( $reset ) && 1 === preg_match( '/\A\d+\z/D', $reset ) ) {
 				if ( null === $reset_at || $reset_at > $now + 86400 ) {
-					throw new RuntimeException( 'The GitHub rate-limit delay is invalid.' );
-				}
-				if ( $reset_at > $now ) {
+					$delays[] = 86400;
+				} elseif ( $reset_at > $now ) {
 					$delays[] = $reset_at - $now;
 				}
 			}
-			$cooldown = array() === $delays ? 900 : max( $delays );
+			$cooldown = array() === $delays ? null : max( $delays );
 		}
 
 		return array(
@@ -1053,7 +1126,7 @@ final class GitHubReleaseService {
 	/**
 	 * @param list<ListedRelease> $candidates
 	 * @param array{etag:?string,last_modified:?string} $conditional
-	 * @param array{limited:bool,remaining:?int,reset_at:?int,retry_after:int} $rate_limit
+	 * @param array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int} $rate_limit
 	 * @param array{scanned_count:int,dropped_count:int,drops:list<array{release_identity:?string,tag:?string,reason:string}>,truncated:bool}|null $diagnostics
 	 * @return ReleaseListing
 	 */
@@ -1188,7 +1261,7 @@ final class GitHubReleaseService {
 			strlen( $whole ) > strlen( '86400' )
 			|| ( strlen( $whole ) === strlen( '86400' ) && strcmp( $whole, '86400' ) > 0 )
 		) {
-			throw new RuntimeException( 'The GitHub rate-limit delay is invalid.' );
+			return 86400;
 		}
 		return (int) $whole;
 	}
@@ -1298,7 +1371,7 @@ final class GitHubReleaseService {
 		return $ordered;
 	}
 
-	/** @return array{limited:bool,remaining:?int,reset_at:?int,retry_after:int} */
+	/** @return array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int} */
 	private static function empty_rate_limit(): array {
 		return array(
 			'limited'     => false,
