@@ -160,6 +160,9 @@ namespace {
 			}
 			if ( 'ran_wp_release_updater_operation_failed_v1' === $hook ) {
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'][] = array( $hook, ...$arguments );
+				if ( true === ( $GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] ?? false ) ) {
+					throw new \RuntimeException( 'Operation failure observer failed.' );
+				}
 				return;
 			}
 			$GLOBALS['ran_wp_release_updater_test_observations'][] = array( $hook, ...$arguments );

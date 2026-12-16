@@ -1846,9 +1846,6 @@ final class NativePackageUpdater {
 				}
 			);
 			if ( ! $this->discard_artifact( $artifact ) ) {
-				if ( null !== $exact ) {
-					$exact->artifact_cleanup_failed = true;
-				}
 				$this->report_cleanup_failure( 'cleanup_incomplete' );
 			}
 			return null === $owned ? $failure : null;
@@ -2120,23 +2117,14 @@ final class NativePackageUpdater {
 	/** Settles a standalone bulk item whose unpack failed before installation started so later bulk targets proceed. */
 	private function settle_unobserved_bulk_unpack_failure(): bool {
 		if (
-			null !== $this->exact_install
-			|| null !== $this->native_owner
-			|| ! $this->lock_owned
-			|| ! $this->lock_multi_run
-			|| null === $this->lock_token
+			! $this->lock_multi_run
 			|| ! $this->pending_install->active()
-			|| ! $this->pending_install->multi_run()
 			|| $this->pending_install->staging_verified()
 			|| $this->pending_install->install_result_captured()
 		) {
 			return false;
 		}
 		$this->fail_pending( 'outcome_uncertain' );
-		if ( $this->shutdown_scheduled && function_exists( 'remove_action' ) ) {
-			remove_action( 'shutdown', array( $this, 'finalize_pending_install' ), PHP_INT_MAX );
-			$this->shutdown_scheduled = false;
-		}
 		return true;
 	}
 	/** @param array<string,mixed> $results */
@@ -2943,7 +2931,6 @@ final class NativePackageUpdater {
 		}
 		if ( ! $this->discard_artifact( $artifact ) ) {
 			$this->report_cleanup_failure( 'cleanup_incomplete' );
-			return 'candidate_validation_failed';
 		}
 		if ( ! $proof->is_valid() ) {
 			return $proof->code();
@@ -3193,7 +3180,7 @@ final class NativePackageUpdater {
 					0
 				);
 			}
-			$clean                   = $clean && ! $exact->artifact_cleanup_failed;
+			$clean                   = $clean && ( 'verified_success' === $this->native_outcome || ! $exact->artifact_cleanup_failed );
 			$exact->archive          = null;
 			$exact->archive_location = null;
 			$exact->archive_identity = null;

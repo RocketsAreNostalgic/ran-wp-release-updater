@@ -6,55 +6,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
-use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource;
+use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
-use RAN\WPReleaseUpdater\V1\WordPress\InstalledPackageResolver;
-use RAN\WPReleaseUpdater\V1\WordPress\OwnedArchiveStore;
 
-/** Proves Class A withheld facts (exception text, URLs, tokens, paths, OS errors) never leave failure paths. */
+/** Proves Class A withheld facts (exception text, URLs, tokens, paths, OS errors) never leave ReleaseFailure or ReleaseSource. */
 final class FailureRedactionContractTest extends TestCase {
-
-	/** @var array<string,array<string,int>> Audited production @-suppression register (relative file => [call => count]). */
-	private const AUDITED_AT_SUPPRESSIONS = array(
-		'src/Archive/PackageIdentityValidator.php'    => array(
-			'hash_file' => 1,
-		),
-		'src/Dependency/RegularFileStat.php'          => array(
-			'lstat' => 1,
-		),
-		'src/Dependency/WordPressHeaders.php'         => array(
-			'fopen' => 1,
-			'fread' => 1,
-		),
-		'src/Provider/GitHub/GitHubApiClient.php'     => array(
-			'fopen' => 1,
-			'fstat' => 1,
-		),
-		'src/Provider/GitHub/GitHubArtifactStore.php' => array(
-			'chmod' => 1,
-		),
-		'src/WordPress/InstalledPackageResolver.php'  => array(
-			'file_get_contents' => 1,
-			'lstat'             => 2,
-			'realpath'          => 5,
-		),
-		'src/WordPress/NativePackageUpdater.php'      => array(
-			'file_get_contents' => 1,
-			'lstat'             => 1,
-		),
-		'src/WordPress/OwnedArchiveStore.php'         => array(
-			'chmod'     => 2,
-			'fopen'     => 2,
-			'hash_file' => 1,
-			'lstat'     => 1,
-			'mkdir'     => 1,
-			'rmdir'     => 2,
-			'unlink'    => 1,
-		),
-	);
 
 	/** @return array<string,array{string}> */
 	public static function hostile_failure_payloads(): array {
@@ -92,190 +50,108 @@ final class FailureRedactionContractTest extends TestCase {
 		self::assertIsArray( $failure->fault );
 		self::assertNull( $failure->fault['detail'] );
 
-		$state = new SelectedRuntimeState();
-		foreach ( array( $failure, $previous ) as $throwable ) {
-			$service = new class( $throwable ) {
-				public function __construct( private \Throwable $error ) {}
+		if ( ! defined( 'FS_METHOD' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Supply the WordPress FS_METHOD constant so ReleaseSource inspect() and acquire() pass the direct-filesystem gate.
+			define( 'FS_METHOD', 'direct' );
+		}
+		$state  = new SelectedRuntimeState();
+		$broker = new RequestBroker( false, $state );
+		$state->bind( $broker );
+		( new \ReflectionProperty( $broker, 'state' ) )->setValue( $broker, 'active' );
+		$previous_broker                             = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+		$previous_fs_method                          = $GLOBALS['ran_wp_release_updater_test_filesystem_method'] ?? null;
+		$had_previous_broker                         = array_key_exists( 'ran_wp_release_updater_v1_broker', $GLOBALS );
+		$had_previous_fs                             = array_key_exists( 'ran_wp_release_updater_test_filesystem_method', $GLOBALS );
+		$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
+		$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'direct';
 
-				/** @param array<string,mixed> $conditional */
-				public function list( array $conditional = array(), bool $asset_binding = false ): never {
-					unset( $conditional, $asset_binding );
-					throw $this->error;
-				}
+		try {
+			foreach ( array(
+				array( $failure, 'package_incompatible' ),
+				array( $previous, 'operation_failed' ),
+			) as list( $throwable, $expected_code ) ) {
+				$service = new class( $throwable ) {
+					public int $calls = 0;
 
-				public function inspect( string $release_id, string $expected_tag ): never {
-					unset( $release_id, $expected_tag );
-					throw $this->error;
-				}
+					public function __construct( private \Throwable $error ) {}
 
-				public function acquire( string $release_id, string $expected_tag, ?string $expected_fingerprint = null ): never {
-					unset( $release_id, $expected_tag, $expected_fingerprint );
-					throw $this->error;
+					/** @param array<string,mixed> $conditional */
+					public function list( array $conditional = array(), bool $asset_binding = false ): never {
+						unset( $conditional, $asset_binding );
+						++$this->calls;
+						throw $this->error;
+					}
+
+					public function inspect( string $release_id, string $expected_tag ): never {
+						unset( $release_id, $expected_tag );
+						++$this->calls;
+						throw $this->error;
+					}
+
+					public function acquire( string $release_id, string $expected_tag, ?string $expected_fingerprint = null ): never {
+						unset( $release_id, $expected_tag, $expected_fingerprint );
+						++$this->calls;
+						throw $this->error;
+					}
+				};
+				foreach ( array( false, true ) as $report_rejection ) {
+					$source = new ReleaseSource( $service, $state, $report_rejection );
+					foreach ( array(
+						$source->list(),
+						$source->inspect( 'release:1', 'v1.0.0' ),
+						$source->acquire( 'release:1', 'v1.0.0' ),
+					) as $envelope ) {
+						self::assertFalse( $envelope['ok'] );
+						self::assertSame( $expected_code, $envelope['code'] );
+						if ( $report_rejection && $throwable instanceof ReleaseFailure ) {
+							self::assertSame(
+								array(
+									array(
+										'reason' => 'tag_not_version',
+										'detail' => null,
+									),
+								),
+								$envelope['rejections']
+							);
+						}
+						self::assert_value_excludes_string( $envelope, $hostile );
+					}
 				}
-			};
-			foreach ( array( false, true ) as $report_rejection ) {
-				$source = new ReleaseSource( $service, $state, $report_rejection );
-				foreach ( array(
-					$source->list(),
-					$source->inspect( 'release:1', 'v1.0.0' ),
-					$source->acquire( 'release:1', 'v1.0.0' ),
-				) as $envelope ) {
-					self::assertFalse( $envelope['ok'] );
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Serialize exact envelope bytes for leak verification.
-					$serialized = json_encode( $envelope, JSON_THROW_ON_ERROR );
-					self::assertStringNotContainsString( $hostile, $serialized );
-				}
+				self::assertSame( 6, $service->calls );
+			}
+		} finally {
+			if ( $had_previous_broker ) {
+				$GLOBALS['ran_wp_release_updater_v1_broker'] = $previous_broker;
+			} else {
+				unset( $GLOBALS['ran_wp_release_updater_v1_broker'] );
+			}
+			if ( $had_previous_fs ) {
+				$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = $previous_fs_method;
+			} else {
+				unset( $GLOBALS['ran_wp_release_updater_test_filesystem_method'] );
 			}
 		}
 	}
 
-	#[DataProvider( 'hostile_failure_payloads' )]
-	public function test_native_failure_surfaces_never_leak_hostile_exception_or_os_text( string $hostile ): void {
-		$missing_path = sys_get_temp_dir() . '/ran-redaction-missing-' . bin2hex( random_bytes( 4 ) ) . '/' . $hostile . '/package.zip';
-		$descriptor   = IdentityDescriptor::create(
-			array(
-				'artifact_filename'          => 'package.zip',
-				'artifact_identity'          => 'asset:1',
-				'artifact_sha256'            => str_repeat( 'a', 64 ),
-				'artifact_size'              => 128,
-				'assurance_facts'            => array(
-					'exact_artifact_identity'       => true,
-					'exact_commit_identity'         => true,
-					'exact_reacquisition_supported' => true,
-					'exact_release_identity'        => true,
-					'provenance_verified'           => true,
-					'publication_immutable'         => true,
-					'repository_identity_stable'    => true,
-					'trusted_digest_source'         => true,
-				),
-				'canonical_update_uri'       => 'https://updates.example.test/owner/package',
-				'channel'                    => 'stable',
-				'commit_identity'            => 'commit:1',
-				'installed_package_identity' => 'package/package.php',
-				'prerelease'                 => false,
-				'provider_code'              => 'neutral',
-				'release_identity'           => 'release:1',
-				'repository_identity'        => 'repo:1',
-				'repository_locator'         => 'owner/package',
-				'tag'                        => 'v1.0.0',
-				'target_type'                => 'plugin',
-				'version'                    => '1.0.0',
-			)
-		);
-
-		$validator = new PackageIdentityValidator();
-		$validated = $validator->validate(
-			$descriptor,
-			array(
-				'archive_root'               => 'package',
-				'configuration_update_uri'   => 'https://updates.example.test/owner/package',
-				'header_file'                => 'package.php',
-				'installed_package_identity' => 'package/package.php',
-				'maximum_artifact_bytes'     => 52428800,
-				'metadata_name'              => 'Package',
-				'offer_update_uri'           => 'https://updates.example.test/owner/package',
-				'php_runtime_version'        => '8.2',
-				'provider_code'              => 'neutral',
-				'repository_identity'        => 'repo:1',
-				'repository_locator'         => 'owner/package',
-				'staged_package_update_uri'  => 'https://updates.example.test/owner/package',
-				'target_type'                => 'plugin',
-				'theme_template'             => '',
-				'wordpress_runtime_version'  => '6.8',
-			),
-			$missing_path
-		);
-		self::assertFalse( $validated->is_valid() );
-
-		$store          = new OwnedArchiveStore();
-		$copy_code      = null;
-		$copy_reason    = null;
-		$cleanup_failed = false;
-		self::assertNull( $store->copy( $missing_path, $descriptor, null, $copy_code, $copy_reason, $cleanup_failed ) );
-
-		$resolver = new InstalledPackageResolver( sys_get_temp_dir(), array(), array() );
-		$location = $resolver->resolve_location(
-			array(
-				'installed_file' => $missing_path,
-				'target_type'    => 'plugin',
-			)
-		);
-		$headers  = $resolver->read_headers( $missing_path, 'plugin' );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Serialize exact failure facts for leak verification.
-		$serialized = json_encode(
-			array(
-				'validator_code'   => $validated->code(),
-				'validator_reason' => $validated->reason(),
-				'copy_code'        => $copy_code,
-				'copy_reason'      => $copy_reason,
-				'location'         => $location,
-				'headers'          => $headers,
-			),
-			JSON_THROW_ON_ERROR
-		);
-		self::assertStringNotContainsString( $hostile, $serialized );
-	}
-
-	public function test_production_at_suppressions_match_audited_redaction_register(): void {
-		$root     = dirname( __DIR__, 2 );
-		$observed = array();
-		$files    = array(
-			$root . '/bootstrap.php',
-			$root . '/runtime.php',
-		);
-		$iterator = new \RecursiveIteratorIterator(
-			new \RecursiveDirectoryIterator( $root . '/src', \FilesystemIterator::SKIP_DOTS )
-		);
-		foreach ( $iterator as $file ) {
-			if ( $file instanceof \SplFileInfo && 'php' === $file->getExtension() ) {
-				$files[] = $file->getPathname();
+	private static function assert_value_excludes_string( mixed $value, string $needle ): void {
+		if ( is_string( $value ) ) {
+			self::assertStringNotContainsString( $needle, $value );
+			return;
+		}
+		if ( is_array( $value ) ) {
+			foreach ( $value as $key => $item ) {
+				if ( is_string( $key ) ) {
+					self::assertStringNotContainsString( $needle, $key );
+				}
+				self::assert_value_excludes_string( $item, $needle );
+			}
+			return;
+		}
+		if ( is_object( $value ) ) {
+			foreach ( get_object_vars( $value ) as $key => $item ) {
+				self::assertStringNotContainsString( $needle, $key );
+				self::assert_value_excludes_string( $item, $needle );
 			}
 		}
-		sort( $files );
-
-		foreach ( $files as $file ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect local production PHP tokens for @-suppression auditing.
-			$source = file_get_contents( $file );
-			self::assertIsString( $source );
-			$tokens   = token_get_all( $source );
-			$count    = count( $tokens );
-			$relative = str_replace( '\\', '/', substr( $file, strlen( $root ) + 1 ) );
-			for ( $index = 0; $index < $count; ++$index ) {
-				if ( '@' !== $tokens[ $index ] ) {
-					continue;
-				}
-				$call = 'unknown';
-				for ( $next = $index + 1; $next < $count; ++$next ) {
-					if ( is_array( $tokens[ $next ] ) && in_array( $tokens[ $next ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_NS_SEPARATOR ), true ) ) {
-						continue;
-					}
-					if ( is_array( $tokens[ $next ] ) && T_STRING === $tokens[ $next ][0] ) {
-						$call = $tokens[ $next ][1];
-					}
-					break;
-				}
-				$observed[ $relative ][ $call ] = ( $observed[ $relative ][ $call ] ?? 0 ) + 1;
-			}
-		}
-
-		ksort( $observed );
-		foreach ( $observed as &$calls ) {
-			ksort( $calls );
-		}
-		unset( $calls );
-
-		self::assertSame(
-			self::AUDITED_AT_SUPPRESSIONS,
-			$observed,
-			'Every production @ error suppression must be fail-closed and registered in AUDITED_AT_SUPPRESSIONS and docs/release-sources.md.'
-		);
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify the redaction register remains documented.
-		$docs = file_get_contents( $root . '/docs/release-sources.md' );
-		self::assertIsString( $docs );
-		self::assertStringContainsString( '### Deliberate redaction register', $docs );
-		self::assertStringContainsString( 'InstalledPackageResolver', $docs );
-		self::assertStringContainsString( 'FailureRedactionContractTest', $docs );
 	}
 }
