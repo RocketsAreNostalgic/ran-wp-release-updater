@@ -47,6 +47,13 @@ composer install
 composer check
 ```
 
+On a Mac, set PHP's `memory_limit` to `1G` in `php.ini`, and use the real path of your
+temporary folder, or two of the tests fail:
+
+```sh
+TMPDIR="$(cd "$TMPDIR" && pwd -P)" composer check
+```
+
 Both this and `pnpm check` need a network connection, because they look up known security
 problems in our dependencies. If you change JavaScript or a workflow, also run:
 
@@ -69,9 +76,8 @@ the commands for smaller checks, and what the tests don't prove.
   run `composer sync:updater-support`.
 - **Update the content fingerprint.** If you change `bootstrap.php`, `runtime.php`, or any
   PHP in `src/`, `package_revision` in `runtime-copy.json` has to change too. No command
-  does it yet. `ran_wp_release_updater_test_verify_runtime()` in
-  `tests/Integration/wordpress-integration.php` shows how it's worked out, and the
-  WordPress tests fail if it's wrong.
+  does it yet, but `composer check` fails if it's wrong, and shows the right value as
+  the expected one.
 - **Test namespace.** Tests go in `RAN\WPReleaseUpdater\V1\Tests`.
 
 These rules are the same in every RAN Booster package:
@@ -102,3 +108,6 @@ Write the title as a [Conventional Commit](https://www.conventionalcommits.org/)
 such as `fix(discovery): skip a draft release`. When you squash, the title becomes the commit message, and
 Release Please (our release tool) uses it to pick the next version and write the
 release notes. If you keep the separate commits, each one needs a title like that.
+
+Only `feat`, `fix`, `perf`, `revert`, or a breaking change marked with `!` creates a
+release. `deps` doesn't here, so use `fix` or `feat` when you update the copied files.
