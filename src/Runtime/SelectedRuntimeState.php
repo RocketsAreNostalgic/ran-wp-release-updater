@@ -17,13 +17,38 @@ final class SelectedRuntimeState {
 	private const PHP_BUILD         = '(?!-(?:' . self::PHP_STAGE . ')(?=[0-9.+_~-]|\z))[-+][A-Za-z0-9]+(?:[.+_~-][A-Za-z0-9]+)*';
 
 	/** @var array<string,true> */
-	private array $operations = array();
+	private array $operations   = array();
+	private ?self $parent       = null;
+	private ?string $target_key = null;
+	/** @var array<string,true> */
+	private array $scoped_targets = array();
+	/** @var array<string,true> */
+	private array $contained_targets = array();
 
 	public function __construct( private ?RequestBroker $broker = null ) {
 	}
 
 	public function bind( RequestBroker $broker ): void {
-		$this->broker = $broker;
+		if ( null === $this->parent ) {
+			$this->broker = $broker;
+		}
+	}
+
+	/** @internal Marks one logical target key contained and returns false when never scoped via for_target(). */
+	public function contain_target( string $key ): bool {
+		$owner                            = $this->parent ?? $this;
+		$owner->contained_targets[ $key ] = true;
+		return isset( $owner->scoped_targets[ $key ] );
+	}
+
+	/** @internal Returns a target-scoped liveness view backed by this request-local state. */
+	public function for_target( string $key ): self {
+		$owner                         = $this->parent ?? $this;
+		$owner->scoped_targets[ $key ] = true;
+		$scoped                        = new self( $this->broker );
+		$scoped->parent                = $owner;
+		$scoped->target_key            = $key;
+		return $scoped;
 	}
 
 	public function broker_is_live(): bool {
@@ -32,6 +57,10 @@ final class SelectedRuntimeState {
 
 	/** @internal */
 	public function liveness_code(): ?string {
+		if ( null !== $this->parent ) {
+			return $this->parent->liveness_code()
+				?? ( null !== $this->target_key && isset( $this->parent->contained_targets[ $this->target_key ] ) ? 'runtime_handoff_invalid' : null );
+		}
 		if (
 			! $this->broker instanceof RequestBroker
 			|| ( $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null ) !== $this->broker
@@ -97,12 +126,13 @@ final class SelectedRuntimeState {
 	}
 
 	public function operation_started( string $type ): bool {
-		return $this->valid_type( $type ) && isset( $this->operations[ $type ] );
+		return $this->valid_type( $type ) && isset( ( $this->parent ?? $this )->operations[ $type ] );
 	}
 
 	public function begin_operation( string $type ): void {
 		if ( $this->valid_type( $type ) ) {
-			$this->operations[ $type ] = true;
+			$owner                      = $this->parent ?? $this;
+			$owner->operations[ $type ] = true;
 		}
 	}
 
