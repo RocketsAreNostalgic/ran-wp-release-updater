@@ -41,6 +41,8 @@ final class RequestBroker {
 	private RuntimeCopySelector $runtime_copy_selector;
 	/** @var (\Closure(string,string,string,?string,?string,?int):void)|null */
 	private ?\Closure $failure_observer = null;
+	private ?string $broker_source      = null;
+	private ?string $broker_root        = null;
 
 	public function __construct(
 		private bool $activation_boundary_missed = false,
@@ -50,6 +52,17 @@ final class RequestBroker {
 	) {
 		$this->runtime_copy_selector = new RuntimeCopySelector();
 		$this->failure_observer      = null === $failure_observer ? null : \Closure::fromCallable( $failure_observer );
+		$source                      = realpath( __FILE__ );
+		$root                        = realpath( dirname( __DIR__, 2 ) );
+		if (
+			is_string( $source )
+			&& 'RequestBroker.php' === basename( $source )
+			&& is_string( $root )
+			&& realpath( $root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'RequestBroker.php' ) === $source
+		) {
+			$this->broker_source = $source;
+			$this->broker_root   = $root;
+		}
 	}
 
 	public function protocol_version(): int {
@@ -404,17 +417,12 @@ final class RequestBroker {
 
 	private function provenance_valid(): bool {
 		$provenance = $GLOBALS['ran_wp_release_updater_v1_broker_provenance'] ?? null;
-		if ( ! is_array( $provenance ) || ( $provenance['broker'] ?? null ) !== $this ) {
-			return false;
-		}
-		$source = realpath( __FILE__ );
-		if ( ! is_string( $source ) || ( $provenance['source'] ?? null ) !== $source || 'RequestBroker.php' !== basename( $source ) ) {
-			return false;
-		}
-		$root = realpath( dirname( $source, 3 ) );
-		return is_string( $root )
-			&& ( $provenance['root'] ?? null ) === $root
-			&& realpath( $root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'RequestBroker.php' ) === $source;
+		return is_array( $provenance )
+			&& ( $provenance['broker'] ?? null ) === $this
+			&& is_string( $this->broker_source )
+			&& is_string( $this->broker_root )
+			&& ( $provenance['source'] ?? null ) === $this->broker_source
+			&& ( $provenance['root'] ?? null ) === $this->broker_root;
 	}
 
 	/** @phpstan-impure */
@@ -731,12 +739,13 @@ final class RequestBroker {
 				$this->submissions[ $id ] = $entry;
 			}
 		}
-		if ( is_string( $key ) && null !== $this->selected_runtime_state ) {
-			$this->selected_runtime_state->contain_target( $key );
-		}
 		$declaration = $this->submissions[ $submission_id ]['declaration'];
 		$target_type = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
 		$detail      = null !== $error ? RequestProtocolValidator::screen_exception_class( $error ) : null;
+		if ( is_string( $key ) && null !== $this->selected_runtime_state && ! $this->selected_runtime_state->contain_target( $key ) ) {
+			$this->disable( 'runtime_handoff_invalid', $stage, $reason, $detail );
+			return;
+		}
 		$this->emit_failure( $stage, 'runtime_handoff_invalid', $reason, $detail, $target_type, $submission_id );
 	}
 

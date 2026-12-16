@@ -21,6 +21,8 @@ final class SelectedRuntimeState {
 	private ?self $parent       = null;
 	private ?string $target_key = null;
 	/** @var array<string,true> */
+	private array $scoped_targets = array();
+	/** @var array<string,true> */
 	private array $contained_targets = array();
 
 	public function __construct( private ?RequestBroker $broker = null ) {
@@ -32,17 +34,20 @@ final class SelectedRuntimeState {
 		}
 	}
 
-	/** @internal Marks one logical target key contained so its native hooks fail closed without affecting peer targets. */
-	public function contain_target( string $key ): void {
+	/** @internal Marks one logical target key contained and returns false when never scoped via for_target(). */
+	public function contain_target( string $key ): bool {
 		$owner                            = $this->parent ?? $this;
 		$owner->contained_targets[ $key ] = true;
+		return isset( $owner->scoped_targets[ $key ] );
 	}
 
 	/** @internal Returns a target-scoped liveness view backed by this request-local state. */
 	public function for_target( string $key ): self {
-		$scoped             = new self( $this->broker );
-		$scoped->parent     = $this->parent ?? $this;
-		$scoped->target_key = $key;
+		$owner                         = $this->parent ?? $this;
+		$owner->scoped_targets[ $key ] = true;
+		$scoped                        = new self( $this->broker );
+		$scoped->parent                = $owner;
+		$scoped->target_key            = $key;
 		return $scoped;
 	}
 

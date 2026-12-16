@@ -28,7 +28,7 @@ $ran_wp_release_updater_emit_failure            = static function ( string $stag
 					|| 1 === preg_match( '/\A(?:protocol [0-9]{1,4}, expected 12|(?:php|wp) ' . $ver . ', required ' . $ver . '|version ' . $ver . ')\z/D', $trimmed )
 					|| ( 48 >= strlen( $trimmed )
 						&& 1 === preg_match( '/\A(?:[A-Z][A-Za-z]*)?(?:Error|Exception)\z/D', $trimmed )
-						&& 0 === preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|bearer|basic|privatekey/i', $trimmed ) ) ) ) {
+						&& 0 === preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|privatekey/i', $trimmed ) ) ) ) {
 				$screened = $trimmed;
 			}
 		}

@@ -378,7 +378,7 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 			file_put_contents( $file, str_replace( $targets, array_map( static fn ( string $t ): string => str_replace( 'function ', 'function legacy_', $t ), $targets ), (string) file_get_contents( $file ) ) );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Strip observer binding from old broker fixture.
-		file_put_contents( $old . '/src/Runtime/RequestBroker.php', str_replace( array( '$ran_wp_release_updater_emit_failure   = $this->failure_observer;', '$this->selected_runtime_state->contain_target( $key );', 'RequestProtocolValidator::screen_exception_class', 'RequestProtocolValidator::screen_runtime_detail' ), array( '', '', 'RequestProtocolValidator::legacy_screen_exception_class', 'RequestProtocolValidator::legacy_screen_runtime_detail' ), (string) file_get_contents( $old . '/src/Runtime/RequestBroker.php' ) ) );
+		file_put_contents( $old . '/src/Runtime/RequestBroker.php', str_replace( array( '$ran_wp_release_updater_emit_failure   = $this->failure_observer;', '$this->selected_runtime_state->contain_target( $key )', 'RequestProtocolValidator::screen_exception_class', 'RequestProtocolValidator::screen_runtime_detail' ), array( '', 'true', 'RequestProtocolValidator::legacy_screen_exception_class', 'RequestProtocolValidator::legacy_screen_runtime_detail' ), (string) file_get_contents( $old . '/src/Runtime/RequestBroker.php' ) ) );
 		$this->patch_manifest( $old . '/runtime-copy.json', array( 'package_revision' => $this->identity( $old ) ) );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local fixture runtime.php.
@@ -399,6 +399,59 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		self::assertTrue( $mixed['loaded'] );
 		self::assertSame( array( 'inactive', 'target_composition_failed' ), array( $mixed['broken']['state'], $mixed['broken']['code'] ) );
 		self::assertSame( array( 'active', 'target_active' ), array( $mixed['healthy']['state'], $mixed['healthy']['code'] ) );
+	}
+
+	public function test_liveness_survives_mid_request_broker_source_removal_and_unscoped_containment_fails_closed(): void {
+		$installed = $this->parent . '/self-update-installed/demo';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugin fixture directory.
+		mkdir( $installed, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated plugin header.
+		file_put_contents( $installed . '/main.php', "<?php\n/*\nPlugin Name: demo\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/demo\n*/\n" );
+
+		foreach ( array( 'source', 'root' ) as $tamper_field ) {
+			$copy = $this->full_copy( 'self-update-' . $tamper_field );
+			$res  = $this->probe(
+				'define("WP_PLUGIN_DIR",dirname($data["installed"])); define("FS_METHOD","direct"); $GLOBALS["f"]=array(); $GLOBALS["u"]=array(); function add_filter(string $t,mixed $c,int $p=10,int $a=1): void { $GLOBALS["f"][$t][]=$c; } function add_action(string $t,mixed $c,int $p=10,int $a=1): void { $GLOBALS["f"][$t][]=$c; } function do_action(string $t,mixed ...$a): void {} function apply_filters(string $t,mixed $v,mixed ...$a): mixed { foreach ($GLOBALS["f"][$t]??array() as $c) { $v=$c($v,...$a); } return $v; } function delete_site_transient(string $n): bool { unset($n); return true; } function get_site_transient(string $n): mixed { unset($n); return false; } function set_site_transient(string $n,mixed $v,int $e=0): bool { unset($n,$v,$e); return true; } function wp_safe_remote_get(string $u,array $a=array()): array { unset($a); $GLOBALS["u"][]=$u; return array("response"=>array("code"=>200),"headers"=>array(),"body"=>"[]"); } function is_wp_error(mixed $v): bool { unset($v); return false; } function wp_remote_retrieve_response_code(array $r): int { return $r["response"]["code"]; } function wp_remote_retrieve_body(array $r): string { return $r["body"]; } function wp_remote_retrieve_header(array $r,string $h): string { unset($r,$h); return ""; } function get_current_network_id(): int { return 1; } function wp_cache_delete(string $k,string $g=""): bool { unset($k,$g); return true; } $GLOBALS["wpdb"]=new class { public string $options="wp_options"; private ?string $l=null; public function prepare(string $q,mixed ...$a): string { if (str_starts_with($q,"INSERT IGNORE")) { $this->l=(string)($a[2]??""); } return $q; } public function query(string $q): int { if (str_starts_with($q,"DELETE")) { $this->l=null; } return 1; } public function get_row(string $q,mixed $o=OBJECT): ?array { unset($q,$o); return null===$this->l?null:array("option_value"=>$this->l); } }; $GLOBALS["wp_version"]="6.8.0"; $reg=require $data["copy"]."/bootstrap.php"; $b=$GLOBALS["ran_wp_release_updater_v1_broker"]; $t=$reg->plugin("github",$data["installed"]."/main.php","acme/demo","100"); $t->register(); $b->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>12,"wordpress_version"=>"6.8.0")); $sp=(new ReflectionProperty($b,"selected_runtime_state"))->getValue($b); $pl=new ReflectionMethod($b,"protocol_live"); unlink($data["copy"]."/src/Runtime/RequestBroker.php"); clearstatcache(true); $after_unlink=array("protocol_live"=>$pl->invoke($b),"broker_is_live"=>$sp->broker_is_live(),"state"=>$b->diagnostics()["state"]); apply_filters("update_plugins_github.com",false,array("Version"=>"1.0.0","UpdateURI"=>"https://github.com/acme/demo"),"demo/main.php",array()); $calls_after_unlink=count($GLOBALS["u"]); $GLOBALS["ran_wp_release_updater_v1_broker_provenance"][$data["field"]]="/tmp/tampered"; $after_tamper=array("protocol_live"=>$pl->invoke($b),"broker_is_live"=>$sp->broker_is_live(),"state"=>$b->diagnostics()["state"]); apply_filters("update_plugins_github.com",false,array("Version"=>"1.0.0","UpdateURI"=>"https://github.com/acme/demo"),"demo/main.php",array()); echo json_encode(array("after_unlink"=>$after_unlink,"calls_after_unlink"=>$calls_after_unlink,"after_tamper"=>$after_tamper,"calls_after_tamper"=>count($GLOBALS["u"])));',
+				array(
+					'copy'      => $copy,
+					'installed' => $installed,
+					'field'     => $tamper_field,
+				)
+			);
+			self::assertSame(
+				array(
+					'protocol_live'  => true,
+					'broker_is_live' => true,
+					'state'          => 'active',
+				),
+				$res['after_unlink'],
+				$tamper_field
+			);
+			self::assertGreaterThan( 0, $res['calls_after_unlink'], $tamper_field );
+			self::assertSame(
+				array(
+					'protocol_live'  => false,
+					'broker_is_live' => false,
+					'state'          => 'conflict',
+				),
+				$res['after_tamper'],
+				$tamper_field
+			);
+			self::assertSame( $res['calls_after_unlink'], $res['calls_after_tamper'], $tamper_field );
+		}
+
+		$unscoped = $this->copy( 'unscoped-containment' );
+		$this->replace_runtime( $unscoped, $this->dual_target_runtime() );
+		$fail_closed = $this->probe(
+			'function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } $GLOBALS["ev"]=array(); $GLOBALS["skip_for_target"]=true; $GLOBALS["fault_mode"]="status_throws"; $GLOBALS["trigger_fault"]=false; $reg=require $data["copy"]."/bootstrap.php"; $b=$GLOBALS["ran_wp_release_updater_v1_broker"]; $sp=(new ReflectionProperty($b,"selected_runtime_state"))->getValue($b); $f=$reg->plugin("github","/healthy.php","acme/healthy","100"); $s=$reg->plugin("github","/broken.php","acme/broken","200"); $f->register(); $s->register(); $b->activate(array("php_version"=>"8.2.0","runtime_protocol"=>12,"wordpress_version"=>"6.8.0")); $GLOBALS["trigger_fault"]=true; $s->status(); echo json_encode(array("broker"=>$b->diagnostics(),"live"=>$sp->broker_is_live(),"first"=>$f->status(),"second"=>$s->status(),"events"=>$GLOBALS["ev"]));',
+			array( 'copy' => $unscoped )
+		);
+		self::assertSame( 'inactive', $fail_closed['broker']['state'] );
+		self::assertFalse( $fail_closed['live'] );
+		self::assertSame( array( 'inactive', 'runtime_handoff_invalid' ), array( $fail_closed['first']['state'], $fail_closed['first']['code'] ) );
+		self::assertSame( array( 'inactive', 'runtime_handoff_invalid' ), array( $fail_closed['second']['state'], $fail_closed['second']['code'] ) );
+		self::assertCount( 1, $fail_closed['events'] );
+		self::assertSame( array( 'target_status', 'runtime_handoff_invalid', 'target_status_threw', 'RuntimeException' ), array( $fail_closed['events'][0]['stage'], $fail_closed['events'][0]['code'], $fail_closed['events'][0]['reason'], $fail_closed['events'][0]['detail'] ) );
 	}
 
 	private function mutate_candidate( string $target, string $scenario ): ?string {
@@ -489,14 +542,16 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 	private function dual_target_runtime(): string {
 		return <<<'PHP'
 <?php
-return new class {
+return new class( $ran_wp_release_updater_selected_state ?? null ) {
 	private array $handles = array();
+	public function __construct( private mixed $state ) {}
 	private function compose( array $s ): array {
 		$file = (string) ( $s['declaration']['installed_file'] ?? '' ); $broken = '/broken.php' === $file; $mode = $GLOBALS['fault_mode'] ?? '';
 		if ( 'inactive_handoff_throw' === $mode ) { throw new RuntimeException( 'Inactive runtime handoff.', 201 ); }
 		if ( $broken && 'register_throws' === $mode ) { throw new RuntimeException( 'ghp_secret /var/www/secret <script>' ); }
 		$key = hash( 'sha256', $file );
 		if ( isset( $this->handles[ $key ] ) ) { return array( 'submission_id' => $s['submission_id'], 'accepted' => true, 'code' => 'target_duplicate', 'target_key' => $key, 'target_handle' => $this->handles[ $key ] ); }
+		if ( true !== ( $GLOBALS['skip_for_target'] ?? false ) && is_object( $this->state ) && is_callable( array( $this->state, 'for_target' ) ) ) { $this->state->for_target( $key ); }
 		$handle = new class( $broken ) {
 			public function __construct( private bool $broken ) {}
 			public function status(): array {
