@@ -562,7 +562,7 @@ ran_wp_release_updater_<failure_code>
 
 Each failure code carries a fixed per-code English fallback message (never embedding raw exception or archive text) and structured `WP_Error` data (`reason`, screened nullable `detail`, and screened `wordpress_code` when WordPress Core returned a foreign install error). If your product shows a failure to users, map the code or `reason` to text in your own text domain; do not parse the fallback message.
 
-Native failures also emit the additive `ran_wp_release_updater_operation_failed_v1` action with `target_type`, `installed_identity`, `stage`, `failure_code`, `reason`, screened `detail`, screened `wordpress_code`, and optional `fault` metadata.
+Native WordPress hook failures (from `upgrader_pre_download` through `upgrader_install_package_result`) also emit the additive `ran_wp_release_updater_operation_failed_v1` action with `target_type`, `installed_identity`, `stage`, `failure_code`, `reason`, screened `detail`, screened `wordpress_code`, and optional `fault` metadata. Exact-install pre-WordPress refusals and acquisition failures return in the exact-install report rather than emitting `ran_wp_release_updater_operation_failed_v1`. Unlike check-observation hooks, `ran_wp_release_updater_operation_failed_v1` catches and suppresses listener exceptions so an observer error cannot suppress the returned `WP_Error` or interrupt pending cleanup.
 
 Important native failure codes include:
 
@@ -700,12 +700,20 @@ can establish availability despite an earlier rejected candidate.
 Observers must tolerate missing start or completion, unsupported older elected
 runtimes, and process termination. Listeners must not throw. Handle explicit
 reporting or storage failure return values normally; do not wrap WordPress calls
-in a catch-and-resume boundary. Unexpected listener exceptions propagate normally
-and abort native execution, leaving a started observation incomplete. The updater
-does not dispatch completion during exceptional unwind and cannot safely resume
-a WordPress dispatcher that did not finish its cleanup. This also applies to
-exceptions from nested WordPress hooks: do not catch those and resume dispatch. These are optional
-observations, not a guaranteed delivery system or a new installation authority.
+in a catch-and-resume boundary. Unexpected listener exceptions on check
+observations (`ran_wp_release_updater_check_started_v1`,
+`ran_wp_release_updater_check_completed_v1`, and
+`ran_wp_release_updater_check_completed_v2`) propagate normally and abort native
+execution, leaving a started observation incomplete. By contrast,
+`ran_wp_release_updater_operation_failed_v1` (emitted on native hook failures
+from `upgrader_pre_download` through `upgrader_install_package_result`, not on
+exact-install pre-WordPress acquisition or refusals) isolates listener exceptions
+so an observer error cannot suppress the native `WP_Error` or pending cleanup.
+The updater does not dispatch completion during exceptional unwind and cannot
+safely resume a WordPress dispatcher that did not finish its cleanup. This also
+applies to exceptions from nested WordPress hooks: do not catch those and resume
+dispatch. These are optional observations, not a guaranteed delivery system or a
+new installation authority.
 
 
 ## Protecting version-control working copies

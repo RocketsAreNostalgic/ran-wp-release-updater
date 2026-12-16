@@ -1380,15 +1380,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_deleted_transients'] );
 		}
 		public function test_listing_rate_limit_facts_stop_before_any_candidate_inspection(): void {
-			list( $updater, $adapter, , $descriptor ) = $this->subject();
-			$adapter->list_response                   = array(
-				'candidates' => array( $this->candidate( $descriptor ) ),
-				'rate_limit' => array(
-					'limited'     => true,
+			list( $updater, $adapter ) = $this->subject();
+			$adapter->list_failure     = new ReleaseFailure(
+				'rate_limited',
+				60,
+				fault: array(
+					'reason'      => 'rate_limited',
 					'remaining'   => 0,
 					'reset_at'    => null,
 					'retry_after' => 60,
-				),
+				)
 			);
 
 			self::assertFalse(
@@ -1435,14 +1436,15 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				'wordpress_runtime_version'    => '6.8',
 			);
 			$adapter                                     = new ControllableReleaseAdapter( $descriptor, $archive, $this->temporary_directory );
-			$adapter->list_response                      = array(
-				'candidates' => array( $this->candidate( $descriptor ) ),
-				'rate_limit' => array(
-					'limited'     => true,
+			$adapter->list_failure                       = new ReleaseFailure(
+				'rate_limited',
+				60,
+				fault: array(
+					'reason'      => 'rate_limited',
 					'remaining'   => 0,
 					'reset_at'    => null,
 					'retry_after' => 60,
-				),
+				)
 			);
 			$configuration                               = $this->config( 'manual' );
 			$configuration['target_type']                = 'theme';
@@ -3508,13 +3510,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				} elseif ( 'candidate_inspection_failed' === $case ) {
 					$adapter->inspect_outcomes['release:2'] = new ReleaseFailure( 'operation_failed' );
 				} elseif ( 'rate_limited' === $case ) {
-					$adapter->list_response = array(
-						'candidates' => array(),
-						'rate_limit' => array(
-							'limited'     => true,
-							'retry_after' => 60,
-						),
-					);
+					$adapter->list_failure = new ReleaseFailure( 'rate_limited', 60 );
 				} elseif ( 'filesystem_unavailable' === $case ) {
 					$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'ssh2';
 				} elseif ( 'runtime_liveness_lost' === $case ) {
@@ -6440,7 +6436,6 @@ PHP;
 				'staged_package_identity_invalid',
 				'unverified_pre_install',
 				'unverified_install_result',
-				'outcome_uncertain',
 			);
 			$messages        = array();
 			foreach ( $codes as $code ) {
@@ -6581,6 +6576,63 @@ PHP;
 			}
 		}
 
+		public function test_owned_install_phase_errors_survive_capture_install_package_result_without_duplicate_events(): void {
+			// Real hook sequence: upgrader_pre_download -> upgrader_pre_unzip_file -> upgrader_pre_install -> upgrader_source_selection -> upgrader_install_package_result.
+			list( $updater, , $database ) = $this->subject();
+			$offer                        = $this->offer( $updater );
+			$archive                      = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $archive );
+			self::assertNull( $updater->filter_pre_unzip_file( null, $archive, '/tmp', array(), 0.0 ) );
+			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
+
+			$bad_stage = $this->staged( 'package.php', "<?php\n/*\nPlugin Name: Wrong Package\nVersion: 9.9.9\nUpdate URI: https://github.com/other/repo\n*/" );
+			$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
+			$source_error = $updater->filter_source_selection( $bad_stage, '/tmp', null, $this->extra() );
+			self::assertInstanceOf( \WP_Error::class, $source_error );
+			self::assertSame( 'ran_wp_release_updater_staged_package_identity_invalid', $source_error->get_error_code() );
+			$original_message = $source_error->get_error_message();
+			$original_data    = $source_error->get_error_data();
+			self::assertSame(
+				array(
+					'reason' => 'staged_package_identity_invalid',
+					'detail' => null,
+				),
+				$original_data
+			);
+			self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
+
+			// WordPress Core passes the source-selection WP_Error through upgrader_install_package_result.
+			$captured = $updater->capture_install_package_result( $source_error, $this->extra() );
+			self::assertSame( $source_error, $captured );
+			self::assertSame( 'ran_wp_release_updater_staged_package_identity_invalid', $captured->get_error_code() );
+			self::assertSame( $original_message, $captured->get_error_message() );
+			self::assertSame( $original_data, $captured->get_error_data() );
+			self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
+			self::assertNotContains( 'unverified_install_result', $updater->diagnostics() );
+			$record = $this->retained_outcome( $updater );
+			self::assertSame( 'staged_package_identity_invalid', $record['outcome'] );
+			self::assertSame( 'release_updater', $record['source'] );
+			self::assertNull( $record['wordpress_code'] );
+			self::assertSame( array(), $database->rows() );
+
+			// Confirm other owned install-phase errors (unverified_pre_install, confirmation_changed) also pass through untouched.
+			foreach ( array( 'unverified_pre_install', 'confirmation_changed' ) as $owned_code ) {
+				list( $case_updater ) = $this->subject();
+				$owned_error          = new \WP_Error(
+					'ran_wp_release_updater_' . $owned_code,
+					'Owned error message.',
+					array(
+						'reason' => $owned_code,
+						'detail' => null,
+					)
+				);
+				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
+				self::assertSame( $owned_error, $case_updater->capture_install_package_result( $owned_error, $this->extra() ), $owned_code );
+				self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_operation_failures'], $owned_code );
+				self::assertNotContains( 'unverified_install_result', $case_updater->diagnostics(), $owned_code );
+			}
+		}
+
 		public function test_check_completed_v2_preserves_list_causes_exhausted_search_and_not_modified_while_v1_is_unchanged(): void {
 			$package_data = array(
 				'Version'   => '1.0.0',
@@ -6623,43 +6675,78 @@ PHP;
 			/** @var array<string,array{array<string,mixed>|null,\Throwable|null,string,string,bool,array<string,int|bool|null>}> $cases */
 			$cases = array(
 				'rate limited with timing' => array(
-					array(
-						'candidates' => array(),
-						'rate_limit' => array(
-							'limited'     => true,
-							'remaining'   => 0,
-							'reset_at'    => 1700003600,
-							'retry_after' => 3600,
-						),
-					),
 					null,
+					new ReleaseFailure(
+						'rate_limited',
+						3600,
+						fault: array(
+							'reason'             => 'rate_limited',
+							'http_status'        => 429,
+							'retry_after'        => 3600,
+							'reset_at'           => 1700003600,
+							'remaining'          => 0,
+							'credential_present' => false,
+						)
+					),
 					'rate_limited',
 					'rate_limited',
 					true,
 					array(
-						'retry_after' => 3600,
-						'reset_at'    => 1700003600,
-						'remaining'   => 0,
+						'http_status'        => 429,
+						'retry_after'        => 3600,
+						'reset_at'           => 1700003600,
+						'remaining'          => 0,
+						'credential_present' => false,
+					),
+				),
+				'secondary rate limit 403' => array(
+					null,
+					new ReleaseFailure(
+						'rate_limited',
+						60,
+						fault: array(
+							'reason'             => 'rate_limited_secondary',
+							'http_status'        => 403,
+							'retry_after'        => 60,
+							'reset_at'           => null,
+							'remaining'          => 50,
+							'credential_present' => false,
+						)
+					),
+					'rate_limited',
+					'rate_limited_secondary',
+					true,
+					array(
+						'http_status'        => 403,
+						'retry_after'        => 60,
+						'reset_at'           => null,
+						'remaining'          => 50,
+						'credential_present' => false,
 					),
 				),
 				'untimed rate limit'       => array(
-					array(
-						'candidates' => array(),
-						'rate_limit' => array(
-							'limited'     => true,
-							'remaining'   => null,
-							'reset_at'    => null,
-							'retry_after' => null,
-						),
-					),
 					null,
+					new ReleaseFailure(
+						'rate_limited',
+						null,
+						fault: array(
+							'reason'             => 'rate_limited',
+							'http_status'        => 429,
+							'retry_after'        => null,
+							'reset_at'           => null,
+							'remaining'          => null,
+							'credential_present' => false,
+						)
+					),
 					'rate_limited',
 					'rate_limited',
 					true,
 					array(
-						'retry_after' => null,
-						'reset_at'    => null,
-						'remaining'   => null,
+						'http_status'        => 429,
+						'retry_after'        => null,
+						'reset_at'           => null,
+						'remaining'          => null,
+						'credential_present' => false,
 					),
 				),
 				'401 bad token'            => array(

@@ -2127,16 +2127,112 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					array( 'retry-after' => '999999' )
 				),
 			);
-			$over_bound                      = $adapter->list_releases();
-			self::assertSame( array(), $over_bound['candidates'] );
+			try {
+				$adapter->list_releases();
+				self::fail( 'Expected rate_limited ReleaseFailure.' );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'rate_limited', $failure->release_code );
+				self::assertSame( 86400, $failure->retry_after );
+				self::assertSame(
+					array(
+						'reason'             => 'rate_limited',
+						'detail'             => null,
+						'http_status'        => 429,
+						'retry_after'        => 86400,
+						'reset_at'           => null,
+						'remaining'          => null,
+						'credential_present' => false,
+					),
+					$failure->fault
+				);
+			}
+		}
+
+		public function test_secondary_rate_limit_on_unauthenticated_listing_surfaces_on_check_completed_v2_while_v1_is_unchanged(): void {
+			$binding       = $this->binding();
+			$configuration = array(
+				'installed_directory'        => dirname( __DIR__, 2 ) . '/.workspaces/absent-target',
+				'headers'                    => array(
+					'Author'      => 'Test',
+					'Description' => 'Test',
+					'Name'        => 'Repository',
+					'PluginURI'   => 'https://github.com/owner/repository',
+					'RequiresPHP' => '8.2',
+					'RequiresWP'  => '6.8',
+					'UpdateURI'   => 'https://github.com/owner/repository',
+					'Version'     => '1.0.0',
+				),
+				'installed_package_identity' => 'repository/repository.php',
+				'policy'                     => 'automatic',
+				'target_type'                => 'plugin',
+				'update_uri'                 => 'https://github.com/owner/repository',
+			);
+			$updater       = GitHubReleaseAdapter::register_from_configuration(
+				$configuration,
+				$binding,
+				null,
+				new class() {},
+				archive_policy: array(
+					'archive_root'   => 'repository',
+					'theme_template' => '',
+				),
+				selected_runtime_state: null,
+				native_discovery_reuse: false
+			);
+			self::assertNotNull( $updater );
+
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses']                        = array(
+				$this->response(
+					403,
+					null,
+					array(
+						'retry-after'           => '60',
+						'x-ratelimit-remaining' => '50',
+					)
+				),
+			);
+			$GLOBALS['ran_wp_release_updater_test_observations']    = array();
+			$GLOBALS['ran_wp_release_updater_test_observations_v2'] = array();
+
+			self::assertFalse(
+				$updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => 'https://github.com/owner/repository',
+					),
+					'repository/repository.php',
+					array()
+				)
+			);
+
+			$v1 = $GLOBALS['ran_wp_release_updater_test_observations'][1];
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $v1[0] );
+			self::assertSame(
+				array( 'check_id', 'status', 'reason', 'relationship', 'installed_version', 'candidate_version', 'offered_version', 'candidate_validation_code' ),
+				array_keys( $v1[1] )
+			);
+			self::assertSame( 'failed', $v1[1]['status'] );
+			self::assertSame( 'release_list_failed', $v1[1]['reason'] );
+			self::assertSame( array( true ), array_slice( $v1, 2 ) );
+
+			$v2 = $GLOBALS['ran_wp_release_updater_test_observations_v2'][0][1];
+			self::assertSame( $v1[1]['check_id'], $v2['check_id'] );
+			self::assertSame( 'failed', $v2['status'] );
+			self::assertSame( 'rate_limited', $v2['reason'] );
 			self::assertSame(
 				array(
-					'limited'     => true,
-					'remaining'   => null,
-					'reset_at'    => null,
-					'retry_after' => 86400,
+					'code'               => 'rate_limited',
+					'reason'             => 'rate_limited_secondary',
+					'detail'             => null,
+					'http_status'        => 403,
+					'retry_after'        => 60,
+					'reset_at'           => null,
+					'remaining'          => 50,
+					'credential_present' => false,
 				),
-				$over_bound['rate_limit']
+				$v2['fault']
 			);
 		}
 

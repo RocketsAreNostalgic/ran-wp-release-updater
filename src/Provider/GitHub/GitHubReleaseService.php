@@ -152,23 +152,6 @@ final class GitHubReleaseService {
 			$this->assert_live();
 			$result = $this->list_releases( $conditional, $asset_binding );
 			$this->assert_live();
-			if ( $result['rate_limit']['limited'] ) {
-				throw new ReleaseFailure(
-					'rate_limited',
-					$result['rate_limit']['retry_after'],
-					'not_applicable',
-					null,
-					null,
-					null,
-					array(),
-					array(
-						'reason'      => 'rate_limited',
-						'retry_after' => $result['rate_limit']['retry_after'],
-						'reset_at'    => $result['rate_limit']['reset_at'],
-						'remaining'   => $result['rate_limit']['remaining'],
-					)
-				);
-			}
 			return $result;
 		} catch ( ReleaseFailure $failure ) {
 			throw $failure; } catch ( \InvalidArgumentException $exception ) {
@@ -279,13 +262,8 @@ final class GitHubReleaseService {
 					);
 				}
 				if ( $rate_limit['limited'] ) {
-					return self::listing_result(
-						array(),
-						$next_conditional,
-						false,
-						$rate_limit,
-						false
-					);
+					$failure = self::rate_limit_failure( $status, $rate_limit, null !== $token );
+					throw $failure;
 				}
 				self::require_success( $response, true, null !== $token );
 
@@ -860,9 +838,6 @@ final class GitHubReleaseService {
 		$cleanup = $clean ? 'complete' : 'failed';
 		if ( $exception instanceof ReleaseFailure ) {
 			return new ReleaseFailure( $exception->release_code, $exception->retry_after, $cleanup, $exception, null, null, $exception->rejections, $exception->fault );
-		}
-		if ( $exception instanceof GitHubReleaseReadUnavailable && 1001 === $exception->getCode() ) {
-			return new ReleaseFailure( 'credential_unavailable', null, $cleanup, $exception, fault: array( 'reason' => $exception->fault_reason ?? 'credential_resolver_failed' ) );
 		}
 		if ( $exception instanceof GitHubReleaseReadUnavailable ) {
 			return new ReleaseFailure( 'operation_failed', null, $cleanup, $exception, fault: null !== $exception->fault_reason ? array( 'reason' => $exception->fault_reason ) : null );

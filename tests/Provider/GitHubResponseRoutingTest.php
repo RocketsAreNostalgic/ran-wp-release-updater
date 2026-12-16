@@ -43,17 +43,16 @@ final class GitHubResponseRoutingTest extends TestCase {
 	public function test_listing_rate_facts_stop_on_the_first_and_second_page(): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 429, null, array( 'retry-after' => '12' ) ) );
-		$first                           = $this->service()->list_releases();
-		self::assertSame( array(), $first['candidates'] );
-		self::assertSame(
-			array(
-				'limited'     => true,
-				'remaining'   => null,
-				'reset_at'    => null,
-				'retry_after' => 12,
-			),
-			$first['rate_limit']
-		);
+		try {
+			$this->service()->list_releases();
+			self::fail( 'Expected rate_limited failure on page 1.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'rate_limited', $failure->release_code );
+			self::assertSame( 12, $failure->retry_after );
+			self::assertSame( 'rate_limited', $failure->fault['reason'] ?? null );
+			self::assertSame( 429, $failure->fault['http_status'] ?? null );
+			self::assertFalse( $failure->fault['credential_present'] ?? true );
+		}
 		self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 		self::assertSame( array(), $GLOBALS['ran_github_responses'] );
 
@@ -66,9 +65,15 @@ final class GitHubResponseRoutingTest extends TestCase {
 		$GLOBALS['ran_github_requests'] = array();
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 200, $page ), $this->response( 429, null, array( 'retry-after' => '13' ) ) );
-		$second                          = $this->service()->list_releases();
-		self::assertTrue( $second['rate_limit']['limited'] );
-		self::assertSame( 13, $second['rate_limit']['retry_after'] );
+		try {
+			$this->service()->list_releases();
+			self::fail( 'Expected rate_limited failure on page 2.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'rate_limited', $failure->release_code );
+			self::assertSame( 13, $failure->retry_after );
+			self::assertSame( 'rate_limited', $failure->fault['reason'] ?? null );
+			self::assertSame( 429, $failure->fault['http_status'] ?? null );
+		}
 		self::assertCount( 2, $GLOBALS['ran_github_requests'] );
 		self::assertStringContainsString( 'page=2', $GLOBALS['ran_github_requests'][1][0] );
 		self::assertSame( array(), $GLOBALS['ran_github_responses'] );
@@ -329,7 +334,7 @@ final class GitHubResponseRoutingTest extends TestCase {
 			}
 		}
 
-		// F07 + F11: credential resolver throwing vs invalid format, and operation_failure / post_allocation_failure parity.
+		// F07: credential resolver throwing vs invalid format.
 		$throwing_service = $this->service(
 			new GitHubCredentialResolver(
 				static function () use ( $token_value ): never {
@@ -356,18 +361,6 @@ final class GitHubResponseRoutingTest extends TestCase {
 			self::assertSame( 'credential_format_invalid', $failure->fault['reason'] ?? null );
 			self::assertNull( $failure->fault['detail'] ?? null );
 		}
-
-		$op_method   = new \ReflectionMethod( GitHubReleaseService::class, 'operation_failure' );
-		$post_method = new \ReflectionMethod( GitHubReleaseService::class, 'post_allocation_failure' );
-		$cred_error  = new GitHubReleaseReadUnavailable( 'Credential format invalid.', 1001, null, 'credential_format_invalid' );
-		$op_mapped   = $op_method->invoke( $this->service(), $cred_error );
-		$post_mapped = $post_method->invoke( $this->service(), $cred_error, true );
-		self::assertInstanceOf( ReleaseFailure::class, $op_mapped );
-		self::assertInstanceOf( ReleaseFailure::class, $post_mapped );
-		self::assertSame( 'credential_unavailable', $op_mapped->release_code );
-		self::assertSame( 'credential_unavailable', $post_mapped->release_code );
-		self::assertSame( 'credential_format_invalid', $op_mapped->fault['reason'] ?? null );
-		self::assertSame( 'credential_format_invalid', $post_mapped->fault['reason'] ?? null );
 	}
 
 	public function test_empty_valid_zip_reaches_caller_with_archive_root_not_single_on_prospective_inspection(): void {

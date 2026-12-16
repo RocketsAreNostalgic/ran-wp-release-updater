@@ -26,7 +26,6 @@ final class ReleaseFailure extends \RuntimeException {
 		'rate_limited',
 		'rate_limited_secondary',
 		'repository_identity_changed',
-		'release_deleted',
 		'response_invalid',
 		'credential_resolver_failed',
 		'credential_format_invalid',
@@ -101,7 +100,7 @@ final class ReleaseFailure extends \RuntimeException {
 	 * Screens and normalizes optional structured fault facts; unsafe detail text is dropped whole.
 	 *
 	 * @param array<string,mixed>|null $fault
-	 * @return array{reason:string,detail:?string,http_status:?int,retry_after:?int,reset_at:?int,remaining:?int,credential_present:?bool}|null
+	 * @return ($fault is null ? null : array{reason:string,detail:?string,http_status:?int,retry_after:?int,reset_at:?int,remaining:?int,credential_present:?bool})
 	 */
 	public static function normalize_fault( ?array $fault, string $release_code, ?int $retry_after = null ): ?array {
 		if ( null === $fault ) {
