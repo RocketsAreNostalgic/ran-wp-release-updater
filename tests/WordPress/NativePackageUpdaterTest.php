@@ -6902,6 +6902,399 @@ PHP;
 			}
 		}
 
+		public function test_acquisition_discard_failure_keeps_primary_outcome_and_reports_cleanup_incomplete(): void {
+			$locked_dir = $this->temporary_directory . '/ran-discard-locked-' . bin2hex( random_bytes( 5 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real private directory to force deterministic artifact discard failure.
+			self::assertTrue( mkdir( $locked_dir, 0700 ) );
+			$this->paths[]  = $locked_dir;
+			$locked_adapter = null;
+			try {
+				// Case 1: Good acquisition whose provider artifact discard() fails keeps the valid owned archive and reports cleanup_incomplete separately.
+				list( $updater, $inner_adapter, $database ) = $this->subject();
+				$offer                                      = $this->offer( $updater );
+				$locked_adapter                             = new class( $inner_adapter, $locked_dir ) implements \RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter {
+					/** @var list<string> */
+					public array $locked_files = array();
+					public function __construct( private ControllableReleaseAdapter $inner, private string $locked_dir ) {}
+					/** @param array<string,mixed> $conditional */
+					public function list_releases( array $conditional = array() ): array {
+						return $this->inner->list_releases( $conditional );
+					}
+					public function inspect( string $release_identity, ?string $expected_tag = null ): IdentityDescriptor {
+						return $this->inner->inspect( $release_identity, $expected_tag );
+					}
+					public function acquire( IdentityDescriptor $descriptor ): \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact {
+						$artifact = $this->inner->acquire( $descriptor );
+						$target   = $this->locked_dir . '/locked-' . bin2hex( random_bytes( 4 ) ) . '.zip';
+						$artifact->inspect(
+							static function ( string $source ) use ( $target ): void {
+								copy( $source, $target );
+							}
+						);
+						$artifact->discard();
+						$this->locked_files[] = $target;
+						$sha256               = hash_file( 'sha256', $target );
+						$identity             = \RAN\WPReleaseUpdater\V1\Archive\FileCustody::identity( $target );
+						assert( is_string( $sha256 ) && is_array( $identity ) );
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove write bit on parent dir so reading/copying succeeds while unlink() fails.
+						chmod( $this->locked_dir, 0500 );
+						return new \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact( $target, $sha256, $identity );
+					}
+				};
+				( new \ReflectionProperty( $updater, 'adapter' ) )->setValue( $updater, $locked_adapter );
+
+				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
+				$owned_archive = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+				self::assertIsString( $owned_archive, 'Good acquisition must not masquerade as acquisition_failed when discard() fails.' );
+				self::assertFileExists( $owned_archive );
+				self::assertNull( $updater->status()['failure_code'] );
+				self::assertSame( array(), $updater->diagnostics() );
+				self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
+				$cleanup_event = $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1];
+				self::assertSame( 'cleanup', $cleanup_event['stage'] );
+				self::assertSame( 'cleanup_incomplete', $cleanup_event['failure_code'] );
+				self::assertSame( 'cleanup_incomplete', $cleanup_event['reason'] );
+				self::assertNull( $cleanup_event['detail'] );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Serialize exact observation payload to assert no filesystem path leaked.
+				self::assertStringNotContainsString( $locked_dir, json_encode( $cleanup_event, JSON_THROW_ON_ERROR ) );
+				$updater->finalize_pending_install();
+				self::assertSame( array(), $database->rows() );
+
+				// Case 2: Failed acquisition (ReleaseFailure with cleanup_status=failed) preserves the primary failure and emits cleanup_incomplete separately.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit for cleanup.
+				chmod( $locked_dir, 0700 );
+				list( $fail_updater, $fail_adapter, , $fail_descriptor ) = $this->subject();
+				$fail_offer = $this->offer( $fail_updater );
+				$fail_adapter->acquire_outcomes[ $fail_descriptor->release_identity() ] = new ReleaseFailure(
+					'rate_limited',
+					120,
+					'failed',
+					new \RuntimeException( 'Secret ghp_1234567890abcdefghijklmnopqrstuvwx ' . $locked_dir ),
+					fault: array(
+						'reason'      => 'rate_limited',
+						'http_status' => 429,
+						'retry_after' => 120,
+					)
+				);
+				$GLOBALS['ran_wp_release_updater_test_operation_failures']              = array();
+				$err = $fail_updater->filter_pre_download( false, $fail_offer['package'], null, $this->extra() );
+				self::assertInstanceOf( \WP_Error::class, $err );
+				self::assertSame( 'ran_wp_release_updater_acquisition_failed', $err->get_error_code() );
+				self::assertSame( 'rate_limited', $err->get_error_data()['reason'] ?? null );
+				self::assertCount( 2, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
+				self::assertSame( 'cleanup', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['stage'] );
+				self::assertSame( 'cleanup_incomplete', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['reason'] );
+				self::assertSame( 'acquire', $GLOBALS['ran_wp_release_updater_test_operation_failures'][1][1]['stage'] );
+				self::assertSame( 'rate_limited', $GLOBALS['ran_wp_release_updater_test_operation_failures'][1][1]['reason'] );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Serialize observations to assert no secret/path leaked.
+				$serialized = json_encode( $GLOBALS['ran_wp_release_updater_test_operation_failures'], JSON_THROW_ON_ERROR );
+				self::assertStringNotContainsString( 'ghp_1234567890abcdefghijklmnopqrstuvwx', $serialized );
+				self::assertStringNotContainsString( $locked_dir, $serialized );
+			} finally {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable directory mode before teardown.
+				@chmod( $locked_dir, 0700 );
+				foreach ( null !== $locked_adapter ? $locked_adapter->locked_files : array() as $path ) {
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown.
+					@unlink( $path );
+				}
+			}
+		}
+
+		public function test_archive_cleanup_and_lease_release_failures_emit_screened_cleanup_observations(): void {
+			// Case 1: Owned archive directory rmdir failure surfaces cleanup_incomplete without leaking paths.
+			list( $dir_updater, , $dir_db ) = $this->subject();
+			$prepared                       = $this->prepare_install( $dir_updater );
+			$archive_dir                    = dirname( $prepared['archive'] );
+			$stray_file                     = $archive_dir . DIRECTORY_SEPARATOR . 'stray-leftover.tmp';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Plant a stray file in the private directory so rmdir() fails deterministically.
+			file_put_contents( $stray_file, 'block-rmdir' );
+			try {
+				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
+				$dir_updater->finalize_pending_install();
+				self::assertSame( 'uncertain', $this->retained_outcome( $dir_updater )['outcome'] );
+				self::assertSame( array( 'outcome_uncertain' ), $dir_updater->diagnostics() );
+				self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
+				$dir_event = $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1];
+				self::assertSame( 'cleanup', $dir_event['stage'] );
+				self::assertSame( 'cleanup_incomplete', $dir_event['failure_code'] );
+				self::assertSame( 'cleanup_incomplete', $dir_event['reason'] );
+				self::assertNull( $dir_event['detail'] );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Verify no path leaks in cleanup event.
+				self::assertStringNotContainsString( $archive_dir, json_encode( $dir_event, JSON_THROW_ON_ERROR ) );
+				self::assertSame( array(), $dir_db->rows() );
+			} finally {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove stray fixture file.
+				@unlink( $stray_file );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove fixture directory.
+				@rmdir( $archive_dir );
+			}
+
+			// Case 2: Standalone auto_updater.lock release failure surfaces lease_release_failed without leaking DB/OS error text.
+			list( $lease_updater, , $lease_db ) = $this->subject();
+			$this->prepare_install( $lease_updater );
+			$lease_db->mutate_on_next_write(
+				WordPressUpdaterLock::OPTION_NAME,
+				static function ( FakeOptionDatabase $db ): void {
+					$db->last_error = 'MySQL error 1205 on /var/lib/mysql/wp_options with ghp_1234567890abcdefghijklmnopqrstuvwx';
+				}
+			);
+			$lease_db->fail_next_write( WordPressUpdaterLock::OPTION_NAME );
+			$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
+			$lease_updater->finalize_pending_install();
+			self::assertSame( 'uncertain', $this->retained_outcome( $lease_updater )['outcome'] );
+			self::assertSame( array( 'outcome_uncertain' ), $lease_updater->diagnostics() );
+			self::assertArrayHasKey( WordPressUpdaterLock::OPTION_NAME, $lease_db->rows() );
+			self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
+			$lease_event = $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1];
+			self::assertSame( 'cleanup', $lease_event['stage'] );
+			self::assertSame( 'lease_release_failed', $lease_event['failure_code'] );
+			self::assertSame( 'lease_release_failed', $lease_event['reason'] );
+			self::assertNull( $lease_event['detail'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Verify no SQL/token/path leaks in lease cleanup event.
+			$lease_json = json_encode( $lease_event, JSON_THROW_ON_ERROR );
+			self::assertStringNotContainsString( 'MySQL', $lease_json );
+			self::assertStringNotContainsString( 'ghp_1234567890abcdefghijklmnopqrstuvwx', $lease_json );
+			self::assertStringNotContainsString( '/var/lib/mysql', $lease_json );
+		}
+
+		/** @return array<string,array{bool,string}> */
+		public static function mid_bulk_unzip_failure_stages(): array {
+			return array(
+				'before pre_unzip_file (mkdir_failed_ziparchive)' => array( false, 'archive_admitted' ),
+				'after pre_unzip_file (copy_failed_ziparchive)'   => array( true, 'extraction_admitted' ),
+			);
+		}
+
+		#[\PHPUnit\Framework\Attributes\DataProvider( 'mid_bulk_unzip_failure_stages' )]
+		public function test_mid_bulk_unobserved_unzip_failure_settles_shared_lock_for_subsequent_targets( bool $extraction_observed, string $expected_step ): void {
+			$database = new FakeOptionDatabase( 100 );
+			list( $first_updater, $first_extra, $first_offer )    = $this->bulk_plugin_subject( $database, 'alpha' );
+			list( $second_updater, $second_extra, $second_offer ) = $this->bulk_plugin_subject( $database, 'beta' );
+			list( $third_updater, $third_extra, $third_offer )    = $this->bulk_plugin_subject( $database, 'gamma' );
+
+			$dispatch_options = static function ( array $extra ) use ( $first_updater, $second_updater, $third_updater ): void {
+				$options = array(
+					'is_multi'   => true,
+					'hook_extra' => $extra,
+				);
+				$first_updater->capture_package_options( $options );
+				$second_updater->capture_package_options( $options );
+				$third_updater->capture_package_options( $options );
+			};
+
+			// Item 1 completes normally and settles the shared bulk lock.
+			$dispatch_options( $first_extra );
+			$first_archive = $first_updater->filter_pre_download( false, $first_offer['package'], null, $first_extra );
+			self::assertIsString( $first_archive );
+			self::assertNull( $first_updater->filter_pre_unzip_file( null, $first_archive, '/tmp', array(), 0.0 ) );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate Core consuming the extracted archive.
+			@unlink( $first_archive );
+			$first_stage = $this->staged_for_slug( 'alpha' );
+			self::assertSame( $first_stage, $first_updater->filter_source_selection( $first_stage, '/tmp', null, $first_extra ) );
+			self::assertTrue( $first_updater->filter_pre_install( true, $first_extra ) );
+			$first_dest = $this->install_staged_for_slug( $first_stage, 'alpha' );
+			$first_updater->capture_install_package_result( array( 'destination' => $first_dest ), $first_extra );
+
+			// Item 2 acquires the shared bulk lock, then hits an unobserved unzip_file() failure (no source_selection or install_package_result).
+			$dispatch_options( $second_extra );
+			$second_archive = $second_updater->filter_pre_download( false, $second_offer['package'], null, $second_extra );
+			self::assertIsString( $second_archive );
+			$second_dir = dirname( $second_archive );
+			if ( $extraction_observed ) {
+				self::assertNull( $second_updater->filter_pre_unzip_file( null, $second_archive, '/tmp', array(), 0.0 ) );
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Core unpack_package() deletes the downloaded archive before returning WP_Error.
+			@unlink( $second_archive );
+
+			// Item 3 begins in the same bulk run: Item 2 must settle/fail closed and release its bulk slot so Item 3 proceeds without binding_fence_lost.
+			$dispatch_options( $third_extra );
+			self::assertDirectoryDoesNotExist( $second_dir );
+			$second_outcome = $this->retained_outcome( $second_updater );
+			self::assertSame( 'uncertain', $second_outcome['outcome'] );
+			self::assertSame( 'release_updater', $second_outcome['source'] );
+			self::assertNull( $second_outcome['wordpress_code'] );
+			self::assertSame( $expected_step, $second_outcome['last_observed_step'] );
+			self::assertContains( 'outcome_uncertain', $second_updater->diagnostics() );
+
+			$third_archive = $third_updater->filter_pre_download( false, $third_offer['package'], null, $third_extra );
+			self::assertIsString( $third_archive, 'Subsequent bulk target must not hit binding_fence_lost after mid-bulk unzip_file failure.' );
+			self::assertNull( $third_updater->filter_pre_unzip_file( null, $third_archive, '/tmp', array(), 0.0 ) );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate Core consuming the extracted archive.
+			@unlink( $third_archive );
+			$third_stage = $this->staged_for_slug( 'gamma' );
+			self::assertSame( $third_stage, $third_updater->filter_source_selection( $third_stage, '/tmp', null, $third_extra ) );
+			self::assertTrue( $third_updater->filter_pre_install( true, $third_extra ) );
+			$third_dest = $this->install_staged_for_slug( $third_stage, 'gamma' );
+			$third_updater->capture_install_package_result( array( 'destination' => $third_dest ), $third_extra );
+
+			// Shutdown finalizes Item 1 and Item 3 as verified_success and clears the shared DB lock cleanly.
+			$first_updater->finalize_pending_install();
+			$second_updater->finalize_pending_install();
+			$third_updater->finalize_pending_install();
+			self::assertSame( 'verified_success', $this->retained_outcome( $first_updater )['outcome'] );
+			self::assertSame( 'uncertain', $this->retained_outcome( $second_updater )['outcome'] );
+			self::assertSame( 'verified_success', $this->retained_outcome( $third_updater )['outcome'] );
+			self::assertSame( array(), $database->rows() );
+
+			// Also prove the last-item-in-bulk unobserved unzip_file() failure settles cleanly on bulk upgrader_process_complete.
+			$last_db                                        = new FakeOptionDatabase( 100 );
+			list( $last_updater, $last_extra, $last_offer ) = $this->bulk_plugin_subject( $last_db, 'delta' );
+			$last_updater->capture_package_options(
+				array(
+					'is_multi'   => true,
+					'hook_extra' => $last_extra,
+				)
+			);
+			$last_archive = $last_updater->filter_pre_download( false, $last_offer['package'], null, $last_extra );
+			self::assertIsString( $last_archive );
+			if ( $extraction_observed ) {
+				self::assertNull( $last_updater->filter_pre_unzip_file( null, $last_archive, '/tmp', array(), 0.0 ) );
+			}
+			$last_updater->observe_completion(
+				null,
+				array(
+					'action'  => 'update',
+					'type'    => 'plugin',
+					'bulk'    => true,
+					'plugins' => array( 'delta/delta.php' ),
+				)
+			);
+			self::assertSame( 'uncertain', $this->retained_outcome( $last_updater )['outcome'] );
+			self::assertSame( $expected_step, $this->retained_outcome( $last_updater )['last_observed_step'] );
+			self::assertSame( array(), $last_db->rows() );
+		}
+
+		/** @return array{NativePackageUpdater,array<string,string>,array<string,mixed>} */
+		private function bulk_plugin_subject( FakeOptionDatabase $database, string $slug ): array {
+			$identity     = $slug . '/' . $slug . '.php';
+			$uri          = 'https://updates.example.test/owner/' . $slug;
+			$archive_path = tempnam( $this->temporary_directory, 'ran-bulk-' . $slug . '-' );
+			self::assertIsString( $archive_path );
+			$this->paths[] = $archive_path;
+			$archive       = new \ZipArchive();
+			self::assertTrue( $archive->open( $archive_path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
+			$archive->addFromString( $identity, "<?php\n/*\nPlugin Name: Package {$slug}\nVersion: 2.0.0\nUpdate URI: {$uri}\n*/" );
+			$archive->close();
+
+			$descriptor = IdentityDescriptor::create(
+				array(
+					'artifact_filename'          => 'package.zip',
+					'artifact_identity'          => 'asset:' . $slug,
+					'artifact_sha256'            => hash_file( 'sha256', $archive_path ),
+					'artifact_size'              => filesize( $archive_path ),
+					'assurance_facts'            => array(
+						'exact_artifact_identity'       => true,
+						'exact_commit_identity'         => true,
+						'exact_reacquisition_supported' => true,
+						'exact_release_identity'        => true,
+						'provenance_verified'           => true,
+						'publication_immutable'         => true,
+						'repository_identity_stable'    => true,
+						'trusted_digest_source'         => true,
+					),
+					'canonical_update_uri'       => $uri,
+					'channel'                    => 'stable',
+					'commit_identity'            => 'commit:' . $slug,
+					'installed_package_identity' => $identity,
+					'prerelease'                 => false,
+					'provider_code'              => 'neutral',
+					'release_identity'           => 'release:' . $slug,
+					'repository_identity'        => 'repo:' . $slug,
+					'repository_locator'         => 'owner/' . $slug,
+					'tag'                        => 'v2.0.0',
+					'target_type'                => 'plugin',
+					'version'                    => '2.0.0',
+				)
+			);
+			$config     = array(
+				'installed_directory'        => $this->temporary_directory . '/' . $slug,
+				'headers'                    => array(
+					'Author'      => 'A',
+					'Description' => 'D',
+					'Name'        => 'Package ' . $slug,
+					'PluginURI'   => $uri,
+					'RequiresPHP' => '8.2',
+					'RequiresWP'  => '6.8',
+					'UpdateURI'   => $uri,
+					'Version'     => '1.0.0',
+				),
+				'installed_package_identity' => $identity,
+				'policy'                     => 'manual',
+				'target_type'                => 'plugin',
+				'update_uri'                 => $uri,
+			);
+			$binding    = array(
+				'canonical_repository_locator' => 'owner/' . $slug,
+				'canonical_update_uri'         => $uri,
+				'installed_package_identity'   => $identity,
+				'maximum_artifact_bytes'       => 52428800,
+				'network_id'                   => 1,
+				'php_runtime_version'          => '8.2',
+				'provider_code'                => 'neutral',
+				'release_channel'              => 'stable',
+				'stable_repository_identity'   => 'repo:' . $slug,
+				'target_type'                  => 'plugin',
+				'theme_template'               => '',
+				'update_policy'                => 'manual',
+				'wordpress_runtime_version'    => '6.8',
+			);
+			$policy     = array(
+				'archive_root'               => $slug,
+				'configuration_update_uri'   => $uri,
+				'header_file'                => $slug . '.php',
+				'installed_package_identity' => $identity,
+				'maximum_artifact_bytes'     => 52428800,
+				'metadata_name'              => 'Package ' . $slug,
+				'offer_update_uri'           => $uri,
+				'php_runtime_version'        => '8.2',
+				'provider_code'              => 'neutral',
+				'repository_identity'        => 'repo:' . $slug,
+				'repository_locator'         => 'owner/' . $slug,
+				'staged_package_update_uri'  => $uri,
+				'target_type'                => 'plugin',
+				'theme_template'             => '',
+				'wordpress_runtime_version'  => '6.8',
+			);
+			$adapter    = new ControllableReleaseAdapter( $descriptor, $archive_path, $this->temporary_directory );
+			$updater    = NativePackageUpdater::from_configuration( $config, $binding, $adapter, $database, $policy );
+			self::assertInstanceOf( NativePackageUpdater::class, $updater );
+			$offer = $updater->filter_update(
+				false,
+				array(
+					'Version'   => '1.0.0',
+					'UpdateURI' => $uri,
+				),
+				$identity,
+				array()
+			);
+			self::assertIsArray( $offer );
+			return array( $updater, array( 'plugin' => $identity ), $offer );
+		}
+
+		private function staged_for_slug( string $slug ): string {
+			$uri         = 'https://updates.example.test/owner/' . $slug;
+			$parent_path = $this->temporary_directory . '/ran-bulk-stage-' . $slug . '-' . bin2hex( random_bytes( 4 ) );
+			$staged_path = $parent_path . '/' . $slug;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real staging directory for bulk fixture.
+			mkdir( $staged_path, 0700, true );
+			$this->paths[] = $staged_path;
+			$this->paths[] = $parent_path;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write staged plugin header bytes.
+			file_put_contents( $staged_path . '/' . $slug . '.php', "<?php\n/*\nPlugin Name: Package {$slug}\nVersion: 2.0.0\nUpdate URI: {$uri}\n*/" );
+			return $staged_path;
+		}
+
+		private function install_staged_for_slug( string $stage, string $slug ): string {
+			$destination = $this->temporary_directory . '/' . $slug;
+			if ( ! is_dir( $destination ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create installed target directory for bulk fixture.
+				self::assertTrue( mkdir( $destination, 0700 ) );
+				$this->paths[] = $destination;
+			}
+			self::assertTrue( copy( $stage . '/' . $slug . '.php', $destination . '/' . $slug . '.php' ) );
+			return $destination;
+		}
+
 		/** @return array<string,mixed> */
 		private function retained_outcome( NativePackageUpdater $updater ): array {
 			$record = $updater->status()['last_native_outcome'];
