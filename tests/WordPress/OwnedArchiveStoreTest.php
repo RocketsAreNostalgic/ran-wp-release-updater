@@ -202,11 +202,11 @@ PHP;
 			self::assertTrue( $store->same_stat_identity( $copy['path'], $descriptor, $identity ) );
 			self::assertTrue( $store->verify_digest_and_stat( $copy['path'], $descriptor, $identity ) );
 
-			$store->remove( $copy['path'], $copy['directory'] );
+			self::assertTrue( $store->remove( $copy['path'], $copy['directory'] ) );
 			self::assertFileDoesNotExist( $copy['path'] );
 			self::assertDirectoryDoesNotExist( $copy['directory'] );
 
-			$store->remove( $link, $symlink_dir );
+			self::assertTrue( $store->remove( $link, $symlink_dir ) );
 			self::assertFalse( is_link( $link ) );
 			self::assertDirectoryDoesNotExist( $symlink_dir );
 			clearstatcache( true, $target );
@@ -346,6 +346,84 @@ PHP;
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown.
 				@unlink( $path );
 			}
+		}
+	}
+
+	public function test_remove_reports_unlink_and_rmdir_failures(): void {
+		$script = tempnam( sys_get_temp_dir(), 'ran-owned-remove-probe-' );
+		$root   = sys_get_temp_dir() . '/ran-owned-remove-dir-' . bin2hex( random_bytes( 8 ) );
+		$file   = $root . DIRECTORY_SEPARATOR . 'package.zip';
+		self::assertIsString( $script );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private owned-shape fixture directory.
+		self::assertTrue( mkdir( $root, 0700, true ) );
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed fixture file for removal-failure testing.
+			file_put_contents( $file, 'owned-remove-payload' );
+			$fixture = <<<'PHP'
+<?php
+namespace RAN\WPReleaseUpdater\V1\WordPress {
+	function unlink( string $filename, mixed $context = null ): bool {
+		if ( 'unlink' === ( $GLOBALS['ran_remove_fail_mode'] ?? '' ) ) {
+			return false;
+		}
+		return null === $context ? \unlink( $filename ) : \unlink( $filename, $context );
+	}
+	function rmdir( string $directory, mixed $context = null ): bool {
+		if ( 'rmdir' === ( $GLOBALS['ran_remove_fail_mode'] ?? '' ) ) {
+			return false;
+		}
+		return null === $context ? \rmdir( $directory ) : \rmdir( $directory, $context );
+	}
+}
+namespace {
+	require $argv[1];
+	$ran_store = new \RAN\WPReleaseUpdater\V1\WordPress\OwnedArchiveStore();
+	$ran_file  = $argv[2];
+	$ran_dir   = $argv[3];
+
+	$GLOBALS['ran_remove_fail_mode'] = 'unlink';
+	$ran_unlink_failed               = $ran_store->remove( $ran_file, $ran_dir );
+
+	$GLOBALS['ran_remove_fail_mode'] = 'rmdir';
+	$ran_rmdir_failed                = $ran_store->remove( $ran_file, $ran_dir );
+
+	$GLOBALS['ran_remove_fail_mode'] = '';
+	$ran_clean                       = $ran_store->remove( $ran_file, $ran_dir );
+
+	echo json_encode(
+		array(
+			'unlink_failed' => $ran_unlink_failed,
+			'rmdir_failed'  => $ran_rmdir_failed,
+			'clean'         => $ran_clean,
+		),
+		JSON_THROW_ON_ERROR
+	);
+}
+PHP;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script for unlink/rmdir failure verification.
+			file_put_contents( $script, $fixture );
+			$output = array();
+			$status = 0;
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated subprocess simulating native unlink and rmdir failures.
+			exec(
+				escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__ ) . '/bootstrap.php' ) . ' ' . escapeshellarg( $file ) . ' ' . escapeshellarg( $root ),
+				$output,
+				$status
+			);
+			self::assertSame( 0, $status, implode( "\n", $output ) );
+			$result = json_decode( implode( "\n", $output ), true, 64, JSON_THROW_ON_ERROR );
+			self::assertIsArray( $result );
+			self::assertFalse( $result['unlink_failed'] );
+			self::assertFalse( $result['rmdir_failed'] );
+			self::assertTrue( $result['clean'] );
+			self::assertDirectoryDoesNotExist( $root );
+		} finally {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown.
+			@unlink( $script );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown.
+			@unlink( $file );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Best-effort fixture teardown.
+			@rmdir( $root );
 		}
 	}
 }

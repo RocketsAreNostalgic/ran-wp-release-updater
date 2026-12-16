@@ -562,7 +562,7 @@ ran_wp_release_updater_<failure_code>
 
 Each failure code carries a fixed per-code English fallback message (never embedding raw exception or archive text) and structured `WP_Error` data (`reason`, screened nullable `detail`, and screened `wordpress_code` when WordPress Core returned a foreign install error). If your product shows a failure to users, map the code or `reason` to text in your own text domain; do not parse the fallback message.
 
-Native WordPress hook failures (from `upgrader_pre_download` through `upgrader_install_package_result`) also emit the additive `ran_wp_release_updater_operation_failed_v1` action with `target_type`, `installed_identity`, `stage`, `failure_code`, `reason`, screened `detail`, screened `wordpress_code`, and optional `fault` metadata. Exact-install pre-WordPress refusals and acquisition failures return in the exact-install report rather than emitting `ran_wp_release_updater_operation_failed_v1`. Unlike check-observation hooks, `ran_wp_release_updater_operation_failed_v1` catches and suppresses listener exceptions so an observer error cannot suppress the returned `WP_Error` or interrupt pending cleanup.
+Native WordPress hook failures (from `upgrader_pre_download` through `upgrader_install_package_result`) also emit the additive `ran_wp_release_updater_operation_failed_v1` action with `target_type`, `installed_identity`, `stage`, `failure_code`, `reason`, screened `detail`, screened `wordpress_code`, and optional `fault` metadata. Separate `stage: 'cleanup'` observations with closed `cleanup_incomplete` or `lease_release_failed` (always with `detail: null`, never exposing filesystem paths or OS error text) are emitted when acquisition artifact `discard()`, owned archive/directory removal, or standalone lock release fails, without altering the primary acquisition outcome or the protocol-12 `status()`/`diagnostics()` shapes. Exact-install pre-WordPress refusals and acquisition failures return in the exact-install report rather than emitting `ran_wp_release_updater_operation_failed_v1`. Unlike check-observation hooks, `ran_wp_release_updater_operation_failed_v1` catches and suppresses listener exceptions so an observer error cannot suppress the returned `WP_Error` or interrupt pending cleanup.
 
 Important native failure codes include:
 
@@ -847,7 +847,10 @@ An error before archive admission can have a known refusal and a null step.
 
 WordPress codes are retained where safely attributable through native result
 hooks or automatic results. Unobserved unpack failures remain uncertain with no
-invented cause. Filesystem connection can fail before this library enters the
+invented cause; during standalone multi-item bulk upgrades, an unobserved unpack
+failure settles as `outcome_uncertain` (`uncertain` outcome) and releases its
+shared bulk lock slot once the next bulk item starts or the bulk run completes,
+so subsequent managed targets proceed without spurious `binding_fence_lost`. Filesystem connection can fail before this library enters the
 attempt; no new outcome is guaranteed then. Uncertainty never proves rollback or
 old bytes.
 
