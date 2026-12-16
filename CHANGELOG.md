@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.0-beta.32](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.31...v1.0.0-beta.32) (2026-12-16)
+
+
+### Bug Fixes
+
+* **broker:** isolate target faults and runtime load causes ([#265](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/265)) ([9d9941a](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/9d9941a2fbe46526f96f49a2a657862c33d1c0d9))
+* **native:** surface cleanup failures and settle bulk lock ([#264](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/264)) ([8baf24a](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/8baf24a739bbbc95163c5438afb44c23d5f31d92))
+
 ## [1.0.0-beta.31](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.30...v1.0.0-beta.31) (2026-12-16)
 
 

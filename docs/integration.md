@@ -210,6 +210,24 @@ $release_updater->refresh();
 - A refresh is not proof that the provider was contacted. The native filter still returns early for a `disabled` or `forced-off` policy, an unavailable filesystem, or when discovery is not admitted; use the read-only check below to learn the newest release without offering it.
 - `status()['native']['last_check']` is stamped as soon as the filter runs, before those early exits, so it does not show what a check did. Read `status()['native']` (`failure_code`, `candidate_validation_code`, the `offered_*` fields) and `diagnostics()` instead.
 
+### Broker and runtime failure diagnostics
+
+Per-target runtime faults (for example a single admitted target's `status()`, `diagnostics()`, or `refresh()` throwing or returning an invalid status/diagnostics/refresh result, or a single target's registration, composition, or initial `status()`/`diagnostics()` call throwing while handle ownership remains valid) are contained to that offending target. The offending target becomes `inactive` with its existing `status()['code']` (`runtime_handoff_invalid` or `target_composition_failed`), its native hooks fail closed, and its `{code}` diagnostics list carries the closed failing-step code (such as `target_status_threw`, `target_diagnostics_threw`, `target_refresh_threw`, `target_registration_threw`, or `target_status_invalid`), while every other healthy target stays `active`. Registration-time admission contract violations (invalid handoff or target-result envelopes, wrong handle ownership or ABI, or invalid initial `status()`/`diagnostics()` shapes) and broker-protocol violations (`broker_replaced`) still disable the entire request broker fail-closed.
+
+Without changing `runtime_protocol` (`12`), the `status()` envelope, or `{code}` diagnostic entry shapes, bootstrap, candidate registration, runtime selection, runtime loading, handoff/target faults, composition failures, and release-source configuration failures emit the additive `ran_wp_release_updater_runtime_failed_v1` action with six closed keys: `stage`, `code`, `reason`, screened nullable `detail`, nullable `target_type`, and nullable `submission_id`. Listener exceptions on `ran_wp_release_updater_runtime_failed_v1` are caught and suppressed.
+
+| Stage | Closed reasons | Bounded `detail` |
+| --- | --- | --- |
+| `bootstrap` | `candidate_unreadable`, `symlink_in_runtime`, `manifest_json_invalid`, `manifest_keys_invalid`, `package_revision_invalid`, `runtime_file_invalid`, `runtime_protocol_mismatch`, `manifest_version_invalid`, `candidate_files_missing`, `broker_origin_invalid`, `broker_abi_incompatible`, `broker_protocol_check_failed`, `symbol_conflict` | `protocol <n>, expected 12`, manifest version field name, or `null` |
+| `candidate_registration` | `candidate_filename_invalid`, `candidate_unreadable`, `symlink_in_runtime`, `manifest_json_invalid`, `manifest_keys_invalid`, `package_revision_invalid`, `runtime_file_invalid`, `runtime_protocol_mismatch`, `manifest_version_invalid`, `candidate_files_missing`, `late_candidate_rejected`, `activation_boundary_missed` | `protocol <n>, expected 12`, manifest version field name, or `null` |
+| `runtime_selection` | `environment_keys_invalid`, `runtime_protocol_mismatch`, `php_version_invalid`, `wp_version_invalid`, `no_candidates`, `php_floor_unmet`, `wp_floor_unmet`, `environment_floors_unmet`, `revision_conflict` | `php <v>, required <floor>`, `wp <v>, required <floor>`, `protocol <n>, expected 12`, `version <v>`, or `null` |
+| `runtime_load` | `symlink_in_runtime`, `candidate_unreadable`, `runtime_file_invalid`, `symbol_conflict`, `runtime_parse_error`, `runtime_fatal_error`, `runtime_load_threw` | Screened short exception class name (never message or path) or `null` |
+| `runtime_handoff` | `broker_replaced`, `handoff_ownership_invalid`, `handoff_abi_invalid`, `boot_threw`, `boot_result_invalid`, `target_result_invalid`, `target_handle_ownership_invalid`, `target_handle_abi_invalid`, `target_status_invalid`, `target_diagnostics_invalid`, `release_source_threw`, `release_source_result_invalid`, `release_source_ownership_invalid` | Screened short exception class name or `null` |
+| `target_registration`, `target_composition`, `target_status`, `target_diagnostics`, `target_refresh` | `target_registration_threw`, `target_composition_threw`, `wpdb_unavailable`, `wordpress_hooks_unavailable`, `wp_version_invalid`, `php_version_invalid`, `mutation_callbacks_invalid`, `network_id_invalid`, `target_composition_failed`, `target_status_threw`, `target_status_invalid`, `target_diagnostics_threw`, `target_diagnostics_invalid`, `target_refresh_threw`, `target_refresh_invalid` | Screened short exception class name (or `anonymous` for anonymous classes) or `null` |
+| `release_source` | `release_declaration_invalid`, `unsupported_provider`, `runtime_not_live`, `runtime_not_ready`, `runtime_unavailable`, `activation_boundary_missed`, `runtime_environment_invalid`, `runtime_selection_inactive`, `runtime_load_failed`, `runtime_handoff_invalid`, `protocol_conflict_inactive`, `wp_version_invalid`, `php_version_invalid`, `release_source_composition_threw`, `release_source_composition_failed` | Closed invalid declaration field name, screened short exception class name, or `null` |
+
+`detail` is screened whole (drop, never redact) with `FailureText::strict()` once the selected runtime loads, or a closed structural allowlist before selection, and bounded to 120 printable ASCII bytes. Exception messages, filesystem paths, tokens, credentialed or signed URLs, digests, and markup never travel in `reason` or `detail`; treat `detail` as untrusted text and escape it on output. Older protocol-12 registrars that do not wire the observer continue seeing the existing top-level codes and shapes unchanged.
+
 ### Metadata-only discovery
 
 WordPress plugin and theme update checks, the plugin information dialog, and the
@@ -562,7 +580,7 @@ ran_wp_release_updater_<failure_code>
 
 Each failure code carries a fixed per-code English fallback message (never embedding raw exception or archive text) and structured `WP_Error` data (`reason`, screened nullable `detail`, and screened `wordpress_code` when WordPress Core returned a foreign install error). If your product shows a failure to users, map the code or `reason` to text in your own text domain; do not parse the fallback message.
 
-Native WordPress hook failures (from `upgrader_pre_download` through `upgrader_install_package_result`) also emit the additive `ran_wp_release_updater_operation_failed_v1` action with `target_type`, `installed_identity`, `stage`, `failure_code`, `reason`, screened `detail`, screened `wordpress_code`, and optional `fault` metadata. Exact-install pre-WordPress refusals and acquisition failures return in the exact-install report rather than emitting `ran_wp_release_updater_operation_failed_v1`. Unlike check-observation hooks, `ran_wp_release_updater_operation_failed_v1` catches and suppresses listener exceptions so an observer error cannot suppress the returned `WP_Error` or interrupt pending cleanup.
+Native WordPress hook failures (from `upgrader_pre_download` through `upgrader_install_package_result`) also emit the additive `ran_wp_release_updater_operation_failed_v1` action with `target_type`, `installed_identity`, `stage`, `failure_code`, `reason`, screened `detail`, screened `wordpress_code`, and optional `fault` metadata. Separate `stage: 'cleanup'` observations with closed `cleanup_incomplete` or `lease_release_failed` (always with `detail: null`, never exposing filesystem paths or OS error text) are emitted when acquisition artifact `discard()`, owned archive/directory removal, or standalone lock release fails, without altering the primary acquisition outcome or the protocol-12 `status()`/`diagnostics()` shapes. Exact-install pre-WordPress refusals and acquisition failures return in the exact-install report rather than emitting `ran_wp_release_updater_operation_failed_v1`. Unlike check-observation hooks, `ran_wp_release_updater_operation_failed_v1` catches and suppresses listener exceptions so an observer error cannot suppress the returned `WP_Error` or interrupt pending cleanup.
 
 Important native failure codes include:
 
@@ -847,7 +865,10 @@ An error before archive admission can have a known refusal and a null step.
 
 WordPress codes are retained where safely attributable through native result
 hooks or automatic results. Unobserved unpack failures remain uncertain with no
-invented cause. Filesystem connection can fail before this library enters the
+invented cause; during standalone multi-item bulk upgrades, an unobserved unpack
+failure settles as `outcome_uncertain` (`uncertain` outcome) and releases its
+shared bulk lock slot once the next bulk item starts or the bulk run completes,
+so subsequent managed targets proceed without spurious `binding_fence_lost`. Filesystem connection can fail before this library enters the
 attempt; no new outcome is guaranteed then. Uncertainty never proves rollback or
 old bytes.
 

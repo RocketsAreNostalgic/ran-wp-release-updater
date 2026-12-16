@@ -17,9 +17,10 @@ final class OwnedArchiveStore {
 	 * @param (\Closure(string,string): void)|null $on_allocate
 	 * @return array{directory:string,identity:array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int},path:string}|null
 	 */
-	public function copy( string $source, IdentityDescriptor $descriptor, ?\Closure $on_allocate = null, ?string &$failure_code = null, ?string &$failure_reason = null ): ?array {
+	public function copy( string $source, IdentityDescriptor $descriptor, ?\Closure $on_allocate = null, ?string &$failure_code = null, ?string &$failure_reason = null, bool &$cleanup_failed = false ): ?array {
 		$failure_code   = null;
 		$failure_reason = null;
+		$cleanup_failed = false;
 		$facts          = $descriptor->to_array();
 		$before         = $this->stat_identity( $source, $descriptor );
 		if ( null === $before ) {
@@ -60,7 +61,9 @@ final class OwnedArchiveStore {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exact native stream owned by this operation; no WordPress filesystem abstraction applies.
 				fclose( $output );
 			}
-			$this->remove( $path, $directory );
+			if ( ! $this->remove( $path, $directory ) ) {
+				$cleanup_failed = true;
+			}
 			$failure_code   = 'acquisition_failed';
 			$failure_reason = $output_failed ? 'temp_unwritable' : 'archive_unreadable';
 			return null;
@@ -109,7 +112,9 @@ final class OwnedArchiveStore {
 			|| $after !== $before
 			|| null === $copy
 		) {
-			$this->remove( $path, $directory );
+			if ( ! $this->remove( $path, $directory ) ) {
+				$cleanup_failed = true;
+			}
 			$failure_code   = ! $ok || null === $copy ? 'acquisition_failed' : 'archive_file_identity_mismatch';
 			$failure_reason = $write_failed || ( $ok && null === $copy )
 				? 'temp_unwritable'
@@ -124,28 +129,59 @@ final class OwnedArchiveStore {
 		);
 	}
 
-	public function remove( ?string $path, ?string $directory ): void {
+	/**
+	 * Removes the owned archive copy and its private directory, returning false if any removal fails or leaves state behind.
+	 *
+	 * @phpstan-impure
+	 */
+	public function remove( ?string $path, ?string $directory ): bool {
+		$ok = true;
 		if ( is_string( $path ) && is_string( $directory ) && hash_equals( $directory . DIRECTORY_SEPARATOR . 'package.zip', $path ) ) {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect the exact cleanup entry type; a failed stat skips entry removal and leaves the existing best-effort directory cleanup.
+			clearstatcache( true, $path );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect the exact cleanup entry type; leftover entries fail the post-removal check below.
 			$entry = @lstat( $path );
 			if ( is_array( $entry ) ) {
 				if ( 0040000 === ( $entry['mode'] & 0170000 ) ) {
-					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Retain best-effort native cleanup of the owned path/directory; this void cleanup deliberately suppresses local failures.
-					@rmdir( $path );
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the owned path natively and report failure via the boolean return.
+					if ( ! @rmdir( $path ) ) {
+						$ok = false;
+					}
 				} else {
 					if ( 0100000 === ( $entry['mode'] & 0170000 ) ) {
 						// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable permissions on the regular owned copy before unlinking on Windows.
 						@chmod( $path, 0600 );
 					}
-					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Retain best-effort native cleanup of the owned path/directory; this void cleanup deliberately suppresses local failures.
-					@unlink( $path );
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the owned archive copy natively and report failure via the boolean return.
+					if ( ! @unlink( $path ) ) {
+						$ok = false;
+					}
 				}
 			}
 		}
-		if ( is_string( $directory ) && is_dir( $directory ) ) {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Retain best-effort native cleanup of the owned path/directory; this void cleanup deliberately suppresses local failures.
-			@rmdir( $directory );
+		if ( is_string( $directory ) ) {
+			clearstatcache( true, $directory );
+			if ( is_dir( $directory ) ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the owned private directory natively and report failure via the boolean return.
+				if ( ! @rmdir( $directory ) ) {
+					$ok = false;
+				}
+			} elseif ( file_exists( $directory ) || is_link( $directory ) ) {
+				$ok = false;
+			}
 		}
+		if ( is_string( $path ) ) {
+			clearstatcache( true, $path );
+			if ( file_exists( $path ) || is_link( $path ) ) {
+				$ok = false;
+			}
+		}
+		if ( is_string( $directory ) ) {
+			clearstatcache( true, $directory );
+			if ( file_exists( $directory ) || is_link( $directory ) ) {
+				$ok = false;
+			}
+		}
+		return $ok;
 	}
 
 	/**
