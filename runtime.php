@@ -53,7 +53,7 @@ $ran_wp_release_updater_runtime_files = array(
 
 $ran_wp_release_updater_runtime_root = realpath( __DIR__ );
 if ( ! is_string( $ran_wp_release_updater_runtime_root ) ) {
-	throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.' );
+	throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
 }
 
 foreach ( $ran_wp_release_updater_runtime_files as $ran_wp_release_updater_runtime_class => $ran_wp_release_updater_runtime_relative ) {
@@ -61,11 +61,12 @@ foreach ( $ran_wp_release_updater_runtime_files as $ran_wp_release_updater_runti
 	$ran_wp_release_updater_runtime_expected = realpath( $ran_wp_release_updater_runtime_file );
 	if (
 		is_link( $ran_wp_release_updater_runtime_file )
-		|| ! is_file( $ran_wp_release_updater_runtime_file )
-		|| ! is_string( $ran_wp_release_updater_runtime_expected )
-		|| ! hash_equals( $ran_wp_release_updater_runtime_file, $ran_wp_release_updater_runtime_expected )
+		|| ( is_file( $ran_wp_release_updater_runtime_file ) && is_string( $ran_wp_release_updater_runtime_expected ) && ! hash_equals( $ran_wp_release_updater_runtime_file, $ran_wp_release_updater_runtime_expected ) )
 	) {
-		throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.' );
+		throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 101 );
+	}
+	if ( ! is_file( $ran_wp_release_updater_runtime_file ) || ! is_string( $ran_wp_release_updater_runtime_expected ) ) {
+		throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
 	}
 	if ( class_exists( $ran_wp_release_updater_runtime_class, false ) || interface_exists( $ran_wp_release_updater_runtime_class, false ) ) {
 		$ran_wp_release_updater_runtime_loaded = ( new ReflectionClass( $ran_wp_release_updater_runtime_class ) )->getFileName();
@@ -74,7 +75,7 @@ foreach ( $ran_wp_release_updater_runtime_files as $ran_wp_release_updater_runti
 			! is_string( $ran_wp_release_updater_runtime_actual )
 			|| ! hash_equals( $ran_wp_release_updater_runtime_expected, $ran_wp_release_updater_runtime_actual )
 		) {
-			throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.' );
+			throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 103 );
 		}
 		continue;
 	}
@@ -109,6 +110,19 @@ $ran_wp_release_updater_broker_origin = static function ( mixed $broker, mixed $
 	return is_string( $root ) && ( $provenance['root'] ?? null ) === $root && realpath( $root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'RequestBroker.php' ) === $source;
 };
 
+$ran_wp_release_updater_runtime_failure_observer = $ran_wp_release_updater_emit_failure ?? null;
+$ran_wp_release_updater_emit_runtime_failure     = static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $ran_wp_release_updater_runtime_failure_observer ): void {
+	if ( ! ( $ran_wp_release_updater_runtime_failure_observer instanceof Closure ) ) {
+		return;
+	}
+	$screened = null !== $detail ? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 ) : null;
+	try {
+		$ran_wp_release_updater_runtime_failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
+		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must never disrupt runtime composition or release-source creation.
+	} catch ( Throwable ) {
+	}
+};
+
 /* The sealed catalog is deliberately local to this selected runtime. */
 $ran_wp_release_updater_provider_catalog = array(
 	'github' => array(
@@ -128,13 +142,14 @@ return new class(
 	$ran_wp_release_updater_selected_state ?? null,
 	$ran_wp_release_updater_provider_catalog,
 	$ran_wp_release_updater_broker_origin,
+	$ran_wp_release_updater_emit_runtime_failure,
 ) {
 	/** @var array<string,array{declaration:array<string,mixed>,handle:object}> */
 	private array $targets = array();
 	private ?int $network_id;
 
 	/** @param array<string,array{native:Closure,release:Closure}> $provider_catalog */
-	public function __construct( private mixed $broker, private mixed $broker_provenance, private mixed $selected_runtime_state, private array $provider_catalog, private Closure $broker_origin ) {
+	public function __construct( private mixed $broker, private mixed $broker_provenance, private mixed $selected_runtime_state, private array $provider_catalog, private Closure $broker_origin, private Closure $emit_failure ) {
 		$this->network_id = $this->network_id();
 	}
 	private function live(): bool {
@@ -184,63 +199,74 @@ return new class(
 		if ( ! is_int( $id ) || 0 >= $id || ! is_array( $d ) ) {
 			throw new RuntimeException( 'Invalid target submission.' );
 		}
+		$target_type = in_array( $d['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $d['target_type'] : null;
 		if ( null === $this->network_id ) {
+			( $this->emit_failure )( 'target_composition', 'runtime_environment_invalid', 'network_id_invalid', null, $target_type, $id );
 			return $this->failure( $id, 'runtime_environment_invalid' );
 		}
-		$installed = new \RAN\WPReleaseUpdater\V1\WordPress\InstalledPackageResolver(
-			defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '',
-			is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ? $GLOBALS['wp_plugin_paths'] : array(),
-			is_array( $GLOBALS['wp_theme_directories'] ?? null ) ? array_values( $GLOBALS['wp_theme_directories'] ) : array(),
-		);
-		$resolved  = $installed->resolve_location( $d );
-		if ( 'installed_location_verified' !== ( $resolved['code'] ?? null ) ) {
-			return $this->failure( $id, is_string( $resolved['code'] ?? null ) ? $resolved['code'] : 'installed_file_invalid' );
-		}
-		$type             = $d['target_type'];
-		$resolved_file    = $resolved['file'];
-		$canonical_file   = $resolved['canonical_file'];
-		$containment_root = $resolved['containment_root'];
-		$header_loader    = static fn (): array => $installed->read_headers( $resolved_file, $type, $canonical_file, $containment_root );
-		$identity         = $resolved['installed_package_identity'];
-		$key              = hash(
-			'sha256',
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
-			json_encode(
-				array(
-					'network_id'                 => $this->network_id,
-					'target_type'                => $type,
-					'installed_package_identity' => $identity,
-				),
-				JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
-			)
-		);
-		if ( isset( $this->targets[ $key ] ) ) {
-			$target = $this->targets[ $key ];
-			if ( $this->same_declaration( $target['declaration'], $d ) ) {
-				return $this->accepted( $id, 'target_duplicate', $key, $target['handle'] );
-			}
-			return $this->failure( $id, 'target_declaration_conflict' );
-		}
-		$provider = $this->provider_catalog[ $d['provider_code'] ?? '' ]['native'] ?? null;
-		if ( ! $provider instanceof Closure ) {
-			return $this->failure( $id, 'unsupported_provider' );
-		}
-		if (
-			is_object( $this->selected_runtime_state )
-			&& is_callable( array( $this->selected_runtime_state, 'operation_started' ) )
-			&& true === $this->selected_runtime_state->operation_started( $type )
-		) {
-			$handle                = $this->deferred_handle();
-			$this->targets[ $key ] = array(
-				'declaration' => $d,
-				'handle'      => $handle,
+		try {
+			$installed = new \RAN\WPReleaseUpdater\V1\WordPress\InstalledPackageResolver(
+				defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '',
+				is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ? $GLOBALS['wp_plugin_paths'] : array(),
+				is_array( $GLOBALS['wp_theme_directories'] ?? null ) ? array_values( $GLOBALS['wp_theme_directories'] ) : array(),
 			);
-			return $this->accepted( $id, 'declaration_deferred_operation_started', $key, $handle );
+			$resolved  = $installed->resolve_location( $d );
+			if ( 'installed_location_verified' !== ( $resolved['code'] ?? null ) ) {
+				return $this->failure( $id, is_string( $resolved['code'] ?? null ) ? $resolved['code'] : 'installed_file_invalid' );
+			}
+			$type             = $d['target_type'];
+			$resolved_file    = $resolved['file'];
+			$canonical_file   = $resolved['canonical_file'];
+			$containment_root = $resolved['containment_root'];
+			$header_loader    = static fn (): array => $installed->read_headers( $resolved_file, $type, $canonical_file, $containment_root );
+			$identity         = $resolved['installed_package_identity'];
+			$key              = hash(
+				'sha256',
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
+				json_encode(
+					array(
+						'network_id'                 => $this->network_id,
+						'target_type'                => $type,
+						'installed_package_identity' => $identity,
+					),
+					JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+				)
+			);
+			if ( isset( $this->targets[ $key ] ) ) {
+				$target = $this->targets[ $key ];
+				if ( $this->same_declaration( $target['declaration'], $d ) ) {
+					return $this->accepted( $id, 'target_duplicate', $key, $target['handle'] );
+				}
+				return $this->failure( $id, 'target_declaration_conflict' );
+			}
+			$provider = $this->provider_catalog[ $d['provider_code'] ?? '' ]['native'] ?? null;
+			if ( ! $provider instanceof Closure ) {
+				return $this->failure( $id, 'unsupported_provider' );
+			}
+			if (
+				is_object( $this->selected_runtime_state )
+				&& is_callable( array( $this->selected_runtime_state, 'operation_started' ) )
+				&& true === $this->selected_runtime_state->operation_started( $type )
+			) {
+				$handle                = $this->deferred_handle();
+				$this->targets[ $key ] = array(
+					'declaration' => $d,
+					'handle'      => $handle,
+				);
+				return $this->accepted( $id, 'declaration_deferred_operation_started', $key, $handle );
+			}
+			$composition = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $this->selected_runtime_state );
+		} catch ( Throwable $error ) {
+			( $this->emit_failure )( 'target_composition', 'target_composition_failed', 'target_composition_threw', $this->exception_class( $error ), $target_type, $id );
+			return $this->failure( $id, 'target_composition_failed' );
 		}
-		$composition = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $this->selected_runtime_state );
-		$native      = is_array( $composition ) ? ( $composition['native'] ?? null ) : null;
+		$native = is_array( $composition ) ? ( $composition['native'] ?? null ) : null;
 		if ( ! $native instanceof \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater ) {
-			return $this->failure( $id, is_string( $composition['code'] ?? null ) ? $composition['code'] : 'target_composition_failed' );
+			$code = is_string( $composition['code'] ?? null ) ? $composition['code'] : 'target_composition_failed';
+			if ( 'target_composition_failed' === $code ) {
+				( $this->emit_failure )( 'target_composition', $code, $this->composition_failure_reason( $d ), null, $target_type, $id );
+			}
+			return $this->failure( $id, $code );
 		}
 		$handle                = new class( $native, $this->broker, $this->broker_provenance, $this->selected_runtime_state, $this->broker_origin ) {
 			public function __construct( private object $native, private mixed $broker, private mixed $broker_provenance, private mixed $selected_runtime_state, private Closure $broker_origin ) {
@@ -328,35 +354,92 @@ return new class(
 	 * @return array{accepted:bool,code:string,source_handle:object|null}
 	 */
 	public function release_source( array $declaration ): array {
+		$target_type = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
 		if ( ! $this->live() ) {
+			( $this->emit_failure )( 'release_source', 'runtime_unavailable', 'runtime_not_live', null, $target_type, null );
 			return $this->release_failure( 'runtime_unavailable' );
 		}
 		$state = $this->selected_runtime_state;
 		if ( ! $state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ) {
+			( $this->emit_failure )( 'release_source', 'runtime_unavailable', 'runtime_not_live', null, $target_type, null );
 			return $this->release_failure( 'runtime_unavailable' );
 		}
 		$readiness = $state->release_readiness_code();
 		if ( null !== $readiness ) {
+			( $this->emit_failure )( 'release_source', $readiness, $readiness, null, $target_type, null );
 			return $this->release_failure( $readiness );
 		}
 		$compose = $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['release'] ?? null;
 		if ( ! $compose instanceof Closure ) {
+			( $this->emit_failure )( 'release_source', 'provider_unavailable', 'unsupported_provider', null, $target_type, null );
 			return $this->release_failure( 'provider_unavailable' );
 		}
 		try {
 			$source = $compose( $declaration, $state );
 		} catch ( \InvalidArgumentException ) {
+			( $this->emit_failure )( 'release_source', 'invalid_configuration', 'release_declaration_invalid', $this->invalid_release_field( $declaration ), $target_type, null );
 			return $this->release_failure( 'invalid_configuration' );
-		} catch ( Throwable ) {
+		} catch ( Throwable $error ) {
+			$raw_wp = $GLOBALS['wp_version'] ?? null;
+			if ( ! is_string( $raw_wp ) || null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::wordpress( $raw_wp ) ) {
+				$reason = 'wp_version_invalid';
+				$detail = null;
+			} elseif ( null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::php( PHP_VERSION ) ) {
+				$reason = 'php_version_invalid';
+				$detail = null;
+			} else {
+				$reason = 'release_source_composition_threw';
+				$detail = $this->exception_class( $error );
+			}
+			( $this->emit_failure )( 'release_source', 'runtime_unavailable', $reason, $detail, $target_type, null );
 			return $this->release_failure( 'runtime_unavailable' );
 		}
-		return $source instanceof \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource
-			? array(
+		if ( $source instanceof \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource ) {
+			return array(
 				'accepted'      => true,
 				'code'          => 'release_source_ready',
 				'source_handle' => $source,
-			)
-			: $this->release_failure( 'runtime_unavailable' );
+			);
+		}
+		( $this->emit_failure )( 'release_source', 'runtime_unavailable', 'release_source_composition_failed', null, $target_type, null );
+		return $this->release_failure( 'runtime_unavailable' );
+	}
+	/** @param array<string,mixed> $declaration */
+	private function composition_failure_reason( array $declaration ): string {
+		if ( ! is_object( $GLOBALS['wpdb'] ?? null ) ) {
+			return 'wpdb_unavailable';
+		}
+		if ( ! function_exists( 'add_filter' ) ) {
+			return 'wordpress_hooks_unavailable';
+		}
+		$raw_wp = $GLOBALS['wp_version'] ?? null;
+		if ( ! is_string( $raw_wp ) || null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::wordpress( $raw_wp ) ) {
+			return 'wp_version_invalid';
+		}
+		if ( null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::php( PHP_VERSION ) ) {
+			return 'php_version_invalid';
+		}
+		if ( ( null === ( $declaration['native_mutation_begin'] ?? null ) ) !== ( null === ( $declaration['native_mutation_complete'] ?? null ) )
+			|| ( null === ( $declaration['operation_guard'] ?? null ) && null !== ( $declaration['native_mutation_begin'] ?? null ) ) ) {
+			return 'mutation_callbacks_invalid';
+		}
+		return 'target_composition_failed';
+	}
+	/** @param array<string,mixed> $declaration */
+	private function invalid_release_field( array $declaration ): ?string {
+		$identity = $declaration['repository_identity'] ?? null;
+		if ( ! is_string( $identity ) || '' === $identity || '0' === $identity[0] || ! ctype_digit( $identity ) || 19 < strlen( $identity ) ) {
+			return 'repository_identity';
+		}
+		$locator = $declaration['repository_locator'] ?? null;
+		$parts   = is_string( $locator ) ? explode( '/', $locator ) : array();
+		if ( 2 !== count( $parts ) || '' === $parts[0] || '' === $parts[1] || '.' === $parts[1] || '..' === $parts[1] ) {
+			return 'repository_locator';
+		}
+		return null;
+	}
+	private function exception_class( Throwable $error ): ?string {
+		return \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error );
 	}
 	/** @return array{accepted:false,code:string,source_handle:null} */
 	private function release_failure( string $code ): array {

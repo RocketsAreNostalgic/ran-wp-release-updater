@@ -156,6 +156,95 @@ final class RequestProtocolValidator {
 		return FailureText::identifier( $code ) === $code && FailureText::strict( $code, 64 ) === $code ? $code : null;
 	}
 
+	/**
+	 * Screens optional runtime failure detail with drop-never-redact policy without preloading selected-root symbols.
+	 */
+	public static function screen_runtime_detail( ?string $detail ): ?string {
+		if ( null === $detail || '' === $detail || 4096 < strlen( $detail ) ) {
+			return null;
+		}
+		if ( class_exists( FailureText::class, false ) ) {
+			return FailureText::strict( $detail, 120 );
+		}
+		if ( 1 !== preg_match( '/\A[\x20-\x7E]+\z/', $detail ) ) {
+			return null;
+		}
+		$trimmed = trim( $detail, ' ' );
+		if ( '' === $trimmed || 1 !== preg_match( '/\A[A-Za-z0-9._ ,-]+\z/', $trimmed ) ) {
+			return null;
+		}
+		if ( self::preselection_detail_hostile( $trimmed ) ) {
+			return null;
+		}
+		$bounded = rtrim( substr( $trimmed, 0, 120 ), ' ' );
+		if ( '' === $bounded || ( $bounded !== $trimmed && self::preselection_detail_hostile( $bounded ) ) ) {
+			return null;
+		}
+		return $bounded;
+	}
+
+	/**
+	 * Extracts and screens only an exception's short class name; never reads messages or anonymous-class file paths.
+	 */
+	public static function screen_exception_class( \Throwable $error ): ?string {
+		$class = $error::class;
+		if ( str_contains( $class, "\0" ) || str_contains( $class, '@' ) ) {
+			return 'anonymous';
+		}
+		$separator = strrpos( $class, '\\' );
+		$short     = false === $separator ? $class : substr( $class, $separator + 1 );
+		if ( 1 !== preg_match( '/\A[A-Za-z_][A-Za-z0-9_]{0,119}\z/D', $short ) ) {
+			return null;
+		}
+		return self::screen_runtime_detail( $short );
+	}
+
+	private static function preselection_detail_hostile( string $text ): bool {
+		$hostile = array(
+			'#wp-(?:content|admin|includes)|\.ht(?:access|passwd)|public_html|wordpress_(?:logged_in|sec|test_cookie)|wp-settings-|phpsessid#i',
+			'#private[ _.-]?key|-----begin|ssh-(?:rsa|dss|ed25519)|(?<![a-z0-9])(?:basic)\s+\S|(?:pin|key)(?![a-z])\s+is(?![a-z])#i',
+			'#gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|(?<![a-z0-9])sk-|eyJ|AT(?:BB|CTT3|ATT3)|AIza|ya29\.|shp(?:at|ca|pa|ss)_|dop_v1_|(?<![a-z0-9])(?:sha[ _-]?\d|md5|blake2)#i',
+			'#AKIA|ASIA|AROA|AIDA|ABIA|ACCA|AGPA|ANPA|ANVA|APKA|[0-9A-Za-z]{25}#',
+			'#(?<![A-Za-z0-9])[A-Za-z0-9]{4}(?: +[A-Za-z0-9]{4}){5}(?![A-Za-z0-9])#',
+		);
+		foreach ( $hostile as $pattern ) {
+			if ( 1 === preg_match( $pattern, $text ) ) {
+				return true;
+			}
+		}
+		$stripped = (string) preg_replace( '#[^0-9A-Za-z\s]+#', '', $text );
+		if ( 1 === preg_match( '#[0-9a-f]{32}#i', (string) preg_replace( '#[^0-9A-Za-z]+#', '', $text ) )
+			|| 1 === preg_match( '#[0-9a-f]{16}#i', $stripped )
+			|| 1 === preg_match( '#(?<![0-9A-Za-z])(?=[0-9A-Za-z]*[0-9A-Z])[0-9A-Za-z]{32}#', $stripped ) ) {
+			return true;
+		}
+		if ( 1 === preg_match( '#(?:passw[o0]rds?|passwds?|pwds?|pass(?:phrase|code)s?|secrets?|tokens?|api[ _.-]?keys?|signatures?|nonces?|cookies?|credentials?|passwort|jwts?|pass|pw|auth|access[ _-]?keys?|authori[sz]ations?)(?![a-z])#i', $text, $found ) && $found[0] !== $text ) {
+			return true;
+		}
+		$run    = 0;
+		$chunks = 0;
+		$words  = preg_split( '#\s+#', $stripped );
+		if ( false === $words ) {
+			return true;
+		}
+		foreach ( $words as $word ) {
+			if ( 16 <= strlen( $word ) && 23 >= strlen( $word ) && 1 === preg_match( '#\d#', $word ) && 1 === preg_match( '#[A-Z]#', $word ) && 1 === preg_match( '#[a-z]#', $word ) ) {
+				return true;
+			}
+			if ( 32 > strlen( $word ) && ( ( 1 === preg_match( '#\d#', $word ) && 1 === preg_match( '#[A-Za-z]#', $word ) ) || 1 === preg_match( '#[a-z].*[A-Z]#', $word ) ) ) {
+				$run += strlen( $word );
+				++$chunks;
+				if ( 24 <= $run || ( 2 <= $chunks && 20 <= $run ) ) {
+					return true;
+				}
+			} else {
+				$run    = 0;
+				$chunks = 0;
+			}
+		}
+		return false;
+	}
+
 	public static function is_native_failure_code( string $code ): bool {
 		return in_array( $code, self::FAILURE_CODES, true );
 	}
@@ -378,29 +467,47 @@ final class RequestProtocolValidator {
 
 	/** @param array<string,mixed> $value */
 	public static function release_declaration_code( array $value ): ?string {
+		return null === self::release_declaration_field( $value ) ? null : 'invalid_configuration';
+	}
+
+	/**
+	 * Returns the first invalid release-source declaration field from a closed list, or null when valid.
+	 *
+	 * @param array<string,mixed> $value
+	 */
+	public static function release_declaration_field( array $value ): ?string {
 		$keys = array( 'provider_code', 'target_type', 'repository_locator', 'repository_identity', 'channel', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard' );
 		if ( array_key_exists( 'rejection_reasons', $value ) ) {
 			if ( true !== $value['rejection_reasons'] ) {
-				return 'invalid_configuration';
+				return 'rejection_reasons';
 			}
 			$keys[] = 'rejection_reasons';
 		}
-		if ( ! self::exact_keys( $value, $keys ) || ! in_array( $value['target_type'], array( 'plugin', 'theme' ), true ) ) {
-			return 'invalid_configuration';
+		if ( ! self::exact_keys( $value, $keys ) ) {
+			return 'declaration_keys';
+		}
+		if ( ! in_array( $value['target_type'], array( 'plugin', 'theme' ), true ) ) {
+			return 'target_type';
 		}
 		if ( ! is_string( $value['provider_code'] ) || 1 !== preg_match( '/\\A[a-z][a-z0-9_-]{0,31}\\z/D', $value['provider_code'] ) ) {
-			return 'invalid_configuration';
+			return 'provider_code';
 		}
-		if ( ! self::opaque( $value['repository_locator'], 255 ) || ! self::opaque( $value['repository_identity'], 191 ) ) {
-			return 'invalid_configuration';
+		if ( ! self::opaque( $value['repository_locator'], 255 ) ) {
+			return 'repository_locator';
 		}
-		if ( ! in_array( $value['channel'], array( 'stable', 'prerelease' ), true ) || ! is_int( $value['maximum_artifact_bytes'] ) || 0 >= $value['maximum_artifact_bytes'] ) {
-			return 'invalid_configuration';
+		if ( ! self::opaque( $value['repository_identity'], 191 ) ) {
+			return 'repository_identity';
+		}
+		if ( ! in_array( $value['channel'], array( 'stable', 'prerelease' ), true ) ) {
+			return 'channel';
+		}
+		if ( ! is_int( $value['maximum_artifact_bytes'] ) || 0 >= $value['maximum_artifact_bytes'] ) {
+			return 'maximum_artifact_bytes';
 		}
 		if ( null !== $value['operation_guard'] && ! is_callable( $value['operation_guard'] ) ) {
-			return 'invalid_configuration';
+			return 'operation_guard';
 		}
-		return null === $value['credential_resolver'] || is_callable( $value['credential_resolver'] ) ? null : 'invalid_configuration';
+		return null === $value['credential_resolver'] || is_callable( $value['credential_resolver'] ) ? null : 'credential_resolver';
 	}
 
 	public static function opaque( mixed $value, int $limit ): bool {

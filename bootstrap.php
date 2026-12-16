@@ -12,6 +12,27 @@ declare(strict_types=1);
 use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
+$ran_wp_release_updater_emit_failure            = static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ): void {
+	if ( ! function_exists( 'do_action' ) ) {
+		return;
+	}
+	try {
+		do_action(
+			'ran_wp_release_updater_runtime_failed_v1',
+			array(
+				'stage'         => $stage,
+				'code'          => $code,
+				'reason'        => $reason,
+				'detail'        => $detail,
+				'target_type'   => $target_type,
+				'submission_id' => $submission_id,
+			)
+		);
+		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must never disrupt bootstrap, selection, or failure containment.
+	} catch ( Throwable ) {
+	}
+};
+$ran_wp_release_updater_bootstrap_failure       = null;
 $ran_wp_release_updater_valid_runtime_version   = static function ( string $value ): bool {
 	$pattern = '/\Av?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)'
 		. '(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?'
@@ -26,72 +47,96 @@ $ran_wp_release_updater_valid_runtime_version   = static function ( string $valu
 	}
 	return true;
 };
-$ran_wp_release_updater_package_origin          = static function ( string $root, ?string $source = null ) use ( $ran_wp_release_updater_valid_runtime_version ): ?array {
-	$root = realpath( $root );
-	if ( ! is_string( $root ) ) {
+$ran_wp_release_updater_package_origin          = static function ( string $root, ?string $source = null, ?array &$failure = null ) use ( $ran_wp_release_updater_valid_runtime_version ): ?array {
+	$record = static function ( string $reason, ?string $detail = null ) use ( &$failure ): null {
+		$failure = array(
+			'reason' => $reason,
+			'detail' => $detail,
+		);
 		return null;
+	};
+	$root   = realpath( $root );
+	if ( ! is_string( $root ) ) {
+		return $record( 'candidate_unreadable' );
 	}
 	$broker_source = $root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'RequestBroker.php';
 	$copy_file     = $root . DIRECTORY_SEPARATOR . 'runtime-copy.json';
+	if ( is_link( $copy_file ) ) {
+		return $record( 'symlink_in_runtime' );
+	}
+	if ( ! is_file( $copy_file ) ) {
+		return $record( 'candidate_unreadable' );
+	}
+	if ( is_link( $broker_source ) ) {
+		return $record( 'symlink_in_runtime' );
+	}
 	if ( ! is_string( $source ) ) {
 		$source = realpath( $broker_source );
 	}
-	if ( ! is_string( $source ) || realpath( $broker_source ) !== $source || ! is_file( $copy_file ) || is_link( $copy_file ) ) {
-		return null;
+	if ( ! is_string( $source ) || realpath( $broker_source ) !== $source ) {
+		return $record( 'broker_origin_invalid' );
 	}
 	try {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read only trusted local runtime metadata bytes before WordPress bootstrap; this is not a remote request.
-		$copy = json_decode( (string) file_get_contents( $copy_file ), true, 512, JSON_THROW_ON_ERROR );
-		$keys = array( 'package_revision', 'package_version', 'php_floor', 'runtime_file', 'runtime_protocol', 'wordpress_floor' );
-		if (
-			! is_array( $copy )
-			|| array_is_list( $copy )
-			|| array_keys( $copy ) !== $keys
-			|| ! is_string( $copy['package_revision'] )
-			|| 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $copy['package_revision'] )
-			|| ! is_string( $copy['package_version'] )
-			|| ! is_string( $copy['php_floor'] )
-			|| ! $ran_wp_release_updater_valid_runtime_version( $copy['package_version'] )
-			|| ! $ran_wp_release_updater_valid_runtime_version( $copy['php_floor'] )
-			|| 'runtime.php' !== $copy['runtime_file']
-			|| ! in_array( $copy['runtime_protocol'], array( 5, 6, 7, 8, 9, 10, 11, 12 ), true )
-			|| ! is_string( $copy['wordpress_floor'] )
-			|| ! $ran_wp_release_updater_valid_runtime_version( $copy['wordpress_floor'] )
-		) {
-			return null;
+		$raw_copy = file_get_contents( $copy_file );
+		if ( false === $raw_copy ) {
+			return $record( 'candidate_unreadable' );
 		}
-		$source_directory  = $root . DIRECTORY_SEPARATOR . 'src';
-		$runtime_directory = $source_directory . DIRECTORY_SEPARATOR . 'Runtime';
-		if (
-			is_link( $source_directory )
-			|| ! is_dir( $source_directory )
-			|| realpath( $source_directory ) !== $source_directory
-			|| is_link( $runtime_directory )
-			|| ! is_dir( $runtime_directory )
-			|| realpath( $runtime_directory ) !== $runtime_directory
-		) {
-			return null;
-		}
-		$files   = array(
-			'bootstrap.php',
-			'runtime.php',
-			'src/Runtime/RequestBroker.php',
-			'src/Runtime/RuntimeCopySelector.php',
-			'src/Runtime/RequestProtocolValidator.php',
-			'src/Runtime/SelectedRuntimeState.php',
-		);
-		$regular = static function ( string $relative ) use ( $root ): ?string {
-			$expected = $root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
-			$actual   = realpath( $expected );
-			return ! is_link( $expected ) && is_file( $expected ) && is_string( $actual ) && $actual === $expected ? $actual : null;
-		};
-		foreach ( $files as $file ) {
-			if ( ! is_string( $regular( $file ) ) ) {
-				return null;
-			}
-		}
+		$copy = json_decode( $raw_copy, true, 512, JSON_THROW_ON_ERROR );
 	} catch ( Throwable ) {
-		return null;
+		return $record( 'manifest_json_invalid' );
+	}
+	$keys = array( 'package_revision', 'package_version', 'php_floor', 'runtime_file', 'runtime_protocol', 'wordpress_floor' );
+	if ( ! is_array( $copy ) || array_is_list( $copy ) || array_keys( $copy ) !== $keys ) {
+		return $record( 'manifest_keys_invalid' );
+	}
+	if ( ! is_string( $copy['package_revision'] ) || 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $copy['package_revision'] ) ) {
+		return $record( 'package_revision_invalid' );
+	}
+	if ( 'runtime.php' !== $copy['runtime_file'] ) {
+		return $record( 'runtime_file_invalid' );
+	}
+	if ( ! in_array( $copy['runtime_protocol'], array( 5, 6, 7, 8, 9, 10, 11, 12 ), true ) ) {
+		return $record(
+			'runtime_protocol_mismatch',
+			is_int( $copy['runtime_protocol'] ) ? 'protocol ' . $copy['runtime_protocol'] . ', expected 12' : null
+		);
+	}
+	foreach ( array( 'package_version', 'php_floor', 'wordpress_floor' ) as $version_field ) {
+		if ( ! is_string( $copy[ $version_field ] ) || ! $ran_wp_release_updater_valid_runtime_version( $copy[ $version_field ] ) ) {
+			return $record( 'manifest_version_invalid', $version_field );
+		}
+	}
+	$source_directory  = $root . DIRECTORY_SEPARATOR . 'src';
+	$runtime_directory = $source_directory . DIRECTORY_SEPARATOR . 'Runtime';
+	foreach ( array( $source_directory, $runtime_directory ) as $directory ) {
+		if ( is_link( $directory ) ) {
+			return $record( 'symlink_in_runtime' );
+		}
+		if ( ! is_dir( $directory ) ) {
+			return $record( 'candidate_files_missing' );
+		}
+		if ( realpath( $directory ) !== $directory ) {
+			return $record( 'symlink_in_runtime' );
+		}
+	}
+	$files = array(
+		'bootstrap.php',
+		'runtime.php',
+		'src/Runtime/RequestBroker.php',
+		'src/Runtime/RuntimeCopySelector.php',
+		'src/Runtime/RequestProtocolValidator.php',
+		'src/Runtime/SelectedRuntimeState.php',
+	);
+	foreach ( $files as $file ) {
+		$expected = $root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $file );
+		$actual   = realpath( $expected );
+		if ( is_link( $expected ) || ( is_string( $actual ) && $actual !== $expected ) ) {
+			return $record( 'symlink_in_runtime' );
+		}
+		if ( ! is_file( $expected ) || ! is_string( $actual ) ) {
+			return $record( 'candidate_files_missing' );
+		}
 	}
 	return array(
 		'protocol' => $copy['runtime_protocol'],
@@ -100,12 +145,48 @@ $ran_wp_release_updater_package_origin          = static function ( string $root
 	);
 };
 $ran_wp_release_updater_request_broker_unloaded = ! class_exists( RequestBroker::class, false );
-$ran_wp_release_updater_current_package_origin  = $ran_wp_release_updater_request_broker_unloaded ? $ran_wp_release_updater_package_origin( __DIR__ ) : null;
+$ran_wp_release_updater_current_package_origin  = $ran_wp_release_updater_request_broker_unloaded ? $ran_wp_release_updater_package_origin( __DIR__, null, $ran_wp_release_updater_bootstrap_failure ) : null;
 if ( is_array( $ran_wp_release_updater_current_package_origin ) && 12 !== $ran_wp_release_updater_current_package_origin['protocol'] ) {
+	$ran_wp_release_updater_bootstrap_failure      = array(
+		'reason' => 'runtime_protocol_mismatch',
+		'detail' => 'protocol ' . $ran_wp_release_updater_current_package_origin['protocol'] . ', expected 12',
+	);
 	$ran_wp_release_updater_current_package_origin = null;
 }
 if ( $ran_wp_release_updater_request_broker_unloaded && is_array( $ran_wp_release_updater_current_package_origin ) ) {
-	require_once $ran_wp_release_updater_current_package_origin['source'];
+	$ran_wp_release_updater_preload_conflict = false;
+	foreach (
+		array(
+			SelectedRuntimeState::class => 'src/Runtime/SelectedRuntimeState.php',
+			\RAN\WPReleaseUpdater\V1\Runtime\RuntimeCopySelector::class => 'src/Runtime/RuntimeCopySelector.php',
+			\RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class => 'src/Runtime/RequestProtocolValidator.php',
+		) as $ran_wp_release_updater_preload_class => $ran_wp_release_updater_preload_relative
+	) {
+		if ( ! class_exists( $ran_wp_release_updater_preload_class, false ) ) {
+			continue;
+		}
+		try {
+			$ran_wp_release_updater_preload_actual   = ( new ReflectionClass( $ran_wp_release_updater_preload_class ) )->getFileName();
+			$ran_wp_release_updater_preload_actual   = is_string( $ran_wp_release_updater_preload_actual ) ? realpath( $ran_wp_release_updater_preload_actual ) : false;
+			$ran_wp_release_updater_preload_expected = realpath( $ran_wp_release_updater_current_package_origin['root'] . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $ran_wp_release_updater_preload_relative ) );
+			if ( ! is_string( $ran_wp_release_updater_preload_actual ) || ! is_string( $ran_wp_release_updater_preload_expected ) || $ran_wp_release_updater_preload_expected !== $ran_wp_release_updater_preload_actual ) {
+				$ran_wp_release_updater_preload_conflict = true;
+				break;
+			}
+		} catch ( Throwable ) {
+			$ran_wp_release_updater_preload_conflict = true;
+			break;
+		}
+	}
+	if ( $ran_wp_release_updater_preload_conflict ) {
+		$ran_wp_release_updater_bootstrap_failure      = array(
+			'reason' => 'symbol_conflict',
+			'detail' => null,
+		);
+		$ran_wp_release_updater_current_package_origin = null;
+	} else {
+		require_once $ran_wp_release_updater_current_package_origin['source'];
+	}
 }
 $ran_wp_release_updater_broker_origin            = static function ( object|string $broker ) use ( $ran_wp_release_updater_current_package_origin, $ran_wp_release_updater_package_origin ): ?array {
 	if ( is_string( $broker ) && ! class_exists( $broker, false ) ) {
@@ -177,6 +258,12 @@ if ( null === $ran_wp_release_updater_existing_broker && $ran_wp_release_updater
 		|| ! is_string( $ran_wp_release_updater_state_expected )
 		|| $ran_wp_release_updater_state_expected !== $ran_wp_release_updater_state_source
 	) {
+		$ran_wp_release_updater_bootstrap_failure = array(
+			'reason' => is_link( $ran_wp_release_updater_state_source ) || ( is_string( $ran_wp_release_updater_state_expected ) && $ran_wp_release_updater_state_expected !== $ran_wp_release_updater_state_source )
+				? 'symlink_in_runtime'
+				: 'candidate_files_missing',
+			'detail' => null,
+		);
 		$ran_wp_release_updater_can_create_broker = false;
 	} else {
 		if ( ! class_exists( SelectedRuntimeState::class, false ) ) {
@@ -186,7 +273,17 @@ if ( null === $ran_wp_release_updater_existing_broker && $ran_wp_release_updater
 			$ran_wp_release_updater_loaded_state_source = ( new ReflectionClass( SelectedRuntimeState::class ) )->getFileName();
 			$ran_wp_release_updater_loaded_state_source = is_string( $ran_wp_release_updater_loaded_state_source ) ? realpath( $ran_wp_release_updater_loaded_state_source ) : false;
 			$ran_wp_release_updater_can_create_broker   = is_string( $ran_wp_release_updater_loaded_state_source ) && $ran_wp_release_updater_state_expected === $ran_wp_release_updater_loaded_state_source;
+			if ( ! $ran_wp_release_updater_can_create_broker ) {
+				$ran_wp_release_updater_bootstrap_failure = array(
+					'reason' => 'symbol_conflict',
+					'detail' => null,
+				);
+			}
 		} catch ( Throwable ) {
+			$ran_wp_release_updater_bootstrap_failure = array(
+				'reason' => 'symbol_conflict',
+				'detail' => null,
+			);
 			$ran_wp_release_updater_can_create_broker = false;
 		}
 	}
@@ -214,7 +311,7 @@ if ( null === $ran_wp_release_updater_broker && $ran_wp_release_updater_can_crea
 		}
 	}
 	$ran_wp_release_updater_selected_state = new SelectedRuntimeState();
-	$ran_wp_release_updater_broker         = new RequestBroker( $ran_wp_release_updater_boundary_missed, $ran_wp_release_updater_selected_state, true );
+	$ran_wp_release_updater_broker         = new RequestBroker( $ran_wp_release_updater_boundary_missed, $ran_wp_release_updater_selected_state, true, $ran_wp_release_updater_emit_failure );
 	$ran_wp_release_updater_selected_state->bind( $ran_wp_release_updater_broker );
 	$ran_wp_release_updater_broker_class_origin['broker'] = $ran_wp_release_updater_broker;
 	$GLOBALS['ran_wp_release_updater_v1_broker']          = $ran_wp_release_updater_broker;
@@ -263,8 +360,21 @@ $ran_wp_release_updater_broker_compatible            = is_array( $ran_wp_release
 	&& $ran_wp_release_updater_selector_verifies_entrypoint( $ran_wp_release_updater_broker_provenance['root'] );
 if ( $ran_wp_release_updater_broker_compatible ) {
 	try {
-		$ran_wp_release_updater_broker_compatible = 12 === $ran_wp_release_updater_broker->protocol_version();
+		$ran_wp_release_updater_reported_protocol = $ran_wp_release_updater_broker->protocol_version();
+		$ran_wp_release_updater_broker_compatible = 12 === $ran_wp_release_updater_reported_protocol;
+		if ( ! $ran_wp_release_updater_broker_compatible ) {
+			$ran_wp_release_updater_bootstrap_failure = array(
+				'reason' => 'runtime_protocol_mismatch',
+				'detail' => is_int( $ran_wp_release_updater_reported_protocol )
+					? 'protocol ' . $ran_wp_release_updater_reported_protocol . ', expected 12'
+					: null,
+			);
+		}
 	} catch ( Throwable ) {
+		$ran_wp_release_updater_bootstrap_failure = array(
+			'reason' => 'broker_protocol_check_failed',
+			'detail' => null,
+		);
 		$ran_wp_release_updater_broker_compatible = false;
 	}
 }
@@ -272,6 +382,39 @@ if ( $ran_wp_release_updater_broker_compatible ) {
 if ( $ran_wp_release_updater_broker_compatible ) {
 	$GLOBALS['ran_wp_release_updater_v1_broker_provenance'] = $ran_wp_release_updater_broker_provenance;
 } else {
+	if ( null === $ran_wp_release_updater_bootstrap_failure ) {
+		if ( is_array( $ran_wp_release_updater_broker_provenance ) && 12 !== ( $ran_wp_release_updater_broker_provenance['protocol'] ?? null ) ) {
+			$ran_wp_release_updater_bootstrap_failure = array(
+				'reason' => 'runtime_protocol_mismatch',
+				'detail' => is_int( $ran_wp_release_updater_broker_provenance['protocol'] ?? null )
+					? 'protocol ' . $ran_wp_release_updater_broker_provenance['protocol'] . ', expected 12'
+					: null,
+			);
+		} elseif ( is_array( $ran_wp_release_updater_broker_provenance ) && $ran_wp_release_updater_broker instanceof RequestBroker ) {
+			$ran_wp_release_updater_bootstrap_failure = array(
+				'reason' => 'broker_abi_incompatible',
+				'detail' => null,
+			);
+		} elseif ( is_array( $ran_wp_release_updater_broker_class_origin ) && 12 !== ( $ran_wp_release_updater_broker_class_origin['protocol'] ?? null ) ) {
+			$ran_wp_release_updater_bootstrap_failure = array(
+				'reason' => 'runtime_protocol_mismatch',
+				'detail' => is_int( $ran_wp_release_updater_broker_class_origin['protocol'] ?? null )
+					? 'protocol ' . $ran_wp_release_updater_broker_class_origin['protocol'] . ', expected 12'
+					: null,
+			);
+		} else {
+			$ran_wp_release_updater_bootstrap_failure = array(
+				'reason' => 'broker_origin_invalid',
+				'detail' => null,
+			);
+		}
+	}
+	$ran_wp_release_updater_emit_failure(
+		'bootstrap',
+		'protocol_conflict_inactive',
+		$ran_wp_release_updater_bootstrap_failure['reason'],
+		$ran_wp_release_updater_bootstrap_failure['detail']
+	);
 	// A verified incompatible family copy must not leave the older broker operational.
 	if ( is_array( $ran_wp_release_updater_broker_provenance )
 		&& is_array( $ran_wp_release_updater_package_origin( $ran_wp_release_updater_broker_provenance['root'], $ran_wp_release_updater_broker_provenance['source'] ) ) ) {
