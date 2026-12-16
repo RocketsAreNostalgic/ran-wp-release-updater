@@ -111,27 +111,29 @@ $ran_wp_release_updater_broker_origin = static function ( mixed $broker, mixed $
 };
 
 $ran_wp_release_updater_runtime_failure_observer = $ran_wp_release_updater_emit_failure ?? null;
-$ran_wp_release_updater_emit_runtime_failure     = static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $ran_wp_release_updater_runtime_failure_observer ): void {
-	if ( ! ( $ran_wp_release_updater_runtime_failure_observer instanceof Closure ) ) {
-		return;
+$ran_wp_release_updater_emit_runtime_failure     = $ran_wp_release_updater_runtime_failure_observer instanceof Closure
+	? static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $ran_wp_release_updater_runtime_failure_observer ): void {
+		$screened = null !== $detail ? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 ) : null;
+		try {
+			$ran_wp_release_updater_runtime_failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
+			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must never disrupt runtime composition or release-source creation.
+		} catch ( Throwable ) {
+		}
 	}
-	$screened = null !== $detail ? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 ) : null;
-	try {
-		$ran_wp_release_updater_runtime_failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
-		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must never disrupt runtime composition or release-source creation.
-	} catch ( Throwable ) {
-	}
-};
+	: null;
 
 /* The sealed catalog is deliberately local to this selected runtime. */
 $ran_wp_release_updater_provider_catalog = array(
 	'github' => array(
-		'native'  => static function ( array $d, array $resolved, Closure $header_loader, string $identity, int $network_id, mixed $selected_runtime_state ): array {
+		'native'                => static function ( array $d, array $resolved, Closure $header_loader, string $identity, int $network_id, mixed $selected_runtime_state ): array {
 			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter::compose_from_declaration( $d, $resolved, $header_loader, $identity, network_id: $network_id, selected_runtime_state: $selected_runtime_state );
 		},
-		'release' => static function ( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): object {
+		'release'               => static function ( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): object {
 			$service = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::from_release_declaration( $d, $state );
 			return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( $service, $state, array_key_exists( 'rejection_reasons', $d ) && true === $d['rejection_reasons'] );
+		},
+		'invalid_release_field' => static function ( array $d ): ?string {
+			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::invalid_release_field( $d );
 		},
 	),
 );
@@ -148,8 +150,8 @@ return new class(
 	private array $targets = array();
 	private ?int $network_id;
 
-	/** @param array<string,array{native:Closure,release:Closure}> $provider_catalog */
-	public function __construct( private mixed $broker, private mixed $broker_provenance, private mixed $selected_runtime_state, private array $provider_catalog, private Closure $broker_origin, private Closure $emit_failure ) {
+	/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure}> $provider_catalog */
+	public function __construct( private mixed $broker, private mixed $broker_provenance, private mixed $selected_runtime_state, private array $provider_catalog, private Closure $broker_origin, private ?Closure $emit_failure ) {
 		$this->network_id = $this->network_id();
 	}
 	private function live(): bool {
@@ -174,7 +176,7 @@ return new class(
 	 */
 	public function boot( array $environment, array $submissions ): array {
 		if ( ! $this->live() ) {
-			throw new RuntimeException( 'Inactive runtime handoff.' );
+			throw new RuntimeException( 'Inactive runtime handoff.', 201 );
 		}
 		$results = array();
 		foreach ( $submissions as $submission ) {
@@ -192,16 +194,16 @@ return new class(
 	 */
 	public function register_target( array $submission ): array {
 		if ( ! $this->live() ) {
-			throw new RuntimeException( 'Inactive runtime handoff.' );
+			throw new RuntimeException( 'Inactive runtime handoff.', 201 );
 		}
 		$id = $submission['submission_id'] ?? 0;
 		$d  = $submission['declaration'] ?? null;
 		if ( ! is_int( $id ) || 0 >= $id || ! is_array( $d ) ) {
-			throw new RuntimeException( 'Invalid target submission.' );
+			throw new RuntimeException( 'Invalid target submission.', 202 );
 		}
 		$target_type = in_array( $d['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $d['target_type'] : null;
 		if ( null === $this->network_id ) {
-			( $this->emit_failure )( 'target_composition', 'runtime_environment_invalid', 'network_id_invalid', null, $target_type, $id );
+			$this->emit( 'target_composition', 'runtime_environment_invalid', 'network_id_invalid', null, $target_type, $id );
 			return $this->failure( $id, 'runtime_environment_invalid' );
 		}
 		try {
@@ -255,36 +257,32 @@ return new class(
 				);
 				return $this->accepted( $id, 'declaration_deferred_operation_started', $key, $handle );
 			}
-			$composition = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $this->selected_runtime_state );
+			$target_state = is_object( $this->selected_runtime_state )
+				&& is_callable( array( $this->selected_runtime_state, 'for_target' ) )
+				? $this->selected_runtime_state->for_target( $key )
+				: $this->selected_runtime_state;
+			$composition  = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state );
 		} catch ( Throwable $error ) {
-			( $this->emit_failure )( 'target_composition', 'target_composition_failed', 'target_composition_threw', $this->exception_class( $error ), $target_type, $id );
+			$this->emit( 'target_composition', 'target_composition_failed', 'target_composition_threw', $this->exception_class( $error ), $target_type, $id );
 			return $this->failure( $id, 'target_composition_failed' );
 		}
 		$native = is_array( $composition ) ? ( $composition['native'] ?? null ) : null;
 		if ( ! $native instanceof \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater ) {
 			$code = is_string( $composition['code'] ?? null ) ? $composition['code'] : 'target_composition_failed';
 			if ( 'target_composition_failed' === $code ) {
-				( $this->emit_failure )( 'target_composition', $code, $this->composition_failure_reason( $d ), null, $target_type, $id );
+				$this->emit( 'target_composition', $code, $this->composition_failure_reason( $d ), null, $target_type, $id );
 			}
 			return $this->failure( $id, $code );
 		}
-		$handle                = new class( $native, $this->broker, $this->broker_provenance, $this->selected_runtime_state, $this->broker_origin ) {
-			public function __construct( private object $native, private mixed $broker, private mixed $broker_provenance, private mixed $selected_runtime_state, private Closure $broker_origin ) {
+		$broker_live           = fn (): bool => $this->live();
+		$handle                = new class( $native, $broker_live, $target_state ) {
+			public function __construct( private object $native, private Closure $broker_live, private mixed $selected_runtime_state ) {
 			}
 			private function live(): bool {
-				if (
-					! ( $this->broker_origin )( $this->broker, $this->broker_provenance )
-					||
-					! is_object( $this->broker )
-					|| ( $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null ) !== $this->broker
-					|| ! is_callable( array( $this->broker, 'protocol_version' ) )
-					|| ! is_callable( array( $this->broker, 'diagnostics' ) )
-					|| 12 !== $this->broker->protocol_version()
-				) {
-					return false;
-				}
-				$diagnostics = $this->broker->diagnostics();
-				return is_array( $diagnostics ) && in_array( $diagnostics['state'] ?? null, array( 'activating', 'active' ), true );
+				return ( $this->broker_live )()
+					&& ( ! is_object( $this->selected_runtime_state )
+						|| ! is_callable( array( $this->selected_runtime_state, 'broker_is_live' ) )
+						|| true === $this->selected_runtime_state->broker_is_live() );
 			}
 			/** @return array<string,mixed> */
 			public function status(): array {
@@ -356,28 +354,30 @@ return new class(
 	public function release_source( array $declaration ): array {
 		$target_type = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
 		if ( ! $this->live() ) {
-			( $this->emit_failure )( 'release_source', 'runtime_unavailable', 'runtime_not_live', null, $target_type, null );
+			$this->emit( 'release_source', 'runtime_unavailable', 'runtime_not_live', null, $target_type );
 			return $this->release_failure( 'runtime_unavailable' );
 		}
 		$state = $this->selected_runtime_state;
 		if ( ! $state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ) {
-			( $this->emit_failure )( 'release_source', 'runtime_unavailable', 'runtime_not_live', null, $target_type, null );
+			$this->emit( 'release_source', 'runtime_unavailable', 'runtime_not_live', null, $target_type );
 			return $this->release_failure( 'runtime_unavailable' );
 		}
 		$readiness = $state->release_readiness_code();
 		if ( null !== $readiness ) {
-			( $this->emit_failure )( 'release_source', $readiness, $readiness, null, $target_type, null );
+			$this->emit( 'release_source', $readiness, $readiness, null, $target_type );
 			return $this->release_failure( $readiness );
 		}
 		$compose = $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['release'] ?? null;
 		if ( ! $compose instanceof Closure ) {
-			( $this->emit_failure )( 'release_source', 'provider_unavailable', 'unsupported_provider', null, $target_type, null );
+			$this->emit( 'release_source', 'provider_unavailable', 'unsupported_provider', null, $target_type );
 			return $this->release_failure( 'provider_unavailable' );
 		}
 		try {
 			$source = $compose( $declaration, $state );
 		} catch ( \InvalidArgumentException ) {
-			( $this->emit_failure )( 'release_source', 'invalid_configuration', 'release_declaration_invalid', $this->invalid_release_field( $declaration ), $target_type, null );
+			$field_checker = $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['invalid_release_field'] ?? null;
+			$field         = $field_checker instanceof Closure ? $field_checker( $declaration ) : null;
+			$this->emit( 'release_source', 'invalid_configuration', 'release_declaration_invalid', is_string( $field ) ? $field : null, $target_type );
 			return $this->release_failure( 'invalid_configuration' );
 		} catch ( Throwable $error ) {
 			$raw_wp = $GLOBALS['wp_version'] ?? null;
@@ -391,7 +391,7 @@ return new class(
 				$reason = 'release_source_composition_threw';
 				$detail = $this->exception_class( $error );
 			}
-			( $this->emit_failure )( 'release_source', 'runtime_unavailable', $reason, $detail, $target_type, null );
+			$this->emit( 'release_source', 'runtime_unavailable', $reason, $detail, $target_type );
 			return $this->release_failure( 'runtime_unavailable' );
 		}
 		if ( $source instanceof \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource ) {
@@ -401,7 +401,7 @@ return new class(
 				'source_handle' => $source,
 			);
 		}
-		( $this->emit_failure )( 'release_source', 'runtime_unavailable', 'release_source_composition_failed', null, $target_type, null );
+		$this->emit( 'release_source', 'runtime_unavailable', 'release_source_composition_failed', null, $target_type );
 		return $this->release_failure( 'runtime_unavailable' );
 	}
 	/** @param array<string,mixed> $declaration */
@@ -425,21 +425,24 @@ return new class(
 		}
 		return 'target_composition_failed';
 	}
-	/** @param array<string,mixed> $declaration */
-	private function invalid_release_field( array $declaration ): ?string {
-		$identity = $declaration['repository_identity'] ?? null;
-		if ( ! is_string( $identity ) || '' === $identity || '0' === $identity[0] || ! ctype_digit( $identity ) || 19 < strlen( $identity ) ) {
-			return 'repository_identity';
-		}
-		$locator = $declaration['repository_locator'] ?? null;
-		$parts   = is_string( $locator ) ? explode( '/', $locator ) : array();
-		if ( 2 !== count( $parts ) || '' === $parts[0] || '' === $parts[1] || '.' === $parts[1] || '..' === $parts[1] ) {
-			return 'repository_locator';
-		}
-		return null;
-	}
 	private function exception_class( Throwable $error ): ?string {
-		return \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error );
+		if ( null === $this->emit_failure ) {
+			return null;
+		}
+		$class = $error::class;
+		if ( str_contains( $class, "\0" ) || str_contains( $class, '@' ) ) {
+			return 'anonymous';
+		}
+		$separator = strrpos( $class, '\\' );
+		$short     = false === $separator ? $class : substr( $class, $separator + 1 );
+		return '' !== $short && 120 >= strlen( $short ) && strspn( $short, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_' ) === strlen( $short )
+			? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $short, 120 )
+			: null;
+	}
+	private function emit( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ): void {
+		if ( null !== $this->emit_failure ) {
+			( $this->emit_failure )( $stage, $code, $reason, $detail, $target_type, $submission_id );
+		}
 	}
 	/** @return array{accepted:false,code:string,source_handle:null} */
 	private function release_failure( string $code ): array {

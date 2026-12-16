@@ -143,6 +143,22 @@ final class GitHubReleaseService {
 	}
 
 	/**
+	 * @internal Returns the first invalid GitHub release declaration field, or null when valid.
+	 * @param array<string, mixed> $declaration
+	 */
+	public static function invalid_release_field( array $declaration ): ?string {
+		$identity = $declaration['repository_identity'] ?? null;
+		if ( ! is_string( $identity ) || self::canonical_decimal( $identity ) !== $identity ) {
+			return 'repository_identity';
+		}
+		$locator = $declaration['repository_locator'] ?? null;
+		if ( ! is_string( $locator ) || ! self::valid_locator( $locator ) || null === CanonicalUpdateUri::canonicalize( 'https://github.com/' . $locator ) ) {
+			return 'repository_locator';
+		}
+		return null;
+	}
+
+	/**
 	 * @internal Release-source operation.
 	 * @param array{etag?:string,last_modified?:string} $conditional
 	 * @return ReleaseListing

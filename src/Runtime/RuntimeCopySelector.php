@@ -121,36 +121,37 @@ final class RuntimeCopySelector {
 
 	/** @param array<string,mixed> $environment */
 	public function valid_environment( array $environment ): bool {
-		$this->last_failure = null;
+		$this->last_failure = $this->environment_failure( $environment );
+		return null === $this->last_failure;
+	}
+
+	/**
+	 * @param array<string,mixed> $environment
+	 * @return array{reason:string,detail:?string}|null
+	 */
+	private function environment_failure( array $environment ): ?array {
 		if ( ! $this->exact_keys( $environment, array( 'php_version', 'runtime_protocol', 'wordpress_version' ) ) ) {
-			$this->record_failure( 'environment_keys_invalid', null );
-			return false;
+			return $this->failure( 'environment_keys_invalid' );
 		}
 		if ( 12 !== $environment['runtime_protocol'] ) {
-			$detail = is_int( $environment['runtime_protocol'] ) ? 'protocol ' . $environment['runtime_protocol'] . ', expected 12' : null;
-			$this->record_failure( 'runtime_protocol_mismatch', $detail );
-			return false;
-		}
-		if ( ! is_string( $environment['php_version'] ) ) {
-			$this->record_failure( 'php_version_invalid', null );
-			return false;
+			return $this->failure( 'runtime_protocol_mismatch', is_int( $environment['runtime_protocol'] ) ? 'protocol ' . $environment['runtime_protocol'] . ', expected 12' : null );
 		}
 		try {
+			if ( ! is_string( $environment['php_version'] ) ) {
+				return $this->failure( 'php_version_invalid' );
+			}
 			$this->php_version( $environment['php_version'] );
 		} catch ( \Throwable ) {
-			$this->record_failure( 'php_version_invalid', null );
-			return false;
-		}
-		if ( ! is_string( $environment['wordpress_version'] ) ) {
-			$this->record_failure( 'wp_version_invalid', null );
-			return false;
+			return $this->failure( 'php_version_invalid' );
 		}
 		try {
+			if ( ! is_string( $environment['wordpress_version'] ) ) {
+				return $this->failure( 'wp_version_invalid' );
+			}
 			$this->wordpress_version( $environment['wordpress_version'] );
-			return true;
+			return null;
 		} catch ( \Throwable ) {
-			$this->record_failure( 'wp_version_invalid', null );
-			return false;
+			return $this->failure( 'wp_version_invalid' );
 		}
 	}
 
@@ -164,11 +165,8 @@ final class RuntimeCopySelector {
 		if ( array() === $candidates ) {
 			$this->fail( 'no_candidates', null, 'Invalid runtime environment.' );
 		}
-		if ( ! $this->valid_environment( $environment ) ) {
-			$failure = $this->last_failure ?? array(
-				'reason' => 'environment_keys_invalid',
-				'detail' => null,
-			);
+		$failure = $this->environment_failure( $environment );
+		if ( null !== $failure ) {
 			$this->fail( $failure['reason'], $failure['detail'], 'Invalid runtime environment.' );
 		}
 		$php_version       = $this->php_version( $environment['php_version'] );
@@ -181,21 +179,13 @@ final class RuntimeCopySelector {
 			)
 		);
 		if ( array() === $compatible ) {
-			$php_ok = array_filter(
-				$candidates,
-				fn ( array $candidate ): bool => $this->compare( $candidate['php_floor'], $php_version ) <= 0
-			);
-			$wp_ok  = array_filter(
-				$candidates,
-				fn ( array $candidate ): bool => $this->compare( $candidate['wordpress_floor'], $wordpress_version ) <= 0
-			);
+			$php_ok = array_filter( $candidates, fn ( array $c ): bool => $this->compare( $c['php_floor'], $php_version ) <= 0 );
+			$wp_ok  = array_filter( $candidates, fn ( array $c ): bool => $this->compare( $c['wordpress_floor'], $wordpress_version ) <= 0 );
 			if ( array() === $php_ok ) {
-				$min_php = $this->minimum_floor( $candidates, 'php_floor' );
-				$this->fail( 'php_floor_unmet', 'php ' . $php_version . ', required ' . $min_php, 'No compatible runtime.' );
+				$this->fail( 'php_floor_unmet', 'php ' . $php_version . ', required ' . $this->minimum_floor( $candidates, 'php_floor' ), 'No compatible runtime.' );
 			}
 			if ( array() === $wp_ok ) {
-				$min_wp = $this->minimum_floor( $candidates, 'wordpress_floor' );
-				$this->fail( 'wp_floor_unmet', 'wp ' . $wordpress_version . ', required ' . $min_wp, 'No compatible runtime.' );
+				$this->fail( 'wp_floor_unmet', 'wp ' . $wordpress_version . ', required ' . $this->minimum_floor( $candidates, 'wordpress_floor' ), 'No compatible runtime.' );
 			}
 			$this->fail( 'environment_floors_unmet', null, 'No compatible runtime.' );
 		}
@@ -372,15 +362,16 @@ final class RuntimeCopySelector {
 		return $lowest;
 	}
 
-	private function record_failure( string $reason, ?string $detail ): void {
-		$this->last_failure = array(
+	/** @return array{reason:string,detail:?string} */
+	private function failure( string $reason, ?string $detail = null ): array {
+		return array(
 			'reason' => $reason,
 			'detail' => $detail,
 		);
 	}
 
-	private function fail( string $reason, ?string $detail, string $message, ?\Throwable $previous = null ): never {
-		$this->record_failure( $reason, $detail );
+	private function fail( string $reason, ?string $detail = null, string $message = 'Invalid runtime source.', ?\Throwable $previous = null ): never {
+		$this->last_failure = $this->failure( $reason, $detail );
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries fixed internal failure literals rather than an HTML response; escaping would alter the failure contract.
 		throw new RuntimeException( $message, 0, $previous );
 	}
