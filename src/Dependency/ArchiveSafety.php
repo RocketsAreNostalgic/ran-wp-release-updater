@@ -19,6 +19,26 @@ final class ArchiveSafety {
 	private const ZIP_ENCRYPTION_NONE      = 0; // ZipArchive::EM_NONE, also usable without ext-zip.
 
 	/**
+	 * Closed vocabulary returned by entry_count_failure().
+	 *
+	 * Fixed identifiers only; none carries archive text.
+	 */
+	public const ENTRY_COUNT_FAILURES = array(
+		'archive_empty',
+		'archive_entry_limit',
+	);
+
+	/**
+	 * Closed vocabulary returned by collision_failure().
+	 *
+	 * Fixed identifiers only; none carries archive text.
+	 */
+	public const COLLISION_FAILURES = array(
+		'path_duplicate',
+		'file_parent_collision',
+	);
+
+	/**
 	 * Closed vocabulary returned by entry_size_failure().
 	 *
 	 * Fixed identifiers only; none carries archive text.
@@ -88,7 +108,7 @@ final class ArchiveSafety {
 			return 'path_absolute';
 		}
 		// ASCII control bytes keep precedence over malformed UTF-8, as before UTF-8 admission.
-		if ( 1 === preg_match( '/[\x00-\x1f\x7f]/', $name ) ) {
+		if ( 0 !== preg_match( '/[\x00-\x1f\x7f]/', $name ) ) {
 			return 'path_control_character';
 		}
 		$control = preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $name );
@@ -129,27 +149,53 @@ final class ArchiveSafety {
 	}
 
 	/**
-	 * Preserve ASCII admission for existing extractors. Opt in to UTF-8 after
-	 * accounting for additional filename equivalences on the destination filesystem.
+	 * Validate and normalize an archive entry name in one pass.
 	 *
-	 * @return array{path:string,directory:bool}|null
+	 * On admission, `failure` is null and `entry` holds the normalized path and
+	 * directory flag. On rejection, `entry` is null and `failure` is one of
+	 * PATH_FAILURES and never contains the name. Preserves ASCII admission by
+	 * default; pass allow_utf8: true only after accounting for destination
+	 * filesystem equivalences.
+	 *
+	 * @return array{entry:array{path:string,directory:bool},failure:null}|array{entry:null,failure:string}
 	 */
-	public static function normalize_path( string $name, bool $allow_utf8 = false ): ?array {
-		if ( null !== self::path_failure( $name, $allow_utf8 ) ) {
-			return null;
+	public static function inspect_path( string $name, bool $allow_utf8 = false ): array {
+		$failure = self::path_failure( $name, $allow_utf8 );
+		if ( null !== $failure ) {
+			return array(
+				'entry'   => null,
+				'failure' => $failure,
+			);
 		}
 
 		$directory = str_ends_with( $name, '/' );
 
 		return array(
-			'path'      => $directory ? substr( $name, 0, -1 ) : $name,
-			'directory' => $directory,
+			'entry'   => array(
+				'path'      => $directory ? substr( $name, 0, -1 ) : $name,
+				'directory' => $directory,
+			),
+			'failure' => null,
 		);
+	}
+
+	/**
+	 * Preserve ASCII admission for existing extractors. Opt in to UTF-8 after
+	 * accounting for additional filename equivalences on the destination filesystem.
+	 *
+	 * Prefer inspect_path() when the caller also needs the PATH_FAILURES reason.
+	 *
+	 * @return array{path:string,directory:bool}|null
+	 */
+	public static function normalize_path( string $name, bool $allow_utf8 = false ): ?array {
+		return self::inspect_path( $name, $allow_utf8 )['entry'];
 	}
 
 	/**
 	 * Legacy two-code entry check. Consumers compare against exactly these
 	 * codes, so no other non-null value may ever be returned here.
+	 *
+	 * Prefer entry_type_reason() for closed five-cause ENTRY_TYPE_REASONS reporting.
 	 */
 	public static function entry_type_failure( ?int $origin_os, ?int $attributes, bool $directory ): ?string {
 		$reason = self::entry_type_reason( $origin_os, $attributes, $directory );
@@ -194,11 +240,13 @@ final class ArchiveSafety {
 	/**
 	 * Say why a ZIP entry's declared size or compression ratio is rejected, or null when admitted.
 	 *
-	 * Rejects negative sizes or invalid limits, directory entries declaring non-zero payloads,
+	 * Rejects negative entry sizes, directory entries declaring non-zero payloads,
 	 * and entries at or above $min_ratio_bytes whose uncompressed/compressed ratio exceeds
 	 * $max_compression_ratio (including zero compressed size).
 	 *
 	 * The result is one of ENTRY_SIZE_FAILURES and never contains archive text.
+	 *
+	 * @throws InvalidArgumentException When caller-supplied ratio bounds are invalid.
 	 */
 	public static function entry_size_failure(
 		int $uncompressed_size,
@@ -207,7 +255,10 @@ final class ArchiveSafety {
 		int $max_compression_ratio = self::DEFAULT_MAX_COMPRESSION_RATIO,
 		int $min_ratio_bytes = self::DEFAULT_COMPRESSION_RATIO_MIN_BYTES
 	): ?string {
-		if ( $uncompressed_size < 0 || $compressed_size < 0 || $max_compression_ratio < 1 || $min_ratio_bytes < 0 ) {
+		if ( $max_compression_ratio < 1 || $min_ratio_bytes < 0 ) {
+			throw new InvalidArgumentException( 'The archive compression ratio bounds are invalid.' );
+		}
+		if ( $uncompressed_size < 0 || $compressed_size < 0 ) {
 			return 'entry_size_invalid';
 		}
 		if ( $directory && 0 !== $uncompressed_size ) {
@@ -238,9 +289,23 @@ final class ArchiveSafety {
 		return $maximum_artifact_bytes * self::EXPANDED_SIZE_MULTIPLIER;
 	}
 
-	/** Both an empty ZIP and a ZIP above the inventory limit are rejected. */
+	/**
+	 * Say why a ZIP entry count is rejected, or null when admitted.
+	 *
+	 * Empty archives return 'archive_empty'; archives above MAX_ENTRIES return
+	 * 'archive_entry_limit'. The result is one of ENTRY_COUNT_FAILURES.
+	 *
+	 * @throws InvalidArgumentException When $entries is negative.
+	 */
 	public static function entry_count_failure( int $entries ): ?string {
-		return $entries < 1 || $entries > self::MAX_ENTRIES ? 'archive_entry_limit' : null;
+		if ( $entries < 0 ) {
+			throw new InvalidArgumentException( 'The archive entry count must be non-negative.' );
+		}
+		if ( 0 === $entries ) {
+			return 'archive_empty';
+		}
+
+		return $entries > self::MAX_ENTRIES ? 'archive_entry_limit' : null;
 	}
 
 	/**
@@ -251,14 +316,17 @@ final class ArchiveSafety {
 	 * Validate names, type metadata and actual decompressed bytes separately.
 	 *
 	 * @param array<string,mixed> $stat Entry metadata from ZipArchive::statIndex().
+	 * @throws InvalidArgumentException When $remaining_expanded_bytes is negative.
 	 */
 	public static function entry_policy_failure( array $stat, bool $directory, int $remaining_expanded_bytes ): ?string {
+		if ( $remaining_expanded_bytes < 0 ) {
+			throw new InvalidArgumentException( 'The remaining expanded archive budget must be non-negative.' );
+		}
 		if (
 			! is_int( $stat['size'] ?? null )
 			|| ! is_int( $stat['comp_size'] ?? null )
 			|| ! is_int( $stat['encryption_method'] ?? null )
 			|| $stat['encryption_method'] < 0
-			|| $remaining_expanded_bytes < 0
 		) {
 			return 'entry_policy_metadata_invalid';
 		}

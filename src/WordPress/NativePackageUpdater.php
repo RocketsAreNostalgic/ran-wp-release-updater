@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\WordPress;
 
+use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 use RAN\WPReleaseUpdater\V1\Dependency\PackageDirectory;
 use RAN\WPReleaseUpdater\V1\Dependency\PluginFileIdentifier;
 use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
@@ -28,6 +29,7 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
  * @phpstan-import-type Finalization from ExactInstallInvocation
  * @phpstan-type TargetBinding array{canonical_repository_locator:string,canonical_update_uri:string,installed_package_identity:string,maximum_artifact_bytes:int,network_id:int,php_runtime_version:string,provider_code:string,release_channel:string,stable_repository_identity:string,target_type:string,theme_template:string,update_policy:string,wordpress_runtime_version:string}
  * @phpstan-type RejectedCandidate array{version:string,validation_code:string,reasons:list<string>}
+ * @phpstan-type CheckFault array{code:string,reason:string,detail:?string,http_status:?int,retry_after:?int,reset_at:?int,remaining:?int,credential_present:?bool}
  */
 final class NativePackageUpdater {
 	private const LEGACY_TOKEN_PREFIX   = 'ran-wp-release-updater:v1:';
@@ -647,13 +649,14 @@ final class NativePackageUpdater {
 		$check_id         = null;
 		$reason           = 'unexpected_failure';
 		$newest_rejection = null;
-		$result           = $this->checked_update( $update, $package_data, $reason, $check_id, $newest_rejection );
+		$check_fault      = null;
+		$result           = $this->checked_update( $update, $package_data, $reason, $check_id, $newest_rejection, $check_fault );
 		if ( ! $this->live() ) {
 			$this->status = self::empty_status();
 			$this->complete_check_observation( $check_id, 'runtime_liveness_lost' );
 			return null === $this->operation_guard ? $result : false;
 		}
-		$this->complete_check_observation( $check_id, $reason, $newest_rejection );
+		$this->complete_check_observation( $check_id, $reason, $newest_rejection, $check_fault );
 		return null !== $this->operation_guard && ! $this->live() ? false : $result;
 	}
 
@@ -661,12 +664,14 @@ final class NativePackageUpdater {
 	 * @param array<string,mixed>    $package_data
 	 * @param RejectedCandidate|null $newest_rejection
 	 * @param-out RejectedCandidate|null $newest_rejection
+	 * @param CheckFault|null        $check_fault
+	 * @param-out CheckFault|null    $check_fault
 	 */
-	private function checked_update( mixed $update, array $package_data, string &$reason, ?string &$check_id, ?array &$newest_rejection = null ): mixed {
+	private function checked_update( mixed $update, array $package_data, string &$reason, ?string &$check_id, ?array &$newest_rejection = null, ?array &$check_fault = null ): mixed {
 		$installed    = is_string( $package_data['Version'] ?? null ) ? $package_data['Version'] : '';
 		$runtime_uri  = is_string( $package_data['UpdateURI'] ?? null ) ? $package_data['UpdateURI'] : '';
 		$evict_cached = false;
-		$found        = $this->discover_offer( $installed, $runtime_uri, $reason, $check_id, false, $evict_cached, $newest_rejection );
+		$found        = $this->discover_offer( $installed, $runtime_uri, $reason, $check_id, false, $evict_cached, $newest_rejection, $check_fault );
 		if ( null === $found ) {
 			return match ( true ) {
 				'policy_disabled' === $reason, 'policy_forced_off' === $reason,
@@ -683,12 +688,15 @@ final class NativePackageUpdater {
 	/**
 	 * @param RejectedCandidate|null $newest_rejection
 	 * @param-out RejectedCandidate|null $newest_rejection
+	 * @param CheckFault|null        $check_fault
+	 * @param-out CheckFault|null    $check_fault
 	 * @return array{descriptor:IdentityDescriptor,token:string}|null
 	 */
-	private function discover_offer( ?string $installed, ?string $runtime_uri, string &$reason, ?string &$check_id, bool $recheck_on_exhausted, bool &$evict_cached = false, ?array &$newest_rejection = null ): ?array {
+	private function discover_offer( ?string $installed, ?string $runtime_uri, string &$reason, ?string &$check_id, bool $recheck_on_exhausted, bool &$evict_cached = false, ?array &$newest_rejection = null, ?array &$check_fault = null ): ?array {
 		$this->begin_operation();
 		$this->status     = self::empty_status();
 		$newest_rejection = null;
+		$check_fault      = null;
 		$headers_loaded   = $this->ensure_headers_loaded();
 		if ( null === $installed ) {
 			$installed = $headers_loaded ? $this->installed_version() : '';
@@ -729,10 +737,11 @@ final class NativePackageUpdater {
 				$check_id = $this->start_check_observation();
 			},
 			$search_exhausted,
-			$newest_rejection
+			$newest_rejection,
+			$check_fault
 		);
 		if ( ! $descriptor instanceof IdentityDescriptor && $recheck_on_exhausted && $search_exhausted ) {
-			$descriptor = $this->recheck_cached_offer_on_exhausted_search( $installed, $reason, $evict_cached, $newest_rejection );
+			$descriptor = $this->recheck_cached_offer_on_exhausted_search( $installed, $reason, $evict_cached, $newest_rejection, $check_fault );
 		}
 		if ( ! $descriptor instanceof IdentityDescriptor ) {
 			return null;
@@ -1094,6 +1103,7 @@ final class NativePackageUpdater {
 		$reason           = 'unexpected_failure';
 		$check_id         = null;
 		$newest_rejection = null;
+		$check_fault      = null;
 		$this->status     = self::empty_status();
 		if ( null !== $this->exact_install || $this->native_beginning || null !== $this->native_owner || $this->pending_install->active() ) {
 			return $this->check_report( 'runtime_busy' );
@@ -1124,7 +1134,8 @@ final class NativePackageUpdater {
 						$check_id = $this->start_check_observation();
 					},
 					$search_exhausted,
-					$newest_rejection
+					$newest_rejection,
+					$check_fault
 				);
 				if ( $descriptor instanceof IdentityDescriptor ) {
 					$reason = $this->manual_eligible( $descriptor ) ? 'newer_release_observed' : 'candidate_not_eligible';
@@ -1137,7 +1148,7 @@ final class NativePackageUpdater {
 			return $this->check_report( 'runtime_liveness_lost' );
 		}
 		$report = $this->check_report( $reason, null, false, $newest_rejection );
-		$this->complete_check_observation( $check_id, $reason, $newest_rejection );
+		$this->complete_check_observation( $check_id, $reason, $newest_rejection, $check_fault );
 		if ( ! $this->live() ) {
 			$this->status = self::empty_status();
 			return $this->check_report( 'runtime_liveness_lost' );
@@ -1184,7 +1195,8 @@ final class NativePackageUpdater {
 		$offered          = false;
 		$evict_cached     = false;
 		$newest_rejection = null;
-		$found            = $this->discover_offer( null, null, $reason, $check_id, true, $evict_cached, $newest_rejection );
+		$check_fault      = null;
+		$found            = $this->discover_offer( null, null, $reason, $check_id, true, $evict_cached, $newest_rejection, $check_fault );
 		if ( null !== $found && $this->live() ) {
 			if ( $this->upsert_target_offer( $found['descriptor'], $found['token'], $this->status['installed_version'] ?? '' ) ) {
 				$offered                                  = true;
@@ -1204,7 +1216,7 @@ final class NativePackageUpdater {
 			return $this->check_report( 'runtime_liveness_lost', false );
 		}
 		$report = $this->check_report( $reason, $offered, false, $newest_rejection );
-		$this->complete_check_observation( $check_id, $reason, $newest_rejection );
+		$this->complete_check_observation( $check_id, $reason, $newest_rejection, $check_fault );
 		if ( ! $this->live() ) {
 			$this->descriptor = null;
 			$this->status     = self::empty_status();
@@ -1276,8 +1288,10 @@ final class NativePackageUpdater {
 	/**
 	 * @param RejectedCandidate|null $newest_rejection
 	 * @param-out RejectedCandidate|null $newest_rejection
+	 * @param CheckFault|null        $check_fault
+	 * @param-out CheckFault|null    $check_fault
 	 */
-	private function recheck_cached_offer_on_exhausted_search( string $installed, string &$reason, bool &$evict_cached = false, ?array &$newest_rejection = null ): ?IdentityDescriptor {
+	private function recheck_cached_offer_on_exhausted_search( string $installed, string &$reason, bool &$evict_cached = false, ?array &$newest_rejection = null, ?array &$check_fault = null ): ?IdentityDescriptor {
 		$cached = $this->cached_offer_descriptor();
 		if ( ! $cached instanceof IdentityDescriptor ) {
 			return null;
@@ -1308,8 +1322,12 @@ final class NativePackageUpdater {
 			$this->status['candidate_validation_code'] = 'candidate_inspection_failed';
 			if ( $failure instanceof ReleaseFailure && self::can_reject_candidate( $failure ) ) {
 				self::record_candidate_rejection( $newest_rejection, $facts['version'], 'candidate_inspection_failed', $failure );
+				$check_fault = null;
 			} elseif ( $failure instanceof InvalidArgumentException ) {
 				self::record_candidate_rejection( $newest_rejection, $facts['version'], 'candidate_inspection_failed' );
+				$check_fault = null;
+			} else {
+				$check_fault = self::check_fault_from_throwable( $failure );
 			}
 			$reason = match ( true ) {
 				$failure instanceof InvalidArgumentException,
@@ -1328,10 +1346,12 @@ final class NativePackageUpdater {
 		if ( true !== $admitted ) {
 			if ( false === $admitted ) {
 				self::record_candidate_rejection( $newest_rejection, $facts['version'], 'candidate_admission_rejected' );
+				$check_fault = null;
 			}
 			return null;
 		}
 		$newest_rejection                          = null;
+		$check_fault                               = null;
 		$this->status['candidate_validation_code'] = null;
 		$this->descriptor                          = $fresh;
 		return $this->live() ? $fresh : null;
@@ -1447,26 +1467,48 @@ final class NativePackageUpdater {
 		return $check_id;
 	}
 
-	/** @param RejectedCandidate|null $newest_rejection */
-	private function complete_check_observation( ?string $check_id, string $reason, ?array $newest_rejection = null ): void {
+	/**
+	 * @param RejectedCandidate|null $newest_rejection
+	 * @param CheckFault|null        $check_fault
+	 */
+	private function complete_check_observation( ?string $check_id, string $reason, ?array $newest_rejection = null, ?array $check_fault = null ): void {
 		if ( null === $check_id ) {
 			return;
 		}
 		$payload    = array( 'check_id' => $check_id ) + $this->check_facts( $reason, $newest_rejection );
 		$rejections = 'rejected' === $payload['status'] && null !== $newest_rejection ? $newest_rejection['reasons'] : array();
-		self::observe_check( 'completed', $payload, 'rate_limited' === $reason, $rejections );
+		$v2_fault   = 'failed' === $payload['status'] ? $check_fault : null;
+		$v2_status  = null !== $v2_fault && 'not_modified' === $v2_fault['code'] ? 'skipped' : $payload['status'];
+		$v2_reason  = null !== $v2_fault ? $v2_fault['code'] : $payload['reason'];
+		$v2_payload = array(
+			'check_id'                  => $payload['check_id'],
+			'status'                    => $v2_status,
+			'reason'                    => $v2_reason,
+			'relationship'              => $payload['relationship'],
+			'installed_version'         => $payload['installed_version'],
+			'candidate_version'         => $payload['candidate_version'],
+			'offered_version'           => $payload['offered_version'],
+			'candidate_validation_code' => $payload['candidate_validation_code'],
+			'rejections'                => $rejections,
+			'fault'                     => $v2_fault,
+		);
+		self::observe_check( 'completed', $payload, 'rate_limited' === $reason, $rejections, $v2_payload );
 	}
 
 	/**
-	 * @param 'started'|'completed' $stage
-	 * @param array<string,mixed>   $payload
-	 * @param list<string>          $rejections
+	 * @param 'started'|'completed'    $stage
+	 * @param array<string,mixed>      $payload
+	 * @param list<string>             $rejections
+	 * @param array<string,mixed>|null $v2_payload
 	 */
-	private static function observe_check( string $stage, array $payload, bool $rate_limited = false, array $rejections = array() ): void {
+	private static function observe_check( string $stage, array $payload, bool $rate_limited = false, array $rejections = array(), ?array $v2_payload = null ): void {
 		$extra = array() !== $rejections
 			? array( $rate_limited, $rejections )
 			: ( $rate_limited ? array( true ) : array() );
 		do_action( 'ran_wp_release_updater_check_' . $stage . '_v1', $payload, ...$extra );
+		if ( 'completed' === $stage && null !== $v2_payload ) {
+			do_action( 'ran_wp_release_updater_check_completed_v2', $v2_payload );
+		}
 	}
 
 	public function filter_plugin_information( mixed $result, string $action, mixed $arguments ): mixed {
@@ -1555,13 +1597,13 @@ final class NativePackageUpdater {
 			return $this->exact_pre_download( $this->exact_install, $reply, $package, $upgrader, $hook_extra );
 		}
 		if ( str_starts_with( $package, self::EXACT_TOKEN_PREFIX ) ) {
-			return $this->failure( 'unverified_pre_download', false );
+			return $this->failure( 'unverified_pre_download', false, 'exact_token_unexpected' );
 		}
 		// Every download attempt for this target consumes the authorisation; a later attempt needs a new one.
 		$held                   = null === $this->authorized_offer ? null : $this->authorized_fingerprint;
 		$this->authorized_offer = null;
 		if ( $this->policy_blocked() ) {
-			return $reply instanceof \WP_Error ? $reply : $this->failure( 'policy_blocked', false );
+			return $reply instanceof \WP_Error ? $reply : $this->failure( 'policy_blocked', false, 'disabled' === $this->policy ? 'policy_disabled' : 'policy_forced_off' );
 		}
 		if ( $this->native_beginning || null !== $this->native_owner || ! $this->live() ) {
 			$fail_closed = null !== $this->operation_guard
@@ -1586,8 +1628,16 @@ final class NativePackageUpdater {
 		}
 		$token      = $this->parse_token( $package );
 		$authorized = $token instanceof IdentityDescriptor && null !== $held && hash_equals( $held, $token->fingerprint_value() );
-		if ( ! $this->direct_filesystem() || ! $token instanceof IdentityDescriptor || ! $this->descriptor_admitted( $token ) || ! $this->download_version_admitted( $token, $authorized ) || ! $this->manual_eligible( $token ) ) {
-			return $reply instanceof \WP_Error ? $reply : $this->failure( $working_copy ? 'target_is_working_copy' : 'unverified_pre_download', false );
+		$pre_reason = match ( true ) {
+			! $this->direct_filesystem() => 'filesystem_unavailable',
+			! $token instanceof IdentityDescriptor => 'download_token_invalid',
+			! $this->descriptor_admitted( $token ) => 'descriptor_admission_rejected',
+			! $this->download_version_admitted( $token, $authorized ) => 'download_version_not_admitted',
+			! $this->manual_eligible( $token ) => 'candidate_not_eligible',
+			default => null,
+		};
+		if ( null !== $pre_reason || ! $token instanceof IdentityDescriptor ) {
+			return $reply instanceof \WP_Error ? $reply : $this->failure( $working_copy ? 'target_is_working_copy' : 'unverified_pre_download', false, $working_copy ? 'target_is_working_copy' : $pre_reason );
 		}
 		if ( ! $this->acquire_mutation_lock( $queued_multi_run ) ) {
 			return $this->failure( 'binding_fence_lost', false );
@@ -1601,17 +1651,23 @@ final class NativePackageUpdater {
 		if ( $working_copy ) {
 			return $this->fail_pending( 'target_is_working_copy' );
 		}
-		$fresh = $this->refresh_download_binding( $token, $authorized );
+		$refresh_reason = null;
+		$refresh_detail = null;
+		$refresh_fault  = null;
+		$fresh          = $this->refresh_download_binding( $token, $authorized, $refresh_reason, $refresh_detail, $refresh_fault );
 		if ( is_string( $fresh ) ) {
-			return $this->fail_pending( $fresh );
+			return $this->fail_pending( $fresh, false, $refresh_reason, $refresh_detail, fault: $refresh_fault );
 		}
-		$owned   = null;
-		$failure = $this->acquire_owned_archive( $fresh, $owned );
+		$owned          = null;
+		$acquire_reason = null;
+		$acquire_detail = null;
+		$acquire_fault  = null;
+		$failure        = $this->acquire_owned_archive( $fresh, $owned, null, $acquire_reason, $acquire_detail, $acquire_fault );
 		if ( null !== $failure || null === $owned ) {
 			if ( is_array( $owned ) ) {
 				$this->archive_store->remove( $owned['path'], $owned['directory'] );
 			}
-			return $this->fail_pending( $failure ?? 'acquisition_identity_invalid' );
+			return $this->fail_pending( $failure ?? 'acquisition_identity_invalid', false, $acquire_reason, $acquire_detail, fault: $acquire_fault );
 		}
 		$identity = $owned['identity'];
 		if ( ! $this->verify_mutation_lock() || ! $this->live() ) {
@@ -1658,9 +1714,12 @@ final class NativePackageUpdater {
 		if ( ! $this->live() || ! $this->verify_mutation_lock() ) {
 			return $this->exact_download_failure( $exact, 'binding_fence_lost' );
 		}
-		$fresh = $this->refresh_download_binding( $token, true );
+		$refresh_reason = null;
+		$refresh_detail = null;
+		$refresh_fault  = null;
+		$fresh          = $this->refresh_download_binding( $token, true, $refresh_reason, $refresh_detail, $refresh_fault );
 		if ( is_string( $fresh ) ) {
-			return $this->exact_download_failure( $exact, $fresh );
+			return $this->exact_download_failure( $exact, $fresh, $refresh_reason, $refresh_detail, $refresh_fault );
 		}
 		if ( $this->bound_package_version( $this->installed_directory, true ) !== $exact->installed_version ) {
 			return $this->exact_download_failure( $exact, $exact->confirmed ? 'confirmation_changed' : 'runtime_package_identity_invalid' );
@@ -1684,9 +1743,10 @@ final class NativePackageUpdater {
 		return $owned['path'];
 	}
 
-	private function exact_download_failure( ExactInstallInvocation $exact, string $code ): mixed {
+	/** @param CheckFault|null $fault */
+	private function exact_download_failure( ExactInstallInvocation $exact, string $code, ?string $reason = null, ?string $detail = null, ?array $fault = null ): mixed {
 		$exact->download_failure = $code;
-		return $this->failure( $code );
+		return $this->failure( $code, true, $reason, $detail, fault: $fault );
 	}
 
 	private function start_native_attempt( IdentityDescriptor $descriptor ): void {
@@ -1698,34 +1758,68 @@ final class NativePackageUpdater {
 		);
 	}
 
-	private function refresh_download_binding( IdentityDescriptor $token, bool $authorized ): IdentityDescriptor|string {
+	/**
+	 * @param CheckFault|null $fault
+	 * @param-out CheckFault|null $fault
+	 */
+	private function refresh_download_binding( IdentityDescriptor $token, bool $authorized, ?string &$reason = null, ?string &$detail = null, ?array &$fault = null ): IdentityDescriptor|string {
+		$reason = null;
+		$detail = null;
+		$fault  = null;
 		try {
 			$fresh = $this->adapter->inspect( $token->release_identity(), $token->to_array()['tag'] );
 			self::assert_descriptor_binding( $fresh, $this->target_binding );
 		} catch ( ReleaseFailure $failure ) {
+			$fault = self::check_fault_from_throwable( $failure );
+			if ( null !== $failure->rejection_reason ) {
+				$reason = $failure->rejection_reason;
+				$detail = $failure->rejection_detail;
+			} else {
+				$reason = $fault['reason'];
+				$detail = $fault['detail'];
+			}
 			if ( ! $authorized && self::can_reject_candidate( $failure ) ) {
 				return 'remote_release_changed';
 			}
 			return 'acquisition_failed';
 		} catch ( \Throwable ) {
+			$reason = 'operation_failed';
 			return 'acquisition_failed';
 		}
 		if ( $this->attempt_descriptor !== $token || ! $this->verify_mutation_lock() ) {
+			$reason = 'binding_fence_lost';
 			return 'binding_fence_lost';
 		}
-		if ( ! $this->live() || ! $this->descriptor_admitted( $fresh ) || ! $this->download_version_admitted( $fresh, $authorized ) ) {
+		if ( ! $this->live() ) {
+			$reason = 'runtime_liveness_lost';
+			return 'unverified_pre_download';
+		}
+		if ( ! $this->descriptor_admitted( $fresh ) ) {
+			$reason = 'descriptor_admission_rejected';
+			return 'unverified_pre_download';
+		}
+		if ( ! $this->download_version_admitted( $fresh, $authorized ) ) {
+			$reason = 'download_version_not_admitted';
 			return 'unverified_pre_download';
 		}
 		if ( ! hash_equals( $token->fingerprint_value(), $fresh->fingerprint_value() ) ) {
+			$reason = 'remote_release_changed';
 			return 'remote_release_changed';
 		}
 		$this->descriptor = $fresh;
 		return $fresh;
 	}
 
-	/** @param OwnedCopy|null $owned */
-	private function acquire_owned_archive( IdentityDescriptor $descriptor, ?array &$owned, ?ExactInstallInvocation $exact = null ): ?string {
+	/**
+	 * @param OwnedCopy|null $owned
+	 * @param CheckFault|null $fault
+	 * @param-out CheckFault|null $fault
+	 */
+	private function acquire_owned_archive( IdentityDescriptor $descriptor, ?array &$owned, ?ExactInstallInvocation $exact = null, ?string &$failure_reason = null, ?string &$failure_detail = null, ?array &$fault = null ): ?string {
 		$artifact            = null;
+		$failure_reason      = null;
+		$failure_detail      = null;
+		$fault               = null;
 		$on_allocate         = null === $exact ? null : static function ( string $path, string $directory ) use ( $exact ): void {
 			$exact->archive_location = array(
 				'path'      => $path,
@@ -1737,19 +1831,31 @@ final class NativePackageUpdater {
 		try {
 			$artifact = $this->adapter->acquire( $descriptor );
 			$artifact->inspect(
-				function ( string $path ) use ( $descriptor, &$owned, $on_allocate, &$failure ): void {
-					$owned = $this->validated_copy( $path, $descriptor, $on_allocate, $failure );
+				function ( string $path ) use ( $descriptor, &$owned, $on_allocate, &$failure, &$failure_reason ): void {
+					$owned = $this->validated_copy( $path, $descriptor, $on_allocate, $failure, $failure_reason );
 				}
 			);
 			if ( $artifact->discard() ) {
 				return null === $owned ? $failure : null;
 			}
+			$failure_reason = 'cleanup_incomplete';
 		} catch ( \Throwable $error ) {
 			if ( null !== $exact && $error instanceof ReleaseFailure && 'failed' === $error->cleanup_status ) {
 				$exact->artifact_cleanup_failed = true;
 			}
-			if ( $error instanceof ReleaseFailure && in_array( $error->rejection_reason, array( 'download_digest_mismatch', 'download_size_mismatch' ), true ) ) {
-				$acquisition_failure = $error->rejection_reason;
+			if ( $error instanceof ReleaseFailure ) {
+				$fault = self::check_fault_from_throwable( $error );
+				if ( in_array( $error->rejection_reason, array( 'download_digest_mismatch', 'download_size_mismatch' ), true ) ) {
+					$acquisition_failure = $error->rejection_reason;
+					$failure_reason      = $error->rejection_reason;
+					$failure_detail      = $error->rejection_detail;
+				} elseif ( null !== $error->rejection_reason ) {
+					$failure_reason = $error->rejection_reason;
+					$failure_detail = $error->rejection_detail;
+				} else {
+					$failure_reason = $fault['reason'];
+					$failure_detail = $fault['detail'];
+				}
 			}
 		}
 		if ( null !== $artifact && ! $artifact->discard() && null !== $exact ) {
@@ -1903,7 +2009,7 @@ final class NativePackageUpdater {
 			}
 		}
 		$this->observe_wordpress_error( $result );
-		if ( $result instanceof \WP_Error && 'ran_wp_release_updater_target_is_working_copy' === $result->get_error_code() ) {
+		if ( $result instanceof \WP_Error && self::is_owned_wp_error( $result ) ) {
 			$this->clear_pending();
 			return $result;
 		}
@@ -1918,8 +2024,15 @@ final class NativePackageUpdater {
 		}
 		if ( ! $this->pending_install->active() || $result instanceof \WP_Error || false === $result ) {
 			if ( $result instanceof \WP_Error ) {
-				$outgoing = $this->failure( 'unverified_install_result' );
-				$upgrader = $this->theme_error_upgrader;
+				$wordpress_code = RequestProtocolValidator::screen_wordpress_code( (string) $result->get_error_code() );
+				$outgoing       = $this->failure(
+					'unverified_install_result',
+					true,
+					null !== $wordpress_code ? 'core_install_error' : 'unverified_install_result',
+					$wordpress_code,
+					wordpress_code: $wordpress_code
+				);
+				$upgrader       = $this->theme_error_upgrader;
 				if ( $outgoing instanceof \WP_Error && $upgrader instanceof \Theme_Upgrader && $this->can_bridge_theme_error( $result ) ) {
 					$this->theme_error_original = $result;
 					$this->theme_error_outgoing = $outgoing;
@@ -1930,7 +2043,7 @@ final class NativePackageUpdater {
 				$this->clear_pending();
 				return $outgoing;
 			}
-			return $this->fail_pending( 'unverified_install_result' );
+			return $this->fail_pending( 'unverified_install_result', false, 'install_result_missing' );
 		}
 		if ( ! $this->pending_install->capture_install_result( $result ) ) {
 			return $this->fail_pending( 'unverified_install_result' );
@@ -1996,16 +2109,24 @@ final class NativePackageUpdater {
 		if ( null === $this->attempt_outcome || ! $result instanceof \WP_Error ) {
 			return;
 		}
-		$code   = (string) $result->get_error_code();
-		$prefix = 'ran_wp_release_updater_';
-		if ( str_starts_with( $code, $prefix ) && RequestProtocolValidator::is_native_failure_code( substr( $code, strlen( $prefix ) ) ) ) {
+		if ( self::is_owned_wp_error( $result ) ) {
 			return;
 		}
 		$this->attempt_outcome = array(
 			'outcome'        => 'unverified_install_result',
 			'source'         => 'wordpress',
-			'wordpress_code' => RequestProtocolValidator::screen_wordpress_code( $code ),
+			'wordpress_code' => RequestProtocolValidator::screen_wordpress_code( (string) $result->get_error_code() ),
 		);
+	}
+
+	private static function is_owned_wp_error( \WP_Error $error ): bool {
+		$code   = (string) $error->get_error_code();
+		$prefix = 'ran_wp_release_updater_';
+		if ( ! str_starts_with( $code, $prefix ) ) {
+			return false;
+		}
+		$suffix = substr( $code, strlen( $prefix ) );
+		return 'confirmation_changed' === $suffix || RequestProtocolValidator::is_native_failure_code( $suffix );
 	}
 	/** Finalization is deliberately after Core rollback and backup cleanup. */
 	public function finalize_pending_install(): void {
@@ -2612,9 +2733,12 @@ final class NativePackageUpdater {
 	 * @param (\Closure(): void)|null $on_discovery
 	 * @param RejectedCandidate|null  $newest_rejection
 	 * @param-out RejectedCandidate|null $newest_rejection
+	 * @param CheckFault|null         $check_fault
+	 * @param-out CheckFault|null     $check_fault
 	 */
-	private function discover( string $installed, string &$reason = '', ?\Closure $on_discovery = null, bool &$search_exhausted = false, ?array &$newest_rejection = null ): ?IdentityDescriptor {
+	private function discover( string $installed, string &$reason = '', ?\Closure $on_discovery = null, bool &$search_exhausted = false, ?array &$newest_rejection = null, ?array &$check_fault = null ): ?IdentityDescriptor {
 		$newest_rejection     = null;
+		$check_fault          = null;
 		$reason               = 'release_list_failed';
 		$search_exhausted     = false;
 		$rejected             = false;
@@ -2635,13 +2759,8 @@ final class NativePackageUpdater {
 			$listed     = $this->adapter->list_releases();
 			$candidates = $listed['candidates'] ?? null;
 		} catch ( \Throwable $failure ) {
+			$check_fault                               = self::check_fault_from_throwable( $failure );
 			$reason                                    = $failure instanceof ReleaseFailure && in_array( $failure->release_code, array( 'rate_limited', 'repository_identity_changed' ), true ) ? $failure->release_code : 'release_list_failed';
-			$this->status['candidate_validation_code'] = 'release_list_failed';
-			return null;
-		}
-		$rate_limit = $listed['rate_limit'] ?? null;
-		if ( is_array( $rate_limit ) && true === ( $rate_limit['limited'] ?? null ) ) {
-			$reason                                    = 'rate_limited';
 			$this->status['candidate_validation_code'] = 'release_list_failed';
 			return null;
 		}
@@ -2684,8 +2803,10 @@ final class NativePackageUpdater {
 					self::record_candidate_rejection( $newest_rejection, $candidate['version'], 'candidate_inspection_failed', $failure );
 					continue;
 				}
+				$check_fault = self::check_fault_from_throwable( $failure );
 				return null;
-			} catch ( \Throwable ) {
+			} catch ( \Throwable $failure ) {
+				$check_fault                               = self::check_fault_from_throwable( $failure );
 				$reason                                    = 'candidate_inspection_failed';
 				$this->status['candidate_validation_code'] = 'candidate_inspection_failed';
 				return null;
@@ -2699,6 +2820,7 @@ final class NativePackageUpdater {
 				return null;
 			}
 			$newest_rejection                          = null;
+			$check_fault                               = null;
 			$this->status['candidate_validation_code'] = null;
 			$this->descriptor                          = $descriptor;
 			if ( $this->native_discovery_reuse && $this->live() && $this->discovery_epoch === $discovery_epoch ) {
@@ -2709,9 +2831,16 @@ final class NativePackageUpdater {
 			}
 			return $this->live() ? $descriptor : null;
 		}
-		if ( false === ( $listed['not_modified'] ?? null ) ) {
+		if ( true === ( $listed['not_modified'] ?? null ) ) {
+			if ( ! $rejected ) {
+				$check_fault = self::check_fault( 'not_modified' );
+			}
+		} elseif ( false === ( $listed['not_modified'] ?? null ) ) {
 			if ( true === ( $listed['search_exhausted'] ?? null ) ) {
 				$search_exhausted = true;
+				if ( ! $rejected ) {
+					$check_fault = self::check_fault( 'search_exhausted' );
+				}
 			} elseif ( ! $rejected && false === ( $listed['search_exhausted'] ?? null ) ) {
 				$reason = array() === $candidates ? 'no_candidates' : 'no_newer_candidate';
 			}
@@ -2877,22 +3006,28 @@ final class NativePackageUpdater {
 	 * @param (\Closure(string,string): void)|null $on_allocate
 	 * @return OwnedCopy|null
 	 */
-	private function validated_copy( string $path, IdentityDescriptor $descriptor, ?\Closure $on_allocate, string &$failure ): ?array {
+	private function validated_copy( string $path, IdentityDescriptor $descriptor, ?\Closure $on_allocate, string &$failure, ?string &$failure_reason = null ): ?array {
+		$failure_reason = null;
 		try {
 			$proof = $this->validator->validate( $descriptor, $this->archive_policy, $path );
 		} catch ( \Throwable ) {
 			return null;
 		}
 		if ( ! $proof->is_valid() ) {
-			$failure = $proof->code();
+			$failure        = $proof->code();
+			$failure_reason = $proof->reason() ?? $proof->code();
 			return null;
 		}
 		$this->remember_candidate_headers( $descriptor, $proof );
 		$copy_failure = null;
-		$copy         = $this->archive_store->copy( $path, $descriptor, $on_allocate, $copy_failure );
+		$copy_reason  = null;
+		$copy         = $this->archive_store->copy( $path, $descriptor, $on_allocate, $copy_failure, $copy_reason );
 		if ( null === $copy ) {
 			if ( is_string( $copy_failure ) ) {
 				$failure = $copy_failure;
+			}
+			if ( is_string( $copy_reason ) ) {
+				$failure_reason = $copy_reason;
 			}
 			return null;
 		}
@@ -3075,11 +3210,12 @@ final class NativePackageUpdater {
 			throw $lock_error;
 		}
 	}
-	private function fail_pending( string $code, bool $force = false ): mixed {
+	/** @param CheckFault|null $fault */
+	private function fail_pending( string $code, bool $force = false, ?string $reason = null, ?string $detail = null, ?string $stage = null, ?array $fault = null ): mixed {
 		if ( null !== $this->exact_install && null === $this->exact_install->download_failure ) {
 			$this->exact_install->download_failure = $code;
 		}
-		$error = $this->failure( $code );
+		$error = $this->failure( $code, true, $reason, $detail, $stage, $fault );
 		$this->clear_pending( true, $force );
 		return $error;
 	}
@@ -3110,7 +3246,16 @@ final class NativePackageUpdater {
 	private function native_failure_code( string $code, string $fallback ): string {
 		return RequestProtocolValidator::is_native_failure_code( $code ) ? $code : $fallback;
 	}
-	private function failure( string $code, bool $record_attempt = true ): mixed {
+	/** @param CheckFault|null $fault */
+	private function failure(
+		string $code,
+		bool $record_attempt = true,
+		?string $reason = null,
+		?string $detail = null,
+		?string $stage = null,
+		?array $fault = null,
+		?string $wordpress_code = null
+	): mixed {
 		// An older broker can elect this runtime while still validating protocol 11 with its original code list.
 		$diagnostic = match ( $code ) {
 			'archive_encrypted',
@@ -3148,7 +3293,154 @@ final class NativePackageUpdater {
 			default => $code,
 		};
 		$this->diagnose( $this->native_failure_code( $code, $diagnostic ), null, $record_attempt );
-		return class_exists( '\\WP_Error' ) ? new \WP_Error( 'ran_wp_release_updater_' . $code, 'The update operation was not admitted.' ) : false;
+		$resolved_reason  = ( null !== $reason && FailureText::identifier( $reason ) === $reason ) ? $reason : $code;
+		$screened_detail  = null !== $detail ? FailureText::strict( $detail, ReleaseRejection::MAX_DETAIL ) : null;
+		$screened_wp_code = null !== $wordpress_code ? RequestProtocolValidator::screen_wordpress_code( $wordpress_code ) : null;
+		if ( function_exists( 'do_action' ) ) {
+			try {
+				do_action(
+					'ran_wp_release_updater_operation_failed_v1',
+					array(
+						'target_type'        => $this->target_type,
+						'installed_identity' => $this->installed_identity,
+						'stage'              => $stage ?? self::default_failure_stage( $code ),
+						'failure_code'       => $code,
+						'reason'             => $resolved_reason,
+						'detail'             => $screened_detail,
+						'wordpress_code'     => $screened_wp_code,
+						'fault'              => $fault,
+					)
+				);
+				// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must not suppress the native WP_Error or prevent pending cleanup.
+			} catch ( \Throwable ) {
+			}
+		}
+		$data = array(
+			'reason' => $resolved_reason,
+			'detail' => $screened_detail,
+		);
+		if ( null !== $screened_wp_code ) {
+			$data['wordpress_code'] = $screened_wp_code;
+		}
+		return class_exists( '\\WP_Error' ) ? new \WP_Error( 'ran_wp_release_updater_' . $code, self::failure_message( $code ), $data ) : false;
+	}
+
+	/** @return CheckFault */
+	private static function check_fault( string $code, ?int $retry_after = null ): array {
+		return array( 'code' => $code ) + ReleaseFailure::normalize_fault( array(), $code, $retry_after );
+	}
+
+	/** @return CheckFault */
+	private static function check_fault_from_throwable( \Throwable $failure ): array {
+		if ( ! $failure instanceof ReleaseFailure ) {
+			return self::check_fault( 'operation_failed' );
+		}
+		$code = ReleaseFailure::valid_code( $failure->release_code ) ? $failure->release_code : 'operation_failed';
+		return array( 'code' => $code ) + ( $failure->fault ?? ReleaseFailure::normalize_fault( array(), $code, $failure->retry_after ) );
+	}
+
+	private static function default_failure_stage( string $code ): string {
+		return match ( $code ) {
+			'policy_blocked',
+			'runtime_liveness_lost',
+			'unverified_pre_download',
+			'unverified_pre_download_result',
+			'binding_fence_lost',
+			'target_is_working_copy',
+			'confirmation_changed',
+			'runtime_package_identity_invalid',
+			'installed_file_changed',
+			'installed_file_missing',
+			'installed_file_not_regular',
+			'installed_file_outside_root',
+			'installed_file_symlink',
+			'installed_file_unreadable',
+			'installed_header_ambiguous',
+			'installed_header_invalid',
+			'installed_header_missing',
+			'installed_requirement_incompatible',
+			'installed_update_uri_mismatch' => 'admission',
+			'acquisition_failed',
+			'remote_release_changed',
+			'download_digest_mismatch',
+			'download_size_mismatch' => 'acquire',
+			'acquisition_identity_invalid',
+			'archive_changed_before_extraction',
+			'archive_encrypted',
+			'archive_entry_limit',
+			'archive_entry_unreadable',
+			'archive_file_identity_mismatch',
+			'archive_header_duplicate',
+			'archive_header_missing',
+			'archive_header_unreadable',
+			'archive_metadata_identity_mismatch',
+			'archive_path_duplicate',
+			'archive_path_unsafe',
+			'archive_php_requirement_incompatible',
+			'archive_root_mismatch',
+			'archive_size_limit',
+			'archive_target_policy_invalid',
+			'archive_unreadable',
+			'archive_update_uri_mismatch',
+			'archive_version_mismatch',
+			'archive_wordpress_requirement_incompatible',
+			'archive_zip_extension_unavailable' => 'verify',
+			default => 'install',
+		};
+	}
+
+	/** Returns a fixed per-code English fallback message; never embeds raw exception or archive text. */
+	private static function failure_message( string $code ): string {
+		return match ( $code ) {
+			'policy_blocked' => 'Updates are disabled for this package.',
+			'runtime_liveness_lost' => 'The release updater runtime is no longer active for this request.',
+			'unverified_pre_download' => 'The update package could not be admitted before download.',
+			'unverified_pre_download_result' => 'Another update handler returned an unverified pre-download result.',
+			'binding_fence_lost' => 'The update lock could not be established or retained.',
+			'target_is_working_copy' => 'Version-control working copies cannot be overwritten by release updates.',
+			'remote_release_changed' => 'The remote release changed after it was offered.',
+			'acquisition_failed' => 'The release package could not be acquired or prepared in temporary storage.',
+			'acquisition_identity_invalid' => 'The acquired release archive failed package identity verification.',
+			'download_digest_mismatch' => 'The release archive did not match its expected SHA-256 digest.',
+			'download_size_mismatch' => 'The release archive did not match its expected byte size.',
+			'archive_changed_before_extraction' => 'The verified release archive changed before extraction.',
+			'staged_package_identity_invalid' => 'The extracted package did not match the expected package identity or headers.',
+			'unverified_pre_install' => 'The update package did not satisfy pre-install verification checks.',
+			'unverified_install_result' => 'WordPress did not return a verified installation result.',
+			'runtime_package_identity_invalid' => 'The installed package identity or headers could not be verified.',
+			'confirmation_changed' => 'The installed package or confirmed release changed before installation.',
+			'archive_encrypted' => 'Encrypted release archives are not supported.',
+			'archive_entry_limit' => 'The release archive exceeds the maximum allowed entry count.',
+			'archive_entry_unreadable' => 'An entry inside the release archive could not be read.',
+			'archive_file_identity_mismatch' => 'The local archive file identity changed during verification.',
+			'archive_header_duplicate' => 'The release archive contains duplicate package header files.',
+			'archive_header_missing' => 'The release archive does not contain the expected package header file.',
+			'archive_header_unreadable' => 'The package header file inside the release archive could not be read.',
+			'archive_metadata_identity_mismatch' => 'The release archive package metadata does not match the installed package.',
+			'archive_path_duplicate' => 'The release archive contains duplicate entry paths.',
+			'archive_path_unsafe' => 'The release archive contains an unsafe entry path or entry type.',
+			'archive_php_requirement_incompatible' => 'The release requires a newer PHP version than this site runs.',
+			'archive_root_mismatch' => 'The release archive root directory does not match the installed package.',
+			'archive_size_limit' => 'The release archive exceeds the expanded size or compression ratio limit.',
+			'archive_target_policy_invalid' => 'The release archive does not satisfy the target package policy.',
+			'archive_unreadable' => 'The release archive could not be opened as a valid ZIP file.',
+			'archive_update_uri_mismatch' => 'The release archive Update URI does not match the configured repository.',
+			'archive_version_mismatch' => 'The release archive header version does not match the selected release.',
+			'archive_wordpress_requirement_incompatible' => 'The release requires a newer WordPress version than this site runs.',
+			'archive_zip_extension_unavailable' => 'The PHP ZipArchive extension is required to verify release archives.',
+			'installed_file_changed' => 'The installed package header file changed during verification.',
+			'installed_file_missing' => 'The installed package header file could not be found.',
+			'installed_file_not_regular' => 'The installed package header path is not a regular file.',
+			'installed_file_outside_root' => 'The installed package header path is outside the allowed directory.',
+			'installed_file_symlink' => 'The installed package header file must not be a symbolic link.',
+			'installed_file_unreadable' => 'The installed package header file could not be read.',
+			'installed_header_ambiguous' => 'The installed package contains duplicate header declarations.',
+			'installed_header_invalid' => 'The installed package contains invalid header values.',
+			'installed_header_missing' => 'The installed package is missing required header fields.',
+			'installed_requirement_incompatible' => 'The installed package requirements are incompatible with this runtime.',
+			'installed_update_uri_mismatch' => 'The installed package Update URI does not match the configured repository.',
+			default => 'The update operation was not admitted.',
+		};
 	}
 	private function direct_filesystem(): bool {
 		return SelectedRuntimeState::direct_filesystem_available(); }

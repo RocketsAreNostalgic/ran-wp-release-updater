@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Dependency;
 
 use InvalidArgumentException;
+use Throwable;
 
 /** Pure package folder names and repository subdirectories; no destination policy. */
 final class PackageDirectory {
@@ -36,7 +37,14 @@ final class PackageDirectory {
 			: substr( $identifier, 0, $separator );
 	}
 
-	/** Optional subdirectory; throws InvalidArgumentException with a fixed message. */
+	/**
+	 * Optional subdirectory; throws InvalidArgumentException with a fixed message.
+	 *
+	 * Preserves the closed-reason InvalidRepositoryPathException as $previous
+	 * when path validation rejects a non-empty or control-character string.
+	 *
+	 * @throws InvalidArgumentException When the value is not null, space-only or a safe relative path.
+	 */
 	public static function normalize( mixed $value ): ?string {
 		if ( null === $value ) {
 			return null;
@@ -45,16 +53,18 @@ final class PackageDirectory {
 			throw self::invalid();
 		}
 		if ( '' === trim( $value ) ) {
-			if ( 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
-				throw self::invalid();
+			if ( 0 !== preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+				$invalid = self::invalid( new InvalidRepositoryPathException( 'path_control_character' ) );
+				throw $invalid;
 			}
 			return null;
 		}
 
 		try {
 			return RepositoryRelativePath::normalize( $value );
-		} catch ( InvalidArgumentException ) {
-			throw self::invalid();
+		} catch ( InvalidArgumentException $previous ) {
+			$invalid = self::invalid( $previous );
+			throw $invalid;
 		}
 	}
 
@@ -112,7 +122,8 @@ final class PackageDirectory {
 		return self::collision_key( $first ) === self::collision_key( $second );
 	}
 
-	private static function invalid(): InvalidArgumentException {
-		return new InvalidArgumentException( 'The package subdirectory must be a normalized relative path.' );
+	private static function invalid( ?Throwable $previous = null ): InvalidArgumentException {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed message carries no input data; previous preserves the closed-reason repository path failure.
+		return new InvalidArgumentException( 'The package subdirectory must be a normalized relative path.', 0, $previous );
 	}
 }

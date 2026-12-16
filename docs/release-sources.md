@@ -79,7 +79,7 @@ Each entry's `detail` is `null` or one short printable-ASCII string (at most 120
 | `download_digest_mismatch` | none |
 | `archive_unreadable`, `archive_encrypted`, `archive_entry_limit`, `archive_path_duplicate` | none |
 | `archive_size_limit`, `archive_path_unsafe` | closed `ArchiveSafety` or UTF-8 normalization rule identifier (never archive text), or none |
-| `archive_root_not_single` | none (more than one top-level folder, or a loose top-level file; the folder name is not compared with an expected slug at inspection) |
+| `archive_root_not_single` | none (empty archive, more than one top-level folder, or a loose top-level file; the folder name is not compared with an expected slug at inspection) |
 | `no_package_header` | none (no plugin main file or `style.css` header) |
 | `package_type_mismatch` | none (archive contains a theme header for a plugin source, or a plugin header for a theme source, and no valid header of the expected type) |
 | `header_plugin_ambiguous` | none (more than one plugin main file) |
@@ -126,12 +126,26 @@ The fingerprint is opaque. Store and replay it unchanged; do not parse it or bui
 | `repository_identity_changed` | The live repository at the configured locator no longer matches the bound stable repository identity |
 | `release_unavailable` | The concrete release/commit/asset is absent; discovery may choose another candidate where appropriate |
 | `package_incompatible` | The candidate/release ZIP does not satisfy the package contract; discovery may choose another candidate |
-| `rate_limited` | Retry is caller-owned; `retry_after` is an integer from 1 to 86,400 seconds |
+| `rate_limited` | Retry is caller-owned; `retry_after` is an integer from 1 to 86,400 seconds (clamped when a provider delay exceeds one day), or `null` when the provider supplied no usable retry timing (pair matching runtime and facade versions to receive untimed `retry_after: null`; older bundled facades require an integer and fall back to `operation_failed`) |
 | `operation_failed` | Network, malformed provider response, provider/server failure, or another non-recoverable operation failure |
 | `release_changed` | `acquire()` found that the release no longer matches the fingerprint retained from inspection |
 | `cleanup_failed` | The primary operation succeeded or had no stronger error, but owned temporary bytes could not be discharged safely |
 
 Provider-specific HTTP details are intentionally mapped into these neutral codes. For GitHub, ordinary authorization failures remain distinct from rate limits; a rate-limit response is not silently treated as a missing release. `repository_identity_changed` was added to the failure-code set in pre-release `1.0.0-beta.27` and is also propagated as the `reason` on native check events (`ran_wp_release_updater_check_completed_v1`) and read-only/refresh check reports.
+
+### Additive structured failure reasons (native hooks and `WP_Error` data)
+
+Without changing the five-key (or opt-in six-key) `releases()` envelope, the `status()` / `diagnostics()` shapes, or `runtime_protocol` `12`, native hooks (`ran_wp_release_updater_check_completed_v2` and `ran_wp_release_updater_operation_failed_v1`) and native `WP_Error` data carry closed, screened failure reasons:
+
+| Surface | Closed reasons |
+| --- | --- |
+| Transport & redirects | `http_timeout`, `dns_failed`, `tls_failed`, `transport_other`, `redirect_blocked`, `signed_url_expired` |
+| HTTP & rate limiting | `http_401`, `http_403`, `http_404`, `http_422`, `http_5xx`, `rate_limited`, `rate_limited_secondary` (with bounded `http_status`, `retry_after` `1..86400` or `null`, `reset_at`, `remaining`, `credential_present`) |
+| Credentials & responses | `credential_resolver_failed`, `credential_format_invalid`, `response_invalid`, `repository_identity_changed` |
+| Check listing states (`v2`) | `search_exhausted`, `not_modified` (while `v1` keeps its allow-listed `release_list_failed`) |
+| Archive, custody & install | `archive_empty` (mapped to `archive_root_mismatch` / `archive_root_not_single`), `archive_root_unexpected`, `archive_root_multiple`, `archive_root_loose_file`, `zip_*` / `archive_open_failed`, `ArchiveSafety` path/type/size identifiers, `temp_unwritable`, `cleanup_incomplete`, `core_install_error` (with screened `wordpress_code`) |
+
+Every non-closed detail value is screened whole with `FailureText::strict()` before bounding to 120 bytes and dropped (never redacted) on failure. Raw exception text, URLs, credentials, filesystem paths, and markup never travel in reasons or details.
 
 ## Conditional listing and caller-owned cache
 

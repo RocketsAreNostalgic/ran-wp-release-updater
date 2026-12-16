@@ -19,7 +19,10 @@ final class ArchiveScanner {
 		}
 		$count_failure = ArchiveSafety::entry_count_failure( $zip->numFiles ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ZipArchive exposes this native extension property.
 		if ( null !== $count_failure ) {
-			return ArchiveScanResult::blocked( $count_failure );
+			return ArchiveScanResult::blocked(
+				'archive_empty' === $count_failure ? 'archive_root_mismatch' : $count_failure,
+				$count_failure
+			);
 		}
 
 		$root              = null;
@@ -79,12 +82,14 @@ final class ArchiveScanner {
 
 			$parts  = explode( '/', $normalized_path );
 			$root ??= $parts[0];
-			if (
-				( null !== $expected_root && ! hash_equals( $expected_root, $parts[0] ) )
-				|| ! hash_equals( $root, $parts[0] )
-				|| ( 1 === count( $parts ) && ! $directory )
-			) {
-				return ArchiveScanResult::blocked( 'archive_root_mismatch' );
+			if ( null !== $expected_root && ! hash_equals( $expected_root, $parts[0] ) ) {
+				return ArchiveScanResult::blocked( 'archive_root_mismatch', 'archive_root_unexpected' );
+			}
+			if ( ! hash_equals( $root, $parts[0] ) ) {
+				return ArchiveScanResult::blocked( 'archive_root_mismatch', 'archive_root_multiple' );
+			}
+			if ( 1 === count( $parts ) && ! $directory ) {
+				return ArchiveScanResult::blocked( 'archive_root_mismatch', 'archive_root_loose_file' );
 			}
 
 			$entries[]           = array(
@@ -109,7 +114,7 @@ final class ArchiveScanner {
 		}
 
 		if ( null === $root ) {
-			return ArchiveScanResult::blocked( 'archive_entry_limit' );
+			return ArchiveScanResult::blocked( 'archive_root_mismatch', 'archive_empty' );
 		}
 
 		return ArchiveScanResult::ready( $root, $entries );

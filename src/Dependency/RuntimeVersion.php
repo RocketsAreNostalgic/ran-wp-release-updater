@@ -22,7 +22,7 @@ final class RuntimeVersion {
 	public static function php( string $value ): ?string {
 		// The PHP_BUILD lookahead reserves upstream stage spellings, including malformed serials.
 		$pattern = '/\A' . self::CORE . '(?:[-~]?(' . self::PHP_STAGE . ')' . self::SERIAL . ')?(?:' . self::PHP_BUILD . ')?\z/i';
-		if ( strlen( $value ) > self::MAX_BYTES || 1 !== preg_match( $pattern, $value, $matches, PREG_UNMATCHED_AS_NULL ) ) {
+		if ( strlen( $value ) > self::MAX_BYTES || 1 !== \preg_match( $pattern, $value, $matches, PREG_UNMATCHED_AS_NULL ) ) {
 			return null;
 		}
 
@@ -35,7 +35,7 @@ final class RuntimeVersion {
 	 */
 	public static function wordpress( string $value ): ?string {
 		$pattern = '/\A' . self::CORE . '(?:-(?:(alpha|beta|rc)' . self::SERIAL . '(?:-[1-9][0-9]*)?(?:-src)?|(src)))?\z/i';
-		if ( strlen( $value ) > self::MAX_BYTES || 1 !== preg_match( $pattern, $value, $matches, PREG_UNMATCHED_AS_NULL ) ) {
+		if ( strlen( $value ) > self::MAX_BYTES || 1 !== \preg_match( $pattern, $value, $matches, PREG_UNMATCHED_AS_NULL ) ) {
 			return null;
 		}
 

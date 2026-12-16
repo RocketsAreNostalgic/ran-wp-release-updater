@@ -1821,6 +1821,103 @@ PHP;
 		);
 	}
 
+	public function test_empty_valid_zip_maps_archive_empty_cleanly_across_inspection_and_install_validation(): void {
+		$empty_zip = tempnam( sys_get_temp_dir(), 'ran-empty-zip-' );
+		self::assertIsString( $empty_zip );
+		$this->archives[] = $empty_zip;
+		// Standard 22-byte ZIP End of Central Directory record (zero entries, valid ZIP archive).
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write an exact empty valid ZIP fixture to verify archive_empty mapping end to end.
+		file_put_contents( $empty_zip, "PK\x05\x06" . str_repeat( "\x00", 18 ) );
+
+		$validator   = new PackageIdentityValidator();
+		$prospective = $this->prospective_plugin( $empty_zip );
+		$this->assert_rejected( $prospective, 'archive_root_not_single', null, true );
+		if ( ! isset( $prospective['rejections'] ) ) {
+			self::fail( 'Expected rejections in prospective plugin inspection.' );
+		}
+		self::assertSame(
+			array(
+				array(
+					'reason' => 'archive_root_not_single',
+					'detail' => null,
+				),
+			),
+			\RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection::normalize_list( $prospective['rejections'] )
+		);
+
+		$validated = $validator->validate(
+			$this->descriptor( $empty_zip, 'plugin', 'example-plugin/example-plugin.php' ),
+			$this->policy( 'plugin', 'example-plugin', 'example-plugin.php', 'Example Plugin' ),
+			$empty_zip
+		);
+		self::assertFalse( $validated->is_valid() );
+		self::assertSame( 'archive_root_mismatch', $validated->code() );
+		self::assertSame( 'archive_empty', $validated->reason() );
+	}
+
+	public function test_validated_package_exports_finer_archive_and_zip_open_reasons(): void {
+		$validator = new PackageIdentityValidator();
+		$policy    = $this->policy( 'plugin', 'example-plugin', 'example-plugin.php', 'Example Plugin' );
+
+		$not_zip = tempnam( sys_get_temp_dir(), 'ran-not-zip-' );
+		self::assertIsString( $not_zip );
+		$this->archives[] = $not_zip;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write a non-ZIP payload to assert closed ZipArchive::open() error mapping.
+		file_put_contents( $not_zip, 'not a zip archive at all' );
+		$open_failed = $validator->validate(
+			$this->descriptor( $not_zip, 'plugin', 'example-plugin/example-plugin.php' ),
+			$policy,
+			$not_zip
+		);
+		self::assertSame( 'archive_unreadable', $open_failed->code() );
+		self::assertSame( 'zip_not_archive', $open_failed->reason() );
+
+		$dot_segment = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+				'example-plugin/../escape.php'      => '<?php return true;',
+			)
+		);
+		$unsafe      = $validator->validate(
+			$this->descriptor( $dot_segment, 'plugin', 'example-plugin/example-plugin.php' ),
+			$policy,
+			$dot_segment
+		);
+		self::assertSame( 'archive_path_unsafe', $unsafe->code() );
+		self::assertSame( 'path_dot_segment', $unsafe->reason() );
+
+		$wrong_root  = $this->archive( array( 'other-root/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ) ) );
+		$root_result = $validator->validate(
+			$this->descriptor( $wrong_root, 'plugin', 'example-plugin/example-plugin.php' ),
+			$policy,
+			$wrong_root
+		);
+		self::assertSame( 'archive_root_mismatch', $root_result->code() );
+		self::assertSame( 'archive_root_unexpected', $root_result->reason() );
+
+		$loose_file   = $this->archive( array( 'example-plugin' => 'loose file payload' ) );
+		$loose_result = $validator->validate(
+			$this->descriptor( $loose_file, 'plugin', 'example-plugin/example-plugin.php' ),
+			$policy,
+			$loose_file
+		);
+		self::assertSame( 'archive_root_mismatch', $loose_result->code() );
+		self::assertSame( 'archive_root_loose_file', $loose_result->reason() );
+
+		$dup_header = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/",
+			)
+		);
+		$dup_result = $validator->validate(
+			$this->descriptor( $dup_header, 'plugin', 'example-plugin/example-plugin.php' ),
+			$policy,
+			$dup_header
+		);
+		self::assertSame( 'archive_metadata_identity_mismatch', $dup_result->code() );
+		self::assertSame( 'header_duplicate', $dup_result->reason() );
+	}
+
 	/** @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null */
 	private function prospective_plugin( string $archive ): ?array {
 		return ( new PackageIdentityValidator() )->inspect_prospective(

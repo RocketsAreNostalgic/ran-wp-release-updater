@@ -63,15 +63,17 @@ final class GitHubApiClient {
 				return $response;
 			}
 			if ( $redirects >= 1 ) {
-				throw new RuntimeException( 'The GitHub redirect limit was exceeded.' );
+				throw new GitHubReleaseReadUnavailable( 'The GitHub redirect limit was exceeded.', 0, null, 'redirect_blocked' );
 			}
 			if ( null !== $filename ) {
 				self::reset_stream_target( $filename );
 			}
 
-			$next_url = self::validated_redirect_url( self::response_header( $response, 'location' ) );
+			$redirect_reason = null;
+			$next_url        = self::validated_redirect_url( self::response_header( $response, 'location' ), $redirect_reason );
 			if ( null === $next_url ) {
-				throw new RuntimeException( 'The GitHub redirect is unsafe.' );
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+				throw new GitHubReleaseReadUnavailable( 'The GitHub redirect is unsafe.', 0, null, $redirect_reason ?? 'redirect_blocked' );
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
 			$next_host = strtolower( (string) parse_url( $next_url, PHP_URL_HOST ) );
@@ -95,7 +97,7 @@ final class GitHubApiClient {
 			$status = (int) $status;
 		}
 		if ( ! is_int( $status ) || $status < 100 || $status > 599 ) {
-			throw new RuntimeException( 'The GitHub response status is invalid.' );
+			throw new GitHubReleaseReadUnavailable( 'The GitHub response status is invalid.', 0, null, 'response_invalid' );
 		}
 		return $status;
 	}
@@ -116,7 +118,7 @@ final class GitHubApiClient {
 		}
 		$body = wp_remote_retrieve_body( $response );
 		if ( ! is_string( $body ) || strlen( $body ) > $limit ) {
-			throw new RuntimeException( 'The GitHub response body is invalid.' );
+			throw new GitHubReleaseReadUnavailable( 'The GitHub response body is invalid.', 0, null, 'response_invalid' );
 		}
 		return $body;
 	}
@@ -147,7 +149,8 @@ final class GitHubApiClient {
 		}
 		$response = wp_safe_remote_get( $url, $args );
 		if ( is_wp_error( $response ) || ! is_array( $response ) ) {
-			throw new GitHubReleaseReadUnavailable( 'The GitHub request failed.' );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			throw new GitHubReleaseReadUnavailable( 'The GitHub request failed.', 0, null, self::classify_transport_error( $response ) );
 		}
 		self::response_code( $response );
 		if ( null === $filename ) {
@@ -189,7 +192,40 @@ final class GitHubApiClient {
 		}
 	}
 
-	private static function validated_redirect_url( ?string $url ): ?string {
+	/** Classifies a WordPress HTTP failure into a closed transport reason without echoing raw text. */
+	private static function classify_transport_error( mixed $response ): string {
+		if ( ! $response instanceof \WP_Error ) {
+			return 'transport_other';
+		}
+		$code    = strtolower( (string) $response->get_error_code() );
+		$message = is_callable( array( $response, 'get_error_message' ) ) ? strtolower( (string) $response->get_error_message() ) : '';
+		if (
+			str_contains( $code, 'timeout' )
+			|| str_contains( $code, 'timed_out' )
+			|| 1 === preg_match( '/\bcurl error 28\b|operation timed out|timed out|\btimeout\b/', $message )
+		) {
+			return 'http_timeout';
+		}
+		if (
+			str_contains( $code, 'dns' )
+			|| str_contains( $code, 'resolve' )
+			|| 1 === preg_match( '/\bcurl error 6\b|could(?: not|n\'t) resolve host|name or service not known|nodename nor servname|temporary failure in name resolution|getaddrinfo/', $message )
+		) {
+			return 'dns_failed';
+		}
+		if (
+			str_contains( $code, 'ssl' )
+			|| str_contains( $code, 'tls' )
+			|| str_contains( $code, 'cert' )
+			|| 1 === preg_match( '/\bcurl error (?:35|51|58|59|60|66|77|80|83|90|91)\b|\b(?:ssl|tls)\b|certificate/', $message )
+		) {
+			return 'tls_failed';
+		}
+		return 'transport_other';
+	}
+
+	private static function validated_redirect_url( ?string $url, ?string &$reason = null ): ?string {
+		$reason = null;
 		if (
 			null === $url
 			|| '' === $url
@@ -198,6 +234,7 @@ final class GitHubApiClient {
 			|| ! function_exists( 'wp_http_validate_url' )
 			|| false === wp_http_validate_url( $url )
 		) {
+			$reason = 'redirect_blocked';
 			return null;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
@@ -211,14 +248,19 @@ final class GitHubApiClient {
 			|| ( isset( $parts['port'] ) && 443 !== $parts['port'] )
 			|| isset( $parts['fragment'] )
 		) {
+			$reason = 'redirect_blocked';
 			return null;
 		}
 		$host = strtolower( $parts['host'] );
 		if (
 			false !== filter_var( $host, FILTER_VALIDATE_IP )
 			|| ( self::API_HOST !== $host && ! in_array( $host, self::RELEASE_ASSET_HOSTS, true ) )
-			|| self::signed_url_expired( (string) ( $parts['query'] ?? '' ) )
 		) {
+			$reason = 'redirect_blocked';
+			return null;
+		}
+		if ( self::signed_url_expired( (string) ( $parts['query'] ?? '' ) ) ) {
+			$reason = 'signed_url_expired';
 			return null;
 		}
 		return $url;

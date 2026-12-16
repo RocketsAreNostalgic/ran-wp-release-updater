@@ -6,6 +6,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
 
 use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
+use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseReadUnavailable;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 
@@ -41,17 +43,16 @@ final class GitHubResponseRoutingTest extends TestCase {
 	public function test_listing_rate_facts_stop_on_the_first_and_second_page(): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 429, null, array( 'retry-after' => '12' ) ) );
-		$first                           = $this->service()->list_releases();
-		self::assertSame( array(), $first['candidates'] );
-		self::assertSame(
-			array(
-				'limited'     => true,
-				'remaining'   => null,
-				'reset_at'    => null,
-				'retry_after' => 12,
-			),
-			$first['rate_limit']
-		);
+		try {
+			$this->service()->list_releases();
+			self::fail( 'Expected rate_limited failure on page 1.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'rate_limited', $failure->release_code );
+			self::assertSame( 12, $failure->retry_after );
+			self::assertSame( 'rate_limited', $failure->fault['reason'] ?? null );
+			self::assertSame( 429, $failure->fault['http_status'] ?? null );
+			self::assertFalse( $failure->fault['credential_present'] ?? true );
+		}
 		self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 		self::assertSame( array(), $GLOBALS['ran_github_responses'] );
 
@@ -64,9 +65,15 @@ final class GitHubResponseRoutingTest extends TestCase {
 		$GLOBALS['ran_github_requests'] = array();
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 200, $page ), $this->response( 429, null, array( 'retry-after' => '13' ) ) );
-		$second                          = $this->service()->list_releases();
-		self::assertTrue( $second['rate_limit']['limited'] );
-		self::assertSame( 13, $second['rate_limit']['retry_after'] );
+		try {
+			$this->service()->list_releases();
+			self::fail( 'Expected rate_limited failure on page 2.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'rate_limited', $failure->release_code );
+			self::assertSame( 13, $failure->retry_after );
+			self::assertSame( 'rate_limited', $failure->fault['reason'] ?? null );
+			self::assertSame( 429, $failure->fault['http_status'] ?? null );
+		}
 		self::assertCount( 2, $GLOBALS['ran_github_requests'] );
 		self::assertStringContainsString( 'page=2', $GLOBALS['ran_github_requests'][1][0] );
 		self::assertSame( array(), $GLOBALS['ran_github_responses'] );
@@ -81,7 +88,7 @@ final class GitHubResponseRoutingTest extends TestCase {
 	public function test_inspection_recognizes_explicit_secondary_rate_limits( string $retry ): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled HTTP response fixture for this inspection.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 403, null, array( 'retry-after' => $retry ) ) );
-		$this->assert_failure( fn() => $this->service()->inspect_installed( 'repository/repository.php', '7', 'v1.2.3' ), 'rate_limited', 1, 900 );
+		$this->assert_failure( fn() => $this->service()->inspect_installed( 'repository/repository.php', '7', 'v1.2.3' ), 'rate_limited', 1, null );
 	}
 	/** @return array<string,array{string}> */
 	public static function secondary_retry_headers(): array {
@@ -256,7 +263,139 @@ final class GitHubResponseRoutingTest extends TestCase {
 		$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $this->response( 200, $this->release( 7, 'v1.2.3' ) ), array_replace( $this->response( 200, null ), array( 'body' => str_repeat( 'a', 40 ) ) ) );
 		return $this->service()->inspect_installed( installed_package_identity: 'repository/repository.php', release_identity: '7', expected_tag: 'v1.2.3' );
 	}
-	private function service(): GitHubReleaseService {
+	public function test_transport_http_and_credential_fault_classification_never_leaks_secrets(): void {
+		$transport_cases = array(
+			'timeout code'    => array( new \WP_Error( 'http_request_timeout', 'Timed out fetching https://user:ghp_secret@api.github.com/repos/private' ), 'http_timeout' ),
+			'timeout curl 28' => array( new \WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 10000 milliseconds with Bearer ghp_123456' ), 'http_timeout' ),
+			'dns curl 6'      => array( new \WP_Error( 'http_request_failed', 'cURL error 6: Could not resolve host: api.github.com /var/www/secret' ), 'dns_failed' ),
+			'tls curl 60'     => array( new \WP_Error( 'http_request_failed', 'cURL error 60: SSL certificate problem <script>bad</script>' ), 'tls_failed' ),
+			'other transport' => array( new \WP_Error( 'http_request_failed', 'Connection refused at /etc/passwd' ), 'transport_other' ),
+		);
+		foreach ( $transport_cases as $label => list( $error, $expected_reason ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_requests'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array( $error );
+			try {
+				$this->service()->list_releases();
+				self::fail( 'Expected transport failure for ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'operation_failed', $failure->release_code, $label );
+				self::assertIsArray( $failure->fault, $label );
+				self::assertSame( $expected_reason, $failure->fault['reason'], $label );
+				self::assertNull( $failure->fault['detail'], $label );
+			}
+		}
+
+		// Expired signed redirect URL vs unsafe redirect host.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+		$GLOBALS['ran_github_responses'] = array( $this->response( 302, null, array( 'location' => 'https://objects.githubusercontent.com/repository.zip?se=2020-01-01T00:00:00Z' ) ) );
+		try {
+			$this->service()->list_releases();
+			self::fail( 'Expected expired signed URL failure.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+			self::assertSame( 'signed_url_expired', $failure->fault['reason'] ?? null );
+		}
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+		$GLOBALS['ran_github_responses'] = array( $this->response( 302, null, array( 'location' => 'https://example.test/repository.zip' ) ) );
+		try {
+			$this->service()->list_releases();
+			self::fail( 'Expected blocked redirect failure.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+			self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null );
+		}
+
+		// F02: distinct 401 / 403 / 404 / 422 / 5xx status & credential_present without exposing token.
+		$token_value = 'ghp_1234567890abcdefghijklmnopqrstuvwx';
+		$with_token  = $this->service( new GitHubCredentialResolver( static fn (): string => $token_value ) );
+		$http_cases  = array(
+			'401 with token' => array( $with_token, 401, 'repository_access_unavailable', 'http_401', true ),
+			'403 no token'   => array( $this->service(), 403, 'repository_access_unavailable', 'http_403', false ),
+			'404 with token' => array( $with_token, 404, 'repository_access_unavailable', 'http_404', true ),
+			'422 status'     => array( $this->service(), 422, 'operation_failed', 'http_422', false ),
+			'503 server err' => array( $this->service(), 503, 'operation_failed', 'http_5xx', false ),
+		);
+		foreach ( $http_cases as $label => list( $service, $status, $expected_code, $expected_reason, $expected_cred ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_responses'] = array( $this->response( $status, null ) );
+			try {
+				$service->list_releases();
+				self::fail( 'Expected HTTP failure for ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( $expected_code, $failure->release_code, $label );
+				self::assertIsArray( $failure->fault, $label );
+				self::assertSame( $expected_reason, $failure->fault['reason'], $label );
+				self::assertSame( $status, $failure->fault['http_status'], $label );
+				self::assertSame( $expected_cred, $failure->fault['credential_present'], $label );
+				self::assertNull( $failure->fault['detail'], $label );
+			}
+		}
+
+		// F07: credential resolver throwing vs invalid format.
+		$throwing_service = $this->service(
+			new GitHubCredentialResolver(
+				static function () use ( $token_value ): never {
+					$error = new \RuntimeException( 'Resolver broke with ' . $token_value );
+					throw $error;
+				}
+			)
+		);
+		try {
+			$throwing_service->list_releases();
+			self::fail( 'Expected credential_resolver_failed.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'credential_unavailable', $failure->release_code );
+			self::assertSame( 'credential_resolver_failed', $failure->fault['reason'] ?? null );
+			self::assertNull( $failure->fault['detail'] ?? null );
+		}
+
+		$bad_format_service = $this->service( new GitHubCredentialResolver( static fn (): string => "bad token\nwith newline" ) );
+		try {
+			$bad_format_service->list_releases();
+			self::fail( 'Expected credential_format_invalid.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'credential_unavailable', $failure->release_code );
+			self::assertSame( 'credential_format_invalid', $failure->fault['reason'] ?? null );
+			self::assertNull( $failure->fault['detail'] ?? null );
+		}
+	}
+
+	public function test_empty_valid_zip_reaches_caller_with_archive_root_not_single_on_prospective_inspection(): void {
+		$empty_bytes                    = "PK\x05\x06" . str_repeat( "\x00", 18 );
+		$release                        = $this->release( 7, 'v1.2.3' );
+		$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $empty_bytes );
+		$release['assets'][0]['size']   = strlen( $empty_bytes );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+		$GLOBALS['ran_github_responses'] = array(
+			$this->response( 200, array( 'id' => 99 ) ),
+			$this->response( 200, $release ),
+			array_replace( $this->response( 200, null ), array( 'body' => str_repeat( 'a', 40 ) ) ),
+			$this->response( 200, null, array(), $empty_bytes ),
+		);
+		try {
+			$this->service()->inspect_prospective( '7', 'v1.2.3' );
+			self::fail( 'Expected empty ZIP inspection to fail with archive_root_not_single.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'package_incompatible', $failure->release_code );
+			self::assertSame( 'archive_root_not_single', $failure->rejection_reason );
+			self::assertSame(
+				array(
+					array(
+						'reason' => 'archive_root_not_single',
+						'detail' => null,
+					),
+				),
+				$failure->rejections
+			);
+			self::assertSame( 'complete', $failure->cleanup_status );
+		}
+		$this->assert_temporary_paths_absent();
+	}
+
+	private function service( ?GitHubCredentialResolver $credentials = null ): GitHubReleaseService {
 		return new GitHubReleaseService(
 			array(
 				'canonical_repository_locator' => 'owner/repository',
@@ -267,7 +406,8 @@ final class GitHubResponseRoutingTest extends TestCase {
 				'stable_repository_identity'   => '99',
 				'target_type'                  => 'plugin',
 				'wordpress_runtime_version'    => '6.8',
-			)
+			),
+			$credentials
 		);
 	}
 	/** @return array<string,mixed> */
