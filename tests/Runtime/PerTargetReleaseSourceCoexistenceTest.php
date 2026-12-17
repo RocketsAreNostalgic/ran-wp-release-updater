@@ -225,14 +225,66 @@ PHP,
 function wp_http_validate_url( string $url ): string {
 	return $url;
 }
+$zip_bytes = '';
+$zip_path  = $data['tmp'] . '/wire-source.zip';
+$zip       = new ZipArchive();
+$zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+$zip->addFromString(
+	'wire-sub/wire-sub.php',
+	"<?php\n/*\nPlugin Name: Wire Sub\nVersion: 1.0.0\nUpdate URI: https://git.corp.example/gitlab/short\n*/\n"
+);
+$zip->close();
+$zip_bytes = (string) file_get_contents( $zip_path );
+unlink( $zip_path );
+$GLOBALS['ran_wire_zip'] = $zip_bytes;
+function wp_tempnam( string $filename = '' ): string {
+	unset( $filename );
+	$p = tempnam( sys_get_temp_dir(), 'ran-w-' );
+	return is_string( $p ) ? $p : '';
+}
+function is_wp_error( mixed $thing ): bool {
+	return false;
+}
+function wp_safe_remote_get( string $url, array $args = array() ): array {
+	unset( $url );
+	if ( ! empty( $args['stream'] ) && is_string( $args['filename'] ?? null ) ) {
+		file_put_contents( $args['filename'], $GLOBALS['ran_wire_zip'] );
+	}
+	return array( 'response' => array( 'code' => 200 ), 'headers' => array() );
+}
+function wp_remote_retrieve_response_code( array $response ): int {
+	return (int) ( $response['response']['code'] ?? 0 );
+}
+function wp_remote_retrieve_header( array $response, string $header ): string {
+	return (string) ( $response['headers'][ strtolower( $header ) ] ?? '' );
+}
 $reg  = require $data['copy'] . '/bootstrap.php';
 $list = static fn (): array => array(
 	'ok'               => true,
 	'not_modified'     => false,
 	'search_exhausted' => false,
 	'conditional'      => array( 'etag' => null, 'last_modified' => null ),
-	'rate_limit'       => array( 'limited' => false, 'remaining' => null, 'reset_at' => null, 'retry_after' => 0 ),
-	'candidates'       => array(),
+	'rate_limit'       => array( 'limited' => false, 'remaining' => 5, 'reset_at' => null, 'retry_after' => 30 ),
+	'candidates'       => array(
+		array(
+			'release_identity'      => 'bad-nbsp',
+			'tag'                   => 'v1.0.1',
+			'prerelease'            => false,
+			'publication_immutable' => false,
+			'published_at'          => '2026-12-10T14:25:52Z',
+			'details_url'           => "https://bitbucket.org/acme/wire-bb/downloads/\xC2\xA0bad",
+			'expected_asset_names'  => array( 'wire-bb-1.0.1.zip' ),
+		),
+		array(
+			'release_identity'      => 'bad-utf8',
+			'tag'                   => 'v1.0.2',
+			'prerelease'            => false,
+			'publication_immutable' => false,
+			'published_at'          => '2026-12-10T14:25:52Z',
+			'details_url'           => "https://bitbucket.org/acme/wire-bb/downloads/\xFF",
+			'expected_asset_names'  => array( 'wire-bb-1.0.2.zip' ),
+		),
+	),
 );
 $resolve = static fn ( string $id, ?string $tag ): array => array(
 	'ok'                  => true,
@@ -264,6 +316,33 @@ $resolve = static fn ( string $id, ?string $tag ): array => array(
 		},
 	),
 );
+$resolve_long = static fn ( string $id, ?string $tag ): array => array(
+	'ok'                  => true,
+	'repository_identity' => '42',
+	'release_identity'    => $id,
+	'tag'                 => $tag ?? 'v1.0.0',
+	'prerelease'          => false,
+	'details_url'         => 'https://git.corp.example/gitlab/short/-/releases/v1.0.0',
+	'commit_identity'     => null,
+	'artifact_filename'   => 'wire-sub-1.0.0.zip',
+	'artifact_identity'   => 'wire-sub-1.0.0.zip@10:2026-12-10T14:25:52Z',
+	'artifact_size'       => null,
+	'artifact_sha256'     => null,
+	'assurance_facts'     => array(
+		'exact_artifact_identity'       => true,
+		'exact_commit_identity'         => false,
+		'exact_reacquisition_supported' => true,
+		'exact_release_identity'        => true,
+		'provenance_verified'           => false,
+		'publication_immutable'         => false,
+		'repository_identity_stable'    => true,
+		'trusted_digest_source'         => false,
+	),
+	'download'            => array(
+		'url'             => 'https://git.corp.example/gitlab/short/wire-sub-1.0.0.zip',
+		'allowed_origins' => array( 'https://git.corp.example' ),
+	),
+);
 
 $t_omitted  = $reg->with_release_source( 'bitbucket-wire', 'https://bitbucket.org', $list, $resolve )
 	->plugin( 'bitbucket', $data['plugin'], 'acme/wire-bb', '{wire-uuid}', 'stable', 'manual' );
@@ -274,16 +353,26 @@ $t_explicit->register();
 $t_invalid  = $reg->with_release_source( 'bitbucket-wire', 'https://bitbucket.org', $list, $resolve, 'https://localhost/acme/wire-bb' )
 	->plugin( 'bitbucket', $data['plugin'], 'acme/wire-bb', '{wire-uuid}', 'stable', 'manual' );
 $t_invalid->register();
-$t_subpath  = $reg->with_release_source( 'gitlab-subpath', 'https://git.corp.example', $list, $resolve, $data['subpath_uri'] )
+$t_subpath  = $reg->with_release_source( str_repeat( 'a', 184 ), 'https://git.corp.example', $list, $resolve_long, $data['subpath_uri'] )
 	->plugin( 'gitlab', $data['subpath_plugin'], $data['long_locator'], '42', 'stable', 'manual' );
 $t_subpath->register();
+$t_id_185   = $reg->with_release_source( str_repeat( 'a', 185 ), 'https://git.corp.example', $list, $resolve_long, $data['subpath_uri'] )
+	->plugin( 'gitlab', $data['subpath_plugin'], $data['long_locator'], '42', 'stable', 'manual' );
+$t_id_185->register();
 
-$rel = $reg->with_release_source( 'bitbucket-wire', 'https://bitbucket.org', $list, $resolve )
+$rel      = $reg->with_release_source( 'bitbucket-wire', 'https://bitbucket.org', $list, $resolve )
 	->releases( 'bitbucket', 'plugin', 'acme/wire-bb', '{wire-uuid}', 'stable' );
+$rel_512  = $reg->with_release_source( 'gitlab-512', 'https://git.corp.example', $list, $resolve_long, 'https://git.corp.example/gitlab/short' )
+	->releases( 'gitlab', 'plugin', str_repeat( 'g/', 252 ) . 'repo1234', '42', 'stable' );
 $GLOBALS['ran_wp_release_updater_v1_broker']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 13, 'wordpress_version' => '6.8.0' ) );
 
-$inspect_res = $rel->inspect( 'v1.0.0', 'v1.0.0' );
-$list_after  = $rel->list();
+$inspect_res     = $rel->inspect( 'v1.0.0', 'v1.0.0' );
+$list_after      = $rel->list();
+$inspect_512     = $rel_512->inspect( 'v1.0.0', 'v1.0.0' );
+$acquire_512     = $rel_512->acquire( 'v1.0.0', 'v1.0.0', $inspect_512['value']['fingerprint'] ?? null );
+if ( is_object( $acquire_512['value']['artifact'] ?? null ) ) {
+	$acquire_512['value']['artifact']->discard();
+}
 
 echo json_encode(
 	array(
@@ -291,12 +380,17 @@ echo json_encode(
 		'explicit_dup'        => $t_explicit->status()['code'],
 		'invalid_dup'         => $t_invalid->status()['code'],
 		'subpath'             => $t_subpath->status()['code'],
+		'id_185_code'         => $t_id_185->status()['code'],
 		'has_wire_plugin'     => $reg->has_registered_target( 'plugin', 'wire-bb/wire-bb.php' ),
 		'has_subpath_plugin'  => $reg->has_registered_target( 'plugin', 'subpath-gl/subpath-gl.php' ),
 		'has_missing_plugin'  => $reg->has_registered_target( 'plugin', 'missing/missing.php' ),
 		'has_wrong_type'      => $reg->has_registered_target( 'theme', 'wire-bb/wire-bb.php' ),
 		'inspect_code'        => $inspect_res['code'],
 		'list_after_ok'       => $list_after['ok'],
+		'list_after_retry'    => $list_after['value']['rate_limit']['retry_after'] ?? null,
+		'list_after_dropped'  => $list_after['value']['diagnostics']['dropped_count'] ?? null,
+		'inspect_512_code'    => $inspect_512['code'],
+		'acquire_512_code'    => $acquire_512['code'],
 	),
 	JSON_THROW_ON_ERROR
 );
@@ -307,6 +401,7 @@ PHP,
 				'subpath_plugin' => $subpath_plug,
 				'long_locator'   => $long_locator,
 				'subpath_uri'    => $subpath_uri,
+				'tmp'            => $this->root,
 			)
 		);
 
@@ -314,12 +409,17 @@ PHP,
 		self::assertSame( 'target_active', $result['explicit_dup'] );
 		self::assertNotSame( 'target_active', $result['invalid_dup'] );
 		self::assertSame( 'target_active', $result['subpath'] );
+		self::assertSame( 'declaration_invalid', $result['id_185_code'] );
 		self::assertTrue( $result['has_wire_plugin'] );
 		self::assertTrue( $result['has_subpath_plugin'] );
 		self::assertFalse( $result['has_missing_plugin'] );
 		self::assertFalse( $result['has_wrong_type'] );
 		self::assertSame( 'credential_unavailable', $result['inspect_code'] );
 		self::assertTrue( $result['list_after_ok'] );
+		self::assertSame( 0, $result['list_after_retry'] );
+		self::assertSame( 2, $result['list_after_dropped'] );
+		self::assertSame( 'release_inspected', $result['inspect_512_code'] );
+		self::assertSame( 'release_acquired', $result['acquire_512_code'] );
 	}
 
 	public function test_digestless_confirmed_install_defers_sha256_check_until_post_download_and_cleans_up_on_mismatch(): void {

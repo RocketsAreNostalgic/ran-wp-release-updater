@@ -508,7 +508,7 @@ final class RequestProtocolValidator {
 		if (
 			! is_array( $value )
 			|| ! self::exact_keys( $value, array( 'identity', 'web_origin', 'list_releases', 'resolve_release' ) )
-			|| ! self::opaque( $value['identity'], 191 )
+			|| ! self::opaque( $value['identity'], 184 )
 			|| ! self::valid_origin_shape( $value['web_origin'] )
 			|| ! is_callable( $value['list_releases'] )
 			|| ! is_callable( $value['resolve_release'] )

@@ -922,7 +922,7 @@ return new class( $ran_wp_release_updater_broker ) {
 					return false;
 				}
 				if ( ! is_string( $value['version'] ) || null === \RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion::normalize( $value['version'] )
-					|| ! $this->bounded_identity( $value['repository_locator'], 255 )
+					|| ! $this->bounded_identity( $value['repository_locator'], 512 )
 					|| ! $this->matches( $value['provider_code'], '/\A[a-z][a-z0-9_-]{0,31}\z/D' )
 					|| ! $this->matches( $value['artifact_filename'], '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,215}\.zip\z/Di' )
 					|| ! $this->matches( $value['artifact_sha256'], '/\A[a-f0-9]{64}\z/D' )

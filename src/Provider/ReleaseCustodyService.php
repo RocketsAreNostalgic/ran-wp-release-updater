@@ -83,13 +83,6 @@ final class ReleaseCustodyService {
 		'repository_identity_stable',
 		'trusted_digest_source',
 	);
-	private const FORBIDDEN_STATIC_HDRS = array(
-		'authorization',
-		'proxy-authorization',
-		'private-token',
-		'cookie',
-		'host',
-	);
 	private const LIST_FAILURE_CODES    = array(
 		'credential_unavailable',
 		'repository_access_unavailable',
@@ -882,7 +875,7 @@ final class ReleaseCustodyService {
 	 * @return array<string,mixed>
 	 */
 	private function stream_download(
-		string $current_url,
+		#[\SensitiveParameter] string $current_url,
 		string $current_origin,
 		array $allowed_origins,
 		#[\SensitiveParameter] array $headers,
@@ -933,7 +926,7 @@ final class ReleaseCustodyService {
 	 * @return array{0:array<string,string>,1:bool}
 	 */
 	private function apply_hop1_authorizer(
-		string $url,
+		#[\SensitiveParameter] string $url,
 		#[\SensitiveParameter] array $headers,
 		#[\SensitiveParameter] Closure $authorize
 	): array {
@@ -979,28 +972,21 @@ final class ReleaseCustodyService {
 	}
 
 	/**
-	 * Strips Hop-1 auth and content-negotiation headers permanently when leaving the Hop-1 origin.
+	 * Resets outbound headers to only the updater's own User-Agent permanently when leaving the Hop-1 origin.
 	 *
 	 * @param array<string,string> $headers
 	 * @return array<string,string>
 	 */
 	private static function strip_auth_headers( #[\SensitiveParameter] array $headers ): array {
-		$stripped = array();
-		foreach ( $headers as $name => $value ) {
-			$lower = strtolower( $name );
-			if ( in_array( $lower, array( 'authorization', 'proxy-authorization', 'private-token', 'cookie', 'accept' ), true ) ) {
-				continue;
-			}
-			$stripped[ $name ] = $value;
-		}
-		return $stripped;
+		unset( $headers );
+		return array( 'User-Agent' => 'ran-wp-release-updater' );
 	}
 
 	/**
 	 * @param array<string,string> $headers
 	 * @return array<string,mixed>
 	 */
-	private static function send_stream_request( string $url, #[\SensitiveParameter] array $headers, int $limit, string $filename ): array {
+	private static function send_stream_request( #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $headers, int $limit, string $filename ): array {
 		if ( ! function_exists( 'wp_safe_remote_get' ) || ! function_exists( 'is_wp_error' ) ) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'transport_other' ) );
 		}
@@ -1127,7 +1113,7 @@ final class ReleaseCustodyService {
 	/**
 	 * @internal Checks standard Azure/S3/generic signed download URL expiry parameters.
 	 */
-	public static function signed_url_expired( string $query ): bool {
+	public static function signed_url_expired( #[\SensitiveParameter] string $query ): bool {
 		if ( '' === $query ) {
 			return false;
 		}
@@ -1177,7 +1163,7 @@ final class ReleaseCustodyService {
 	 * @param mixed $value
 	 * @return array<string, mixed>
 	 */
-	private function unpack_envelope( mixed $value, string $stage ): array {
+	private function unpack_envelope( #[\SensitiveParameter] mixed $value, string $stage ): array {
 		if ( ! is_array( $value ) || ! is_bool( $value['ok'] ?? null ) ) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
 		}
@@ -1234,23 +1220,18 @@ final class ReleaseCustodyService {
 			if (
 				! is_string( $name )
 				|| ! is_string( $header_value )
-				|| '' === $name
-				|| 64 < strlen( $name )
+				|| '' === $header_value
 				|| 1024 < strlen( $header_value )
-				|| 1 !== preg_match( '/\A[A-Za-z0-9-]+\z/D', $name )
 				|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $header_value )
 			) {
 				throw new ReleaseFailure( 'package_incompatible' );
 			}
 			$lower = strtolower( $name );
-			if ( isset( $seen_lower[ $lower ] ) || in_array( $lower, self::FORBIDDEN_STATIC_HDRS, true ) ) {
-				throw new ReleaseFailure( 'package_incompatible' );
-			}
-			if ( 'accept' === $lower && 1 !== preg_match( '/\A[A-Za-z0-9!#$%&\'*+.^_`|~\/,;=\s-]+\z/D', $header_value ) ) {
+			if ( 'accept' !== $lower || isset( $seen_lower[ $lower ] ) || 1 !== preg_match( '/\A[A-Za-z0-9!#$%&\'*+.^_`|~\/,;=\s-]+\z/D', $header_value ) ) {
 				throw new ReleaseFailure( 'package_incompatible' );
 			}
 			$seen_lower[ $lower ] = true;
-			$headers[ $name ]     = $header_value;
+			$headers['Accept']    = $header_value;
 		}
 		$authorize = $value['authorize'] ?? null;
 		if ( null !== $authorize && ! is_callable( $authorize ) ) {
@@ -1371,7 +1352,7 @@ final class ReleaseCustodyService {
 	}
 
 	private function valid_release_page( mixed $url ): bool {
-		if ( ! is_string( $url ) || strlen( $url ) > 2048 || 1 === preg_match( '/[\x00-\x20\x7f]/', $url ) || str_contains( $url, '\\' ) ) {
+		if ( ! IdentityDescriptor::is_bounded_opaque_identity( $url, 2048 ) || str_contains( $url, '\\' ) ) {
 			return false;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
@@ -1428,7 +1409,7 @@ final class ReleaseCustodyService {
 	/**
 	 * @param list<string>|null $allowed_origins
 	 */
-	private static function validated_https_url( ?string $url, ?array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
+	private static function validated_https_url( #[\SensitiveParameter] ?string $url, ?array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
 		$reason = null;
 		if (
 			null === $url
@@ -1474,7 +1455,7 @@ final class ReleaseCustodyService {
 		return $url;
 	}
 
-	private static function url_origin( string $url ): ?string {
+	private static function url_origin( #[\SensitiveParameter] string $url ): ?string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
 		$host = parse_url( $url, PHP_URL_HOST );
 		return is_string( $host ) ? CanonicalUpdateUri::canonicalize_origin( 'https://' . $host ) : null;
@@ -1704,9 +1685,9 @@ final class ReleaseCustodyService {
 		$limited     = true === ( $value['limited'] ?? false );
 		$remaining   = is_int( $value['remaining'] ?? null ) && $value['remaining'] >= 0 ? $value['remaining'] : null;
 		$reset_at    = is_int( $value['reset_at'] ?? null ) && $value['reset_at'] >= 0 ? $value['reset_at'] : null;
-		$retry_after = is_int( $value['retry_after'] ?? null ) && $value['retry_after'] >= 1 && $value['retry_after'] <= 86400
-			? $value['retry_after']
-			: ( $limited ? null : 0 );
+		$retry_after = $limited
+			? ( is_int( $value['retry_after'] ?? null ) && $value['retry_after'] >= 1 && $value['retry_after'] <= 86400 ? $value['retry_after'] : null )
+			: 0;
 		return array(
 			'limited'     => $limited,
 			'remaining'   => $remaining,

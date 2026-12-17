@@ -326,6 +326,59 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		}
 	}
 
+	/** @return iterable<string,array{array<string,string>}> */
+	public static function rejected_static_download_headers(): iterable {
+		yield 'X-Api-Key forbidden' => array( array( 'X-Api-Key' => 'SECRET' ) );
+		yield 'Job-Token forbidden' => array( array( 'Job-Token' => 'T' ) );
+		yield 'User-Agent forbidden' => array( array( 'user-agent' => 'custom' ) );
+		yield 'Accept with CRLF' => array( array( 'Accept' => "application/octet-stream\r\nX-Test: 1" ) );
+	}
+
+	/**
+	 * @param array<string,string> $bad_static_headers
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'rejected_static_download_headers' )]
+	public function test_static_download_headers_only_allow_validated_accept( array $bad_static_headers ): void {
+		$service = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'prerelease'          => false,
+				'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+				'commit_identity'     => null,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@10:2026-12-10T14:25:52Z',
+				'artifact_size'       => null,
+				'artifact_sha256'     => null,
+				'assurance_facts'     => array(
+					'exact_artifact_identity'       => true,
+					'exact_commit_identity'         => false,
+					'exact_reacquisition_supported' => true,
+					'exact_release_identity'        => true,
+					'provenance_verified'           => false,
+					'publication_immutable'         => false,
+					'repository_identity_stable'    => true,
+					'trusted_digest_source'         => false,
+				),
+				'download'            => array(
+					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+					'headers'         => $bad_static_headers,
+				),
+			)
+		);
+
+		try {
+			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Expected package_incompatible for disallowed static header.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'package_incompatible', $failure->release_code );
+		}
+		self::assertSame( array(), $GLOBALS['ran_github_requests'] );
+	}
+
 	public function test_http_402_maps_to_closed_plan_feature_unavailable_on_list_and_download(): void {
 		$list_402 = $this->custody_service(
 			list_releases: static fn (): array => array(
