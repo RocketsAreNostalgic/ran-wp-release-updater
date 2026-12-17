@@ -52,8 +52,13 @@ final class ReleaseRejection {
 
 	/** @return array{release_identity:?string,tag:?string,reason:string} */
 	public static function sample( mixed $identity, mixed $tag, string $reason ): array {
+		$safe_identity = is_string( $identity )
+			&& ( 1 === preg_match( '/\A[1-9][0-9]{0,18}\z/D', $identity )
+				|| self::screen_tag( $identity ) === $identity )
+			? $identity
+			: null;
 		return array(
-			'release_identity' => is_string( $identity ) && 1 === preg_match( '/\A[1-9][0-9]{0,18}\z/D', $identity ) ? $identity : null,
+			'release_identity' => $safe_identity,
 			'tag'              => self::screen_tag( $tag ),
 			'reason'           => $reason,
 		);

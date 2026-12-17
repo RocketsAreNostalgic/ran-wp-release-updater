@@ -2,16 +2,13 @@
 
 declare(strict_types=1);
 
-namespace RAN\WPReleaseUpdater\V1\Provider\GitHub;
+namespace RAN\WPReleaseUpdater\V1\Contract;
 
+use InvalidArgumentException;
 use RAN\WPReleaseUpdater\V1\Dependency\PackageDirectory;
 use RAN\WPReleaseUpdater\V1\Dependency\PluginFileIdentifier;
-use InvalidArgumentException;
-use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
-use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
-use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 
-/** Immutable, path-free proof of one prospective GitHub release package. */
+/** Immutable, path-free proof of one prospective release package. */
 final readonly class ProspectiveReleaseInspection {
 
 	private const ASSURANCE_FACT_KEYS = array(
@@ -76,7 +73,7 @@ final readonly class ProspectiveReleaseInspection {
 
 	public static function create( mixed $facts ): self {
 		if ( ! self::valid_facts( $facts ) ) {
-			throw new InvalidArgumentException( 'The prospective GitHub release facts are invalid.' );
+			throw new InvalidArgumentException( 'The prospective release facts are invalid.' );
 		}
 		$canonical = self::ordered_facts( $facts );
 		return new self( $canonical, self::fingerprint_facts( $canonical ) );
@@ -93,28 +90,34 @@ final readonly class ProspectiveReleaseInspection {
 		return $this->fingerprint;
 	}
 
-	/** @param array<string, mixed> $value */
 	private static function valid_facts( mixed $value ): bool {
-		if ( ! self::exact_keys( $value, self::FACT_KEYS ) ) {
+		if ( ! self::exact_keys( $value, self::FACT_KEYS ) || ! self::valid_assurance_facts( $value['assurance_facts'] ) ) {
 			return false;
 		}
-		$type = $value['target_type'];
-		$root = $value['package_root'];
-		$main = $value['main_file'];
+		$assurance        = $value['assurance_facts'];
+		$valid_commit     = $assurance['exact_commit_identity']
+			? IdentityDescriptor::is_bounded_opaque_identity( $value['commit_identity'] )
+			: ( null === $value['commit_identity'] || IdentityDescriptor::is_bounded_opaque_identity( $value['commit_identity'] ) );
+		$valid_immutables = $assurance['trusted_digest_source']
+			|| ( false === $assurance['publication_immutable'] && false === $assurance['provenance_verified'] );
+		$type             = $value['target_type'];
+		$root             = $value['package_root'];
+		$main             = $value['main_file'];
 		return ( 'plugin' === $type || 'theme' === $type )
-			&& IdentityDescriptor::is_bounded_opaque_identity( $value['repository_locator'], 255 )
+			&& IdentityDescriptor::is_bounded_opaque_identity( $value['repository_locator'], 512 )
 			&& IdentityDescriptor::is_bounded_opaque_identity( $value['repository_identity'] )
 			&& IdentityDescriptor::is_bounded_opaque_identity( $value['release_identity'] )
 			&& IdentityDescriptor::is_exact_tag( $value['tag'] )
-			&& IdentityDescriptor::is_bounded_opaque_identity( $value['commit_identity'] )
+			&& $valid_commit
+			&& $valid_immutables
 			&& IdentityDescriptor::is_bounded_opaque_identity( $value['artifact_identity'] )
 			&& is_string( $value['artifact_filename'] )
 			&& 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,215}\.zip\z/Di', $value['artifact_filename'] )
-		&& is_int( $value['artifact_size'] )
-		&& $value['artifact_size'] >= 1
-		&& is_int( $value['maximum_artifact_bytes'] )
-		&& $value['maximum_artifact_bytes'] >= $value['artifact_size']
-		&& 1 === preg_match( '/\A[a-z][a-z0-9_-]{0,31}\z/D', $value['provider_code'] )
+			&& is_int( $value['artifact_size'] )
+			&& $value['artifact_size'] >= 1
+			&& is_int( $value['maximum_artifact_bytes'] )
+			&& $value['maximum_artifact_bytes'] >= $value['artifact_size']
+			&& 1 === preg_match( '/\A[a-z][a-z0-9_-]{0,31}\z/D', $value['provider_code'] )
 			&& is_string( $value['artifact_sha256'] )
 			&& 1 === preg_match( '/\A[a-f0-9]{64}\z/D', $value['artifact_sha256'] )
 			&& is_string( $value['canonical_update_uri'] )
@@ -129,8 +132,7 @@ final readonly class ProspectiveReleaseInspection {
 			&& is_string( $root )
 			&& PackageDirectory::is_valid_name( $root )
 			&& is_string( $main )
-			&& self::valid_main_file( $type, $main )
-			&& self::valid_assurance_facts( $value['assurance_facts'] );
+			&& self::valid_main_file( $type, $main );
 	}
 
 	private static function valid_main_file( string $type, string $main ): bool {

@@ -268,12 +268,26 @@ final class PackageIdentityValidator {
 	/**
 	 * @param array<string, mixed> $policy Exact target and archive policy, not caller-controlled discovery hints.
 	 */
-	public function validate( IdentityDescriptor $descriptor, array $policy, string $archive_path ): ValidatedPackage {
+	public function validate(
+		IdentityDescriptor $descriptor,
+		array $policy,
+		string $archive_path,
+		?string $observed_sha256 = null,
+		?int $observed_size = null
+	): ValidatedPackage {
 		$descriptor_facts = $descriptor->to_array();
 		if ( ! $this->valid_policy( $descriptor, $policy ) ) {
 			return ValidatedPackage::blocked( 'archive_target_policy_invalid' );
 		}
-		$identity = $this->archive_stat( $archive_path, $descriptor_facts );
+		$effective_sha256 = self::resolve_expected_sha256( $descriptor_facts['artifact_sha256'], $observed_sha256 );
+		$effective_size   = self::resolve_expected_size( $descriptor_facts['artifact_size'], $observed_size, $policy['maximum_artifact_bytes'] );
+		if ( null === $effective_sha256 || null === $effective_size ) {
+			return ValidatedPackage::blocked( 'archive_file_identity_mismatch' );
+		}
+		$effective_facts                    = $descriptor_facts;
+		$effective_facts['artifact_sha256'] = $effective_sha256;
+		$effective_facts['artifact_size']   = $effective_size;
+		$identity                           = $this->archive_stat( $archive_path, $effective_facts );
 		if ( null === $identity ) {
 			return ValidatedPackage::blocked( 'archive_file_identity_mismatch' );
 		}
@@ -287,11 +301,11 @@ final class PackageIdentityValidator {
 			return ValidatedPackage::blocked( 'archive_unreadable', self::zip_open_failure_reason( $opened ) );
 		}
 		try {
-			$outcome = $this->validate_opened_archive( $zip, $descriptor, $descriptor_facts, $policy, $archive_path, $identity );
+			$outcome = $this->validate_opened_archive( $zip, $descriptor, $effective_facts, $policy, $archive_path, $identity );
 		} finally {
 			$zip->close();
 		}
-		if ( ! $this->matches_archive_stat( $archive_path, $descriptor_facts, $identity ) ) {
+		if ( ! $this->matches_archive_stat( $archive_path, $effective_facts, $identity ) ) {
 			return ValidatedPackage::blocked( 'archive_file_identity_mismatch' );
 		}
 		return $outcome instanceof ValidatedPackage ? $outcome : $this->ready( $outcome );
@@ -402,17 +416,51 @@ final class PackageIdentityValidator {
 	}
 
 	/** @return array{descriptor_fingerprint:string,sha256:string,size:int,update_uri:string} */
-	public function consume_receipt_proof( ValidatedPackage $package, IdentityDescriptor $descriptor ): array {
+	public function consume_receipt_proof(
+		ValidatedPackage $package,
+		IdentityDescriptor $descriptor,
+		?string $observed_sha256 = null,
+		?int $observed_size = null
+	): array {
 		if ( ! isset( $this->receipt_proofs[ $package ] ) ) {
 			throw new \InvalidArgumentException( 'The package receipt proof is invalid.' );
 		}
-		$proof = $this->receipt_proofs[ $package ];
-		$facts = $descriptor->to_array();
-		if ( ! hash_equals( $proof['descriptor_fingerprint'], $descriptor->fingerprint_value() ) || ! hash_equals( $proof['sha256'], $facts['artifact_sha256'] ) || $proof['size'] !== $facts['artifact_size'] || ! hash_equals( $proof['update_uri'], $facts['canonical_update_uri'] ) ) {
+		$proof         = $this->receipt_proofs[ $package ];
+		$facts         = $descriptor->to_array();
+		$expected_hash = self::resolve_expected_sha256( $facts['artifact_sha256'], $observed_sha256 );
+		$expected_size = self::resolve_expected_size( $facts['artifact_size'], $observed_size );
+		if (
+			null === $expected_hash
+			|| null === $expected_size
+			|| ! hash_equals( $proof['descriptor_fingerprint'], $descriptor->fingerprint_value() )
+			|| ! hash_equals( $proof['sha256'], $expected_hash )
+			|| $proof['size'] !== $expected_size
+			|| ! hash_equals( $proof['update_uri'], $facts['canonical_update_uri'] )
+		) {
 			throw new \InvalidArgumentException( 'The package receipt proof is invalid.' );
 		}
 		unset( $this->receipt_proofs[ $package ] );
 		return $proof;
+	}
+
+	private static function resolve_expected_sha256( ?string $descriptor_sha256, ?string $observed_sha256 ): ?string {
+		if ( null !== $observed_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $observed_sha256 ) ) {
+			return null;
+		}
+		if ( null !== $descriptor_sha256 ) {
+			return null === $observed_sha256 || hash_equals( $descriptor_sha256, $observed_sha256 ) ? $descriptor_sha256 : null;
+		}
+		return $observed_sha256;
+	}
+
+	private static function resolve_expected_size( ?int $descriptor_size, ?int $observed_size, ?int $maximum_bytes = null ): ?int {
+		if ( null !== $observed_size && ( $observed_size < 1 || ( null !== $maximum_bytes && $observed_size > $maximum_bytes ) ) ) {
+			return null;
+		}
+		if ( null !== $descriptor_size ) {
+			return null === $observed_size || $descriptor_size === $observed_size ? $descriptor_size : null;
+		}
+		return $observed_size;
 	}
 
 	/** @param array{archive_root:string,author:string,description:string,header_file:string,metadata_name:string,package_type:string,package_uri:string,requires_php:string,requires_wp:string,descriptor_fingerprint:string,sha256:string,size:int,update_uri:string} $snapshot */
@@ -443,7 +491,7 @@ final class PackageIdentityValidator {
 				return false;
 			}
 		}
-		if ( $policy['maximum_artifact_bytes'] < 1 || $descriptor->to_array()['artifact_size'] > $policy['maximum_artifact_bytes'] ) {
+		if ( $policy['maximum_artifact_bytes'] < 1 || ( null !== $descriptor->to_array()['artifact_size'] && $descriptor->to_array()['artifact_size'] > $policy['maximum_artifact_bytes'] ) ) {
 			return false;
 		}
 		if ( ( 'plugin' === $policy['target_type'] && '' !== $policy['theme_template'] ) || ( 'theme' === $policy['target_type'] && '' !== $policy['theme_template'] && ! PackageDirectory::is_valid_name( $policy['theme_template'] ) ) ) {

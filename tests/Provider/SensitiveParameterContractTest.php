@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
 
 use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubApiClient;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubArtifactStore;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\ProspectiveReleaseInspection;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use ReflectionClass;
 use ReflectionMethod;
 use ReflectionNamedType;
@@ -28,6 +30,21 @@ final class SensitiveParameterContractTest extends TestCase {
 			array( GitHubReleaseService::class, 'prospective_proof', 'token' ),
 			array( GitHubReleaseService::class, 'release_facts', 'token' ),
 			array( GitHubReleaseService::class, 'repository_identity', 'token' ),
+			array( ReleaseCustodyService::class, 'download_archive', 'download' ),
+			array( ReleaseCustodyService::class, 'prepare_hop1_request', 'download' ),
+			array( ReleaseCustodyService::class, 'stream_download', 'current_url' ),
+			array( ReleaseCustodyService::class, 'stream_download', 'headers' ),
+			array( ReleaseCustodyService::class, 'apply_hop1_authorizer', 'url' ),
+			array( ReleaseCustodyService::class, 'apply_hop1_authorizer', 'headers' ),
+			array( ReleaseCustodyService::class, 'apply_hop1_authorizer', 'authorize' ),
+			array( ReleaseCustodyService::class, 'strip_auth_headers', 'headers' ),
+			array( ReleaseCustodyService::class, 'send_stream_request', 'url' ),
+			array( ReleaseCustodyService::class, 'send_stream_request', 'headers' ),
+			array( ReleaseCustodyService::class, 'signed_url_expired', 'query' ),
+			array( ReleaseCustodyService::class, 'unpack_envelope', 'value' ),
+			array( ReleaseCustodyService::class, 'validate_download_descriptor', 'value' ),
+			array( ReleaseCustodyService::class, 'validated_https_url', 'url' ),
+			array( ReleaseCustodyService::class, 'url_origin', 'url' ),
 		);
 
 		foreach ( $expected as [$class, $method, $parameter_name] ) {
@@ -55,6 +72,8 @@ final class SensitiveParameterContractTest extends TestCase {
 			GitHubReleaseAdapter::class,
 			GitHubReleaseService::class,
 			ProspectiveReleaseInspection::class,
+			ReleaseCustodyAdapter::class,
+			ReleaseCustodyService::class,
 		);
 
 		foreach ( $classes as $class ) {

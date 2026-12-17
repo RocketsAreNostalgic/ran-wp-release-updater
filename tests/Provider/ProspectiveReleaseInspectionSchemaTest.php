@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
 
 use PHPUnit\Framework\TestCase;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\ProspectiveReleaseInspection;
+use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
 
 final class ProspectiveReleaseInspectionSchemaTest extends TestCase {
 
@@ -69,6 +69,10 @@ final class ProspectiveReleaseInspectionSchemaTest extends TestCase {
 				foreach ( $value as $assurance => $bool ) {
 					$changed                                  = $facts;
 					$changed['assurance_facts'][ $assurance ] = ! $bool;
+					if ( 'trusted_digest_source' === $assurance && false === $changed['assurance_facts'][ $assurance ] ) {
+						$changed['assurance_facts']['publication_immutable'] = false;
+						$changed['assurance_facts']['provenance_verified']   = false;
+					}
 					self::assertNotSame( $inspection->fingerprint_value(), ProspectiveReleaseInspection::create( $changed )->fingerprint_value(), $assurance );
 				}
 				continue;
