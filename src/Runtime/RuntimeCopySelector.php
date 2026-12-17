@@ -70,8 +70,8 @@ final class RuntimeCopySelector {
 		if ( 'runtime.php' !== $facts['runtime_file'] ) {
 			$this->fail( 'runtime_file_invalid', null, 'Invalid runtime copy.' );
 		}
-		if ( 12 !== $facts['runtime_protocol'] ) {
-			$detail = is_int( $facts['runtime_protocol'] ) ? 'protocol ' . $facts['runtime_protocol'] . ', expected 12' : null;
+		if ( 13 !== $facts['runtime_protocol'] ) {
+			$detail = is_int( $facts['runtime_protocol'] ) ? 'protocol ' . $facts['runtime_protocol'] . ', expected 13' : null;
 			$this->fail( 'runtime_protocol_mismatch', $detail, 'Invalid runtime copy.' );
 		}
 		foreach ( array( 'package_version', 'php_floor', 'wordpress_floor' ) as $version_field ) {
@@ -133,8 +133,8 @@ final class RuntimeCopySelector {
 		if ( ! $this->exact_keys( $environment, array( 'php_version', 'runtime_protocol', 'wordpress_version' ) ) ) {
 			return $this->failure( 'environment_keys_invalid' );
 		}
-		if ( 12 !== $environment['runtime_protocol'] ) {
-			return $this->failure( 'runtime_protocol_mismatch', is_int( $environment['runtime_protocol'] ) ? 'protocol ' . $environment['runtime_protocol'] . ', expected 12' : null );
+		if ( 13 !== $environment['runtime_protocol'] ) {
+			return $this->failure( 'runtime_protocol_mismatch', is_int( $environment['runtime_protocol'] ) ? 'protocol ' . $environment['runtime_protocol'] . ', expected 13' : null );
 		}
 		try {
 			if ( ! is_string( $environment['php_version'] ) ) {

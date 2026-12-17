@@ -3387,8 +3387,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				} else {
 					$facts = $descriptor->to_array();
 					unset( $facts['fingerprint'] );
-					$facts['assurance_facts']['trusted_digest_source'] = false;
-					$adapter->inspect_descriptor                       = IdentityDescriptor::create( $facts );
+					$facts['assurance_facts']['exact_reacquisition_supported'] = false;
+					$adapter->inspect_descriptor                               = IdentityDescriptor::create( $facts );
 				}
 
 				$report = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
@@ -5774,7 +5774,7 @@ PHP;
 			list( $ineligible_updater, $ineligible_adapter, , $base_older ) = $this->subject();
 			$ineligible_facts = $base_older->to_array();
 			unset( $ineligible_facts['fingerprint'] );
-			$ineligible_facts['assurance_facts']['trusted_digest_source'] = false;
+			$ineligible_facts['assurance_facts']['exact_reacquisition_supported'] = false;
 			$ineligible_older                                  = IdentityDescriptor::create( $ineligible_facts );
 			$ineligible_adapter->list_response                 = array( 'candidates' => array( $newest_candidate, $this->candidate( $ineligible_older ) ) );
 			$ineligible_adapter->inspect_outcomes['release:3'] = ReleaseFailure::rejected( 'asset_too_large', 'too big' );

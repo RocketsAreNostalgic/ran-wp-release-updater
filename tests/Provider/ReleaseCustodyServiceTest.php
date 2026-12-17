@@ -1,0 +1,682 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
+
+require_once __DIR__ . '/GitHubReleaseAdapterTest.php';
+
+use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
+use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
+use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
+use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
+use RAN\WPReleaseUpdater\V1\Tests\Support\ControllableReleaseAdapter;
+use RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase;
+use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
+use RAN\WPReleaseUpdater\V1\WordPress\OwnedArchiveStore;
+
+final class ReleaseCustodyServiceTest extends TestCase {
+
+	private string $tmp_dir;
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
+	protected function setUp(): void {
+		$this->tmp_dir = sys_get_temp_dir() . '/ran-custody-service-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp directory for release custody unit tests.
+		mkdir( $this->tmp_dir, 0700, true );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_requests'] = array();
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array();
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_request_callback'] = null;
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_validate_urls'] = true;
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_temp_directory'] = $this->tmp_dir;
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_temp_paths'] = array();
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_tempnam_callback'] = null;
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
+	protected function tearDown(): void {
+		unset(
+			$GLOBALS['ran_github_requests'],
+			$GLOBALS['ran_github_responses'],
+			$GLOBALS['ran_github_request_callback'],
+			$GLOBALS['ran_github_validate_urls'],
+			$GLOBALS['ran_github_temp_directory'],
+			$GLOBALS['ran_github_temp_paths'],
+			$GLOBALS['ran_github_tempnam_callback']
+		);
+		$this->remove_tree( $this->tmp_dir );
+	}
+
+	/** @return iterable<string,array{string,?string}> */
+	public static function canonical_uri_and_origin_cases(): iterable {
+		yield 'multi-label uri' => array( 'https://Bitbucket.org/acme/plugin/', 'https://bitbucket.org/acme/plugin' );
+		yield 'nested group uri' => array( 'https://gitlab.example.com/group/sub/plugin', 'https://gitlab.example.com/group/sub/plugin' );
+		yield 'single-label localhost rejected' => array( 'https://localhost/acme/plugin', null );
+		yield 'single-label intranet rejected' => array( 'https://intranet/acme/plugin', null );
+		yield 'explicit 443 port rejected' => array( 'https://github.com:443/acme/plugin', null );
+		yield 'non-443 port rejected' => array( 'https://git.example.com:8443/acme/plugin', null );
+	}
+
+	#[DataProvider( 'canonical_uri_and_origin_cases' )]
+	public function test_canonical_update_uri_rejects_single_label_hosts_and_ports( string $input, ?string $expected ): void {
+		self::assertSame( $expected, CanonicalUpdateUri::canonicalize( $input ) );
+	}
+
+	/** @return iterable<string,array{string,?string}> */
+	public static function origin_cases(): iterable {
+		yield 'valid multi-label origin' => array( 'https://Codeberg.ORG', 'https://codeberg.org' );
+		yield 'origin with path rejected' => array( 'https://codeberg.org/path', null );
+		yield 'origin with port rejected' => array( 'https://codeberg.org:443', null );
+		yield 'single-label origin rejected' => array( 'https://localhost', null );
+		yield 'ip origin rejected' => array( 'https://192.0.2.1', null );
+	}
+
+	#[DataProvider( 'origin_cases' )]
+	public function test_canonicalize_origin_enforces_strict_https_multi_label_host( string $input, ?string $expected ): void {
+		self::assertSame( $expected, CanonicalUpdateUri::canonicalize_origin( $input ) );
+	}
+
+	/** @return iterable<string,array{string,?string}> */
+	public static function timestamp_cases(): iterable {
+		yield 'canonical utc Z' => array( '2026-12-10T14:25:52Z', '2026-12-10T14:25:52Z' );
+		yield 'bitbucket +00:00 with fractional' => array( '2026-12-10T14:25:52.123456+00:00', '2026-12-10T14:25:52Z' );
+		yield 'codeberg +01:00 offset' => array( '2026-12-10T14:25:52+01:00', '2026-12-10T13:25:52Z' );
+		yield 'gitlab fractional +02:00 offset' => array( '2026-06-18T17:58:37.550+02:00', '2026-06-18T15:58:37Z' );
+		yield 'gitlab fractional Z' => array( '2026-06-18T17:58:37.550Z', '2026-06-18T17:58:37Z' );
+		yield 'negative offset rollover' => array( '2026-12-10T23:30:00-02:00', '2026-12-11T01:30:00Z' );
+		yield 'invalid calendar date' => array( '2026-02-30T10:00:00Z', null );
+		yield 'invalid offset hours' => array( '2026-12-10T10:00:00+25:00', null );
+		yield 'missing timezone' => array( '2026-12-10T10:00:00', null );
+	}
+
+	#[DataProvider( 'timestamp_cases' )]
+	public function test_rfc3339_timestamp_normalization( string $raw, ?string $expected ): void {
+		self::assertSame( $expected, ReleaseCustodyService::normalize_utc_timestamp( $raw ) );
+	}
+
+	public function test_identity_descriptor_nullable_digest_size_commit_and_assurance_caps(): void {
+		$base = $this->digestless_descriptor_facts();
+		$desc = IdentityDescriptor::create( $base );
+		self::assertNull( $desc->to_array()['artifact_sha256'] );
+		self::assertNull( $desc->to_array()['artifact_size'] );
+		self::assertNull( $desc->to_array()['commit_identity'] );
+
+		$with_observed_commit                    = $base;
+		$with_observed_commit['commit_identity'] = str_repeat( 'a', 40 );
+		self::assertSame( str_repeat( 'a', 40 ), IdentityDescriptor::create( $with_observed_commit )->to_array()['commit_identity'] );
+
+		$invalid_cases = array(
+			'digestless cannot claim immutable'     => array_replace_recursive( $base, array( 'assurance_facts' => array( 'publication_immutable' => true ) ) ),
+			'digestless cannot claim provenance'    => array_replace_recursive( $base, array( 'assurance_facts' => array( 'provenance_verified' => true ) ) ),
+			'digestless cannot carry sha256'        => array_replace( $base, array( 'artifact_sha256' => str_repeat( 'b', 64 ) ) ),
+			'trusted digest requires sha256'        => array_replace_recursive( $base, array( 'assurance_facts' => array( 'trusted_digest_source' => true ) ) ),
+			'exact commit requires non-null commit' => array_replace_recursive( $base, array( 'assurance_facts' => array( 'exact_commit_identity' => true ) ) ),
+			'zero artifact size rejected'           => array_replace( $base, array( 'artifact_size' => 0 ) ),
+		);
+		foreach ( $invalid_cases as $label => $facts ) {
+			try {
+				IdentityDescriptor::create( $facts );
+				self::fail( 'Expected InvalidArgumentException for: ' . $label );
+			} catch ( InvalidArgumentException ) {
+				$this->addToAssertionCount( 1 );
+			}
+		}
+	}
+
+	public function test_release_rejection_sample_admits_opaque_non_numeric_release_identities(): void {
+		self::assertSame( 'v1.2.3', ReleaseRejection::sample( 'v1.2.3', 'v1.2.3', 'tag_not_version' )['release_identity'] );
+		self::assertSame( '123456789012345678', ReleaseRejection::sample( '123456789012345678', 'v1.0.0', 'release_draft' )['release_identity'] );
+		self::assertNull( ReleaseRejection::sample( 'ghp_SecretToken123456', 'v1.0.0', 'release_draft' )['release_identity'] );
+	}
+
+	/** @return iterable<string,array{array<string,string>,string,string}> */
+	public static function valid_hop1_auth_headers(): iterable {
+		yield 'Bearer' => array( array( 'Authorization' => 'Bearer tok_abc123' ), 'Authorization', 'Bearer tok_abc123' );
+		yield 'Basic' => array( array( 'Authorization' => 'Basic dXNlcjpwYXNz' ), 'Authorization', 'Basic dXNlcjpwYXNz' );
+		yield 'token' => array( array( 'Authorization' => 'token forgejo_pat_xyz' ), 'Authorization', 'token forgejo_pat_xyz' );
+		yield 'Private-Token' => array( array( 'Private-Token' => 'glpat-example123' ), 'Private-Token', 'glpat-example123' );
+	}
+
+	/** @param array<string,string> $auth_headers */
+	#[DataProvider( 'valid_hop1_auth_headers' )]
+	public function test_hop1_auth_allowlist_and_permanent_cross_origin_redirect_stripping(
+		array $auth_headers,
+		string $expected_header_name,
+		string $expected_header_value
+	): void {
+		$zip_bytes    = $this->build_plugin_zip( 'demo', 'demo.php', '2.0.0', 'https://bitbucket.org/acme/demo' );
+		$zip_sha256   = hash( 'sha256', $zip_bytes );
+		$auth_invoked = 0;
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 303 ),
+				'headers'  => array( 'location' => 'https://api.bitbucket.org/2.0/hop-same-origin/demo-2.0.0.zip' ),
+			),
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://cdn.example-s3.net/presigned/demo-2.0.0.zip' ),
+			),
+			array(
+				'response' => array( 'code' => 307 ),
+				'headers'  => array( 'location' => 'https://api.bitbucket.org/2.0/final/demo-2.0.0.zip' ),
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'file'     => $zip_bytes,
+			),
+		);
+
+		$service = $this->custody_service(
+			resolve_release: static function ( string $release_id, ?string $expected_tag ) use ( $auth_headers, &$auth_invoked ): array {
+				return array(
+					'ok'                  => true,
+					'repository_identity' => '{repo-uuid-1}',
+					'release_identity'    => $release_id,
+					'tag'                 => $expected_tag ?? 'v2.0.0',
+					'prerelease'          => false,
+					'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+					'commit_identity'     => null,
+					'artifact_filename'   => 'demo-2.0.0.zip',
+					'artifact_identity'   => 'demo-2.0.0.zip@120:2026-12-10T14:25:52Z',
+					'artifact_size'       => null,
+					'artifact_sha256'     => null,
+					'assurance_facts'     => array(
+						'exact_artifact_identity'       => true,
+						'exact_commit_identity'         => false,
+						'exact_reacquisition_supported' => true,
+						'exact_release_identity'        => true,
+						'provenance_verified'           => false,
+						'publication_immutable'         => false,
+						'repository_identity_stable'    => true,
+						'trusted_digest_source'         => false,
+					),
+					'download'            => array(
+						'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+						'allowed_origins' => array( 'https://api.bitbucket.org' ),
+						'headers'         => array( 'Accept' => 'application/octet-stream' ),
+						'authorize'       => static function () use ( $auth_headers, &$auth_invoked ): array {
+							++$auth_invoked;
+							return $auth_headers;
+						},
+					),
+				);
+			}
+		);
+
+		$inspection = $service->inspect_prospective( 'v2.0.0', 'v2.0.0' )->to_array();
+		$requests   = $GLOBALS['ran_github_requests'];
+		self::assertSame( 1, $auth_invoked );
+		self::assertCount( 4, $requests );
+		self::assertSame( 0, $requests[0][1]['redirection'] );
+		self::assertSame( 'application/octet-stream', $requests[0][1]['headers']['Accept'] ?? null );
+		self::assertSame( $expected_header_value, $requests[0][1]['headers'][ $expected_header_name ] ?? null );
+		self::assertSame( $expected_header_value, $requests[1][1]['headers'][ $expected_header_name ] ?? null );
+		// Cross-origin hop permanently strips auth and Accept headers, even when redirected back to Hop-1 origin.
+		self::assertArrayNotHasKey( $expected_header_name, $requests[2][1]['headers'] );
+		self::assertArrayNotHasKey( 'Accept', $requests[2][1]['headers'] );
+		self::assertArrayNotHasKey( $expected_header_name, $requests[3][1]['headers'] );
+		self::assertArrayNotHasKey( 'Accept', $requests[3][1]['headers'] );
+		// Post-download prospective inspection binds observed SHA-256 and observed size while keeping digestless assurance honest.
+		self::assertSame( $zip_sha256, $inspection['artifact_sha256'] );
+		self::assertSame( strlen( $zip_bytes ), $inspection['artifact_size'] );
+		self::assertFalse( $inspection['assurance_facts']['trusted_digest_source'] );
+		self::assertFalse( $inspection['assurance_facts']['publication_immutable'] );
+		self::assertFalse( $inspection['assurance_facts']['provenance_verified'] );
+		self::assertNull( $inspection['commit_identity'] );
+		self::assertSame( 'demo', $inspection['package_root'] );
+		self::assertSame( 'demo.php', $inspection['main_file'] );
+		$this->assert_temp_files_cleaned();
+	}
+
+	/** @return iterable<string,array{array<string,string>}> */
+	public static function rejected_hop1_auth_headers(): iterable {
+		yield 'Cookie forbidden' => array( array( 'Cookie' => 'session=abc' ) );
+		yield 'Arbitrary header forbidden' => array( array( 'X-Api-Key' => 'secret' ) );
+		yield 'Unsupported Authorization scheme' => array( array( 'Authorization' => 'Digest foo' ) );
+		yield 'CRLF injection in Authorization' => array( array( 'Authorization' => "Bearer abc\r\nX-Injected: 1" ) );
+		yield 'CRLF injection in Private-Token' => array( array( 'Private-Token' => "tok\nnext" ) );
+	}
+
+	/** @param array<string,string> $bad_headers */
+	#[DataProvider( 'rejected_hop1_auth_headers' )]
+	public function test_hop1_authorizer_rejects_disallowed_or_malformed_headers_without_network_io( array $bad_headers ): void {
+		$service = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'prerelease'          => false,
+				'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+				'commit_identity'     => null,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@10:2026-12-10T14:25:52Z',
+				'artifact_size'       => null,
+				'artifact_sha256'     => null,
+				'assurance_facts'     => array(
+					'exact_artifact_identity'       => true,
+					'exact_commit_identity'         => false,
+					'exact_reacquisition_supported' => true,
+					'exact_release_identity'        => true,
+					'provenance_verified'           => false,
+					'publication_immutable'         => false,
+					'repository_identity_stable'    => true,
+					'trusted_digest_source'         => false,
+				),
+				'download'            => array(
+					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+					'authorize'       => static fn (): array => $bad_headers,
+				),
+			)
+		);
+
+		try {
+			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Expected ReleaseFailure for invalid Hop-1 auth headers.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'credential_unavailable', $failure->release_code );
+			self::assertSame( 'credential_format_invalid', $failure->fault['reason'] ?? null );
+			self::assertSame( 'not_applicable', $failure->cleanup_status );
+		}
+		self::assertSame( array(), $GLOBALS['ran_github_requests'] );
+		self::assertSame( array(), $GLOBALS['ran_github_temp_paths'] );
+	}
+
+	public function test_stage_invalid_closure_failure_codes_normalize_to_operation_failed(): void {
+		$bad_list = $this->custody_service(
+			list_releases: static fn (): array => array(
+				'ok'   => false,
+				'code' => 'package_incompatible',
+			)
+		);
+		try {
+			$bad_list->list_releases();
+			self::fail( 'Expected ReleaseFailure.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+		}
+
+		$bad_resolve = $this->custody_service(
+			resolve_release: static fn (): array => array(
+				'ok'   => false,
+				'code' => 'release_changed',
+			)
+		);
+		try {
+			$bad_resolve->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Expected ReleaseFailure.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+		}
+	}
+
+	/** @return iterable<string,array{array<string,string>}> */
+	public static function rejected_static_download_headers(): iterable {
+		yield 'X-Api-Key forbidden' => array( array( 'X-Api-Key' => 'SECRET' ) );
+		yield 'Job-Token forbidden' => array( array( 'Job-Token' => 'T' ) );
+		yield 'User-Agent forbidden' => array( array( 'user-agent' => 'custom' ) );
+		yield 'Accept with CRLF' => array( array( 'Accept' => "application/octet-stream\r\nX-Test: 1" ) );
+	}
+
+	/**
+	 * @param array<string,string> $bad_static_headers
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'rejected_static_download_headers' )]
+	public function test_static_download_headers_only_allow_validated_accept( array $bad_static_headers ): void {
+		$service = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'prerelease'          => false,
+				'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+				'commit_identity'     => null,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@10:2026-12-10T14:25:52Z',
+				'artifact_size'       => null,
+				'artifact_sha256'     => null,
+				'assurance_facts'     => array(
+					'exact_artifact_identity'       => true,
+					'exact_commit_identity'         => false,
+					'exact_reacquisition_supported' => true,
+					'exact_release_identity'        => true,
+					'provenance_verified'           => false,
+					'publication_immutable'         => false,
+					'repository_identity_stable'    => true,
+					'trusted_digest_source'         => false,
+				),
+				'download'            => array(
+					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+					'headers'         => $bad_static_headers,
+				),
+			)
+		);
+
+		try {
+			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Expected package_incompatible for disallowed static header.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'package_incompatible', $failure->release_code );
+		}
+		self::assertSame( array(), $GLOBALS['ran_github_requests'] );
+	}
+
+	public function test_http_402_maps_to_closed_plan_feature_unavailable_on_list_and_download(): void {
+		$list_402 = $this->custody_service(
+			list_releases: static fn (): array => array(
+				'ok'    => false,
+				'code'  => 'plan_feature_unavailable',
+				'fault' => array(
+					'reason'      => 'plan_feature_unavailable',
+					'http_status' => 402,
+				),
+			)
+		);
+		try {
+			$list_402->list_releases();
+			self::fail( 'Expected plan_feature_unavailable.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'plan_feature_unavailable', $failure->release_code );
+			self::assertSame( 402, $failure->fault['http_status'] ?? null );
+		}
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 402 ),
+				'headers'  => array(),
+			),
+		);
+		$download_402                    = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'prerelease'          => false,
+				'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+				'commit_identity'     => null,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@10:2026-12-10T14:25:52Z',
+				'artifact_size'       => null,
+				'artifact_sha256'     => null,
+				'assurance_facts'     => array(
+					'exact_artifact_identity'       => true,
+					'exact_commit_identity'         => false,
+					'exact_reacquisition_supported' => true,
+					'exact_release_identity'        => true,
+					'provenance_verified'           => false,
+					'publication_immutable'         => false,
+					'repository_identity_stable'    => true,
+					'trusted_digest_source'         => false,
+				),
+				'download'            => array(
+					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+				),
+			)
+		);
+		try {
+			$download_402->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Expected plan_feature_unavailable from download HTTP 402.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'plan_feature_unavailable', $failure->release_code );
+			self::assertSame( 402, $failure->fault['http_status'] ?? null );
+			self::assertSame( 'complete', $failure->cleanup_status );
+		}
+		$this->assert_temp_files_cleaned();
+	}
+
+	public function test_digestless_and_sizeless_native_manual_automatic_opt_in_and_owned_archive_binding(): void {
+		$installed_dir = $this->tmp_dir . '/installed/demo';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create installed package fixture directory for unit test.
+		mkdir( $installed_dir, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write installed plugin fixture header for unit test.
+		file_put_contents(
+			$installed_dir . '/demo.php',
+			"<?php\n/*\nPlugin Name: Demo\nVersion: 1.0.0\nUpdate URI: https://bitbucket.org/acme/demo\n*/\n"
+		);
+		$zip_bytes = $this->build_plugin_zip( 'demo', 'demo.php', '2.0.0', 'https://bitbucket.org/acme/demo' );
+		$zip_path  = $this->tmp_dir . '/acquired-demo.zip';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write acquired ZIP fixture for unit test.
+		file_put_contents( $zip_path, $zip_bytes );
+		$zip_sha256 = hash( 'sha256', $zip_bytes );
+
+		$descriptor = IdentityDescriptor::create( $this->digestless_descriptor_facts() );
+		$adapter    = new ControllableReleaseAdapter( $descriptor, $zip_path, $this->tmp_dir );
+		$binding    = array(
+			'canonical_repository_locator' => 'acme/demo',
+			'canonical_update_uri'         => 'https://bitbucket.org/acme/demo',
+			'installed_package_identity'   => 'demo/demo.php',
+			'maximum_artifact_bytes'       => 52428800,
+			'network_id'                   => 1,
+			'php_runtime_version'          => '8.2.0',
+			'provider_code'                => 'bitbucket',
+			'release_channel'              => 'stable',
+			'source_identity'              => 'custom:booster-bitbucket',
+			'stable_repository_identity'   => '{repo-uuid-1}',
+			'target_type'                  => 'plugin',
+			'theme_template'               => '',
+			'update_policy'                => 'automatic',
+			'wordpress_runtime_version'    => '6.8.0',
+		);
+		$config     = array(
+			'headers'                    => array(
+				'Author'      => '',
+				'Description' => '',
+				'Name'        => 'Demo',
+				'PluginURI'   => '',
+				'RequiresPHP' => '',
+				'RequiresWP'  => '',
+				'UpdateURI'   => 'https://bitbucket.org/acme/demo',
+				'Version'     => '1.0.0',
+			),
+			'installed_directory'        => $installed_dir,
+			'installed_package_identity' => 'demo/demo.php',
+			'policy'                     => 'automatic',
+			'target_type'                => 'plugin',
+			'update_uri'                 => 'https://bitbucket.org/acme/demo',
+		);
+		$policy     = array(
+			'archive_root'               => 'demo',
+			'configuration_update_uri'   => 'https://bitbucket.org/acme/demo',
+			'header_file'                => 'demo.php',
+			'installed_package_identity' => 'demo/demo.php',
+			'maximum_artifact_bytes'     => 52428800,
+			'metadata_name'              => 'Demo',
+			'offer_update_uri'           => 'https://bitbucket.org/acme/demo',
+			'php_runtime_version'        => '8.2.0',
+			'provider_code'              => 'bitbucket',
+			'repository_identity'        => '{repo-uuid-1}',
+			'repository_locator'         => 'acme/demo',
+			'staged_package_update_uri'  => 'https://bitbucket.org/acme/demo',
+			'target_type'                => 'plugin',
+			'theme_template'             => '',
+			'wordpress_runtime_version'  => '6.8.0',
+		);
+
+		// 1. Default (allow_mutable_automatic_updates=false): Manual eligible, zero discovery downloads, Automatic false.
+		$updater_default = NativePackageUpdater::from_configuration( $config, $binding, $adapter, new FakeOptionDatabase( 100 ), $policy );
+		self::assertInstanceOf( NativePackageUpdater::class, $updater_default );
+		$offer_default = $updater_default->filter_update(
+			false,
+			array(
+				'Version'   => '1.0.0',
+				'UpdateURI' => 'https://bitbucket.org/acme/demo',
+			),
+			'demo/demo.php',
+			array()
+		);
+		self::assertIsArray( $offer_default );
+		self::assertSame( '2.0.0', $offer_default['version'] );
+		self::assertFalse( $offer_default['autoupdate'] );
+		self::assertSame( 0, $adapter->acquire_calls );
+
+		// 2. Opt-in (allow_mutable_automatic_updates=true): Automatic admitted and distinct binding_hash.
+		$binding_opt_in = $binding + array( 'allow_mutable_automatic_updates' => true );
+		$updater_opt_in = NativePackageUpdater::from_configuration( $config, $binding_opt_in, $adapter, new FakeOptionDatabase( 100 ), $policy );
+		self::assertInstanceOf( NativePackageUpdater::class, $updater_opt_in );
+		$offer_opt_in = $updater_opt_in->filter_update(
+			false,
+			array(
+				'Version'   => '1.0.0',
+				'UpdateURI' => 'https://bitbucket.org/acme/demo',
+			),
+			'demo/demo.php',
+			array()
+		);
+		self::assertIsArray( $offer_opt_in );
+		self::assertTrue( $offer_opt_in['autoupdate'] );
+		self::assertNotSame( $offer_default['ran_wp_release_updater_binding_hash'], $offer_opt_in['ran_wp_release_updater_binding_hash'] );
+
+		// 3. PackageIdentityValidator + OwnedArchiveStore end-to-end binding with null digest & null size.
+		$validator = new PackageIdentityValidator();
+		$validated = $validator->validate( $descriptor, $policy, $zip_path, $zip_sha256, strlen( $zip_bytes ) );
+		self::assertTrue( $validated->is_valid() );
+		$store          = new OwnedArchiveStore();
+		$copy_failure   = null;
+		$copy_reason    = null;
+		$cleanup_failed = false;
+		$copy           = $store->copy( $zip_path, $descriptor, null, $copy_failure, $copy_reason, $cleanup_failed, $zip_sha256, strlen( $zip_bytes ) );
+		self::assertIsArray( $copy );
+		self::assertTrue( $store->verify_digest_and_stat( $copy['path'], $descriptor, $copy['identity'], $zip_sha256, strlen( $zip_bytes ) ) );
+		$receipt = $validator->consume_receipt_proof( $validated, $descriptor, $zip_sha256, strlen( $zip_bytes ) );
+		self::assertSame( $zip_sha256, $receipt['sha256'] );
+		self::assertSame( strlen( $zip_bytes ), $receipt['size'] );
+		self::assertTrue( $store->remove( $copy['path'], $copy['directory'] ) );
+	}
+
+	/** @return array<string,mixed> */
+	private function digestless_descriptor_facts(): array {
+		return array(
+			'artifact_filename'          => 'demo-2.0.0.zip',
+			'artifact_identity'          => 'demo-2.0.0.zip@512:2026-12-10T14:25:52Z',
+			'artifact_sha256'            => null,
+			'artifact_size'              => null,
+			'assurance_facts'            => array(
+				'exact_artifact_identity'       => true,
+				'exact_commit_identity'         => false,
+				'exact_reacquisition_supported' => true,
+				'exact_release_identity'        => true,
+				'provenance_verified'           => false,
+				'publication_immutable'         => false,
+				'repository_identity_stable'    => true,
+				'trusted_digest_source'         => false,
+			),
+			'canonical_update_uri'       => 'https://bitbucket.org/acme/demo',
+			'channel'                    => 'stable',
+			'commit_identity'            => null,
+			'installed_package_identity' => 'demo/demo.php',
+			'prerelease'                 => false,
+			'provider_code'              => 'bitbucket',
+			'release_identity'           => 'v2.0.0',
+			'repository_identity'        => '{repo-uuid-1}',
+			'repository_locator'         => 'acme/demo',
+			'tag'                        => 'v2.0.0',
+			'target_type'                => 'plugin',
+			'version'                    => '2.0.0',
+		);
+	}
+
+	private function custody_service( ?callable $list_releases = null, ?callable $resolve_release = null ): ReleaseCustodyService {
+		return new ReleaseCustodyService(
+			array(
+				'canonical_repository_locator' => 'acme/demo',
+				'canonical_update_uri'         => 'https://bitbucket.org/acme/demo',
+				'maximum_artifact_bytes'       => 52428800,
+				'php_runtime_version'          => '8.2.0',
+				'provider_code'                => 'bitbucket',
+				'release_channel'              => 'stable',
+				'source_identity'              => 'custom:booster-bitbucket',
+				'stable_repository_identity'   => '{repo-uuid-1}',
+				'target_type'                  => 'plugin',
+				'web_origin'                   => 'https://bitbucket.org',
+				'wordpress_runtime_version'    => '6.8.0',
+			),
+			$list_releases ?? static fn (): array => array(
+				'ok'               => true,
+				'candidates'       => array(),
+				'conditional'      => array(
+					'etag'          => null,
+					'last_modified' => null,
+				),
+				'not_modified'     => false,
+				'rate_limit'       => array(
+					'limited'     => false,
+					'remaining'   => null,
+					'reset_at'    => null,
+					'retry_after' => 0,
+				),
+				'search_exhausted' => false,
+			),
+			$resolve_release ?? static fn (): array => array(
+				'ok'   => false,
+				'code' => 'release_unavailable',
+			)
+		);
+	}
+
+	private function build_plugin_zip( string $root, string $main_file, string $version, string $update_uri ): string {
+		$zip_file = $this->tmp_dir . '/build-' . bin2hex( random_bytes( 4 ) ) . '.zip';
+		$zip      = new \ZipArchive();
+		self::assertTrue( true === $zip->open( $zip_file, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
+		$zip->addFromString(
+			$root . '/' . $main_file,
+			"<?php\n/*\nPlugin Name: Demo\nVersion: {$version}\nUpdate URI: {$update_uri}\n*/\n"
+		);
+		$zip->close();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read locally built test ZIP fixture bytes.
+		$bytes = file_get_contents( $zip_file );
+		self::assertIsString( $bytes );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up local test ZIP fixture.
+		unlink( $zip_file );
+		return $bytes;
+	}
+
+	private function assert_temp_files_cleaned(): void {
+		foreach ( $GLOBALS['ran_github_temp_paths'] ?? array() as $path ) {
+			if ( is_string( $path ) ) {
+				self::assertFileDoesNotExist( $path );
+			}
+		}
+	}
+
+	private function remove_tree( string $path ): void {
+		if ( ! file_exists( $path ) ) {
+			return;
+		}
+		$iterator = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $path, \FilesystemIterator::SKIP_DOTS ),
+			\RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ( $iterator as $item ) {
+			if ( $item->isDir() ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated unit-test temp directory.
+				rmdir( $item->getPathname() );
+			} else {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated unit-test temp file.
+				unlink( $item->getPathname() );
+			}
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated unit-test temp root directory.
+		rmdir( $path );
+	}
+}

@@ -22,18 +22,30 @@ final class TemporaryArtifact {
 	/** @param array<string, int> $identity */
 	public function __construct(
 		private string $path,
-		string $sha256,
+		private string $sha256,
 		private array $identity,
 		?callable $liveness_guard = null
 	) {
 		$this->liveness_guard = null === $liveness_guard ? null : \Closure::fromCallable( $liveness_guard );
 		if (
-			1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $sha256 )
+			1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $this->sha256 )
+			|| ! isset( $this->identity['size'] )
+			|| $this->identity['size'] < 1
 			|| ! $this->is_unchanged()
 		) {
 			throw new \InvalidArgumentException( 'The temporary archive is invalid.' );
 		}
 		$this->constructed = true;
+	}
+
+	/** Returns the observed SHA-256 hex digest computed by the updater on disk. */
+	public function sha256(): string {
+		return $this->sha256;
+	}
+
+	/** Returns the observed byte size verified by the updater on disk. */
+	public function size(): int {
+		return $this->identity['size'];
 	}
 
 	public function __destruct() {

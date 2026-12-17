@@ -23,6 +23,7 @@ $ran_wp_release_updater_runtime_files = array(
 	'RAN\\WPReleaseUpdater\\V1\\Dependency\\PluginFileIdentifier' => 'src/Dependency/PluginFileIdentifier.php',
 	'RAN\\WPReleaseUpdater\\V1\\Contract\\CanonicalUpdateUri' => 'src/Contract/CanonicalUpdateUri.php',
 	'RAN\\WPReleaseUpdater\\V1\\Contract\\IdentityDescriptor' => 'src/Contract/IdentityDescriptor.php',
+	'RAN\\WPReleaseUpdater\\V1\\Contract\\ProspectiveReleaseInspection' => 'src/Contract/ProspectiveReleaseInspection.php',
 	'RAN\\WPReleaseUpdater\\V1\\Contract\\ReleaseVersion'  => 'src/Contract/ReleaseVersion.php',
 	'RAN\\WPReleaseUpdater\\V1\\Contract\\ReleaseRejection' => 'src/Contract/ReleaseRejection.php',
 	'RAN\\WPReleaseUpdater\\V1\\Contract\\AutomaticEligibility' => 'src/Contract/AutomaticEligibility.php',
@@ -39,16 +40,17 @@ $ran_wp_release_updater_runtime_files = array(
 	'RAN\\WPReleaseUpdater\\V1\\WordPress\\PendingInstallState' => 'src/WordPress/PendingInstallState.php',
 	'RAN\\WPReleaseUpdater\\V1\\WordPress\\ExactInstallInvocation' => 'src/WordPress/ExactInstallInvocation.php',
 	'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' => 'src/WordPress/NativePackageUpdater.php',
+	'RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure'   => 'src/Runtime/ReleaseFailure.php',
+	'RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseSource'    => 'src/Runtime/ReleaseSource.php',
+	'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyService' => 'src/Provider/ReleaseCustodyService.php',
+	'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter' => 'src/Provider/ReleaseCustodyAdapter.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseReadUnavailable' => 'src/Provider/GitHub/GitHubReleaseReadUnavailable.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubApiClient' => 'src/Provider/GitHub/GitHubApiClient.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubArtifactCustodyFailure' => 'src/Provider/GitHub/GitHubArtifactCustodyFailure.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubArtifactStore' => 'src/Provider/GitHub/GitHubArtifactStore.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubCredentialResolver' => 'src/Provider/GitHub/GitHubCredentialResolver.php',
-	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\ProspectiveReleaseInspection' => 'src/Provider/GitHub/ProspectiveReleaseInspection.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseService' => 'src/Provider/GitHub/GitHubReleaseService.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseAdapter' => 'src/Provider/GitHub/GitHubReleaseAdapter.php',
-	'RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure'   => 'src/Runtime/ReleaseFailure.php',
-	'RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseSource'    => 'src/Runtime/ReleaseSource.php',
 );
 
 $ran_wp_release_updater_runtime_root = realpath( __DIR__ );
@@ -135,6 +137,9 @@ $ran_wp_release_updater_provider_catalog = array(
 		'invalid_release_field' => static function ( array $d ): ?string {
 			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::invalid_release_field( $d );
 		},
+		'effective_uri'         => static function ( array $d ): ?string {
+			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::effective_declaration_uri( $d );
+		},
 	),
 );
 
@@ -150,7 +155,7 @@ return new class(
 	private array $targets = array();
 	private ?int $network_id;
 
-	/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure}> $provider_catalog */
+	/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure,effective_uri?:Closure}> $provider_catalog */
 	public function __construct( private mixed $broker, private mixed $broker_provenance, private mixed $selected_runtime_state, private array $provider_catalog, private Closure $broker_origin, private ?Closure $emit_failure ) {
 		$this->network_id = $this->network_id();
 	}
@@ -162,7 +167,7 @@ return new class(
 			|| ( $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null ) !== $this->broker
 			|| ! is_callable( array( $this->broker, 'protocol_version' ) )
 			|| ! is_callable( array( $this->broker, 'diagnostics' ) )
-			|| 12 !== $this->broker->protocol_version()
+			|| 13 !== $this->broker->protocol_version()
 		) {
 			return false;
 		}
@@ -241,7 +246,12 @@ return new class(
 				}
 				return $this->failure( $id, 'target_declaration_conflict' );
 			}
-			$provider = $this->provider_catalog[ $d['provider_code'] ?? '' ]['native'] ?? null;
+			$has_custom_source = isset( $d['source'] ) && is_array( $d['source'] );
+			$provider          = $has_custom_source
+				? static function ( array $declaration, array $resolved_target, Closure $loader, string $pkg_identity, int $net_id, mixed $state ): array {
+					return \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter::compose_from_declaration( $declaration, $resolved_target, $loader, $pkg_identity, $net_id, $state );
+				}
+				: ( $this->provider_catalog[ $d['provider_code'] ?? '' ]['native'] ?? null );
 			if ( ! $provider instanceof Closure ) {
 				return $this->failure( $id, 'unsupported_provider' );
 			}
@@ -367,7 +377,13 @@ return new class(
 			$this->emit( 'release_source', $readiness, $readiness, null, $target_type );
 			return $this->release_failure( $readiness );
 		}
-		$compose = $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['release'] ?? null;
+		$has_custom_source = isset( $declaration['source'] ) && is_array( $declaration['source'] );
+		$compose           = $has_custom_source
+			? static function ( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $runtime_state ): object {
+				$service = \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::from_release_declaration( $d, $runtime_state );
+				return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( $service, $runtime_state, array_key_exists( 'rejection_reasons', $d ) && true === $d['rejection_reasons'] );
+			}
+			: ( $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['release'] ?? null );
 		if ( ! $compose instanceof Closure ) {
 			$this->emit( 'release_source', 'provider_unavailable', 'unsupported_provider', null, $target_type );
 			return $this->release_failure( 'provider_unavailable' );
@@ -375,7 +391,9 @@ return new class(
 		try {
 			$source = $compose( $declaration, $state );
 		} catch ( \InvalidArgumentException ) {
-			$field_checker = $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['invalid_release_field'] ?? null;
+			$field_checker = $has_custom_source
+				? static fn ( array $d ): ?string => \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::invalid_release_field( $d )
+				: ( $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['invalid_release_field'] ?? null );
 			$field         = $field_checker instanceof Closure ? $field_checker( $declaration ) : null;
 			$this->emit( 'release_source', 'invalid_configuration', 'release_declaration_invalid', is_string( $field ) ? $field : null, $target_type );
 			return $this->release_failure( 'invalid_configuration' );
@@ -469,7 +487,24 @@ return new class(
 				return false;
 			}
 		}
-		return true;
+		if ( ( true === ( $first['allow_mutable_automatic_updates'] ?? false ) ) !== ( true === ( $next['allow_mutable_automatic_updates'] ?? false ) ) ) {
+			return false;
+		}
+		$first_uri = $this->effective_declaration_uri( $first );
+		$next_uri  = $this->effective_declaration_uri( $next );
+		if ( null === $first_uri || null === $next_uri || ! hash_equals( $first_uri, $next_uri ) ) {
+			return false;
+		}
+		return ( $first['source'] ?? null ) === ( $next['source'] ?? null );
+	}
+	/** @param array<string,mixed> $declaration */
+	private function effective_declaration_uri( array $declaration ): ?string {
+		if ( array_key_exists( 'source', $declaration ) ) {
+			$uris = \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::resolve_declaration_uris( $declaration );
+			return null === $uris['invalid_field'] ? $uris['uri'] : null;
+		}
+		$resolver = $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['effective_uri'] ?? null;
+		return $resolver instanceof Closure ? $resolver( $declaration ) : null;
 	}
 	private function deferred_handle(): object {
 		return new class() {

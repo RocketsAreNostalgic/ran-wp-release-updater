@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Provider\GitHub;
 
-use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
-use RuntimeException;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 
 /** Owns bounded WordPress HTTP transport, redirect validation, and response projection for GitHub. */
 final class GitHubApiClient {
@@ -66,7 +65,7 @@ final class GitHubApiClient {
 				throw new GitHubReleaseReadUnavailable( 'The GitHub redirect limit was exceeded.', 0, null, 'redirect_blocked' );
 			}
 			if ( null !== $filename ) {
-				self::reset_stream_target( $filename );
+				ReleaseCustodyService::reset_stream_target( $filename );
 			}
 
 			$redirect_reason = null;
@@ -150,7 +149,7 @@ final class GitHubApiClient {
 		$response = wp_safe_remote_get( $url, $args );
 		if ( is_wp_error( $response ) || ! is_array( $response ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new GitHubReleaseReadUnavailable( 'The GitHub request failed.', 0, null, self::classify_transport_error( $response ) );
+			throw new GitHubReleaseReadUnavailable( 'The GitHub request failed.', 0, null, ReleaseCustodyService::classify_transport_error( $response ) );
 		}
 		self::response_code( $response );
 		if ( null === $filename ) {
@@ -159,71 +158,7 @@ final class GitHubApiClient {
 		return $response;
 	}
 
-	/** Clears any 3xx redirect response bytes written to the stream target before following Location. */
-	private static function reset_stream_target( string $filename ): void {
-		$stat = RegularFileStat::read( $filename );
-		if ( null === $stat ) {
-			throw new RuntimeException( 'The GitHub stream target cannot be reset.' );
-		}
-		if ( 0 === $stat['size'] ) {
-			return;
-		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Truncate the verified local stream target in place before following a redirect.
-		$handle = @fopen( $filename, 'r+b' );
-		if ( ! is_resource( $handle ) ) {
-			throw new RuntimeException( 'The GitHub stream target cannot be reset.' );
-		}
-		try {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Confirm the opened descriptor matches the verified regular file before truncating in place.
-			$open = @fstat( $handle );
-			if (
-				! is_array( $open )
-				|| 0100000 !== ( (int) $open['mode'] & 0170000 )
-				|| (int) $open['dev'] !== (int) $stat['dev']
-				|| (int) $open['ino'] !== (int) $stat['ino']
-				|| ! ftruncate( $handle, 0 )
-			) {
-				throw new RuntimeException( 'The GitHub stream target cannot be reset.' );
-			}
-		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exact native stream opened for redirect target reset.
-			fclose( $handle );
-			clearstatcache( true, $filename );
-		}
-	}
-
-	/** Classifies a WordPress HTTP failure into a closed transport reason without echoing raw text. */
-	private static function classify_transport_error( mixed $response ): string {
-		if ( ! $response instanceof \WP_Error ) {
-			return 'transport_other';
-		}
-		$code    = strtolower( (string) $response->get_error_code() );
-		$message = is_callable( array( $response, 'get_error_message' ) ) ? strtolower( (string) $response->get_error_message() ) : '';
-		if (
-			str_contains( $code, 'timeout' )
-			|| str_contains( $code, 'timed_out' )
-			|| 1 === preg_match( '/\bcurl error 28\b|operation timed out|timed out|\btimeout\b/', $message )
-		) {
-			return 'http_timeout';
-		}
-		if (
-			str_contains( $code, 'dns' )
-			|| str_contains( $code, 'resolve' )
-			|| 1 === preg_match( '/\bcurl error 6\b|could(?: not|n\'t) resolve host|name or service not known|nodename nor servname|temporary failure in name resolution|getaddrinfo/', $message )
-		) {
-			return 'dns_failed';
-		}
-		if (
-			str_contains( $code, 'ssl' )
-			|| str_contains( $code, 'tls' )
-			|| str_contains( $code, 'cert' )
-			|| 1 === preg_match( '/\bcurl error (?:35|51|58|59|60|66|77|80|83|90|91)\b|\b(?:ssl|tls)\b|certificate/', $message )
-		) {
-			return 'tls_failed';
-		}
-		return 'transport_other';
-	}
-
+	/** Validates a GitHub download redirect Location against HTTPS, host allowlist, and signed-URL expiry. */
 	private static function validated_redirect_url( ?string $url, ?string &$reason = null ): ?string {
 		$reason = null;
 		if (
@@ -259,70 +194,10 @@ final class GitHubApiClient {
 			$reason = 'redirect_blocked';
 			return null;
 		}
-		if ( self::signed_url_expired( (string) ( $parts['query'] ?? '' ) ) ) {
+		if ( ReleaseCustodyService::signed_url_expired( (string) ( $parts['query'] ?? '' ) ) ) {
 			$reason = 'signed_url_expired';
 			return null;
 		}
 		return $url;
-	}
-
-	private static function signed_url_expired( string $query ): bool {
-		if ( '' === $query ) {
-			return false;
-		}
-		$values = array();
-		foreach ( explode( '&', $query ) as $pair ) {
-			list( $raw_key, $raw_value ) = array_pad( explode( '=', $pair, 2 ), 2, '' );
-			$key                         = strtolower( rawurldecode( $raw_key ) );
-			if ( ! in_array( $key, array( 'se', 'expires', 'x-amz-date', 'x-amz-expires' ), true ) ) {
-				continue;
-			}
-			if ( array_key_exists( $key, $values ) ) {
-				return true;
-			}
-			$values[ $key ] = rawurldecode( $raw_value );
-		}
-		if ( array() === $values ) {
-			return false;
-		}
-		$families = ( array_key_exists( 'se', $values ) ? 1 : 0 )
-			+ ( array_key_exists( 'expires', $values ) ? 1 : 0 )
-			+ ( ( array_key_exists( 'x-amz-date', $values ) || array_key_exists( 'x-amz-expires', $values ) ) ? 1 : 0 );
-		if ( 1 !== $families ) {
-			return true;
-		}
-		if ( array_key_exists( 'se', $values ) ) {
-			if ( 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z\z/D', $values['se'] ) ) {
-				return true;
-			}
-			$base       = substr( $values['se'], 0, 19 ) . 'Z';
-			$expires_at = self::exact_utc_date( '!Y-m-d\TH:i:s\Z', $base );
-			return null === $expires_at || $expires_at <= time();
-		}
-		if ( array_key_exists( 'expires', $values ) ) {
-			return 1 !== preg_match( '/\A\d{1,12}\z/D', $values['expires'] ) || (int) $values['expires'] <= time();
-		}
-		if (
-			! isset( $values['x-amz-date'], $values['x-amz-expires'] )
-			|| 1 !== preg_match( '/\A\d{8}T\d{6}Z\z/D', $values['x-amz-date'] )
-			|| 1 !== preg_match( '/\A\d{1,7}\z/D', $values['x-amz-expires'] )
-		) {
-			return true;
-		}
-		$issued_at = self::exact_utc_date( '!Ymd\THis\Z', $values['x-amz-date'] );
-		return null === $issued_at || $issued_at + (int) $values['x-amz-expires'] <= time();
-	}
-
-	private static function exact_utc_date( string $format, string $value ): ?int {
-		$date   = \DateTimeImmutable::createFromFormat( $format, $value, new \DateTimeZone( 'UTC' ) );
-		$errors = \DateTimeImmutable::getLastErrors();
-		if (
-			false === $date
-			|| ( is_array( $errors ) && ( 0 !== $errors['warning_count'] || 0 !== $errors['error_count'] ) )
-			|| $date->format( substr( $format, 1 ) ) !== $value
-		) {
-			return null;
-		}
-		return $date->getTimestamp();
 	}
 }

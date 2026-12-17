@@ -97,8 +97,8 @@ final class PendingInstallState {
 		}
 		$facts = $descriptor->to_array();
 		return hash_equals( $this->archive_proof['descriptor_fingerprint'], $descriptor->fingerprint_value() )
-			&& hash_equals( $this->archive_proof['sha256'], $facts['artifact_sha256'] )
-			&& $this->archive_proof['size'] === $facts['artifact_size']
+			&& ( null === $facts['artifact_sha256'] || hash_equals( $this->archive_proof['sha256'], $facts['artifact_sha256'] ) )
+			&& ( null === $facts['artifact_size'] || $this->archive_proof['size'] === $facts['artifact_size'] )
 			&& hash_equals( $this->archive_proof['update_uri'], $facts['canonical_update_uri'] );
 	}
 

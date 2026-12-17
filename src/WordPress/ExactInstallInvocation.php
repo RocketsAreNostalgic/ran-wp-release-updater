@@ -12,7 +12,7 @@ use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
  *
  * @internal
  * @phpstan-type ArchiveIdentity array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int}
- * @phpstan-type OwnedCopy array{directory:string,identity:ArchiveIdentity,path:string,proof:ValidatedPackage}
+ * @phpstan-type OwnedCopy array{directory:string,identity:ArchiveIdentity,path:string,proof:ValidatedPackage,sha256:string,size:int}
  * @phpstan-type Finalization array{commit:string,host_completion:string,lease:string,archive_cleanup:string}
  */
 final class ExactInstallInvocation {

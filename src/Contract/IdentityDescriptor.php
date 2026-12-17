@@ -112,16 +112,30 @@ final readonly class IdentityDescriptor {
 
 	/** @param array<string, mixed> $value */
 	private static function valid_fact_values( array $value ): bool {
+		if ( ! self::valid_assurance_facts( $value['assurance_facts'] ) ) {
+			return false;
+		}
+		$assurance        = $value['assurance_facts'];
+		$valid_commit     = $assurance['exact_commit_identity']
+			? self::is_bounded_opaque_identity( $value['commit_identity'] )
+			: ( null === $value['commit_identity'] || self::is_bounded_opaque_identity( $value['commit_identity'] ) );
+		$valid_sha256     = $assurance['trusted_digest_source']
+			? self::is_sha256( $value['artifact_sha256'] )
+			: null === $value['artifact_sha256'];
+		$valid_size       = null === $value['artifact_size'] || ( is_int( $value['artifact_size'] ) && $value['artifact_size'] >= 1 );
+		$valid_immutables = $assurance['trusted_digest_source']
+			|| ( false === $assurance['publication_immutable'] && false === $assurance['provenance_verified'] );
+
 		return ( 'plugin' === $value['target_type'] || 'theme' === $value['target_type'] )
 			&& self::is_bounded_opaque_identity( $value['installed_package_identity'], 255 ) && self::is_provider_code( $value['provider_code'] )
-			&& self::is_bounded_opaque_identity( $value['repository_identity'] ) && self::is_bounded_opaque_identity( $value['repository_locator'], 255 )
-			&& self::is_bounded_opaque_identity( $value['release_identity'] ) && self::is_exact_tag( $value['tag'] ) && self::is_bounded_opaque_identity( $value['commit_identity'] )
+			&& self::is_bounded_opaque_identity( $value['repository_identity'] ) && self::is_bounded_opaque_identity( $value['repository_locator'], 512 )
+			&& self::is_bounded_opaque_identity( $value['release_identity'] ) && self::is_exact_tag( $value['tag'] ) && $valid_commit
 			&& self::is_bounded_opaque_identity( $value['artifact_identity'] ) && is_string( $value['canonical_update_uri'] )
 			&& CanonicalUpdateUri::canonicalize( $value['canonical_update_uri'] ) === $value['canonical_update_uri'] && is_bool( $value['prerelease'] )
-			&& self::valid_assurance_facts( $value['assurance_facts'] ) && ( 'stable' === $value['channel'] || 'prerelease' === $value['channel'] )
+			&& $valid_immutables && ( 'stable' === $value['channel'] || 'prerelease' === $value['channel'] )
 			&& ( 'stable' !== $value['channel'] || ! $value['prerelease'] ) && is_string( $value['version'] ) && null !== ReleaseVersion::normalize( $value['version'] )
 			&& is_string( $value['artifact_filename'] ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,215}\.zip\z/Di', $value['artifact_filename'] )
-			&& is_int( $value['artifact_size'] ) && $value['artifact_size'] >= 1 && self::is_sha256( $value['artifact_sha256'] );
+			&& $valid_size && $valid_sha256;
 	}
 
 	private static function valid_assurance_facts( mixed $value ): bool {
