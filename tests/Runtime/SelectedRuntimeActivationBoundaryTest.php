@@ -414,7 +414,7 @@ echo json_encode($methods);
 PHP
 		);
 
-		self::assertSame( array( 'activate', 'diagnostics', 'protocol_version', 'refresh_target', 'register_candidate', 'register_target', 'release_source', 'target_diagnostics', 'target_status' ), $result );
+		self::assertSame( array( 'activate', 'diagnostics', 'has_registered_target', 'protocol_version', 'refresh_target', 'register_candidate', 'register_target', 'release_source', 'target_diagnostics', 'target_status' ), $result );
 	}
 
 	public function test_bootstrap_state_stays_with_the_first_protocol_cell_while_the_selected_runtime_comes_from_the_winning_copy(): void {

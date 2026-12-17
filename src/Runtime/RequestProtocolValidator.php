@@ -78,6 +78,7 @@ final class RequestProtocolValidator {
 		'candidate_list_invalid',
 		'candidate_not_newer',
 		'candidate_validation_failed',
+		'plan_feature_unavailable',
 		'release_list_failed',
 	);
 	private const FAILURE_CODES              = array(
@@ -119,6 +120,7 @@ final class RequestProtocolValidator {
 		'installed_requirement_incompatible',
 		'installed_update_uri_mismatch',
 		'outcome_uncertain',
+		'plan_feature_unavailable',
 		'policy_blocked',
 		'remote_release_changed',
 		'runtime_liveness_lost',
@@ -411,7 +413,7 @@ final class RequestProtocolValidator {
 		) {
 			return 'provider_code_invalid';
 		}
-		if ( ! self::opaque( $value['repository_locator'], 255 ) ) {
+		if ( ! self::opaque( $value['repository_locator'], 512 ) ) {
 			return 'repository_locator_invalid';
 		}
 		if ( ! self::opaque( $value['repository_identity'], 191 ) ) {
@@ -480,7 +482,7 @@ final class RequestProtocolValidator {
 		if ( ! is_string( $value['provider_code'] ) || 1 !== preg_match( '/\\A[a-z][a-z0-9_-]{0,31}\\z/D', $value['provider_code'] ) ) {
 			return 'provider_code';
 		}
-		if ( ! self::opaque( $value['repository_locator'], 255 ) ) {
+		if ( ! self::opaque( $value['repository_locator'], 512 ) ) {
 			return 'repository_locator';
 		}
 		if ( ! self::opaque( $value['repository_identity'], 191 ) ) {
@@ -521,7 +523,7 @@ final class RequestProtocolValidator {
 			&& '' !== $value
 			&& 2048 >= strlen( $value )
 			&& ! str_contains( $value, '\\' )
-			&& 1 === preg_match( '#\Ahttps://[A-Za-z0-9.-]+/[A-Za-z0-9._~/-]+\z#Di', $value );
+			&& 1 === preg_match( '#\Ahttps://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/[A-Za-z0-9._~/-]+\z#Di', $value );
 	}
 
 	private static function valid_origin_shape( mixed $value ): bool {

@@ -1020,6 +1020,13 @@ return new class( $ran_wp_release_updater_broker ) {
 		};
 	}
 
+	public function has_registered_target( string $target_type, string $installed_package_identity ): bool {
+		if ( is_callable( array( $this->broker, 'has_registered_target' ) ) ) {
+			return true === $this->broker->has_registered_target( $target_type, $installed_package_identity );
+		}
+		return false;
+	}
+
 	/** @return array<string,mixed> */
 	public function diagnostics(): array {
 		if ( ! is_callable( array( $this->broker, 'diagnostics' ) ) ) {

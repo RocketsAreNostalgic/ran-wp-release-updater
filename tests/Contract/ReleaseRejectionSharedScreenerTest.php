@@ -81,7 +81,7 @@ final class ReleaseRejectionSharedScreenerTest extends TestCase {
 			'multiple_package_zips'      => array( '2 ZIP assets' ),
 			'asset_not_uploaded'         => array( 'state new', 'state starter' ),
 			'asset_too_large'            => array( '52428801 bytes, limit 52428800', '123456789012 bytes, limit 123456789013' ),
-			'download_size_mismatch'     => array( 'downloaded 123456 bytes, expected 133457' ),
+			'download_size_mismatch'     => array( 'downloaded 123456 bytes, expected 123457' ),
 			'header_invalid'             => array( 'Author', 'Description', 'Name', 'PackageURI', 'RequiresPHP', 'RequiresWP', 'Template', 'UpdateURI', 'Version', 'Plugin Name', 'Requires at least', 'Update URI' ),
 			'header_duplicate'           => array( 'Name', 'Version', 'Requires PHP' ),
 			'header_version_mismatch'    => array( 'found 1.2.0, expected 1.2.3', 'found 2.0.0-RC1, expected 2.0.0' ),

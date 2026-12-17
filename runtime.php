@@ -137,6 +137,9 @@ $ran_wp_release_updater_provider_catalog = array(
 		'invalid_release_field' => static function ( array $d ): ?string {
 			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::invalid_release_field( $d );
 		},
+		'effective_uri'         => static function ( array $d ): ?string {
+			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::effective_declaration_uri( $d );
+		},
 	),
 );
 
@@ -152,7 +155,7 @@ return new class(
 	private array $targets = array();
 	private ?int $network_id;
 
-	/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure}> $provider_catalog */
+	/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure,effective_uri?:Closure}> $provider_catalog */
 	public function __construct( private mixed $broker, private mixed $broker_provenance, private mixed $selected_runtime_state, private array $provider_catalog, private Closure $broker_origin, private ?Closure $emit_failure ) {
 		$this->network_id = $this->network_id();
 	}
@@ -487,16 +490,21 @@ return new class(
 		if ( ( true === ( $first['allow_mutable_automatic_updates'] ?? false ) ) !== ( true === ( $next['allow_mutable_automatic_updates'] ?? false ) ) ) {
 			return false;
 		}
-		$first_uri = is_string( $first['canonical_update_uri'] ?? null )
-			? \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $first['canonical_update_uri'] )
-			: null;
-		$next_uri  = is_string( $next['canonical_update_uri'] ?? null )
-			? \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $next['canonical_update_uri'] )
-			: null;
-		if ( $first_uri !== $next_uri ) {
+		$first_uri = $this->effective_declaration_uri( $first );
+		$next_uri  = $this->effective_declaration_uri( $next );
+		if ( null === $first_uri || null === $next_uri || ! hash_equals( $first_uri, $next_uri ) ) {
 			return false;
 		}
 		return ( $first['source'] ?? null ) === ( $next['source'] ?? null );
+	}
+	/** @param array<string,mixed> $declaration */
+	private function effective_declaration_uri( array $declaration ): ?string {
+		if ( array_key_exists( 'source', $declaration ) ) {
+			$uris = \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::resolve_declaration_uris( $declaration );
+			return null === $uris['invalid_field'] ? $uris['uri'] : null;
+		}
+		$resolver = $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['effective_uri'] ?? null;
+		return $resolver instanceof Closure ? $resolver( $declaration ) : null;
 	}
 	private function deferred_handle(): object {
 		return new class() {

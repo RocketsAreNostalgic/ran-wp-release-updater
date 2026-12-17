@@ -223,11 +223,14 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		self::assertSame( 1, $auth_invoked );
 		self::assertCount( 4, $requests );
 		self::assertSame( 0, $requests[0][1]['redirection'] );
+		self::assertSame( 'application/octet-stream', $requests[0][1]['headers']['Accept'] ?? null );
 		self::assertSame( $expected_header_value, $requests[0][1]['headers'][ $expected_header_name ] ?? null );
 		self::assertSame( $expected_header_value, $requests[1][1]['headers'][ $expected_header_name ] ?? null );
-		// Cross-origin hop permanently strips auth headers, even when redirected back to Hop-1 origin.
+		// Cross-origin hop permanently strips auth and Accept headers, even when redirected back to Hop-1 origin.
 		self::assertArrayNotHasKey( $expected_header_name, $requests[2][1]['headers'] );
+		self::assertArrayNotHasKey( 'Accept', $requests[2][1]['headers'] );
 		self::assertArrayNotHasKey( $expected_header_name, $requests[3][1]['headers'] );
+		self::assertArrayNotHasKey( 'Accept', $requests[3][1]['headers'] );
 		// Post-download prospective inspection binds observed SHA-256 and observed size while keeping digestless assurance honest.
 		self::assertSame( $zip_sha256, $inspection['artifact_sha256'] );
 		self::assertSame( strlen( $zip_bytes ), $inspection['artifact_size'] );
@@ -289,10 +292,38 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'credential_unavailable', $failure->release_code );
 			self::assertSame( 'credential_format_invalid', $failure->fault['reason'] ?? null );
-			self::assertSame( 'complete', $failure->cleanup_status );
+			self::assertSame( 'not_applicable', $failure->cleanup_status );
 		}
 		self::assertSame( array(), $GLOBALS['ran_github_requests'] );
-		$this->assert_temp_files_cleaned();
+		self::assertSame( array(), $GLOBALS['ran_github_temp_paths'] );
+	}
+
+	public function test_stage_invalid_closure_failure_codes_normalize_to_operation_failed(): void {
+		$bad_list = $this->custody_service(
+			list_releases: static fn (): array => array(
+				'ok'   => false,
+				'code' => 'package_incompatible',
+			)
+		);
+		try {
+			$bad_list->list_releases();
+			self::fail( 'Expected ReleaseFailure.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+		}
+
+		$bad_resolve = $this->custody_service(
+			resolve_release: static fn (): array => array(
+				'ok'   => false,
+				'code' => 'release_changed',
+			)
+		);
+		try {
+			$bad_resolve->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Expected ReleaseFailure.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+		}
 	}
 
 	public function test_http_402_maps_to_closed_plan_feature_unavailable_on_list_and_download(): void {

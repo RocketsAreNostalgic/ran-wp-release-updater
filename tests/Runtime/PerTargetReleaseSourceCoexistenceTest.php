@@ -206,9 +206,120 @@ PHP,
 				array( 'copies' => $order )
 			);
 
+			self::assertSame( 'conflict', $result['a']['state'] );
+			self::assertSame( array( array( 'code' => 'protocol_conflict_inactive' ) ), $result['a']['diagnostics'] );
 			self::assertSame( 'conflict', $result['b']['state'] );
 			self::assertSame( array( array( 'code' => 'protocol_conflict_inactive' ) ), $result['b']['diagnostics'] );
 		}
+	}
+
+	public function test_releases_handle_preserves_credential_unavailable_and_same_declaration_canonical_uri_rules(): void {
+		$copy         = $this->package_copy( 'copy-wire', '1.0.0-beta.99', 13 );
+		$plugin       = $this->plugin_fixture( 'wire-bb', 'https://bitbucket.org/acme/wire-bb' );
+		$long_locator = str_repeat( 'nested-group/', 24 ) . 'subpath-gl';
+		$subpath_uri  = 'https://git.corp.example/gitlab/' . $long_locator;
+		$subpath_plug = $this->plugin_fixture( 'subpath-gl', $subpath_uri );
+
+		$result = $this->probe(
+			<<<'PHP'
+function wp_http_validate_url( string $url ): string {
+	return $url;
+}
+$reg  = require $data['copy'] . '/bootstrap.php';
+$list = static fn (): array => array(
+	'ok'               => true,
+	'not_modified'     => false,
+	'search_exhausted' => false,
+	'conditional'      => array( 'etag' => null, 'last_modified' => null ),
+	'rate_limit'       => array( 'limited' => false, 'remaining' => null, 'reset_at' => null, 'retry_after' => 0 ),
+	'candidates'       => array(),
+);
+$resolve = static fn ( string $id, ?string $tag ): array => array(
+	'ok'                  => true,
+	'repository_identity' => '{wire-uuid}',
+	'release_identity'    => $id,
+	'tag'                 => $tag ?? 'v1.0.0',
+	'prerelease'          => false,
+	'details_url'         => 'https://bitbucket.org/acme/wire-bb/downloads',
+	'commit_identity'     => null,
+	'artifact_filename'   => 'wire-bb-1.0.0.zip',
+	'artifact_identity'   => 'wire-bb-1.0.0.zip@10:2026-12-10T14:25:52Z',
+	'artifact_size'       => null,
+	'artifact_sha256'     => null,
+	'assurance_facts'     => array(
+		'exact_artifact_identity'       => true,
+		'exact_commit_identity'         => false,
+		'exact_reacquisition_supported' => true,
+		'exact_release_identity'        => true,
+		'provenance_verified'           => false,
+		'publication_immutable'         => false,
+		'repository_identity_stable'    => true,
+		'trusted_digest_source'         => false,
+	),
+	'download'            => array(
+		'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/wire-bb/downloads/wire-bb-1.0.0.zip',
+		'allowed_origins' => array( 'https://api.bitbucket.org' ),
+		'authorize'       => static function (): array {
+			throw new \RuntimeException( 'Token expired.' );
+		},
+	),
+);
+
+$t_omitted  = $reg->with_release_source( 'bitbucket-wire', 'https://bitbucket.org', $list, $resolve )
+	->plugin( 'bitbucket', $data['plugin'], 'acme/wire-bb', '{wire-uuid}', 'stable', 'manual' );
+$t_omitted->register();
+$t_explicit = $reg->with_release_source( 'bitbucket-wire', 'https://bitbucket.org', $list, $resolve, 'https://bitbucket.org/acme/wire-bb' )
+	->plugin( 'bitbucket', $data['plugin'], 'acme/wire-bb', '{wire-uuid}', 'stable', 'manual' );
+$t_explicit->register();
+$t_invalid  = $reg->with_release_source( 'bitbucket-wire', 'https://bitbucket.org', $list, $resolve, 'https://localhost/acme/wire-bb' )
+	->plugin( 'bitbucket', $data['plugin'], 'acme/wire-bb', '{wire-uuid}', 'stable', 'manual' );
+$t_invalid->register();
+$t_subpath  = $reg->with_release_source( 'gitlab-subpath', 'https://git.corp.example', $list, $resolve, $data['subpath_uri'] )
+	->plugin( 'gitlab', $data['subpath_plugin'], $data['long_locator'], '42', 'stable', 'manual' );
+$t_subpath->register();
+
+$rel = $reg->with_release_source( 'bitbucket-wire', 'https://bitbucket.org', $list, $resolve )
+	->releases( 'bitbucket', 'plugin', 'acme/wire-bb', '{wire-uuid}', 'stable' );
+$GLOBALS['ran_wp_release_updater_v1_broker']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 13, 'wordpress_version' => '6.8.0' ) );
+
+$inspect_res = $rel->inspect( 'v1.0.0', 'v1.0.0' );
+$list_after  = $rel->list();
+
+echo json_encode(
+	array(
+		'omitted'             => $t_omitted->status()['code'],
+		'explicit_dup'        => $t_explicit->status()['code'],
+		'invalid_dup'         => $t_invalid->status()['code'],
+		'subpath'             => $t_subpath->status()['code'],
+		'has_wire_plugin'     => $reg->has_registered_target( 'plugin', 'wire-bb/wire-bb.php' ),
+		'has_subpath_plugin'  => $reg->has_registered_target( 'plugin', 'subpath-gl/subpath-gl.php' ),
+		'has_missing_plugin'  => $reg->has_registered_target( 'plugin', 'missing/missing.php' ),
+		'has_wrong_type'      => $reg->has_registered_target( 'theme', 'wire-bb/wire-bb.php' ),
+		'inspect_code'        => $inspect_res['code'],
+		'list_after_ok'       => $list_after['ok'],
+	),
+	JSON_THROW_ON_ERROR
+);
+PHP,
+			array(
+				'copy'           => $copy,
+				'plugin'         => $plugin,
+				'subpath_plugin' => $subpath_plug,
+				'long_locator'   => $long_locator,
+				'subpath_uri'    => $subpath_uri,
+			)
+		);
+
+		self::assertSame( 'target_active', $result['omitted'] );
+		self::assertSame( 'target_active', $result['explicit_dup'] );
+		self::assertNotSame( 'target_active', $result['invalid_dup'] );
+		self::assertSame( 'target_active', $result['subpath'] );
+		self::assertTrue( $result['has_wire_plugin'] );
+		self::assertTrue( $result['has_subpath_plugin'] );
+		self::assertFalse( $result['has_missing_plugin'] );
+		self::assertFalse( $result['has_wrong_type'] );
+		self::assertSame( 'credential_unavailable', $result['inspect_code'] );
+		self::assertTrue( $result['list_after_ok'] );
 	}
 
 	public function test_digestless_confirmed_install_defers_sha256_check_until_post_download_and_cleans_up_on_mismatch(): void {
@@ -446,9 +557,8 @@ PHP;
 		$command   = 'TMPDIR=' . escapeshellarg( $temporary )
 			. ' TMP=' . escapeshellarg( $temporary )
 			. ' TEMP=' . escapeshellarg( $temporary )
-			. ' PHPRC=/dev/null PHP_INI_SCAN_DIR= '
-			. escapeshellarg( PHP_BINARY )
-			. ' -n -d sys_temp_dir=' . escapeshellarg( $temporary )
+			. ' ' . escapeshellarg( PHP_BINARY )
+			. ' -d sys_temp_dir=' . escapeshellarg( $temporary )
 			. ' ' . escapeshellarg( $file );
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the isolated dual-copy fixture in a separate PHP process with escaped arguments.
 		exec( $command, $output, $status );

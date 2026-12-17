@@ -260,7 +260,7 @@ final class NativePackageUpdater {
 			|| ! is_int( $value['network_id'] )
 			|| $value['network_id'] < 1
 			|| ! IdentityDescriptor::is_provider_code( $value['provider_code'] )
-			|| ! IdentityDescriptor::is_bounded_opaque_identity( $value['canonical_repository_locator'], 255 )
+			|| ! IdentityDescriptor::is_bounded_opaque_identity( $value['canonical_repository_locator'], 512 )
 			|| ! IdentityDescriptor::is_bounded_opaque_identity( $value['stable_repository_identity'] )
 			|| ! is_string( $value['canonical_update_uri'] )
 			|| CanonicalUpdateUri::canonicalize( $value['canonical_update_uri'] ) !== $value['canonical_update_uri']

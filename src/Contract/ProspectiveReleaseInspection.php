@@ -104,7 +104,7 @@ final readonly class ProspectiveReleaseInspection {
 		$root             = $value['package_root'];
 		$main             = $value['main_file'];
 		return ( 'plugin' === $type || 'theme' === $type )
-			&& IdentityDescriptor::is_bounded_opaque_identity( $value['repository_locator'], 255 )
+			&& IdentityDescriptor::is_bounded_opaque_identity( $value['repository_locator'], 512 )
 			&& IdentityDescriptor::is_bounded_opaque_identity( $value['repository_identity'] )
 			&& IdentityDescriptor::is_bounded_opaque_identity( $value['release_identity'] )
 			&& IdentityDescriptor::is_exact_tag( $value['tag'] )

@@ -110,7 +110,18 @@ Policy behaviour:
 - `automatic` admits automatic installation only when the provider evidence proves the release immutable/provenanced and the normal verification profile also passes.
 - `forced-off` and `disabled` suppress the native update offer. They apply to the update check, plugin information, the pre-download step and the cached update entry. The pre-download step refuses any download for the package. None of those paths does discovery, claims a lease, calls the provider or builds a download token, and a cached entry for the package is dropped.
 
-Unknown providers are not dynamically loaded. The target remains inactive and reports `unsupported_provider`.
+Unknown providers without a custom per-target `source` are not dynamically loaded. The target remains inactive and reports `unsupported_provider`.
+
+### Per-target custom release sources (`runtime_protocol` 13)
+
+Under `runtime_protocol` `13`, a caller may configure a per-target host-protocol closure source on the registrar without loading updater internal classes across the request-broker boundary:
+
+- `$registrar->with_release_source( string $source_identity, string $web_origin, callable $list_releases, callable $resolve_release, ?string $canonical_update_uri = null )` attaches a custom `source` array (`identity`, `web_origin`, `list_releases`, `resolve_release`) and optional subpath-preserving `canonical_update_uri` (must start with `web_origin . '/'` after canonicalization). Custom `source` declarations are mutually exclusive with `credentials` (`credential_resolver` must be `null`).
+- `$registrar->with_allow_mutable_automatic_updates( bool $allow = true )` opts an individual `automatic` target into mutable/digestless automatic updates when `manual_eligible()` holds; default `false` requires immutable/provenanced, trusted-digest, exact-commit releases.
+- `$registrar->has_registered_target( string $target_type, string $installed_package_identity ): bool` provides a read-only check against the active request broker for whether a logical plugin or theme target is registered.
+- Duplicate registrations for the same logical target require identical effective canonical `Update URI` and strict `===` closure identity on `source` (`same_declaration()`) to prevent silent source replacement.
+
+See [docs/release-sources.md](release-sources.md#per-target-custom-source-runtime_protocol-13) for the exact closure signatures, wire envelopes, and `download` descriptor contract.
 
 ## Plugin and theme identity
 

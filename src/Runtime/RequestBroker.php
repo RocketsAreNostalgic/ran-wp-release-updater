@@ -384,6 +384,43 @@ final class RequestBroker {
 		return $refreshed;
 	}
 
+	/** Read-only check for whether a logical target is currently registered in this active request broker. */
+	public function has_registered_target( string $target_type, string $installed_package_identity ): bool {
+		if (
+			! $this->protocol_live()
+			|| 'active' !== $this->state
+			|| ! in_array( $target_type, array( 'plugin', 'theme' ), true )
+			|| '' === $installed_package_identity
+		) {
+			return false;
+		}
+		try {
+			$network_id = function_exists( 'get_current_network_id' ) ? get_current_network_id() : 1;
+		} catch ( Throwable ) {
+			return false;
+		}
+		if ( ! is_int( $network_id ) || 0 >= $network_id ) {
+			return false;
+		}
+		try {
+			$key = hash(
+				'sha256',
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves exact target-key derivation without requiring WordPress helpers.
+				json_encode(
+					array(
+						'network_id'                 => $network_id,
+						'target_type'                => $target_type,
+						'installed_package_identity' => $installed_package_identity,
+					),
+					JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+				)
+			);
+		} catch ( Throwable ) {
+			return false;
+		}
+		return isset( $this->target_handles[ $key ] );
+	}
+
 	/** @return array<string,mixed> */
 	public function diagnostics(): array {
 		$this->protocol_live();

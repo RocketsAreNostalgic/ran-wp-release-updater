@@ -128,7 +128,7 @@ final readonly class IdentityDescriptor {
 
 		return ( 'plugin' === $value['target_type'] || 'theme' === $value['target_type'] )
 			&& self::is_bounded_opaque_identity( $value['installed_package_identity'], 255 ) && self::is_provider_code( $value['provider_code'] )
-			&& self::is_bounded_opaque_identity( $value['repository_identity'] ) && self::is_bounded_opaque_identity( $value['repository_locator'], 255 )
+			&& self::is_bounded_opaque_identity( $value['repository_identity'] ) && self::is_bounded_opaque_identity( $value['repository_locator'], 512 )
 			&& self::is_bounded_opaque_identity( $value['release_identity'] ) && self::is_exact_tag( $value['tag'] ) && $valid_commit
 			&& self::is_bounded_opaque_identity( $value['artifact_identity'] ) && is_string( $value['canonical_update_uri'] )
 			&& CanonicalUpdateUri::canonicalize( $value['canonical_update_uri'] ) === $value['canonical_update_uri'] && is_bool( $value['prerelease'] )

@@ -7,7 +7,6 @@ namespace RAN\WPReleaseUpdater\V1\Provider\GitHub;
 use InvalidArgumentException;
 use RuntimeException;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
-use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
@@ -156,6 +155,29 @@ final class GitHubReleaseService {
 	}
 
 	/**
+	 * @internal Resolves the canonical Update URI for a built-in GitHub declaration, or null when invalid.
+	 * @param array<string, mixed> $declaration
+	 */
+	public static function effective_declaration_uri( array $declaration ): ?string {
+		$locator = is_string( $declaration['repository_locator'] ?? null ) ? $declaration['repository_locator'] : '';
+		$derived = '' !== $locator && self::valid_locator( $locator )
+			? CanonicalUpdateUri::canonicalize( 'https://github.com/' . $locator )
+			: null;
+		if ( null === $derived ) {
+			return null;
+		}
+		if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
+			$declared = is_string( $declaration['canonical_update_uri'] )
+				? CanonicalUpdateUri::canonicalize( $declaration['canonical_update_uri'] )
+				: null;
+			if ( null === $declared || ! hash_equals( $derived, $declared ) ) {
+				return null;
+			}
+		}
+		return $derived;
+	}
+
+	/**
 	 * @internal Returns the first invalid GitHub release declaration field, or null when valid.
 	 * @param array<string, mixed> $declaration
 	 */
@@ -226,19 +248,13 @@ final class GitHubReleaseService {
 			$this->assert_live();
 			list($release_identity, $expected_tag) = $this->inspect_input( $release_identity, $expected_tag );
 			list($fresh, $artifact)                = $this->prospective_proof( $release_identity, $expected_tag, $this->resolve_credentials(), true );
-			if ( ! $artifact instanceof TemporaryArtifact || ( null !== $expected_fingerprint && ! hash_equals( $expected_fingerprint, $fresh->fingerprint_value() ) ) ) {
-				$clean = ! $artifact instanceof TemporaryArtifact || ( $artifact->discard() || $artifact->discard() );
-				throw new ReleaseFailure( 'release_changed', null, $clean ? 'complete' : 'failed' );
-			}
-			try {
-				$this->assert_live();
-			} catch ( ReleaseFailure $failure ) {
-				$clean = $artifact->discard() || $artifact->discard();
-				throw new ReleaseFailure( $failure->release_code, $failure->retry_after, $clean ? 'complete' : 'failed', $failure, null, null, $failure->rejections, $failure->fault );
-			}
-			return array(
-				'inspection' => $fresh->to_array(),
-				'artifact'   => $artifact,
+			return ReleaseCustodyService::finalize_acquire(
+				$fresh,
+				$artifact,
+				$expected_fingerprint,
+				function (): void {
+					$this->assert_live();
+				}
 			);
 		} catch ( ReleaseFailure $failure ) {
 			throw $failure; } catch ( \InvalidArgumentException $exception ) {
@@ -341,21 +357,7 @@ final class GitHubReleaseService {
 				}
 			}
 
-			usort(
-				$candidates,
-				static function ( array $left, array $right ): int {
-					$comparison = ReleaseVersion::compare( $right['version'], $left['version'] );
-					if ( null === $comparison ) {
-						throw new RuntimeException( 'The GitHub release version is invalid.' );
-					}
-					if ( 0 !== $comparison ) {
-						return $comparison;
-					}
-					// Equal versions prefer a complete MAJOR.MINOR.PATCH tag over a two-part one, then the lower release identity.
-					$form = ReleaseCustodyService::two_part_tag( $left['tag'] ) <=> ReleaseCustodyService::two_part_tag( $right['tag'] );
-					return 0 !== $form ? $form : strcmp( $left['release_identity'], $right['release_identity'] );
-				}
-			);
+			ReleaseCustodyService::sort_listed_releases( $candidates );
 
 			return self::listing_result(
 				array_slice( $candidates, 0, self::MAX_CANDIDATES ),
@@ -450,20 +452,12 @@ final class GitHubReleaseService {
 				$path
 			);
 			$this->require_release_success( $response, null !== $token );
-			$identity = $this->artifact_store->identity( $path );
-			if (
-				null === $identity
-				|| $identity['size'] !== $facts['artifact_size']
-				|| $identity['size'] > $this->binding['maximum_artifact_bytes']
-			) {
-				throw null !== $identity && $identity['size'] !== $facts['artifact_size']
-					? ReleaseFailure::rejected( 'download_size_mismatch', 'downloaded ' . $identity['size'] . ' bytes, expected ' . $facts['artifact_size'] )
-					: new ReleaseFailure( 'package_incompatible' );
-			}
-			$sha256 = hash_file( 'sha256', $path );
-			if ( ! is_string( $sha256 ) || ! hash_equals( $facts['artifact_sha256'], $sha256 ) ) {
-				throw is_string( $sha256 ) ? ReleaseFailure::rejected( 'download_digest_mismatch' ) : new ReleaseFailure( 'package_incompatible' );
-			}
+			list( $identity, $sha256 ) = ReleaseCustodyService::verify_downloaded_file(
+				$path,
+				$this->binding['maximum_artifact_bytes'],
+				$facts['artifact_size'],
+				$facts['artifact_sha256']
+			);
 
 			$this->assert_live();
 			return new TemporaryArtifact( $path, $sha256, $identity, $this->liveness_guard );
@@ -509,71 +503,14 @@ final class GitHubReleaseService {
 		$artifact_identity = self::canonical_decimal( $release['artifact_identity'] )
 			?? throw new RuntimeException( 'The GitHub artifact identity is invalid.' );
 		$artifact          = $this->acquire_with_token( $release, $artifact_identity, $token, true );
-		try {
-			$validator = new PackageIdentityValidator();
-			$package   = $artifact->inspect(
-				fn ( string $path ): ?array => $validator->inspect_prospective(
-					array(
-						'artifact_sha256'           => $release['artifact_sha256'],
-						'artifact_size'             => $release['artifact_size'],
-						'canonical_update_uri'      => $release['canonical_update_uri'],
-						'maximum_artifact_bytes'    => $this->binding['maximum_artifact_bytes'],
-						'php_runtime_version'       => $this->binding['php_runtime_version'],
-						'target_type'               => $release['target_type'],
-						'version'                   => $release['version'],
-						'wordpress_runtime_version' => $this->binding['wordpress_runtime_version'],
-					),
-					$path
-				)
-			);
-			if ( ! is_array( $package ) ) {
-				throw new ReleaseFailure( 'operation_failed' );
-			}
-			if ( isset( $package['rejections'] ) ) {
-				throw ReleaseFailure::rejected_all( $package['rejections'] );
-			}
-			$inspection = ProspectiveReleaseInspection::create(
-				array(
-					'artifact_filename'         => $release['artifact_filename'],
-					'artifact_identity'         => $release['artifact_identity'],
-					'artifact_sha256'           => $release['artifact_sha256'],
-					'artifact_size'             => $release['artifact_size'],
-					'assurance_facts'           => $release['assurance_facts'],
-					'canonical_update_uri'      => $release['canonical_update_uri'],
-					'channel'                   => $release['channel'],
-					'commit_identity'           => $release['commit_identity'],
-					'main_file'                 => $package['main_file'],
-					'maximum_artifact_bytes'    => $this->binding['maximum_artifact_bytes'],
-					'package_root'              => $package['package_root'],
-					'php_runtime_version'       => $this->binding['php_runtime_version'],
-					'provider_code'             => 'github',
-					'release_identity'          => $release['release_identity'],
-					'repository_identity'       => $release['repository_identity'],
-					'repository_locator'        => $release['repository_locator'],
-					'tag'                       => $release['tag'],
-					'target_type'               => $release['target_type'],
-					'version'                   => $release['version'],
-					'wordpress_runtime_version' => $this->binding['wordpress_runtime_version'],
-				)
-			);
-		} catch ( \Throwable $exception ) {
-			$clean = false;
-			try {
-				$clean = $artifact->discard() || $artifact->discard();
-			} catch ( \Throwable ) {
-				// Preserve the primary failure and report the synchronous cleanup result.
-				$clean = false;
-			}
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw $this->post_allocation_failure( $exception, $clean );
-		}
-		if ( ! $retain_artifact ) {
-			if ( ! ( $artifact->discard() || $artifact->discard() ) ) {
-				throw new ReleaseFailure( 'cleanup_failed', null, 'failed' );
-			}
-			return array( $inspection, null );
-		}
-		return array( $inspection, $artifact );
+		return ReleaseCustodyService::complete_prospective_proof(
+			$artifact,
+			$release,
+			$this->binding,
+			'github',
+			$retain_artifact,
+			fn ( \Throwable $exception, bool $clean ): ReleaseFailure => $this->post_allocation_failure( $exception, $clean )
+		);
 	}
 
 	/** @return array{string,?string} */
@@ -836,25 +773,7 @@ final class GitHubReleaseService {
 	}
 
 	private function assert_live(): void {
-		try {
-			if ( null !== $this->operation_guard && true !== ( $this->operation_guard )() ) {
-				throw new \RuntimeException( 'Provider operation is unavailable.' );
-			}
-		} catch ( \Throwable ) {
-			throw new ReleaseFailure( 'runtime_unavailable' );
-		}
-		if ( null === $this->liveness_guard ) {
-			return;
-		}
-		try {
-			$code = ( $this->liveness_guard )();
-		} catch ( \Throwable $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new ReleaseFailure( 'runtime_unavailable', null, 'not_applicable', $exception );
-		}
-		if ( null !== $code ) {
-			throw new ReleaseFailure( 'runtime_unavailable' );
-		}
+		ReleaseCustodyService::assert_guards_live( $this->operation_guard, $this->liveness_guard );
 	}
 
 	private function operation_failure( \Throwable $exception ): ReleaseFailure {
@@ -871,17 +790,10 @@ final class GitHubReleaseService {
 	}
 
 	private function post_allocation_failure( \Throwable $exception, bool $clean ): ReleaseFailure {
-		$cleanup = $clean ? 'complete' : 'failed';
-		if ( $exception instanceof ReleaseFailure ) {
-			return new ReleaseFailure( $exception->release_code, $exception->retry_after, $cleanup, $exception, null, null, $exception->rejections, $exception->fault );
-		}
 		if ( $exception instanceof GitHubReleaseReadUnavailable ) {
-			return new ReleaseFailure( 'operation_failed', null, $cleanup, $exception, fault: null !== $exception->fault_reason ? array( 'reason' => $exception->fault_reason ) : null );
+			return new ReleaseFailure( 'operation_failed', null, $clean ? 'complete' : 'failed', $exception, fault: null !== $exception->fault_reason ? array( 'reason' => $exception->fault_reason ) : null );
 		}
-		if ( 1002 === $exception->getCode() ) {
-			return new ReleaseFailure( 'runtime_unavailable', null, $cleanup, $exception );
-		}
-		return new ReleaseFailure( 'operation_failed', null, $cleanup, $exception );
+		return ReleaseCustodyService::post_allocation_failure( $exception, $clean );
 	}
 
 	/**
@@ -939,23 +851,6 @@ final class GitHubReleaseService {
 		);
 	}
 
-	private static function http_failure( string $code, string $reason, int $status, ?bool $credential_present ): ReleaseFailure {
-		return new ReleaseFailure(
-			$code,
-			null,
-			'not_applicable',
-			null,
-			null,
-			null,
-			array(),
-			array(
-				'reason'             => $reason,
-				'http_status'        => $status,
-				'credential_present' => $credential_present,
-			)
-		);
-	}
-
 	private function repository_api_url(): string {
 		list($owner, $repository) = explode(
 			'/',
@@ -965,36 +860,13 @@ final class GitHubReleaseService {
 		return $this->client->api( '/repos/' . rawurlencode( $owner ) . '/' . rawurlencode( $repository ) );
 	}
 
-
 	/** @param array<string, mixed> $response */
 	private static function require_success( array $response, bool $missing_is_read_unavailable = true, ?bool $credential_present = null ): void {
-		$status = GitHubApiClient::response_code( $response );
-		if ( 402 === $status ) {
-			$failure = self::http_failure( 'plan_feature_unavailable', 'plan_feature_unavailable', 402, $credential_present );
-			throw $failure;
-		}
-		if ( in_array( $status, array( 401, 403 ), true ) || ( $missing_is_read_unavailable && 404 === $status ) ) {
-			$reason = match ( $status ) {
-				401 => 'http_401',
-				403 => 'http_403',
-				default => 'http_404',
-			};
-			$failure = self::http_failure( 'repository_access_unavailable', $reason, $status, $credential_present );
-			throw $failure;
-		}
-		if ( ! $missing_is_read_unavailable && 404 === $status ) {
-			$failure = self::http_failure( 'release_unavailable', 'http_404', 404, $credential_present );
-			throw $failure;
-		}
-		if ( $status < 200 || $status > 299 ) {
-			$reason = match ( true ) {
-				422 === $status => 'http_422',
-				$status >= 500 && $status <= 599 => 'http_5xx',
-				default => 'response_invalid',
-			};
-			$failure = self::http_failure( 'operation_failed', $reason, $status, $credential_present );
-			throw $failure;
-		}
+		ReleaseCustodyService::require_http_success(
+			GitHubApiClient::response_code( $response ),
+			$missing_is_read_unavailable,
+			$credential_present
+		);
 	}
 
 	/** @return list<array<string, mixed>> */

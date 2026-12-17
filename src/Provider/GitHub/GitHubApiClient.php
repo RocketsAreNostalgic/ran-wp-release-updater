@@ -158,7 +158,7 @@ final class GitHubApiClient {
 		return $response;
 	}
 
-	/** Classifies a WordPress HTTP failure into a closed transport reason without echoing raw text. */
+	/** Validates a GitHub download redirect Location against HTTPS, host allowlist, and signed-URL expiry. */
 	private static function validated_redirect_url( ?string $url, ?string &$reason = null ): ?string {
 		$reason = null;
 		if (

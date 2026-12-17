@@ -31,12 +31,13 @@ final class SensitiveParameterContractTest extends TestCase {
 			array( GitHubReleaseService::class, 'release_facts', 'token' ),
 			array( GitHubReleaseService::class, 'repository_identity', 'token' ),
 			array( ReleaseCustodyService::class, 'download_archive', 'download' ),
-			array( ReleaseCustodyService::class, 'stream_download', 'static_headers' ),
-			array( ReleaseCustodyService::class, 'stream_download', 'authorize' ),
+			array( ReleaseCustodyService::class, 'prepare_hop1_request', 'download' ),
+			array( ReleaseCustodyService::class, 'stream_download', 'headers' ),
 			array( ReleaseCustodyService::class, 'apply_hop1_authorizer', 'headers' ),
 			array( ReleaseCustodyService::class, 'apply_hop1_authorizer', 'authorize' ),
 			array( ReleaseCustodyService::class, 'strip_auth_headers', 'headers' ),
 			array( ReleaseCustodyService::class, 'send_stream_request', 'headers' ),
+			array( ReleaseCustodyService::class, 'validate_download_descriptor', 'value' ),
 		);
 
 		foreach ( $expected as [$class, $method, $parameter_name] ) {
