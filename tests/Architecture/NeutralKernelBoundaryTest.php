@@ -93,6 +93,7 @@ final class NeutralKernelBoundaryTest extends TestCase {
 		foreach ( array(
 			'RAN\\WPReleaseUpdater\\V1\\Contract\\CanonicalUpdateUri',
 			'RAN\\WPReleaseUpdater\\V1\\Contract\\IdentityDescriptor',
+			'RAN\\WPReleaseUpdater\\V1\\Contract\\ProspectiveReleaseInspection',
 			'RAN\\WPReleaseUpdater\\V1\\Contract\\ReleaseVersion',
 			'RAN\\WPReleaseUpdater\\V1\\Contract\\ReleaseAdapter',
 			'RAN\\WPReleaseUpdater\\V1\\Archive\\ValidatedPackage',
@@ -100,8 +101,9 @@ final class NeutralKernelBoundaryTest extends TestCase {
 			'RAN\\WPReleaseUpdater\\V1\\Archive\\PackageIdentityValidator',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\WordPressUpdaterLock',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater',
+			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyService',
+			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubCredentialResolver',
-			'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\ProspectiveReleaseInspection',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseService',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseAdapter',
 		) as $class ) {
@@ -118,7 +120,8 @@ final class NeutralKernelBoundaryTest extends TestCase {
 		self::assertFileExists( $provider . '/GitHubCredentialResolver.php' );
 		self::assertFileExists( $provider . '/GitHubReleaseService.php' );
 		self::assertFileExists( $provider . '/GitHubReleaseAdapter.php' );
-		self::assertFileExists( $provider . '/ProspectiveReleaseInspection.php' );
+		self::assertFileDoesNotExist( $provider . '/ProspectiveReleaseInspection.php' );
+		self::assertFileExists( $root . '/src/Contract/ProspectiveReleaseInspection.php' );
 		self::assertFileDoesNotExist( $provider . '/GitHubTemporaryArtifact.php' );
 		self::assertFileExists( $root . '/src/Archive/TemporaryArtifact.php' );
 		$fixture_entries = glob( $root . '/src/{Archive,Contract,Runtime,WordPress}/*.php', GLOB_BRACE );

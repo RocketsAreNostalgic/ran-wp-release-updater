@@ -131,7 +131,7 @@ final class RequestProtocolValidator {
 		'unverified_pre_install',
 	);
 	private const RELATIONSHIPS              = array( 'invalid', 'newer', 'older', 'same' );
-	private const PRESELECTION_DETAILS       = array( 'anonymous', 'package_version', 'php_floor', 'wordpress_floor', 'declaration_keys', 'rejection_reasons', 'target_type', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'maximum_artifact_bytes', 'operation_guard' );
+	private const PRESELECTION_DETAILS       = array( 'anonymous', 'package_version', 'php_floor', 'wordpress_floor', 'declaration_keys', 'rejection_reasons', 'target_type', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'maximum_artifact_bytes', 'operation_guard', 'credential_resolver', 'canonical_update_uri', 'source', 'allow_mutable_automatic_updates' );
 
 	/** Shared validation for the persisted record and its identical status projection. */
 	public static function valid_native_outcome( mixed $value ): bool {
@@ -171,7 +171,7 @@ final class RequestProtocolValidator {
 		}
 		$ver = 'v?(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-[0-9A-Za-z-]{1,12}(?:\.[0-9A-Za-z-]{1,12}){0,3})?';
 		if ( in_array( $trimmed, self::PRESELECTION_DETAILS, true )
-			|| 1 === preg_match( '/\A(?:protocol [0-9]{1,4}, expected 12|(?:php|wp) ' . $ver . ', required ' . $ver . '|version ' . $ver . ')\z/D', $trimmed )
+			|| 1 === preg_match( '/\A(?:protocol [0-9]{1,4}, expected 13|(?:php|wp) ' . $ver . ', required ' . $ver . '|version ' . $ver . ')\z/D', $trimmed )
 			|| ( 48 >= strlen( $trimmed )
 				&& 1 === preg_match( '/\A(?:[A-Z][A-Za-z]*)?(?:Error|Exception)\z/D', $trimmed )
 				&& 0 === preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|privatekey/i', $trimmed ) ) ) {
@@ -363,6 +363,25 @@ final class RequestProtocolValidator {
 			}
 			$keys[] = 'allow_working_copy';
 		}
+		if ( array_key_exists( 'allow_mutable_automatic_updates', $value ) ) {
+			if ( ! is_bool( $value['allow_mutable_automatic_updates'] ) ) {
+				return 'declaration_invalid';
+			}
+			$keys[] = 'allow_mutable_automatic_updates';
+		}
+		if ( array_key_exists( 'canonical_update_uri', $value ) ) {
+			if ( ! self::valid_uri_shape( $value['canonical_update_uri'] ) ) {
+				return 'declaration_invalid';
+			}
+			$keys[] = 'canonical_update_uri';
+		}
+		$has_source = array_key_exists( 'source', $value );
+		if ( $has_source ) {
+			if ( ! self::valid_source_declaration( $value['source'] ) ) {
+				return 'declaration_invalid';
+			}
+			$keys[] = 'source';
+		}
 		if (
 			! self::exact_keys( $value, $keys )
 			|| ! in_array( $value['target_type'], array( 'plugin', 'theme' ), true )
@@ -415,6 +434,9 @@ final class RequestProtocolValidator {
 			|| ( null !== $value['descriptor_admission'] && ! is_callable( $value['descriptor_admission'] ) ) ) {
 			return 'declaration_invalid';
 		}
+		if ( $has_source && null !== $value['credential_resolver'] ) {
+			return 'credential_resolver_invalid';
+		}
 		return null === $value['credential_resolver'] || is_callable( $value['credential_resolver'] ) ? null : 'credential_resolver_invalid';
 	}
 
@@ -435,6 +457,19 @@ final class RequestProtocolValidator {
 				return 'rejection_reasons';
 			}
 			$keys[] = 'rejection_reasons';
+		}
+		if ( array_key_exists( 'canonical_update_uri', $value ) ) {
+			if ( ! self::valid_uri_shape( $value['canonical_update_uri'] ) ) {
+				return 'canonical_update_uri';
+			}
+			$keys[] = 'canonical_update_uri';
+		}
+		$has_source = array_key_exists( 'source', $value );
+		if ( $has_source ) {
+			if ( ! self::valid_source_declaration( $value['source'] ) ) {
+				return 'source';
+			}
+			$keys[] = 'source';
 		}
 		if ( ! self::exact_keys( $value, $keys ) ) {
 			return 'declaration_keys';
@@ -460,7 +495,41 @@ final class RequestProtocolValidator {
 		if ( null !== $value['operation_guard'] && ! is_callable( $value['operation_guard'] ) ) {
 			return 'operation_guard';
 		}
+		if ( $has_source && null !== $value['credential_resolver'] ) {
+			return 'credential_resolver';
+		}
 		return null === $value['credential_resolver'] || is_callable( $value['credential_resolver'] ) ? null : 'credential_resolver';
+	}
+
+	/** Validates the pre-selection array/scalar/closure shape of a per-target custom source without autoloading selected-root classes. */
+	private static function valid_source_declaration( mixed $value ): bool {
+		if (
+			! is_array( $value )
+			|| ! self::exact_keys( $value, array( 'identity', 'web_origin', 'list_releases', 'resolve_release' ) )
+			|| ! self::opaque( $value['identity'], 191 )
+			|| ! self::valid_origin_shape( $value['web_origin'] )
+			|| ! is_callable( $value['list_releases'] )
+			|| ! is_callable( $value['resolve_release'] )
+		) {
+			return false;
+		}
+		return true;
+	}
+
+	private static function valid_uri_shape( mixed $value ): bool {
+		return is_string( $value )
+			&& '' !== $value
+			&& 2048 >= strlen( $value )
+			&& ! str_contains( $value, '\\' )
+			&& 1 === preg_match( '#\Ahttps://[A-Za-z0-9.-]+/[A-Za-z0-9._~/-]+\z#Di', $value );
+	}
+
+	private static function valid_origin_shape( mixed $value ): bool {
+		return is_string( $value )
+			&& '' !== $value
+			&& 261 >= strlen( $value )
+			&& ! str_contains( $value, '\\' )
+			&& 1 === preg_match( '#\Ahttps://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z#Di', $value );
 	}
 
 	public static function opaque( mixed $value, int $limit ): bool {

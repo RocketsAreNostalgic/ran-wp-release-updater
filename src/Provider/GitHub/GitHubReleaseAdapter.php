@@ -17,7 +17,7 @@ use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
 final class GitHubReleaseAdapter implements ReleaseAdapter {
 
 	private GitHubReleaseService $service;
-	/** @var array{canonical_repository_locator:string,canonical_update_uri:string,installed_package_identity:string,maximum_artifact_bytes:int,network_id:int,php_runtime_version:string,provider_code:string,release_channel:string,stable_repository_identity:string,target_type:string,theme_template:string,update_policy:string,wordpress_runtime_version:string} */
+	/** @var array{allow_mutable_automatic_updates?:bool,canonical_repository_locator:string,canonical_update_uri:string,installed_package_identity:string,maximum_artifact_bytes:int,network_id:int,php_runtime_version:string,provider_code:string,release_channel:string,source_identity?:string,stable_repository_identity:string,target_type:string,theme_template:string,update_policy:string,wordpress_runtime_version:string} */
 	private array $target_binding;
 
 	/**
@@ -63,6 +63,17 @@ final class GitHubReleaseAdapter implements ReleaseAdapter {
 				'code'   => 'repository_locator_invalid',
 			);
 		}
+		if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
+			$declared = is_string( $declaration['canonical_update_uri'] )
+				? \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $declaration['canonical_update_uri'] )
+				: null;
+			if ( null === $declared || ! hash_equals( $uri, $declared ) ) {
+				return array(
+					'native' => null,
+					'code'   => 'declaration_invalid',
+				);
+			}
+		}
 		if ( ! is_object( $GLOBALS['wpdb'] ?? null ) || ! function_exists( 'add_filter' ) ) {
 			return array(
 				'native' => null,
@@ -79,19 +90,21 @@ final class GitHubReleaseAdapter implements ReleaseAdapter {
 			);
 		}
 		$target_binding = array(
-			'canonical_repository_locator' => $locator,
-			'canonical_update_uri'         => $uri,
-			'installed_package_identity'   => $identity,
-			'maximum_artifact_bytes'       => $declaration['maximum_artifact_bytes'],
-			'network_id'                   => $network_id,
-			'php_runtime_version'          => $php_version,
-			'provider_code'                => 'github',
-			'release_channel'              => $declaration['channel'],
-			'stable_repository_identity'   => $repository_id,
-			'target_type'                  => $declaration['target_type'],
-			'theme_template'               => '',
-			'update_policy'                => $declaration['update_policy'],
-			'wordpress_runtime_version'    => $wordpress_version,
+			'allow_mutable_automatic_updates' => true === ( $declaration['allow_mutable_automatic_updates'] ?? false ),
+			'canonical_repository_locator'    => $locator,
+			'canonical_update_uri'            => $uri,
+			'installed_package_identity'      => $identity,
+			'maximum_artifact_bytes'          => $declaration['maximum_artifact_bytes'],
+			'network_id'                      => $network_id,
+			'php_runtime_version'             => $php_version,
+			'provider_code'                   => 'github',
+			'release_channel'                 => $declaration['channel'],
+			'source_identity'                 => 'builtin:github',
+			'stable_repository_identity'      => $repository_id,
+			'target_type'                     => $declaration['target_type'],
+			'theme_template'                  => '',
+			'update_policy'                   => $declaration['update_policy'],
+			'wordpress_runtime_version'       => $wordpress_version,
 		);
 		$resolver       = new GitHubCredentialResolver( $declaration['credential_resolver'] );
 		$configuration  = array(

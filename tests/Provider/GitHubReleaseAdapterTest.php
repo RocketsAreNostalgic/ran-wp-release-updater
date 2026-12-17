@@ -233,7 +233,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseReadUnavailable;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
-	use RAN\WPReleaseUpdater\V1\Provider\GitHub\ProspectiveReleaseInspection;
+	use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
 	use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 	use RuntimeException;
 
@@ -310,7 +310,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => '8.2.0',
-						'runtime_protocol'  => 12,
+						'runtime_protocol'  => 13,
 						'wordpress_version' => '6.8.0',
 					)
 				)
@@ -389,7 +389,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => PHP_VERSION,
-						'runtime_protocol'  => 12,
+						'runtime_protocol'  => 13,
 						'wordpress_version' => '6.8.0',
 					)
 				)['code']
@@ -484,7 +484,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => PHP_VERSION,
-						'runtime_protocol'  => 12,
+						'runtime_protocol'  => 13,
 						'wordpress_version' => '6.8.0',
 					)
 				)['code']
@@ -1950,8 +1950,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.json_decode_json_decode -- Read exact local manifest bytes without WordPress filesystem initialization; native JSON preserves the manifest contract.
 			$copy = json_decode( (string) file_get_contents( $root . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
 			self::assertIsArray( $copy );
-			self::assertSame( 12, $copy['runtime_protocol'] );
-			self::assertSame( 12, ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class ) )->newInstanceWithoutConstructor()->protocol_version() );
+			self::assertSame( 13, $copy['runtime_protocol'] );
+			self::assertSame( 13, ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class ) )->newInstanceWithoutConstructor()->protocol_version() );
 			$methods = array();
 			foreach ( ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class ) )->getMethods( \ReflectionMethod::IS_PUBLIC ) as $method ) {
 				if ( ! $method->isConstructor() ) {
@@ -4466,7 +4466,7 @@ PHP;
 					$broker->activate(
 						array(
 							'php_version'       => PHP_VERSION,
-							'runtime_protocol'  => 12,
+							'runtime_protocol'  => 13,
 							'wordpress_version' => '6.8.0',
 						)
 					)['code']

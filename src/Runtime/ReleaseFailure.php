@@ -10,7 +10,7 @@ use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 /** @internal Closed provider/source failure facts; never expose exception messages. */
 final class ReleaseFailure extends \RuntimeException {
 
-	private const CODES        = array( 'invalid_configuration', 'invalid_release', 'runtime_not_ready', 'runtime_unavailable', 'provider_unavailable', 'filesystem_unsupported', 'credential_unavailable', 'repository_access_unavailable', 'repository_identity_changed', 'rate_limited', 'release_unavailable', 'package_incompatible', 'release_changed', 'operation_failed', 'cleanup_failed' );
+	private const CODES        = array( 'invalid_configuration', 'invalid_release', 'runtime_not_ready', 'runtime_unavailable', 'provider_unavailable', 'filesystem_unsupported', 'credential_unavailable', 'repository_access_unavailable', 'repository_identity_changed', 'rate_limited', 'plan_feature_unavailable', 'release_unavailable', 'package_incompatible', 'release_changed', 'operation_failed', 'cleanup_failed' );
 	public const FAULT_REASONS = array(
 		'http_timeout',
 		'dns_failed',
@@ -25,6 +25,7 @@ final class ReleaseFailure extends \RuntimeException {
 		'http_5xx',
 		'rate_limited',
 		'rate_limited_secondary',
+		'plan_feature_unavailable',
 		'repository_identity_changed',
 		'response_invalid',
 		'credential_resolver_failed',

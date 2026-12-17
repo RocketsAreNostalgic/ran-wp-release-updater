@@ -135,7 +135,7 @@ Provider-specific HTTP details are intentionally mapped into these neutral codes
 
 ### Additive structured failure reasons (native hooks and `WP_Error` data)
 
-Without changing the five-key (or opt-in six-key) `releases()` envelope, the `status()` / `diagnostics()` shapes, or `runtime_protocol` `12`, native hooks (`ran_wp_release_updater_check_completed_v2` and `ran_wp_release_updater_operation_failed_v1`) and native `WP_Error` data carry closed, screened failure reasons:
+Under `runtime_protocol` `13`, the five-key (or opt-in six-key) `releases()` envelope, `status()` / `diagnostics()` shapes, native hooks (`ran_wp_release_updater_check_completed_v2` and `ran_wp_release_updater_operation_failed_v1`), and native `WP_Error` data carry closed, screened failure reasons (including `plan_feature_unavailable` for `HTTP 402`):
 
 | Surface | Closed reasons |
 | --- | --- |

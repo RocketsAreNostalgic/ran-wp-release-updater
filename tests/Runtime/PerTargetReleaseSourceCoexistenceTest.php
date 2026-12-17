@@ -1,0 +1,479 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Verifies dual-bundled-copy load-order safety, per-target custom source coexistence
+ * alongside sealed standalone GitHub targets, conflict isolation, and post-download
+ * confirmation on digestless hosts.
+ */
+final class PerTargetReleaseSourceCoexistenceTest extends TestCase {
+
+	private string $root;
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
+	protected function setUp(): void {
+		$this->root = dirname( __DIR__, 2 )
+			. '/.workspaces/p0.2/php-tmp/per-target-coexistence-'
+			. bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp root for dual-bundled-copy subprocess fixtures.
+		mkdir( $this->root, 0700, true );
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
+	protected function tearDown(): void {
+		$this->remove_tree( $this->root );
+	}
+
+	public function test_dual_bundled_copies_coexist_in_both_load_orders_without_symbol_conflict(): void {
+		$copy_low  = $this->package_copy( 'copy-low', '1.0.0-beta.98', 13 );
+		$copy_high = $this->package_copy( 'copy-high', '1.0.0-beta.99', 13 );
+		$gh_plugin = $this->plugin_fixture( 'standalone-gh', 'https://github.com/acme/standalone-gh' );
+		$bb_plugin = $this->plugin_fixture( 'booster-bb', 'https://bitbucket.org/acme/booster-bb' );
+		$cg_plugin = $this->plugin_fixture( 'booster-gh', 'https://github.com/acme/booster-gh' );
+
+		foreach ( array( array( $copy_low, $copy_high ), array( $copy_high, $copy_low ) ) as $order ) {
+			$result = $this->probe(
+				<<<'PHP'
+$reg_a = require $data['copies'][0] . '/bootstrap.php';
+$reg_b = require $data['copies'][1] . '/bootstrap.php';
+
+$gh_standalone = $reg_a->plugin( 'github', $data['gh_plugin'], 'acme/standalone-gh', '1001' );
+$gh_standalone->register();
+
+$list_bb = static function ( array $conditional, bool $asset_binding ): array {
+	unset( $conditional, $asset_binding );
+	++$GLOBALS['ran_coex_bb_list_calls'];
+	return array(
+		'ok' => true,
+		'candidates' => array(
+			array(
+				'release_identity' => 'v2.0.0',
+				'tag' => 'v2.0.0',
+				'prerelease' => false,
+				'publication_immutable' => false,
+				'published_at' => '2026-12-10T14:25:52.550+01:00',
+				'details_url' => 'https://bitbucket.org/acme/booster-bb/downloads',
+				'expected_asset_names' => array( 'booster-bb-2.0.0.zip' ),
+				'artifact_identity' => 'booster-bb-2.0.0.zip@120:2026-12-10T13:25:52Z',
+				'artifact_sha256' => null,
+			),
+		),
+		'conditional' => array( 'etag' => null, 'last_modified' => null ),
+		'not_modified' => false,
+		'rate_limit' => array( 'limited' => false, 'remaining' => null, 'reset_at' => null, 'retry_after' => 0 ),
+		'search_exhausted' => false,
+	);
+};
+$resolve_bb = static function ( string $release_id, ?string $expected_tag ): array {
+	return array(
+		'ok' => true,
+		'repository_identity' => '{bb-uuid-1}',
+		'release_identity' => $release_id,
+		'tag' => $expected_tag ?? 'v2.0.0',
+		'prerelease' => false,
+		'details_url' => 'https://bitbucket.org/acme/booster-bb/downloads',
+		'commit_identity' => null,
+		'artifact_filename' => 'booster-bb-2.0.0.zip',
+		'artifact_identity' => 'booster-bb-2.0.0.zip@120:2026-12-10T13:25:52Z',
+		'artifact_size' => null,
+		'artifact_sha256' => null,
+		'assurance_facts' => array(
+			'exact_artifact_identity' => true,
+			'exact_commit_identity' => false,
+			'exact_reacquisition_supported' => true,
+			'exact_release_identity' => true,
+			'provenance_verified' => false,
+			'publication_immutable' => false,
+			'repository_identity_stable' => true,
+			'trusted_digest_source' => false,
+		),
+		'download' => array(
+			'url' => 'https://api.bitbucket.org/2.0/repositories/acme/booster-bb/downloads/booster-bb-2.0.0.zip',
+			'allowed_origins' => array( 'https://api.bitbucket.org' ),
+		),
+	);
+};
+
+$bb_reg = $reg_b
+	->with_allow_mutable_automatic_updates( true )
+	->with_release_source( 'booster-bitbucket', 'https://bitbucket.org', $list_bb, $resolve_bb, 'https://bitbucket.org/acme/booster-bb' );
+$bb_target = $bb_reg->plugin( 'bitbucket', $data['bb_plugin'], 'acme/booster-bb', '{bb-uuid-1}', 'stable', 'automatic' );
+$bb_target->register();
+
+// Same exact declaration deduplicates cleanly.
+$bb_dup = $bb_reg->plugin( 'bitbucket', $data['bb_plugin'], 'acme/booster-bb', '{bb-uuid-1}', 'stable', 'automatic' );
+$bb_dup->register();
+
+// Conflicting allow_mutable_automatic_updates or source fails closed for that submission only.
+$bb_conflict_opt = $reg_b
+	->with_release_source( 'booster-bitbucket', 'https://bitbucket.org', $list_bb, $resolve_bb, 'https://bitbucket.org/acme/booster-bb' )
+	->plugin( 'bitbucket', $data['bb_plugin'], 'acme/booster-bb', '{bb-uuid-1}', 'stable', 'automatic' );
+$bb_conflict_opt->register();
+
+// Booster-style custom GitHub target coexists alongside standalone sealed GitHub target.
+$gh_custom_list = static fn (): array => array(
+	'ok' => true,
+	'candidates' => array(),
+	'conditional' => array( 'etag' => null, 'last_modified' => null ),
+	'not_modified' => false,
+	'rate_limit' => array( 'limited' => false, 'remaining' => null, 'reset_at' => null, 'retry_after' => 0 ),
+	'search_exhausted' => false,
+);
+$gh_custom_resolve = static fn (): array => array( 'ok' => false, 'code' => 'release_unavailable' );
+$gh_custom = $reg_b
+	->with_release_source( 'booster-github', 'https://github.com', $gh_custom_list, $gh_custom_resolve )
+	->plugin( 'github', $data['cg_plugin'], 'acme/booster-gh', '2002' );
+$gh_custom->register();
+
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$activation = $broker->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 13, 'wordpress_version' => '6.8.0' ) );
+
+// Prospective release_source() through the winning copy using array/scalar/closure seam.
+$prospective = $bb_reg->releases( 'bitbucket', 'plugin', 'acme/booster-bb', '{bb-uuid-1}' );
+$listed = $prospective->list();
+
+$selected_class_file = ( new ReflectionClass( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class ) )->getFileName();
+$selected_root = is_string( $selected_class_file ) ? realpath( dirname( $selected_class_file, 3 ) ) : null;
+
+echo json_encode(
+	array(
+		'activation' => $activation['code'],
+		'selected_root' => $selected_root,
+		'gh_standalone' => $gh_standalone->status()['code'],
+		'bb_target' => $bb_target->status()['code'],
+		'bb_dup' => $bb_dup->status()['code'],
+		'bb_conflict' => $bb_conflict_opt->status()['code'],
+		'gh_custom' => $gh_custom->status()['code'],
+		'hooks' => array_values( array_unique( array_column( $GLOBALS['ran_coex_hooks'], 'hook' ) ) ),
+		'listed_ok' => $listed['ok'],
+		'listed_code' => $listed['code'],
+		'listed_published_at' => $listed['value']['candidates'][0]['published_at'] ?? null,
+		'listed_artifact_sha256_present' => array_key_exists( 'artifact_sha256', $listed['value']['candidates'][0] ?? array() ),
+		'listed_artifact_sha256' => $listed['value']['candidates'][0]['artifact_sha256'] ?? null,
+		'bb_list_calls' => $GLOBALS['ran_coex_bb_list_calls'],
+	),
+	JSON_THROW_ON_ERROR
+);
+PHP,
+				array(
+					'copies'    => $order,
+					'gh_plugin' => $gh_plugin,
+					'bb_plugin' => $bb_plugin,
+					'cg_plugin' => $cg_plugin,
+				)
+			);
+
+			self::assertSame( 'runtime_active', $result['activation'] );
+			self::assertSame( realpath( $copy_high ), $result['selected_root'] );
+			self::assertSame( 'target_active', $result['gh_standalone'] );
+			self::assertSame( 'target_active', $result['bb_target'] );
+			self::assertSame( 'target_active', $result['bb_dup'] );
+			self::assertSame( 'target_declaration_conflict', $result['bb_conflict'] );
+			self::assertSame( 'target_active', $result['gh_custom'] );
+			self::assertContains( 'update_plugins_github.com', $result['hooks'] );
+			self::assertContains( 'update_plugins_bitbucket.org', $result['hooks'] );
+			self::assertTrue( $result['listed_ok'] );
+			self::assertSame( 'releases_listed', $result['listed_code'] );
+			self::assertSame( '2026-12-10T13:25:52Z', $result['listed_published_at'] );
+			self::assertTrue( $result['listed_artifact_sha256_present'] );
+			self::assertNull( $result['listed_artifact_sha256'] );
+			self::assertSame( 1, $result['bb_list_calls'] );
+		}
+	}
+
+	public function test_mixed_protocol_12_and_13_copies_fail_closed_in_both_load_orders(): void {
+		$copy_p13 = $this->package_copy( 'copy-p13', '1.0.0-beta.99', 13 );
+		$copy_p12 = $this->package_copy( 'copy-p12', '1.0.0-beta.98', 12 );
+
+		foreach ( array( array( $copy_p12, $copy_p13 ), array( $copy_p13, $copy_p12 ) ) as $order ) {
+			$result = $this->probe(
+				<<<'PHP'
+$reg_a = require $data['copies'][0] . '/bootstrap.php';
+$reg_b = require $data['copies'][1] . '/bootstrap.php';
+echo json_encode(
+	array(
+		'a' => $reg_a->diagnostics(),
+		'b' => $reg_b->diagnostics(),
+	),
+	JSON_THROW_ON_ERROR
+);
+PHP,
+				array( 'copies' => $order )
+			);
+
+			self::assertSame( 'conflict', $result['b']['state'] );
+			self::assertSame( array( array( 'code' => 'protocol_conflict_inactive' ) ), $result['b']['diagnostics'] );
+		}
+	}
+
+	public function test_digestless_confirmed_install_defers_sha256_check_until_post_download_and_cleans_up_on_mismatch(): void {
+		$copy   = $this->package_copy( 'copy-confirm', '1.0.0-beta.99', 13 );
+		$plugin = $this->plugin_fixture( 'confirm-bb', 'https://bitbucket.org/acme/confirm-bb' );
+
+		$result = $this->probe(
+			<<<'PHP'
+class WP_Upgrader_Skin {}
+class Bulk_Plugin_Upgrader_Skin extends WP_Upgrader_Skin {}
+class Plugin_Upgrader {
+	public mixed $result = null;
+	public function __construct( public object $skin ) {}
+	/** @param list<string> $plugins @return array<string,mixed> */
+	public function bulk_upgrade( array $plugins ): array {
+		return array_fill_keys( $plugins, false );
+	}
+}
+$zip_path = $data['tmp'] . '/confirm-source.zip';
+$zip = new ZipArchive();
+$zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+$zip->addFromString( 'confirm-bb/confirm-bb.php', "<?php\n/*\nPlugin Name: confirm-bb\nVersion: 2.0.0\nUpdate URI: https://bitbucket.org/acme/confirm-bb\n*/\n" );
+$zip->close();
+$zip_bytes = (string) file_get_contents( $zip_path );
+unlink( $zip_path );
+
+function wp_http_validate_url( string $url ): string { return $url; }
+function wp_safe_remote_get( string $url, array $args ): array {
+	file_put_contents( (string) $args['filename'], $GLOBALS['ran_confirm_zip_bytes'] );
+	return array( 'response' => array( 'code' => 200 ), 'headers' => array() );
+}
+function wp_remote_retrieve_response_code( array $r ): int { return $r['response']['code']; }
+function wp_remote_retrieve_header( array $r, string $n ): string { unset( $r, $n ); return ''; }
+function is_wp_error( mixed $v ): bool { return false; }
+function doing_action( string $hook = '' ): bool { unset( $hook ); return false; }
+function get_temp_dir(): string { return $GLOBALS['ran_confirm_tmp']; }
+function wp_tempnam( string $name ): string|false { return tempnam( $GLOBALS['ran_confirm_tmp'], 'ran-c-' . preg_replace( '/[^a-z0-9]/i', '', $name ) ); }
+
+$GLOBALS['ran_confirm_zip_bytes'] = $zip_bytes;
+$GLOBALS['ran_confirm_tmp']       = $data['tmp'];
+
+$reg = require $data['copy'] . '/bootstrap.php';
+$list = static fn (): array => array( 'ok' => true, 'candidates' => array(), 'conditional' => array( 'etag' => null, 'last_modified' => null ), 'not_modified' => false, 'rate_limit' => array( 'limited' => false, 'remaining' => null, 'reset_at' => null, 'retry_after' => 0 ), 'search_exhausted' => false );
+$resolve = static fn ( string $id, ?string $tag ): array => array(
+	'ok' => true,
+	'repository_identity' => '{confirm-uuid}',
+	'release_identity' => $id,
+	'tag' => $tag ?? 'v2.0.0',
+	'prerelease' => false,
+	'details_url' => 'https://bitbucket.org/acme/confirm-bb/downloads',
+	'commit_identity' => null,
+	'artifact_filename' => 'confirm-bb-2.0.0.zip',
+	'artifact_identity' => 'confirm-bb-2.0.0.zip@' . strlen( $zip_bytes ) . ':2026-12-10T13:25:52Z',
+	'artifact_size' => strlen( $zip_bytes ),
+	'artifact_sha256' => null,
+	'assurance_facts' => array(
+		'exact_artifact_identity' => true,
+		'exact_commit_identity' => false,
+		'exact_reacquisition_supported' => true,
+		'exact_release_identity' => true,
+		'provenance_verified' => false,
+		'publication_immutable' => false,
+		'repository_identity_stable' => true,
+		'trusted_digest_source' => false,
+	),
+	'download' => array(
+		'url' => 'https://api.bitbucket.org/2.0/repositories/acme/confirm-bb/downloads/confirm-bb-2.0.0.zip',
+		'allowed_origins' => array( 'https://api.bitbucket.org' ),
+	),
+);
+
+$target = $reg
+	->with_release_source( 'booster-bitbucket', 'https://bitbucket.org', $list, $resolve )
+	->plugin( 'bitbucket', $data['plugin'], 'acme/confirm-bb', '{confirm-uuid}' );
+$target->register();
+$GLOBALS['ran_wp_release_updater_v1_broker']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 13, 'wordpress_version' => '6.8.0' ) );
+
+$callback = null;
+foreach ( $GLOBALS['ran_coex_hooks'] as $entry ) {
+	if ( 'ran_wp_release_updater_install_confirmed_release_v1' === $entry['hook'] ) {
+		$callback = $entry['callback'];
+		break;
+	}
+}
+$report = $callback(
+	null,
+	'plugin',
+	'confirm-bb/confirm-bb.php',
+	'v2.0.0',
+	'v2.0.0',
+	'2.0.0',
+	false,
+	array(
+		'artifact_identity' => 'confirm-bb-2.0.0.zip@' . strlen( $zip_bytes ) . ':2026-12-10T13:25:52Z',
+		'artifact_sha256'   => str_repeat( 'f', 64 ),
+		'installed_version' => '1.0.0',
+	)
+);
+$leftover = array_merge(
+	glob( $data['tmp'] . '/ran-c-*' ) ?: array(),
+	glob( $data['tmp'] . '/ran-wp-release-updater-*' ) ?: array()
+);
+echo json_encode(
+	array(
+		'status' => $report['status'],
+		'code' => $report['code'],
+		'leftover_count' => count( $leftover ),
+	),
+	JSON_THROW_ON_ERROR
+);
+PHP,
+			array(
+				'copy'   => $copy,
+				'plugin' => $plugin,
+				'tmp'    => $this->root,
+			)
+		);
+
+		self::assertSame( 'refused', $result['status'] );
+		self::assertSame( 'confirmation_changed', $result['code'] );
+		self::assertSame( 0, $result['leftover_count'] );
+	}
+
+	private function package_copy( string $name, string $version, int $protocol ): string {
+		$source = dirname( __DIR__, 2 );
+		$target = $this->root . '/' . $name;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated physical copy fixture.
+		mkdir( $target, 0700, true );
+		foreach ( array( 'bootstrap.php', 'runtime.php' ) as $file ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local repository PHP source to clone physical copy fixture.
+			$bytes = (string) file_get_contents( $source . '/' . $file );
+			if ( 12 === $protocol ) {
+				$bytes = str_replace( array( 'array( 5, 6, 7, 8, 9, 10, 11, 12, 13 )', 'return 13;', '13 !==', '13 ===', 'expected 13', "'protocol_version'     => 13" ), array( 'array( 5, 6, 7, 8, 9, 10, 11, 12 )', 'return 12;', '12 !==', '12 ===', 'expected 12', "'protocol_version'     => 12" ), $bytes );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated physical copy fixture file.
+			file_put_contents( $target . '/' . $file, $bytes );
+		}
+		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $source . '/src', \FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $iterator as $entry ) {
+			if ( ! $entry->isFile() || 'php' !== $entry->getExtension() ) {
+				continue;
+			}
+			$relative = str_replace( '\\', '/', substr( $entry->getPathname(), strlen( $source ) + 1 ) );
+			$dest     = $target . '/' . $relative;
+			$dir      = dirname( $dest );
+			if ( ! is_dir( $dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create nested src directories in physical copy fixture.
+				mkdir( $dir, 0700, true );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local repository PHP source for physical copy fixture.
+			$bytes = (string) file_get_contents( $entry->getPathname() );
+			if ( 12 === $protocol ) {
+				$bytes = str_replace( array( 'return 13;', '13 !==', '13 ===', 'expected 13', "'runtime_protocol'  => 13", "'protocol_version'     => 13" ), array( 'return 12;', '12 !==', '12 ===', 'expected 12', "'runtime_protocol'  => 12", "'protocol_version'     => 12" ), $bytes );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write physical copy fixture source file.
+			file_put_contents( $dest, $bytes );
+		}
+		$manifest = array(
+			'package_revision' => $this->identity( $target ),
+			'package_version'  => $version,
+			'php_floor'        => '8.2.0',
+			'runtime_file'     => 'runtime.php',
+			'runtime_protocol' => $protocol,
+			'wordpress_floor'  => '6.5.0',
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write manifest for isolated physical copy fixture.
+		file_put_contents( $target . '/runtime-copy.json', json_encode( $manifest, JSON_THROW_ON_ERROR ) );
+		return $target;
+	}
+
+	private function plugin_fixture( string $slug, string $update_uri ): string {
+		$dir = $this->root . '/plugins/' . $slug;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugin fixture directory.
+		mkdir( $dir, 0700, true );
+		$file = $dir . '/' . $slug . '.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated plugin header fixture.
+		file_put_contents( $file, "<?php\n/*\nPlugin Name: {$slug}\nVersion: 1.0.0\nUpdate URI: {$update_uri}\n*/\n" );
+		return $file;
+	}
+
+	private function identity( string $root ): string {
+		$files = array( 'bootstrap.php', 'runtime.php' );
+		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/src', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			if ( $file->isFile() && 'php' === $file->getExtension() ) {
+				$files[] = str_replace( '\\', '/', substr( $file->getPathname(), strlen( $root ) + 1 ) );
+			}
+		}
+		sort( $files, SORT_STRING );
+		$payload = '';
+		foreach ( $files as $file ) {
+			$payload .= $file . "\0" . hash_file( 'sha256', $root . '/' . $file ) . "\n";
+		}
+		return hash( 'sha256', $payload );
+	}
+
+	/**
+	 * @param array<string,mixed> $data
+	 * @return array<string,mixed>
+	 */
+	private function probe( string $body, array $data ): array {
+		$file   = $this->root . '/probe-' . bin2hex( random_bytes( 4 ) ) . '.php';
+		$prefix = <<<'PHP'
+<?php
+define( 'WP_PLUGIN_DIR', __PLUGINS__ );
+require_once __FAKE_DATABASE__;
+function add_filter( string $hook, mixed $callback, int $priority = 10, int $arguments = 1 ): void {
+	unset( $priority, $arguments );
+	$GLOBALS['ran_coex_hooks'][] = array( 'hook' => $hook, 'callback' => $callback );
+}
+function add_action( string $hook, mixed $callback, int $priority = 10, int $arguments = 1 ): void {
+	unset( $priority, $arguments );
+	$GLOBALS['ran_coex_hooks'][] = array( 'hook' => $hook, 'callback' => $callback );
+}
+function remove_action( string $hook, mixed $callback, int $priority = 10 ): void {
+	unset( $hook, $callback, $priority );
+}
+$GLOBALS['ran_coex_hooks'] = array();
+$GLOBALS['ran_coex_bb_list_calls'] = 0;
+$GLOBALS['wpdb'] = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase( 100 );
+$GLOBALS['wp_version'] = '6.8.0';
+define( 'FS_METHOD', 'direct' );
+function get_filesystem_method(): string { return 'direct'; }
+$data = __DATA__;
+PHP;
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
+		$prefix = str_replace( '__PLUGINS__', var_export( $this->root . '/plugins', true ), $prefix );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
+		$prefix = str_replace( '__FAKE_DATABASE__', var_export( dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php', true ), $prefix );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
+		$prefix = str_replace( '__DATA__', var_export( $data, true ), $prefix );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess probe script.
+		file_put_contents( $file, $prefix . "\n" . $body );
+
+		$temporary = dirname( __DIR__, 2 ) . '/.workspaces/p0.2/php-tmp';
+		$command   = 'TMPDIR=' . escapeshellarg( $temporary )
+			. ' TMP=' . escapeshellarg( $temporary )
+			. ' TEMP=' . escapeshellarg( $temporary )
+			. ' PHPRC=/dev/null PHP_INI_SCAN_DIR= '
+			. escapeshellarg( PHP_BINARY )
+			. ' -n -d sys_temp_dir=' . escapeshellarg( $temporary )
+			. ' ' . escapeshellarg( $file );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the isolated dual-copy fixture in a separate PHP process with escaped arguments.
+		exec( $command, $output, $status );
+		self::assertSame( 0, $status, implode( "\n", $output ) );
+		return json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
+	}
+
+	private function remove_tree( string $path ): void {
+		if ( ! file_exists( $path ) ) {
+			return;
+		}
+		$iterator = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $path, \FilesystemIterator::SKIP_DOTS ),
+			\RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ( $iterator as $item ) {
+			if ( $item->isDir() ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated subprocess test directory.
+				rmdir( $item->getPathname() );
+			} else {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated subprocess test file.
+				unlink( $item->getPathname() );
+			}
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated subprocess test root.
+		rmdir( $path );
+	}
+}
