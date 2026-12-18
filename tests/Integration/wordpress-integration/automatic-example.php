@@ -34,7 +34,7 @@ if ( 'acquire' === $ran_wp_release_updater_test_automatic_mode ) {
 }
 $ran_wp_release_updater_test_automatic_after              = get_plugin_data( WP_PLUGIN_DIR . '/' . $ran_wp_release_updater_test_automatic_plugin, false, false );
 $ran_wp_release_updater_test_automatic_after_version      = $ran_wp_release_updater_test_automatic_after['Version'] ?? null;
-$ran_wp_release_updater_test_automatic_runtime            = WP_PLUGIN_DIR . '/' . $ran_wp_release_updater_test_automatic_slug . '/vendor/ran/wp-release-updater';
+$ran_wp_release_updater_test_automatic_runtime            = WP_PLUGIN_DIR . '/' . $ran_wp_release_updater_test_automatic_slug . '/vendor/rocketsarenostalgic/wp-release-updater';
 $ran_wp_release_updater_test_automatic_installed_manifest = ran_wp_release_updater_test_automatic_example_directory_manifest( WP_PLUGIN_DIR . '/' . $ran_wp_release_updater_test_automatic_slug );
 $ran_wp_release_updater_test_automatic_archive_manifest   = ran_wp_release_updater_test_automatic_example_archive_manifest( $ran_wp_release_updater_test_automatic_archive, $ran_wp_release_updater_test_automatic_slug );
 global $wpdb;

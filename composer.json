@@ -1,5 +1,5 @@
 {
-  "name": "ran/wp-release-updater",
+  "name": "rocketsarenostalgic/wp-release-updater",
   "description": "Provider-neutral release update integration for WordPress plugins and themes.",
   "type": "library",
   "license": "GPL-2.0-or-later",

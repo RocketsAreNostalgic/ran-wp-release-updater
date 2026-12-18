@@ -1,6 +1,6 @@
 # Integrating the release updater
 
-This guide is for plugin and theme authors embedding `ran/wp-release-updater` in a distributed WordPress package. It covers the native lifecycle, registration timing, release packaging, runtime behaviour, and the failure surfaces that matter to a host application.
+This guide is for plugin and theme authors embedding `rocketsarenostalgic/wp-release-updater` in a distributed WordPress package. It covers the native lifecycle, registration timing, release packaging, runtime behaviour, and the failure surfaces that matter to a host application.
 
 For the shortest working example, start with the repository [README](../README.md).
 
@@ -36,7 +36,7 @@ WordPress Core remains responsible for update scheduling, the Plugins and Update
 Require `bootstrap.php` from the plugin's main file before `plugins_loaded`, create the target, and call `register()` immediately.
 
 ```php
-$registrar = require __DIR__ . '/vendor/ran/wp-release-updater/bootstrap.php';
+$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 $release_updater = $registrar->plugin(
     provider: 'github',
@@ -53,7 +53,7 @@ $release_updater->register();
 An active theme can do the same from `functions.php`:
 
 ```php
-$registrar = require __DIR__ . '/vendor/ran/wp-release-updater/bootstrap.php';
+$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 $release_updater = $registrar->theme(
     provider: 'github',
@@ -637,7 +637,7 @@ $origin_network = get_current_network_id();
 $origin_blog = get_current_blog_id();
 $at_origin = static fn (): bool => get_current_network_id() === $origin_network
     && get_current_blog_id() === $origin_blog;
-$registrar = require __DIR__ . '/vendor/ran/wp-release-updater/bootstrap.php';
+$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 $source = $registrar->with_operation_guard($at_origin)->releases(
     provider: 'github',
     package_type: 'plugin',
@@ -793,7 +793,7 @@ registrar before declaring the target, and return literal `true` only for a
 candidate the plugin currently accepts:
 
 ```php
-$registrar = require __DIR__ . '/vendor/ran/wp-release-updater/bootstrap.php';
+$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 $release_updater = $registrar
 	->with_descriptor_admission(

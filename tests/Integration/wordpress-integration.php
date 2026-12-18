@@ -771,14 +771,14 @@ function ran_wp_release_updater_test_consumer_archives( string $source, string $
 	foreach ( array( 'plugin', 'theme' ) as $type ) {
 		$slug = 'ran-neutral-' . $type;
 		$root = ran_wp_release_updater_test_make_directory( $run . '/' . $slug );
-		ran_wp_release_updater_test_copy_runtime( $source, $root . '/vendor/ran/wp-release-updater' );
+		ran_wp_release_updater_test_copy_runtime( $source, $root . '/vendor/rocketsarenostalgic/wp-release-updater' );
 		$header = "/*\n" . ( 'plugin' === $type ? 'Plugin' : 'Theme' ) . " Name: Integration consumer\nVersion: 1.0.0\n"
 			. 'Update URI: https://github.com/fixture/neutral-' . $type . "\nRequires PHP: 8.2\nRequires at least: 6.5\n*/\n";
 		$entry  = 'plugin' === $type ? '__FILE__' : "__DIR__ . '/style.css'";
 		$php    = "<?php\n" . ( 'plugin' === $type ? $header : '' );
 		$php   .= "\$GLOBALS['ran_updater_credential_calls']['" . $type . "'] = 0;\n"
 			. "\$legacy = 'historical' === getenv('RAN_UPDATER_METADATA_CACHE_PHASE') ? getenv('RAN_UPDATER_METADATA_CACHE_HISTORICAL') : false;\n"
-			. "\$runtime = is_string(\$legacy) ? \$legacy : __DIR__ . '/vendor/ran/wp-release-updater';\n"
+			. "\$runtime = is_string(\$legacy) ? \$legacy : __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater';\n"
 			. "\$registrar = require \$runtime . '/bootstrap.php';\n"
 			. "\$credentials = static function (): ?string { ++\$GLOBALS['ran_updater_credential_calls']['" . $type . "']; return null; };\n"
 			. "\$phase = 'plugin' === '" . $type . "' ? getenv('RAN_UPDATER_METADATA_CACHE_PHASE') : false;\n"
@@ -808,7 +808,7 @@ function ran_wp_release_updater_test_consumer_archives( string $source, string $
 
 function ran_wp_release_updater_test_network_consumer( string $source, string $site ): void {
 	$root = ran_wp_release_updater_test_make_directory( $site . '/wp-content/plugins/ran-network-target' );
-	ran_wp_release_updater_test_copy_runtime( $source, $root . '/vendor/ran/wp-release-updater' );
+	ran_wp_release_updater_test_copy_runtime( $source, $root . '/vendor/rocketsarenostalgic/wp-release-updater' );
 	ran_wp_release_updater_test_write_file(
 		$root . '/main.php',
 		<<<'PHP'
@@ -818,7 +818,7 @@ Plugin Name: Integration network consumer
 Version: 1.0.0
 Update URI: https://github.com/fixture/network-target
 */
-$registrar = require __DIR__ . '/vendor/ran/wp-release-updater/bootstrap.php';
+$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 $GLOBALS['ran_network_handle'] = $registrar->plugin('github', __FILE__, 'fixture/network-target', '123456791');
 $GLOBALS['ran_network_duplicate_handle'] = $registrar->plugin('github', __FILE__, 'fixture/network-target', '123456791');
 $GLOBALS['ran_network_handle']->register();

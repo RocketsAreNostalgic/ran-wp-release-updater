@@ -1,6 +1,6 @@
 # RAN WordPress Release Updater
 
-`ran/wp-release-updater` is a Composer library that lets a WordPress plugin or theme receive verified updates from versioned release assets through WordPress Core's native update lifecycle.
+`rocketsarenostalgic/wp-release-updater` is a Composer library that lets a WordPress plugin or theme receive verified updates from versioned release assets through WordPress Core's native update lifecycle.
 
 GitHub Releases is currently the only built-in provider. Update checks bind the exact release and asset using metadata. At installation the package validates the freshly downloaded ZIP before handing it to WordPress, then verifies the installed package before accepting completion. WordPress remains the installer.
 
@@ -29,7 +29,7 @@ If the package is not already available through a Composer registry configured f
 ```sh
 composer config repositories.ran-wp-release-updater vcs \
   https://github.com/RocketsAreNostalgic/ran-wp-release-updater.git
-composer require ran/wp-release-updater:^1.0@beta
+composer require rocketsarenostalgic/wp-release-updater:^1.0@beta
 ```
 
 The package deliberately has no production Composer autoload mapping. Your plugin/theme owns its Composer repository declaration, lock file and production bundle. The ZIP you distribute must include this dependency under `vendor`; production WordPress sites should not need Composer to update your package.
@@ -55,7 +55,7 @@ Require the updater from the plugin's main file, before `plugins_loaded`, then c
 ```php
 <?php
 
-$registrar = require __DIR__ . '/vendor/ran/wp-release-updater/bootstrap.php';
+$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 $release_updater = $registrar->plugin(
     provider: 'github',

@@ -58,7 +58,7 @@ test('source releases use the pinned thin Profile A caller', () => {
 	);
 	assert.match(
 		workflow,
-		/^      release-pr-head: release-please--branches--main--components--ran\/wp-release-updater$/m
+		/^      release-pr-head: release-please--branches--main--components--rocketsarenostalgic\/wp-release-updater$/m
 	);
 	assert.doesNotMatch(workflow, /^\s+(?:steps|runs-on):/m);
 });

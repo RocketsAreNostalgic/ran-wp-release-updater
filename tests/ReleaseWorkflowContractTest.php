@@ -23,7 +23,7 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( 'permissions: {}', $workflow );
 		self::assertStringContainsString( 'uses: RocketsAreNostalgic/.github/.github/workflows/release-profile-a.yml@289352e08cdf10b15d07c4e1c890f385afc3d3f5', $workflow );
 		self::assertStringContainsString( 'expected-workflow-path: .github/workflows/ci.yml', $workflow );
-		self::assertStringContainsString( 'release-pr-head: release-please--branches--main--components--ran/wp-release-updater', $workflow );
+		self::assertStringContainsString( 'release-pr-head: release-please--branches--main--components--rocketsarenostalgic/wp-release-updater', $workflow );
 		foreach ( array( 'actions: write', 'contents: write', 'issues: write', 'pull-requests: write' ) as $permission ) {
 			self::assertStringContainsString( $permission, $workflow );
 		}

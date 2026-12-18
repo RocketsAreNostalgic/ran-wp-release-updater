@@ -10,7 +10,7 @@
   "always-update": true,
   "packages": {
     ".": {
-      "package-name": "ran/wp-release-updater",
+      "package-name": "rocketsarenostalgic/wp-release-updater",
       "changelog-path": "CHANGELOG.md",
       "initial-version": "0.1.0-beta.1",
       "changelog-sections": [

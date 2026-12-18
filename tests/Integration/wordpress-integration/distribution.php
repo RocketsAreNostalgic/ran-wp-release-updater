@@ -58,7 +58,7 @@ $plugin_callbacks = ran_wp_release_updater_test_native_callbacks( 'update_plugin
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $theme_callbacks = ran_wp_release_updater_test_native_callbacks( 'update_themes_github.com' );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$runtime_root = WP_PLUGIN_DIR . '/ran-neutral-plugin/vendor/ran/wp-release-updater';
+$runtime_root = WP_PLUGIN_DIR . '/ran-neutral-plugin/vendor/rocketsarenostalgic/wp-release-updater';
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $plugin_data = get_plugin_data( WP_PLUGIN_DIR . '/ran-neutral-plugin/ran-neutral-plugin.php', false, false );
