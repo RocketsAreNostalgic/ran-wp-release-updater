@@ -327,7 +327,7 @@ if ( str_starts_with( $scenario, 'fence-' ) ) {
 					'requests' => 1,
 					'zips'     => 0,
 				) === $fence_delta,
-				'README listing fence did not complete its public operation.'
+				'Release-source listing fence did not complete its public operation.'
 			);
 		} elseif ( 'fence-inspect' === $scenario ) {
 			ran_wp_release_updater_test_rs_assert(

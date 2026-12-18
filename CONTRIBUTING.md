@@ -105,7 +105,7 @@ isn't permission.
 Use **Squash and merge** by default. Use a merge commit only when the separate
 commits are worth keeping. Rebase merging is turned off.
 
-Release pull requests work either way here, so squash those too.
+Merge release pull requests with a merge commit.
 
 Write the title as a [Conventional Commit](https://www.conventionalcommits.org/),
 such as `fix(discovery): skip a draft release`. When you squash, the title becomes the commit message, and

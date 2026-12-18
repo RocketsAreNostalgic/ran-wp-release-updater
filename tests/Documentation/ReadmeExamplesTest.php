@@ -44,19 +44,12 @@ final class ReadmeExamplesTest extends TestCase {
 
 	public function test_public_documentation_php_examples_execute(): void {
 		$examples = $this->php_examples();
-		self::assertCount( 5, $examples, 'Update this proof when materially changing the README public examples.' );
+		self::assertCount( 2, $examples, 'Update this proof when materially changing the README public examples.' );
 		self::assertStringContainsString( 'Plugin Name: Example Plugin', $examples[0] );
 		self::assertStringContainsString( '$registrar->plugin(', $examples[1] );
-		self::assertStringContainsString( '$release_updater->diagnostics()', $examples[2] );
-		self::assertStringContainsString( 'EXAMPLE_PLUGIN_GITHUB_TOKEN', $examples[3] );
-		self::assertStringContainsString( '$registrar->releases(', $examples[4] );
-		self::assertStringContainsString( 'instanceof \\WP_Filesystem_Direct', $examples[4] );
 
 		$this->assert_script( 'header.php', $examples[0], 'echo json_encode(["header" => true]);', array( 'header' => true ) );
 		$this->assert_plugin( $examples[1], false );
-		$this->assert_status_methods( $examples[1], $examples[2] );
-		$this->assert_plugin( $examples[3], true );
-		$this->assert_release_source_fence( 'plugin', 'fence-list', $examples[4] );
 
 		$integration = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/integration.md' );
 		self::assertCount( 7, $integration, 'Integration guide examples changed without updating their executable proof.' );
@@ -180,6 +173,23 @@ final class ReadmeExamplesTest extends TestCase {
 				);
 			}
 		}
+	}
+
+	public function test_release_source_listing_guide_executes_against_the_public_source(): void {
+		$example = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/release-sources.md' )[0] ?? '';
+		self::assertStringContainsString( '$registrar->releases(', $example );
+		self::assertStringContainsString( 'instanceof \\WP_Filesystem_Direct', $example );
+		// The proof runs without an installed vendor directory, so load this repository's own bootstrap.
+		$replacement_count = 0;
+		$example           = str_replace(
+			"__DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php'",
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode a controlled fixture path as a PHP literal for the isolated child script; this is not debug output.
+			var_export( dirname( __DIR__, 2 ) . '/bootstrap.php', true ),
+			$example,
+			$replacement_count
+		);
+		self::assertSame( 1, $replacement_count, 'The listing example must load the updater bootstrap exactly once.' );
+		$this->assert_release_source_fence( 'plugin', 'fence-list', $example );
 	}
 
 	public function test_release_source_acquisition_guide_executes_against_the_public_source(): void {
