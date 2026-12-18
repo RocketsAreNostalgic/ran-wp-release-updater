@@ -1,6 +1,6 @@
 # Architecture and package relationships
 
-This document explains the durable architectural boundaries that matter when embedding, maintaining, or extending `ran/wp-release-updater`. It deliberately omits the chronology of how the current design was reached.
+This document explains the durable architectural boundaries that matter when embedding, maintaining, or extending `rocketsarenostalgic/wp-release-updater`. It deliberately omits the chronology of how the current design was reached.
 
 ## Conceptual lifecycle
 
@@ -113,7 +113,7 @@ Shared support is appropriate only for stable, non-trivial correctness/security 
 
 ## Relationship to the branch updater
 
-`ran/wp-release-updater` and `ran/wp-branch-updater` share security vocabulary and some low-level archive rules, but they solve different product problems.
+`rocketsarenostalgic/wp-release-updater` and `ran/wp-branch-updater` share security vocabulary and some low-level archive rules, but they solve different product problems.
 
 | Release updater | Branch updater |
 | --- | --- |
@@ -128,7 +128,7 @@ The common conceptual flow is useful for reasoning and review, but neither packa
 
 ## Relationship to Booster
 
-Booster is a downstream consumer of `ran/wp-release-updater`; the release-updater library itself does **not** depend on Booster. Booster supplies product-specific configuration, administration, release-selection/workflow behaviour and any additional host policy around the library.
+Booster is a downstream consumer of `rocketsarenostalgic/wp-release-updater`; the release-updater library itself does **not** depend on Booster. Booster supplies product-specific configuration, administration, release-selection/workflow behaviour and any additional host policy around the library.
 
 That relationship is useful as a real integration example, but Booster is not part of this package's runtime contract:
 

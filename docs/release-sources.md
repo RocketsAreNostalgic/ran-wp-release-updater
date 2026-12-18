@@ -9,7 +9,7 @@ It is an advanced public API. A release source is request-local, performs no ins
 Create the source during normal early plugin/theme bootstrap so it can bind to the selected runtime, then call its operations later in the request:
 
 ```php
-$registrar = require __DIR__ . '/vendor/ran/wp-release-updater/bootstrap.php';
+$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 $source = $registrar->releases(
     provider: 'github',

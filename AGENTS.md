@@ -1,7 +1,7 @@
 # Agent guidance
 
 This repository is the fresh Git lineage for the provider-neutral
-`ran/wp-release-updater` Composer package. Keep every committed file suitable
+`rocketsarenostalgic/wp-release-updater` Composer package. Keep every committed file suitable
 for eventual public disclosure.
 
 ## RAN quality profile

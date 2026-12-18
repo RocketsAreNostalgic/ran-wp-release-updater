@@ -16,11 +16,11 @@ final class ReadmeExamplesTest extends TestCase {
 	protected function setUp(): void {
 		$this->root = dirname( __DIR__, 2 ) . '/.workspaces/p0.5/php-tmp/readme-examples-' . bin2hex( random_bytes( 6 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for executable documentation fixtures with the specified permissions.
-		mkdir( $this->root . '/plugins/example-plugin/vendor/ran', 0700, true );
+		mkdir( $this->root . '/plugins/example-plugin/vendor/rocketsarenostalgic', 0700, true );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for executable documentation fixtures with the specified permissions.
-		mkdir( $this->root . '/themes/example-theme/vendor/ran', 0700, true );
-		symlink( dirname( __DIR__, 2 ), $this->root . '/plugins/example-plugin/vendor/ran/wp-release-updater' );
-		symlink( dirname( __DIR__, 2 ), $this->root . '/themes/example-theme/vendor/ran/wp-release-updater' );
+		mkdir( $this->root . '/themes/example-theme/vendor/rocketsarenostalgic', 0700, true );
+		symlink( dirname( __DIR__, 2 ), $this->root . '/plugins/example-plugin/vendor/rocketsarenostalgic/wp-release-updater' );
+		symlink( dirname( __DIR__, 2 ), $this->root . '/themes/example-theme/vendor/rocketsarenostalgic/wp-release-updater' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for executable documentation fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents( $this->root . '/plugins/example-plugin/example-plugin.php', "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.2.3\nRequires at least: 6.5\nRequires PHP: 8.2\nUpdate URI: https://github.com/acme/example-plugin\n*/\n" );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for executable documentation fixtures; WordPress helpers would alter the boundary under test.
@@ -257,7 +257,7 @@ final class ReadmeExamplesTest extends TestCase {
 				$replacement_count
 			);
 			self::assertSame( 1, $replacement_count, 'Credential example instrumentation must match exactly once.' );
-			$example = '$registrar = require __DIR__ . \'/vendor/ran/wp-release-updater/bootstrap.php\';' . "\n\n" . $instrumented;
+			$example = '$registrar = require __DIR__ . \'/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php\';' . "\n\n" . $instrumented;
 		}
 		$body   = $this->plugin_header() . "\n" . $example . "\n"
 			. '$before=readmeSnapshot($registrar);$status=$release_updater->status();$diagnostics=$release_updater->diagnostics();$refresh=$release_updater->refresh();'
