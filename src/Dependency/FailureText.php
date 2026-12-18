@@ -54,7 +54,7 @@ final class FailureText {
 		'session_cookie_name'       => '#wordpress_(?:logged_in|sec|test_cookie)|wp-settings-|phpsessid#i',
 		'private_key_material'      => '#private[ _.-]?key|-----begin|ssh-(?:rsa|dss|ed25519)#i',
 		'wordpress_app_password'    => '#(?<![A-Za-z0-9])[A-Za-z0-9]{4}(?: +[A-Za-z0-9]{4}){5}(?![A-Za-z0-9])#',
-		'credential_header_name'    => '#(?<![a-z0-9-])(?:proxy-authori[sz]ation|www-authenticate|authori[sz]ation|api-key|set-cookie|cookie|x-wp-nonce)\s*:#i',
+		'credential_header_name'    => '#(?<![a-z0-9-])(?:proxy-authori[sz]ation|www-authenticate|authori[sz]ation|api-key|private-token|set-cookie|cookie|x-wp-nonce)\s*:#i',
 		'credential_header_generic' => '#(?<![a-z0-9-])x-[a-z0-9-]*(?:key|token|secret|auth|password|signature)[a-z0-9-]*\s*:#i',
 		'bearer_basic_token'        => '#(?<![a-z0-9])(?:bearer|basic)\s+(?=(?-i:[A-Za-z0-9+/=._~-]*[0-9A-Z+/=]))[A-Za-z0-9+/=._~-]{4,}#i',
 		'prefix_github'             => '#gh[pousr][_-]|github_pat_#i',
