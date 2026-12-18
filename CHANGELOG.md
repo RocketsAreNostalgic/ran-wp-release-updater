@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.33](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.32...v1.0.0-beta.33) (2026-12-18)
+
+
+### Features
+
+* **runtime:** support per-target closure release sources ([#269](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/269)) ([8edf955](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/8edf9556efa83d7f8808413664ad72ab2a13f691))
+
 ## [1.0.0-beta.32](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.31...v1.0.0-beta.32) (2026-12-16)
 
 
