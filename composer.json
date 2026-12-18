@@ -3,6 +3,21 @@
   "description": "Provider-neutral release update integration for WordPress plugins and themes.",
   "type": "library",
   "license": "GPL-2.0-or-later",
+  "homepage": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater",
+  "keywords": [
+    "wordpress",
+    "wordpress-plugin",
+    "wordpress-theme",
+    "updater",
+    "releases",
+    "github"
+  ],
+  "authors": [
+    {
+      "name": "Rockets Are Nostalgic",
+      "homepage": "https://github.com/RocketsAreNostalgic"
+    }
+  ],
   "repositories": [
     {
       "type": "vcs",

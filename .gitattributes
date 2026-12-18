@@ -1,9 +1,11 @@
 *.php text eol=lf
 
 /docs export-ignore
+/patches export-ignore
 /tests export-ignore
 /scripts export-ignore
 /vendor export-ignore
+/.agents export-ignore
 /.github export-ignore
 /.editorconfig export-ignore
 /.gitattributes export-ignore
@@ -12,9 +14,12 @@
 /.prettierignore export-ignore
 /.release-please-manifest.json export-ignore
 /AGENTS.md export-ignore
+/QUALITY_ACCEPTANCE.md export-ignore
 /composer.lock export-ignore
 /eslint.config.mjs export-ignore
 /package.json export-ignore
+/phpstan-tests.neon export-ignore
+/phpstan-tools.neon export-ignore
 /phpstan.neon export-ignore
 /phpunit.xml export-ignore
 /pnpm-lock.yaml export-ignore
