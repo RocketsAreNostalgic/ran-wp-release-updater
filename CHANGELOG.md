@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.34](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.33...v1.0.0-beta.34) (2026-12-18)
+
+
+### Features
+
+* **composer:** use rocketsarenostalgic/wp-release-updater ([#277](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/277)) ([8d78155](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/8d7815512bd1ddc34a863253c35890909a62bd00))
+
 ## [1.0.0-beta.33](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.32...v1.0.0-beta.33) (2026-12-18)
 
 
