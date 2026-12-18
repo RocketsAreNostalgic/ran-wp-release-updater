@@ -1,4 +1,4 @@
-# RAN WordPress Release Updater
+# RAN WP Release Updater
 
 **Overview** · Rockets Are Nostalgic
 
@@ -92,4 +92,6 @@ To publish an update, attach one ready-to-install ZIP to a GitHub release. [Inte
 | Report a bug, suggest a change, or work on the code | [Contributing](CONTRIBUTING.md) |
 | Report a security problem | [Security](SECURITY.md), in private |
 
-Licensed under [GPL-2.0-or-later](LICENSE).
+Licensed under [GPL-2.0-or-later](LICENSE), with no warranty. It's up to you to test each release ZIP before you publish it.
+
+The license doesn't cover the Rockets Are Nostalgic™ name and logos, which are our trademarks. This project is independent, and isn't affiliated with or endorsed by WordPress or GitHub.
