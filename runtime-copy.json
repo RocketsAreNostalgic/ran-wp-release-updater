@@ -1,6 +1,6 @@
 {
     "package_revision": "b4b7055b89d6fd6cbed34e946ed1b9f37850f2b9c8c75d5dd4182271aba8c9e8",
-    "package_version": "1.0.0-beta.32",
+    "package_version": "1.0.0-beta.33",
     "php_floor": "8.2.0",
     "runtime_file": "runtime.php",
     "runtime_protocol": 13,
