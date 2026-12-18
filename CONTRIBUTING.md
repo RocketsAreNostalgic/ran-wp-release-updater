@@ -39,6 +39,9 @@ Read the shared page first. This one adds what's particular to this project.
 
 ## Set up and check
 
+Set up the project on your computer, then run its checks to make sure your change hasn't
+broken anything.
+
 You need PHP 8.2 or newer, Composer, Node.js 24.21.0 or a newer 24.x, and the pnpm version
 named in `package.json`.
 
