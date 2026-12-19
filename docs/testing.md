@@ -14,7 +14,7 @@ After `composer install`, run the default check:
 composer check
 ```
 
-It checks coding standards and types, looks for known security problems in our dependencies, runs the PHPUnit tests, and proves the package still works once it's installed in another project. On a Mac, read the note in [Contributing](../CONTRIBUTING.md#set-up-and-check) first, or two tests fail.
+It checks coding standards and types, looks for known security problems in our dependencies, runs the PHPUnit tests, and proves the package still works once it's installed in another project. If it runs out of memory, see [Contributing](../CONTRIBUTING.md#set-up-and-check).
 
 If you changed JavaScript or a GitHub workflow, also run:
 
@@ -46,7 +46,7 @@ Use these while you work, then run `composer check` before you push:
 
 - **PHPStan finds new files by itself.** You don't need to list them anywhere. A test fails if one is missed.
 - **Checking the types in the tests is slow.** If you have memory to spare, set `PHPSTAN_TEST_PROCESSES` to `2` or `4` to check that many files at once. Each one can use up to 1 GB.
-- **Never edit `src/Dependency/` here.** Those files are copies from `ran/updater-support`. Change them there, update the version here, and run `composer sync:updater-support`.
+- **Never edit `src/Dependency/` here.** Those files are copies from `rocketsarenostalgic/updater-support`. Change them there, update the version here, and run `composer sync:updater-support`.
 
 ## What CI adds
 

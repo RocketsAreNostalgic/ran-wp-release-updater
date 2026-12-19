@@ -137,10 +137,6 @@ $resolve_release = static function (string $release_identity, ?string $expected_
             'artifact_identity' => (string) $item['asset_id'],
             'artifact_size' => is_int($item['size'] ?? null) ? $item['size'] : null,
             'artifact_sha256' => $sha256,
-            'assurance_facts' => [
-                'publication_immutable' => false,
-                'provenance_verified' => false,
-            ],
             'download' => [
                 'url' => (string) $item['zip_url'],
                 'allowed_origins' => ['https://cdn.example.com'],
@@ -206,7 +202,7 @@ $release_updater->register();
 
 You need this on any host without immutable releases or SHA-256 digests. The risk is that someone could replace a ZIP after you publish it, and sites would install the new file without anyone checking. Limit who can change files on your host.
 
-If your host does prevent a published file from being replaced, you can report that in [`assurance_facts`](#assurance_facts) instead. Every fact in that table must then be `true`.
+If your host does prevent a published file from being replaced, you can report that in [`assurance_facts`](#assurance_facts) instead. Set both facts to `true`, and return `commit_identity` and `artifact_sha256` as well.
 
 ## Binding with `with_release_source()`
 
@@ -230,7 +226,7 @@ The IDs (`repository_id`, `release_identity`, `artifact_identity`, `commit_ident
 | `web_origin` | Canonical `https://<host>` (max 261 bytes). |
 | `list_releases` | Callable returning the list envelope. |
 | `resolve_release` | Callable returning one release and download descriptor. |
-| `canonical_update_uri` | Optional `https://<web_origin-host>/<path>` (no dot segments). Keep it to 500 bytes: a longer `Update URI` header is always refused. Defaults to `$web_origin . '/' . $repository`. |
+| `canonical_update_uri` | Optional `https://<web_origin-host>/<path>` (no dot segments, at most 500 bytes). Defaults to `$web_origin . '/' . $repository`. |
 
 Paired declaration rules:
 
@@ -292,19 +288,22 @@ A failure can also use `package_incompatible` or `invalid_release`. With `packag
 | `release_identity`, `tag` | Required; must match `$release_identity` and non-null `$expected_tag` (valid SemVer). |
 | `prerelease`, `draft` | `prerelease` required `bool`; `draft` optional `bool` (default `false`; `true` rejects as `release_draft`). |
 | `details_url` | Required; same origin and URL rules as `list_releases()`. |
-| `commit_identity` | Optional `?string` opaque ID; when non-null, the runtime marks `exact_commit_identity` `true`. |
+| `commit_identity` | Optional `?string` opaque ID. |
 | `artifact_filename`, `artifact_identity` | Required safe `.zip` name (letter/digit start, max 220 bytes) and opaque ID. |
 | `artifact_size`, `artifact_sha256` | Optional positive `int` (<= `maximum_artifact_bytes`) and 64-char lowercase hex, or `null`. |
-| `assurance_facts` | Optional array below (omit to default both keys to `false`). |
-| `download` | Required array below. |
+| `download` | Required array, [below](#download-and-redirects). |
+| `assurance_facts` | Optional array, below. |
 
 ### `assurance_facts`
 
-Optional array accepting only `publication_immutable` and/or `provenance_verified` (both optional booleans defaulting to `false`). Unknown keys or non-boolean values refuse the release as `package_incompatible`. The runtime derives `trusted_digest_source` (`null !== $artifact_sha256`), `exact_commit_identity` (`null !== $commit_identity`), and the four baseline install-safety facts (`repository_identity_stable`, `exact_release_identity`, `exact_artifact_identity`, `exact_reacquisition_supported` = `true`).
+Leave this out unless your host can promise one of these. Both are `false` by default, and both count as `false` without an `artifact_sha256`. Any other key, or a value that isn't `true` or `false`, refuses the release.
 
-| Key | Requirement |
+| Key | Set it to `true` when |
 | --- | --- |
-| `publication_immutable`, `provenance_verified` | Optional booleans (default `false`); forced `false` when `artifact_sha256` is `null`; both must be `true` (alongside a non-null `commit_identity` and `artifact_sha256`) for automatic updates, unless you [opt in](#automatic-updates). |
+| `publication_immutable` | Nobody can replace the ZIP after it's published. |
+| `provenance_verified` | Your code checked proof of where the ZIP was built. |
+
+Automatic updates need both, plus `commit_identity` and `artifact_sha256`, unless you [opt in](#automatic-updates).
 
 ### `download` and redirects
 

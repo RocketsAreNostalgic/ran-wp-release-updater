@@ -63,7 +63,7 @@ An inactive theme doesn't run its own PHP, so register it from an active plugin 
 | `credentials` | `?callable` | `null` | Request-local callback returning `?string` token. Must be `null` with `with_release_source()`. |
 | `maximum_artifact_bytes` | `int` | `52428800` | Maximum compressed ZIP size in bytes (50 MiB). |
 
-Version-control checkouts (working copies) are always refused and never overwritten.
+A plugin or theme folder that's a version-control checkout is never overwritten.
 
 For GitHub, get `repository_id` as a string:
 
@@ -95,9 +95,9 @@ $release_updater->register();
 
 The callback runs only when a provider request starts, never during `register()`. Returning `null` uses anonymous GitHub access.
 
-**Keep tokens out of source control and out of your release ZIP.** Tokens aren't stored in target state, diagnostics, URLs, or errors. If the callback fails or returns something that isn't a token, the reason is `credential_unavailable`. If GitHub refuses the token, it's `repository_access_unavailable`. Neither falls back to anonymous access. `status()` doesn't show these two reasons: listen to [`check_completed_v2`](controlling-updates.md#observation-hooks) to see them.
+**Keep tokens out of source control and out of your release ZIP.** Tokens aren't stored in target state, diagnostics, URLs, or errors. If the callback fails or returns something that isn't a token, the reason is `credential_unavailable`. If GitHub refuses the token, it's `repository_access_unavailable`. Neither falls back to anonymous access.
 
-To check that your token works, use the `manual` or `automatic` policy on a site with direct filesystem access. Call `$release_updater->refresh()`, then `wp_update_plugins()`. In `$release_updater->status()['native']`, `failure_code` should be `null`, and `candidate_validation_code` shouldn't be `'release_list_failed'` or `'candidate_inspection_failed'`.
+To check that your token works, use the `manual` or `automatic` policy on a site with direct filesystem access. Call `$release_updater->refresh()`, then `wp_update_plugins()`. In `$release_updater->status()['native']`, `failure_code` should be `null`. If the token is the problem, `candidate_validation_code` is `credential_unavailable` or `repository_access_unavailable`.
 
 ## Package headers and release ZIPs
 
@@ -243,7 +243,7 @@ $release_updater->refresh();
 - **`diagnostics()`** returns `state` and a `diagnostics` list of `['code' => string]` entries (at most 16). Call `$registrar->diagnostics()` for request-wide broker state.
 - **`refresh()`** clears request-local state and deletes WordPress's `update_plugins` or `update_themes` site transient so WordPress doesn't reuse its 12-hour cache. It doesn't run a check itself; call `wp_update_plugins()` or `wp_update_themes()` afterward when you need fresh results in the same request.
 
-**Don't rely on `last_check` alone.** It's stamped before early exits (such as `disabled` policy or unsupported filesystem). Read `failure_code`, `candidate_validation_code`, `offered_version`, and `diagnostics()` to see what actually happened.
+`last_check` is when the updater last looked for releases. It stays empty if something stopped it first, such as the `disabled` policy. Read `failure_code`, `candidate_validation_code`, `offered_version`, and `diagnostics()` to see what happened.
 
 ### Common blockers
 

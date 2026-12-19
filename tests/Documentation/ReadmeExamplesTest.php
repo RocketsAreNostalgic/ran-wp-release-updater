@@ -354,7 +354,7 @@ final class ReadmeExamplesTest extends TestCase {
 		);
 		self::assertCount( 1, $matches, 'The release-source guide must have one executable acquisition example.' );
 		self::assertStringContainsString( 'new \\RuntimeException', $matches[0] );
-		self::assertStringContainsString( 'catch (\\Throwable', $matches[0] );
+		self::assertStringContainsString( 'finally {', $matches[0] );
 		$this->assert_release_source_fence( 'plugin', 'fence-acquire', $matches[0] );
 	}
 

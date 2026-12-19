@@ -68,6 +68,10 @@ composer test:wordpress-automatic-example
   files separate, even when one fails.
 - A version that needs a newer PHP isn't installed.
 - Installing a chosen release works, whether it's newer, older, or the same version.
+- Several plugins can each bring their own copy of the updater. The newest valid copy serves
+  them all, whichever loads first. If that one is removed or fails its startup checks, another
+  takes over.
+- Copies too different to work together all stop, and offer no updates.
 - Two sites in a multisite network share one update lock.
 
 ## What doesn't it prove?

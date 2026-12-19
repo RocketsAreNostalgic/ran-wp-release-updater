@@ -70,7 +70,7 @@ the commands for smaller checks, and what the tests don't prove.
 - **Add a focused test** when you change how releases are fetched or checked, how archives
   are handled, a WordPress hook, or the release workflow.
 - **Don't edit `src/Dependency/` by hand.** Those files are copied from
-  [`ran/updater-support`](https://github.com/RocketsAreNostalgic/ran-updater-support), and
+  [`rocketsarenostalgic/updater-support`](https://github.com/RocketsAreNostalgic/ran-updater-support), and
   `composer check` fails if they differ. Change them there, update the version here, and
   run `composer sync:updater-support`.
 - **Update the content fingerprint.** If you change `bootstrap.php`, `runtime.php`, or any
