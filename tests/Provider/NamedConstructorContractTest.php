@@ -6,7 +6,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
 
 use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubApiClient;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubArtifactCustodyFailure;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 
 final class NamedConstructorContractTest extends TestCase {
@@ -20,14 +19,6 @@ final class NamedConstructorContractTest extends TestCase {
 		$this->expectException( \RuntimeException::class );
 		$this->expectExceptionMessage( 'Named guard refused transport.' );
 		$client->request( 'https://api.github.com/repos/example/example', null, array(), 1024 );
-	}
-
-	public function test_custody_named_cleanup_outcome_is_preserved(): void {
-		foreach ( array( true, false ) as $complete ) {
-			$failure = new GitHubArtifactCustodyFailure( cleanup_complete: $complete, message: 'Custody failed.' );
-			self::assertSame( $complete, $failure->cleanup_complete );
-			self::assertSame( 'Custody failed.', $failure->getMessage() );
-		}
 	}
 
 	public function test_release_named_facts_and_exception_cause_are_preserved(): void {

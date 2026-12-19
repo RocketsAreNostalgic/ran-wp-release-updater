@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 
 use PHPUnit\Framework\TestCase;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
+use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
@@ -55,6 +55,6 @@ final class RejectionDeclarationTest extends TestCase {
 		$declaration['rejection_reasons'] = $flag;
 		$state                            = ( new \ReflectionClass( SelectedRuntimeState::class ) )->newInstanceWithoutConstructor();
 		$this->expectException( \InvalidArgumentException::class );
-		GitHubReleaseService::from_release_declaration( $declaration, $state );
+		GitHubReleaseSource::from_release_declaration( $declaration, $state );
 	}
 }

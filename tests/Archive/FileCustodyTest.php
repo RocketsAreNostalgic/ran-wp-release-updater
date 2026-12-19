@@ -112,7 +112,7 @@ echo json_encode(
 		'restricted'      => '' !== (string) ini_get( 'open_basedir' ),
 		'absent'          => \RAN\WPReleaseUpdater\V1\Archive\FileCustody::absent( $path ),
 		'missing_absent'  => \RAN\WPReleaseUpdater\V1\Archive\FileCustody::absent( dirname( $path ) . '/missing.zip' ),
-		'store_removed'   => ( new \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubArtifactStore() )->remove( $path, $identity ),
+		'store_removed'   => \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::remove_temp_file( $path, $identity ),
 		'discarded'       => $artifact->discard(),
 	),
 	JSON_THROW_ON_ERROR

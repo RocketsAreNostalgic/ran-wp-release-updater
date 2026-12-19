@@ -39,18 +39,18 @@ $ran_wp_release_updater_runtime_files = array(
 	'RAN\\WPReleaseUpdater\\V1\\WordPress\\OwnedArchiveStore' => 'src/WordPress/OwnedArchiveStore.php',
 	'RAN\\WPReleaseUpdater\\V1\\WordPress\\PendingInstallState' => 'src/WordPress/PendingInstallState.php',
 	'RAN\\WPReleaseUpdater\\V1\\WordPress\\ExactInstallInvocation' => 'src/WordPress/ExactInstallInvocation.php',
+	'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeFailureCatalog' => 'src/WordPress/NativeFailureCatalog.php',
+	'RAN\\WPReleaseUpdater\\V1\\WordPress\\UpdateTransientMetadataCache' => 'src/WordPress/UpdateTransientMetadataCache.php',
 	'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' => 'src/WordPress/NativePackageUpdater.php',
 	'RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure'   => 'src/Runtime/ReleaseFailure.php',
 	'RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseSource'    => 'src/Runtime/ReleaseSource.php',
+	'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport' => 'src/Provider/ReleaseDownloadTransport.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyService' => 'src/Provider/ReleaseCustodyService.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter' => 'src/Provider/ReleaseCustodyAdapter.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseReadUnavailable' => 'src/Provider/GitHub/GitHubReleaseReadUnavailable.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubApiClient' => 'src/Provider/GitHub/GitHubApiClient.php',
-	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubArtifactCustodyFailure' => 'src/Provider/GitHub/GitHubArtifactCustodyFailure.php',
-	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubArtifactStore' => 'src/Provider/GitHub/GitHubArtifactStore.php',
 	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubCredentialResolver' => 'src/Provider/GitHub/GitHubCredentialResolver.php',
-	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseService' => 'src/Provider/GitHub/GitHubReleaseService.php',
-	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseAdapter' => 'src/Provider/GitHub/GitHubReleaseAdapter.php',
+	'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource' => 'src/Provider/GitHub/GitHubReleaseSource.php',
 );
 
 $ran_wp_release_updater_runtime_root = realpath( __DIR__ );
@@ -124,17 +124,17 @@ $ran_wp_release_updater_emit_runtime_failure     = $ran_wp_release_updater_runti
 $ran_wp_release_updater_provider_catalog = array(
 	'github' => array(
 		'native'                => static function ( array $d, array $resolved, Closure $header_loader, string $identity, int $network_id, mixed $selected_runtime_state ): array {
-			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter::compose_from_declaration( $d, $resolved, $header_loader, $identity, network_id: $network_id, selected_runtime_state: $selected_runtime_state );
+			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::compose_from_declaration( $d, $resolved, $header_loader, $identity, network_id: $network_id, selected_runtime_state: $selected_runtime_state );
 		},
 		'release'               => static function ( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): object {
-			$service = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::from_release_declaration( $d, $state );
+			$service = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::from_release_declaration( $d, $state );
 			return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( $service, $state );
 		},
 		'invalid_release_field' => static function ( array $d ): ?string {
-			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::invalid_release_field( $d );
+			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::invalid_release_field( $d );
 		},
 		'effective_uri'         => static function ( array $d ): ?string {
-			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::effective_declaration_uri( $d );
+			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::effective_declaration_uri( $d );
 		},
 	),
 );

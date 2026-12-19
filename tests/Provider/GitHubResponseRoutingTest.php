@@ -8,7 +8,8 @@ use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseReadUnavailable;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
+use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 
 final class GitHubResponseRoutingTest extends TestCase {
@@ -395,8 +396,8 @@ final class GitHubResponseRoutingTest extends TestCase {
 		$this->assert_temporary_paths_absent();
 	}
 
-	private function service( ?GitHubCredentialResolver $credentials = null ): GitHubReleaseService {
-		return new GitHubReleaseService(
+	private function service( ?GitHubCredentialResolver $credentials = null ): ReleaseCustodyService {
+		return GitHubReleaseSource::create_service(
 			array(
 				'canonical_repository_locator' => 'owner/repository',
 				'canonical_update_uri'         => 'https://github.com/owner/repository',

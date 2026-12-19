@@ -42,7 +42,7 @@ final class P03PairedCompositionTest extends TestCase {
 		self::assertSame( $result['concise']['offer'], $result['explicit']['offer'] );
 		self::assertSame( $result['concise']['hook_names'], $result['explicit']['hook_names'] );
 		self::assertSame( $result['concise']['hook_count'], $result['explicit']['hook_count'] );
-		self::assertSame( 'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseAdapter', $result['concise']['adapter'] );
+		self::assertSame( 'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter', $result['concise']['adapter'] );
 		self::assertSame( $result['concise']['adapter'], $result['explicit']['adapter'] );
 		self::assertSame( 'target_active', $result['handle']['code'] );
 		self::assertTrue( $result['handle']['hooks_registered'] );
@@ -155,7 +155,7 @@ $policy = array(
 	'wordpress_runtime_version' => '6.8.0',
 );
 $explicitDatabase = clone $GLOBALS['wpdb'];
-$explicit = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter::register_from_configuration(
+$explicit = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::register_from_configuration(
 	$configuration,
 	$binding,
 	new \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver($resolver),

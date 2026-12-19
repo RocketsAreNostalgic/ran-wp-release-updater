@@ -7,12 +7,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
 use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubApiClient;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubArtifactStore;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
+use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
 use ReflectionClass;
 use ReflectionMethod;
 use ReflectionNamedType;
@@ -25,26 +24,26 @@ final class SensitiveParameterContractTest extends TestCase {
 			array( GitHubApiClient::class, 'request', 'token' ),
 			array( GitHubApiClient::class, 'request', 'headers' ),
 			array( GitHubApiClient::class, 'send', 'headers' ),
-			array( GitHubReleaseService::class, 'inspect_with_token', 'token' ),
-			array( GitHubReleaseService::class, 'acquire_with_token', 'token' ),
-			array( GitHubReleaseService::class, 'prospective_proof', 'token' ),
-			array( GitHubReleaseService::class, 'release_facts', 'token' ),
-			array( GitHubReleaseService::class, 'repository_identity', 'token' ),
+			array( GitHubReleaseSource::class, 'resolve_locked_facts', 'token' ),
+			array( GitHubReleaseSource::class, 'resolve_remote_facts', 'token' ),
+			array( GitHubReleaseSource::class, 'repository_identity', 'token' ),
+			array( GitHubReleaseSource::class, 'download_descriptor', 'token' ),
 			array( ReleaseCustodyService::class, 'download_archive', 'download' ),
-			array( ReleaseCustodyService::class, 'prepare_hop1_request', 'download' ),
-			array( ReleaseCustodyService::class, 'stream_download', 'current_url' ),
-			array( ReleaseCustodyService::class, 'stream_download', 'headers' ),
-			array( ReleaseCustodyService::class, 'apply_hop1_authorizer', 'url' ),
-			array( ReleaseCustodyService::class, 'apply_hop1_authorizer', 'headers' ),
-			array( ReleaseCustodyService::class, 'apply_hop1_authorizer', 'authorize' ),
-			array( ReleaseCustodyService::class, 'strip_auth_headers', 'headers' ),
-			array( ReleaseCustodyService::class, 'send_stream_request', 'url' ),
-			array( ReleaseCustodyService::class, 'send_stream_request', 'headers' ),
-			array( ReleaseCustodyService::class, 'signed_url_expired', 'query' ),
 			array( ReleaseCustodyService::class, 'unpack_envelope', 'value' ),
-			array( ReleaseCustodyService::class, 'validate_download_descriptor', 'value' ),
-			array( ReleaseCustodyService::class, 'validated_https_url', 'url' ),
-			array( ReleaseCustodyService::class, 'url_origin', 'url' ),
+			array( ReleaseDownloadTransport::class, 'download_archive', 'download' ),
+			array( ReleaseDownloadTransport::class, 'prepare_hop1_request', 'download' ),
+			array( ReleaseDownloadTransport::class, 'stream_download', 'current_url' ),
+			array( ReleaseDownloadTransport::class, 'stream_download', 'headers' ),
+			array( ReleaseDownloadTransport::class, 'apply_hop1_authorizer', 'url' ),
+			array( ReleaseDownloadTransport::class, 'apply_hop1_authorizer', 'headers' ),
+			array( ReleaseDownloadTransport::class, 'apply_hop1_authorizer', 'authorize' ),
+			array( ReleaseDownloadTransport::class, 'strip_auth_headers', 'headers' ),
+			array( ReleaseDownloadTransport::class, 'send_stream_request', 'url' ),
+			array( ReleaseDownloadTransport::class, 'send_stream_request', 'headers' ),
+			array( ReleaseDownloadTransport::class, 'signed_url_expired', 'query' ),
+			array( ReleaseDownloadTransport::class, 'validate_download_descriptor', 'value' ),
+			array( ReleaseDownloadTransport::class, 'validated_https_url', 'url' ),
+			array( ReleaseDownloadTransport::class, 'url_origin', 'url' ),
 		);
 
 		foreach ( $expected as [$class, $method, $parameter_name] ) {
@@ -67,13 +66,12 @@ final class SensitiveParameterContractTest extends TestCase {
 	public function test_every_provider_method_with_token_parameter_carries_sensitive_parameter(): void {
 		$classes = array(
 			GitHubApiClient::class,
-			GitHubArtifactStore::class,
 			GitHubCredentialResolver::class,
-			GitHubReleaseAdapter::class,
-			GitHubReleaseService::class,
+			GitHubReleaseSource::class,
 			ProspectiveReleaseInspection::class,
 			ReleaseCustodyAdapter::class,
 			ReleaseCustodyService::class,
+			ReleaseDownloadTransport::class,
 		);
 
 		foreach ( $classes as $class ) {
@@ -104,23 +102,13 @@ final class SensitiveParameterContractTest extends TestCase {
 		$code = 'require ' . var_export( $bootstrap, true ) . ';'
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode a controlled non-secret sentinel literal for the isolated child script; this is not debug output.
 			. '$sentinel = ' . var_export( $sentinel, true ) . ';'
-			. '$service = new \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseService('
-			. 'array('
-			. "'canonical_repository_locator' => 'owner/repository',"
-			. "'canonical_update_uri' => 'https://github.com/owner/repository',"
-			. "'maximum_artifact_bytes' => 52428800,"
-			. "'php_runtime_version' => '8.2.0',"
-			. "'release_channel' => 'stable',"
-			. "'stable_repository_identity' => '99',"
-			. "'target_type' => 'plugin',"
-			. "'wordpress_runtime_version' => '6.8.0',"
-			. '),'
-			. 'new \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubCredentialResolver( static fn (): string => $sentinel )'
-			. ');'
+			. 'function is_wp_error( mixed $v ): bool { unset( $v ); return false; }'
+			. 'function wp_http_validate_url( string $url ): string { return $url; }'
+			. 'function wp_tempnam( string $f = "" ): string { unset( $f ); $p = tempnam( sys_get_temp_dir(), "ran-sens-" ); chmod( $p, 0600 ); return $p; }'
+			. 'function wp_safe_remote_get( string $url, array $args ): array { unset( $url, $args ); throw new \\RuntimeException( "Forced stream transport fault" ); }'
+			. '$client = new \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubApiClient();'
 			. '$traces = array();'
-			. 'try {'
-			. '$service->inspect_installed( "repository/repository.php", "7", "v1.2.3" );'
-			. '} catch ( \\Throwable $exception ) {'
+			. '$collect = static function ( \\Throwable $exception ) use ( &$traces ): void {'
 			. 'for ( $current = $exception; null !== $current; $current = $current->getPrevious() ) {'
 			. '$traces[] = array('
 			. "'string' => \$current->getTraceAsString(),"
@@ -133,6 +121,29 @@ final class SensitiveParameterContractTest extends TestCase {
 			. '}, $current->getTrace() ),'
 			. ');'
 			. '}'
+			. '};'
+			. 'try {'
+			. '$client->request( "https://api.github.com/repos/owner/repository", $sentinel, array(), 65536 );'
+			. '} catch ( \\Throwable $exception ) {'
+			. '$collect( $exception );'
+			. '}'
+			. 'try {'
+			. '\\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::download_archive('
+			. '"release.zip", null, null,'
+			. 'array('
+			. '"url" => "https://api.github.com/repos/owner/repository/releases/assets/1",'
+			. '"allowed_origins" => array( "https://api.github.com" ),'
+			. '"redirect_origins" => null,'
+			. '"max_redirects" => 1,'
+			. '"headers" => array( "Accept" => "application/octet-stream" ),'
+			. '"authorize" => static fn ( string $u ): array => array( "Authorization" => "Bearer " . $sentinel ),'
+			. '),'
+			. '52428800,'
+			. 'static function (): void {},'
+			. 'null'
+			. ');'
+			. '} catch ( \\Throwable $exception ) {'
+			. '$collect( $exception );'
 			. '}'
 			. 'echo json_encode( $traces, JSON_THROW_ON_ERROR );';
 		$output = array();
@@ -145,7 +156,7 @@ final class SensitiveParameterContractTest extends TestCase {
 		self::assertStringNotContainsString( $sentinel, $raw );
 		$decoded = json_decode( $raw, true, 512, JSON_THROW_ON_ERROR );
 		self::assertIsArray( $decoded );
-		self::assertGreaterThanOrEqual( 2, count( $decoded ) );
+		self::assertNotEmpty( $decoded );
 
 		$seen_redacted_frames = array();
 		foreach ( $decoded as $trace ) {
@@ -168,9 +179,9 @@ final class SensitiveParameterContractTest extends TestCase {
 			array(
 				GitHubApiClient::class . '::send',
 				GitHubApiClient::class . '::request',
-				GitHubReleaseService::class . '::repository_identity',
-				GitHubReleaseService::class . '::release_facts',
-				GitHubReleaseService::class . '::inspect_with_token',
+				ReleaseDownloadTransport::class . '::send_stream_request',
+				ReleaseDownloadTransport::class . '::stream_download',
+				ReleaseDownloadTransport::class . '::download_archive',
 			) as $frame_name
 		) {
 			self::assertArrayHasKey( $frame_name, $seen_redacted_frames, 'Expected redacted SensitiveParameterValue argument in frame ' . $frame_name );

@@ -4,18 +4,16 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Provider\GitHub;
 
-use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
 
-/** Owns bounded WordPress HTTP transport, redirect validation, and response projection for GitHub. */
+/** Owns bounded WordPress HTTP metadata transport, redirect validation, and response projection for GitHub. */
 final class GitHubApiClient {
 
 	private const API_HOST   = 'api.github.com';
 	private const API_ORIGIN = 'https://' . self::API_HOST;
-	/** Timeout in seconds for GitHub JSON metadata API requests. */
-	private const HTTP_TIMEOUT = 10;
-	/** Timeout in seconds for streamed binary release ZIP downloads, matching Branch/Core transport expectations. */
-	private const DOWNLOAD_HTTP_TIMEOUT = 120;
-	private const RELEASE_ASSET_HOSTS   = array(
+	/** Timeout in seconds for GitHub JSON/text metadata API requests. */
+	private const HTTP_TIMEOUT        = 10;
+	private const RELEASE_ASSET_HOSTS = array(
 		'github-releases.githubusercontent.com',
 		'objects.githubusercontent.com',
 		'release-assets.githubusercontent.com',
@@ -36,8 +34,7 @@ final class GitHubApiClient {
 		string $url,
 		#[\SensitiveParameter] ?string $token,
 		#[\SensitiveParameter] array $headers,
-		int $limit,
-		?string $filename = null
+		int $limit
 	): array {
 		$headers = array_merge(
 			array(
@@ -55,7 +52,7 @@ final class GitHubApiClient {
 		$credentials_bound = true;
 		for ( $redirects = 0; ; ++$redirects ) {
 			$this->assert_live();
-			$response = self::send( $current_url, $headers, $limit, $filename );
+			$response = self::send( $current_url, $headers, $limit );
 			$this->assert_live();
 			$status = self::response_code( $response );
 			if ( ! in_array( $status, array( 301, 302, 303, 307, 308 ), true ) ) {
@@ -63,9 +60,6 @@ final class GitHubApiClient {
 			}
 			if ( $redirects >= 1 ) {
 				throw new GitHubReleaseReadUnavailable( 'The GitHub redirect limit was exceeded.', 0, null, 'redirect_blocked' );
-			}
-			if ( null !== $filename ) {
-				ReleaseCustodyService::reset_stream_target( $filename );
 			}
 
 			$redirect_reason = null;
@@ -132,33 +126,29 @@ final class GitHubApiClient {
 	 * @param array<string,string> $headers
 	 * @return array<string,mixed>
 	 */
-	private static function send( string $url, #[\SensitiveParameter] array $headers, int $limit, ?string $filename ): array {
+	private static function send( string $url, #[\SensitiveParameter] array $headers, int $limit ): array {
 		if ( ! function_exists( 'wp_safe_remote_get' ) || ! function_exists( 'is_wp_error' ) ) {
 			throw new GitHubReleaseReadUnavailable( 'WordPress safe HTTP is unavailable.' );
 		}
-		$args = array(
-			'headers'             => $headers,
-			'limit_response_size' => PHP_INT_MAX === $limit ? PHP_INT_MAX : $limit + 1,
-			'redirection'         => 0,
-			'timeout'             => null !== $filename ? self::DOWNLOAD_HTTP_TIMEOUT : self::HTTP_TIMEOUT,
+		$response = wp_safe_remote_get(
+			$url,
+			array(
+				'headers'             => $headers,
+				'limit_response_size' => PHP_INT_MAX === $limit ? PHP_INT_MAX : $limit + 1,
+				'redirection'         => 0,
+				'timeout'             => self::HTTP_TIMEOUT,
+			)
 		);
-		if ( null !== $filename ) {
-			$args['filename'] = $filename;
-			$args['stream']   = true;
-		}
-		$response = wp_safe_remote_get( $url, $args );
 		if ( is_wp_error( $response ) || ! is_array( $response ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new GitHubReleaseReadUnavailable( 'The GitHub request failed.', 0, null, ReleaseCustodyService::classify_transport_error( $response ) );
+			throw new GitHubReleaseReadUnavailable( 'The GitHub request failed.', 0, null, ReleaseDownloadTransport::classify_transport_error( $response ) );
 		}
 		self::response_code( $response );
-		if ( null === $filename ) {
-			self::response_body( $response, $limit );
-		}
+		self::response_body( $response, $limit );
 		return $response;
 	}
 
-	/** Validates a GitHub download redirect Location against HTTPS, host allowlist, and signed-URL expiry. */
+	/** Validates a GitHub API redirect Location against HTTPS, host allowlist, and signed-URL expiry. */
 	private static function validated_redirect_url( ?string $url, ?string &$reason = null ): ?string {
 		$reason = null;
 		if (
@@ -194,7 +184,7 @@ final class GitHubApiClient {
 			$reason = 'redirect_blocked';
 			return null;
 		}
-		if ( ReleaseCustodyService::signed_url_expired( (string) ( $parts['query'] ?? '' ) ) ) {
+		if ( ReleaseDownloadTransport::signed_url_expired( (string) ( $parts['query'] ?? '' ) ) ) {
 			$reason = 'signed_url_expired';
 			return null;
 		}

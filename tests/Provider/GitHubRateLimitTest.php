@@ -360,7 +360,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				);
 				$fixture = <<<'PHP'
 <?php
-namespace RAN\WPReleaseUpdater\V1\Provider\GitHub {
+namespace RAN\WPReleaseUpdater\V1\Provider {
 	function time(): int {
 		return $GLOBALS['ran_rate_limit_now'];
 	}
@@ -375,7 +375,7 @@ namespace {
 	$ran_facts                     = json_decode( (string) file_get_contents( $argv[1] ), true, 64, JSON_THROW_ON_ERROR );
 	$GLOBALS['ran_rate_limit_now'] = $ran_facts['now'];
 	require $ran_facts['bootstrap'];
-	$ran_method = new \ReflectionMethod( \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::class, 'rate_limit' );
+	$ran_method = new \ReflectionMethod( \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::class, 'classify_rate_limit' );
 	try {
 		$ran_result = $ran_method->invoke(
 			null,
