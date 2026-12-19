@@ -167,7 +167,7 @@ return new class(
 			|| ( $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null ) !== $this->broker
 			|| ! is_callable( array( $this->broker, 'protocol_version' ) )
 			|| ! is_callable( array( $this->broker, 'diagnostics' ) )
-			|| 13 !== $this->broker->protocol_version()
+			|| 14 !== $this->broker->protocol_version()
 		) {
 			return false;
 		}

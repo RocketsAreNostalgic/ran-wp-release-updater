@@ -641,8 +641,8 @@ qualified with the final tuple. No merge/release or manual acceptance is implied
 ## Working-copy refusal runtime boundary
 
 The native `target_is_working_copy` reason extends the broker's closed status and
-diagnostics vocabulary, and `allow_working_copy` extends its target declaration
-(historical protocol-8 record; `allow_working_copy` is now a compatibility-only no-op so working copies are always refused).
+diagnostics vocabulary, and `allow_working_copy` extended its target declaration
+(historical protocol 8–13 record; protocol 14 retires `allow_working_copy`, so working copies are always refused and passing `allow_working_copy` is rejected as `declaration_invalid`).
 The first bootstrap loads the broker validator before runtime election, so these
 changes require protocol 8. Bootstrap, broker, selector, selected state and runtime
 metadata advance together. Purpose-built protocol-7 coexistence fixtures join the
@@ -662,10 +662,11 @@ runtime protocol stayed 7 at introduction. A protocol-7 bootstrap validates the 
 exactly and latches the runtime unavailable on any other shape, and the broker
 validates the source handle's public methods exactly, so neither an extra key nor
 an extra method can be added unconditionally without breaking mixed copies. The
-key is therefore declared per source (`releases(..., rejection_reasons: true)`,
-an optional trailing declaration key) and only a bootstrap and runtime that both
-know it exchange it; every other source keeps the five-key envelope and the
-generic `package_incompatible` code. The bootstrap validates only the shape of a
+key was therefore declared per source (`releases(..., rejection_reasons: true)`,
+an optional trailing declaration key in protocols 7–13) and only a bootstrap and runtime that both
+knew it exchanged it; every other source kept the five-key envelope and the
+generic `package_incompatible` code. Protocol 14 retires the `rejection_reasons` opt-in
+and includes `rejections` unconditionally in every six-key release-source envelope. The bootstrap validates only the shape of a
 declared `rejection` (identifier-shaped reason, printable-ASCII detail up to 120
 characters), so reasons may be added without a protocol change, while the closed
 list itself is enforced by the runtime. `package_revision` changes with the bytes.
@@ -728,3 +729,16 @@ listing failure and every independent package-header comparison failure is repor
 together in check order while blocking failures still stop immediately. Protocol 12
 separates this wire contract from protocol 11 in both physical load orders; the
 protocol-11 fixture preserves the reviewed v1.0.0-beta.28 runtime bytes.
+
+
+## Protocol 14 wire-contract simplification boundary
+
+Protocol 14 makes `rejections` unconditional in every six-key release-source
+envelope, retires the `rejection_reasons` and `allow_working_copy` declaration
+keys, and simplifies custom `resolve_release()` `assurance_facts` to optional
+`publication_immutable` and `provenance_verified` booleans while deriving
+`trusted_digest_source`, `exact_commit_identity`, and the four baseline
+install-safety facts in the runtime. Protocol 14 separates this wire contract
+from protocol 13 in both physical load orders so mixed protocol-13 and
+protocol-14 copies fail closed with `runtime_protocol_mismatch` and
+`protocol_conflict_inactive`.

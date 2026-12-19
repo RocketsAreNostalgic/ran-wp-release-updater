@@ -173,7 +173,7 @@ final class RequestProtocolValidator {
 		}
 		$ver = 'v?(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-[0-9A-Za-z-]{1,12}(?:\.[0-9A-Za-z-]{1,12}){0,3})?';
 		if ( in_array( $trimmed, self::PRESELECTION_DETAILS, true )
-			|| 1 === preg_match( '/\A(?:protocol [0-9]{1,4}, expected 13|(?:php|wp) ' . $ver . ', required ' . $ver . '|version ' . $ver . ')\z/D', $trimmed )
+			|| 1 === preg_match( '/\A(?:protocol [0-9]{1,4}, expected 14|(?:php|wp) ' . $ver . ', required ' . $ver . '|version ' . $ver . ')\z/D', $trimmed )
 			|| ( 48 >= strlen( $trimmed )
 				&& 1 === preg_match( '/\A(?:[A-Z][A-Za-z]*)?(?:Error|Exception)\z/D', $trimmed )
 				&& 0 === preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|privatekey/i', $trimmed ) ) ) {

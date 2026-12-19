@@ -30,8 +30,8 @@ final class PerTargetReleaseSourceCoexistenceTest extends TestCase {
 	}
 
 	public function test_dual_bundled_copies_coexist_in_both_load_orders_without_symbol_conflict(): void {
-		$copy_low  = $this->package_copy( 'copy-low', '1.0.0-beta.98', 13 );
-		$copy_high = $this->package_copy( 'copy-high', '1.0.0-beta.99', 13 );
+		$copy_low  = $this->package_copy( 'copy-low', '1.0.0-beta.98', 14 );
+		$copy_high = $this->package_copy( 'copy-high', '1.0.0-beta.99', 14 );
 		$gh_plugin = $this->plugin_fixture( 'standalone-gh', 'https://github.com/acme/standalone-gh' );
 		$bb_plugin = $this->plugin_fixture( 'booster-bb', 'https://bitbucket.org/acme/booster-bb' );
 		$cg_plugin = $this->plugin_fixture( 'booster-gh', 'https://github.com/acme/booster-gh' );
@@ -125,7 +125,7 @@ $gh_custom = $reg_b
 $gh_custom->register();
 
 $broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$activation = $broker->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 13, 'wordpress_version' => '6.8.0' ) );
+$activation = $broker->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0' ) );
 
 // Prospective release_source() through the winning copy using array/scalar/closure seam.
 $prospective = $bb_reg->releases( 'bitbucket', 'plugin', 'acme/booster-bb', '{bb-uuid-1}' );
@@ -180,35 +180,61 @@ PHP,
 		}
 	}
 
-	public function test_mixed_protocol_12_and_13_copies_fail_closed_in_both_load_orders(): void {
-		$copy_p13 = $this->package_copy( 'copy-p13', '1.0.0-beta.99', 13 );
-		$copy_p12 = $this->package_copy( 'copy-p12', '1.0.0-beta.98', 12 );
+	public function test_mixed_protocol_13_and_14_copies_fail_closed_and_record_outcome_in_both_load_orders(): void {
+		$copy_p14 = $this->package_copy( 'copy-p14', '1.0.0-beta.99', 14 );
+		$copy_p13 = $this->package_copy( 'copy-p13', '1.0.0-beta.98', 13 );
 
-		foreach ( array( array( $copy_p12, $copy_p13 ), array( $copy_p13, $copy_p12 ) ) as $order ) {
+		foreach ( array(
+			'p13_then_p14' => array( $copy_p13, $copy_p14, 'protocol 13, expected 14' ),
+			'p14_then_p13' => array( $copy_p14, $copy_p13, 'protocol 14, expected 13' ),
+		) as $label => $case ) {
 			$result = $this->probe(
 				<<<'PHP'
-$reg_a = require $data['copies'][0] . '/bootstrap.php';
-$reg_b = require $data['copies'][1] . '/bootstrap.php';
+function do_action( string $hook, mixed ...$args ): void {
+	if ( 'ran_wp_release_updater_runtime_failed_v1' === $hook ) {
+		$GLOBALS['ran_coex_failures'][] = $args[0] ?? null;
+	}
+}
+$GLOBALS['ran_coex_failures'] = array();
+$reg_a  = require $data['copies'][0] . '/bootstrap.php';
+$reg_b  = require $data['copies'][1] . '/bootstrap.php';
+$src_a  = $reg_a->releases( 'github', 'plugin', 'acme/example', '123456789' );
+$src_b  = $reg_b->releases( 'github', 'plugin', 'acme/example', '123456789' );
 echo json_encode(
 	array(
-		'a' => $reg_a->diagnostics(),
-		'b' => $reg_b->diagnostics(),
+		'a'        => $reg_a->diagnostics(),
+		'b'        => $reg_b->diagnostics(),
+		'list_a'   => $src_a->list(),
+		'list_b'   => $src_b->list(),
+		'failures' => $GLOBALS['ran_coex_failures'],
 	),
 	JSON_THROW_ON_ERROR
 );
 PHP,
-				array( 'copies' => $order )
+				array( 'copies' => array( $case[0], $case[1] ) )
 			);
 
-			self::assertSame( 'conflict', $result['a']['state'] );
-			self::assertSame( array( array( 'code' => 'protocol_conflict_inactive' ) ), $result['a']['diagnostics'] );
-			self::assertSame( 'conflict', $result['b']['state'] );
-			self::assertSame( array( array( 'code' => 'protocol_conflict_inactive' ) ), $result['b']['diagnostics'] );
+			self::assertSame( 'conflict', $result['a']['state'], $label );
+			self::assertSame( array( array( 'code' => 'protocol_conflict_inactive' ) ), $result['a']['diagnostics'], $label );
+			self::assertSame( 'conflict', $result['b']['state'], $label );
+			self::assertSame( array( array( 'code' => 'protocol_conflict_inactive' ) ), $result['b']['diagnostics'], $label );
+			self::assertSame( 'runtime_unavailable', $result['list_a']['code'], $label );
+			self::assertSame( 'runtime_unavailable', $result['list_b']['code'], $label );
+			$bootstrap_failures = array_values(
+				array_filter(
+					$result['failures'],
+					static fn( array $event ): bool => 'bootstrap' === ( $event['stage'] ?? null )
+				)
+			);
+			self::assertCount( 1, $bootstrap_failures, $label );
+			self::assertSame( 'protocol_conflict_inactive', $bootstrap_failures[0]['code'], $label );
+			self::assertSame( 'runtime_protocol_mismatch', $bootstrap_failures[0]['reason'], $label );
+			self::assertSame( $case[2], $bootstrap_failures[0]['detail'], $label );
 		}
 	}
 
 	public function test_releases_handle_preserves_credential_unavailable_and_same_declaration_canonical_uri_rules(): void {
-		$copy         = $this->package_copy( 'copy-wire', '1.0.0-beta.99', 13 );
+		$copy         = $this->package_copy( 'copy-wire', '1.0.0-beta.99', 14 );
 		$plugin       = $this->plugin_fixture( 'wire-bb', 'https://bitbucket.org/acme/wire-bb' );
 		$long_locator = str_repeat( 'nested-group/', 24 ) . 'subpath-gl';
 		$subpath_uri  = 'https://git.corp.example/gitlab/' . $long_locator;
@@ -346,7 +372,7 @@ $rel      = $reg->with_release_source( 'bitbucket-wire', 'https://bitbucket.org'
 	->releases( 'bitbucket', 'plugin', 'acme/wire-bb', '{wire-uuid}', 'stable' );
 $rel_512  = $reg->with_release_source( 'gitlab-512', 'https://git.corp.example', $list, $resolve_long, 'https://git.corp.example/gitlab/short' )
 	->releases( 'gitlab', 'plugin', str_repeat( 'g/', 252 ) . 'repo1234', '42', 'stable' );
-$GLOBALS['ran_wp_release_updater_v1_broker']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 13, 'wordpress_version' => '6.8.0' ) );
+$GLOBALS['ran_wp_release_updater_v1_broker']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0' ) );
 
 $inspect_res     = $rel->inspect( 'v1.0.0', 'v1.0.0' );
 $list_after      = $rel->list();
@@ -405,7 +431,7 @@ PHP,
 	}
 
 	public function test_digestless_confirmed_install_defers_sha256_check_until_post_download_and_cleans_up_on_mismatch(): void {
-		$copy   = $this->package_copy( 'copy-confirm', '1.0.0-beta.99', 13 );
+		$copy   = $this->package_copy( 'copy-confirm', '1.0.0-beta.99', 14 );
 		$plugin = $this->plugin_fixture( 'confirm-bb', 'https://bitbucket.org/acme/confirm-bb' );
 
 		$result = $this->probe(
@@ -471,7 +497,7 @@ $target = $reg
 	->with_release_source( 'booster-bitbucket', 'https://bitbucket.org', $list, $resolve )
 	->plugin( 'bitbucket', $data['plugin'], 'acme/confirm-bb', '{confirm-uuid}' );
 $target->register();
-$GLOBALS['ran_wp_release_updater_v1_broker']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 13, 'wordpress_version' => '6.8.0' ) );
+$GLOBALS['ran_wp_release_updater_v1_broker']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0' ) );
 
 $callback = null;
 foreach ( $GLOBALS['ran_coex_hooks'] as $entry ) {
@@ -527,8 +553,8 @@ PHP,
 		foreach ( array( 'bootstrap.php', 'runtime.php' ) as $file ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local repository PHP source to clone physical copy fixture.
 			$bytes = (string) file_get_contents( $source . '/' . $file );
-			if ( 12 === $protocol ) {
-				$bytes = str_replace( array( 'array( 5, 6, 7, 8, 9, 10, 11, 12, 13 )', 'return 13;', '13 !==', '13 ===', 'expected 13', "'protocol_version'     => 13" ), array( 'array( 5, 6, 7, 8, 9, 10, 11, 12 )', 'return 12;', '12 !==', '12 ===', 'expected 12', "'protocol_version'     => 12" ), $bytes );
+			if ( 13 === $protocol ) {
+				$bytes = str_replace( array( 'array( 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 )', 'return 14;', '14 !==', '14 ===', 'expected 14', "'protocol_version'     => 14" ), array( 'array( 5, 6, 7, 8, 9, 10, 11, 12, 13 )', 'return 13;', '13 !==', '13 ===', 'expected 13', "'protocol_version'     => 13" ), $bytes );
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated physical copy fixture file.
 			file_put_contents( $target . '/' . $file, $bytes );
@@ -547,8 +573,8 @@ PHP,
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local repository PHP source for physical copy fixture.
 			$bytes = (string) file_get_contents( $entry->getPathname() );
-			if ( 12 === $protocol ) {
-				$bytes = str_replace( array( 'return 13;', '13 !==', '13 ===', 'expected 13', "'runtime_protocol'  => 13", "'protocol_version'     => 13" ), array( 'return 12;', '12 !==', '12 ===', 'expected 12', "'runtime_protocol'  => 12", "'protocol_version'     => 12" ), $bytes );
+			if ( 13 === $protocol ) {
+				$bytes = str_replace( array( 'return 14;', '14 !==', '14 ===', 'expected 14', "'runtime_protocol'  => 14", "'protocol_version'     => 14" ), array( 'return 13;', '13 !==', '13 ===', 'expected 13', "'runtime_protocol'  => 13", "'protocol_version'     => 13" ), $bytes );
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write physical copy fixture source file.
 			file_put_contents( $dest, $bytes );

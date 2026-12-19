@@ -292,21 +292,19 @@ A failure can also use `package_incompatible` or `invalid_release`. With `packag
 | `release_identity`, `tag` | Required; must match `$release_identity` and non-null `$expected_tag` (valid SemVer). |
 | `prerelease`, `draft` | `prerelease` required `bool`; `draft` optional `bool` (default `false`; `true` rejects as `release_draft`). |
 | `details_url` | Required; same origin and URL rules as `list_releases()`. |
-| `commit_identity` | Optional `?string` opaque ID; required if `exact_commit_identity` is `true`. |
+| `commit_identity` | Optional `?string` opaque ID; when non-null, the runtime marks `exact_commit_identity` `true`. |
 | `artifact_filename`, `artifact_identity` | Required safe `.zip` name (letter/digit start, max 220 bytes) and opaque ID. |
 | `artifact_size`, `artifact_sha256` | Optional positive `int` (<= `maximum_artifact_bytes`) and 64-char lowercase hex, or `null`. |
-| `assurance_facts`, `download` | Required arrays below. |
+| `assurance_facts` | Optional array below (omit to default both keys to `false`). |
+| `download` | Required array below. |
 
 ### `assurance_facts`
 
-Include all eight keys and no others, each `true` or `false`. A missing or extra key refuses the release.
+Optional array accepting only `publication_immutable` and/or `provenance_verified` (both optional booleans defaulting to `false`). Unknown keys or non-boolean values refuse the release as `package_incompatible`. The runtime derives `trusted_digest_source` (`null !== $artifact_sha256`), `exact_commit_identity` (`null !== $commit_identity`), and the four baseline install-safety facts (`repository_identity_stable`, `exact_release_identity`, `exact_artifact_identity`, `exact_reacquisition_supported` = `true`).
 
 | Key | Requirement |
 | --- | --- |
-| `repository_identity_stable`, `exact_release_identity`, `exact_artifact_identity`, `exact_reacquisition_supported` | All four must be `true` to allow installs. |
-| `exact_commit_identity` | `true` (with `commit_identity`) required for automatic updates, unless you [opt in](#automatic-updates). |
-| `trusted_digest_source` | **Must equal `null !== $artifact_sha256`** (else `package_incompatible`). |
-| `publication_immutable`, `provenance_verified` | Forced `false` when `artifact_sha256` is `null`; must be `true` for automatic updates, unless you [opt in](#automatic-updates). |
+| `publication_immutable`, `provenance_verified` | Optional booleans (default `false`); forced `false` when `artifact_sha256` is `null`; both must be `true` (alongside a non-null `commit_identity` and `artifact_sha256`) for automatic updates, unless you [opt in](#automatic-updates). |
 
 ### `download` and redirects
 

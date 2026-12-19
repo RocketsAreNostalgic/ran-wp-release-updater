@@ -1,8 +1,8 @@
 {
-    "package_revision": "bbec00168d4088bf8155aa942cc944ce906af7a20d8bb0e60c7b8b8128f67961",
+    "package_revision": "1130d446fedcc13873b97fb694c37ba0644f1256ee9a479e4d4b61bba07fcb6c",
     "package_version": "1.0.0-beta.34",
     "php_floor": "8.2.0",
     "runtime_file": "runtime.php",
-    "runtime_protocol": 13,
+    "runtime_protocol": 14,
     "wordpress_floor": "6.5.0"
 }

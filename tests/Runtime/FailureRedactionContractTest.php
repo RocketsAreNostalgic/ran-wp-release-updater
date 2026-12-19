@@ -94,30 +94,30 @@ final class FailureRedactionContractTest extends TestCase {
 						throw $this->error;
 					}
 				};
-				foreach ( array( false, true ) as $report_rejection ) {
-					$source = new ReleaseSource( $service, $state, $report_rejection );
-					foreach ( array(
-						$source->list(),
-						$source->inspect( 'release:1', 'v1.0.0' ),
-						$source->acquire( 'release:1', 'v1.0.0' ),
-					) as $envelope ) {
-						self::assertFalse( $envelope['ok'] );
-						self::assertSame( $expected_code, $envelope['code'] );
-						if ( $report_rejection && $throwable instanceof ReleaseFailure ) {
-							self::assertSame(
+				$source  = new ReleaseSource( $service, $state );
+				foreach ( array(
+					$source->list(),
+					$source->inspect( 'release:1', 'v1.0.0' ),
+					$source->acquire( 'release:1', 'v1.0.0' ),
+				) as $envelope ) {
+					self::assertFalse( $envelope['ok'] );
+					self::assertSame( $expected_code, $envelope['code'] );
+					if ( $throwable instanceof ReleaseFailure ) {
+						self::assertSame(
+							array(
 								array(
-									array(
-										'reason' => 'tag_not_version',
-										'detail' => null,
-									),
+									'reason' => 'tag_not_version',
+									'detail' => null,
 								),
-								$envelope['rejections']
-							);
-						}
-						self::assert_value_excludes_string( $envelope, $hostile );
+							),
+							$envelope['rejections']
+						);
+					} else {
+						self::assertNull( $envelope['rejections'] );
 					}
+					self::assert_value_excludes_string( $envelope, $hostile );
 				}
-				self::assertSame( 6, $service->calls );
+				self::assertSame( 3, $service->calls );
 			}
 		} finally {
 			if ( $had_previous_broker ) {

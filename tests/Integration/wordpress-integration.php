@@ -625,7 +625,7 @@ function ran_wp_release_updater_test_runtime_files( string $source ): array {
 /**
  * @return array<array-key,mixed>
  */
-function ran_wp_release_updater_test_verify_runtime( string $source, int $expected_protocol = 13 ): array {
+function ran_wp_release_updater_test_verify_runtime( string $source, int $expected_protocol = 14 ): array {
 	$runtime = ran_wp_release_updater_test_read_json( $source . '/runtime-copy.json' );
 	$payload = '';
 	foreach ( ran_wp_release_updater_test_runtime_files( $source ) as $file ) {

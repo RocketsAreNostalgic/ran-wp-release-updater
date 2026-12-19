@@ -66,7 +66,7 @@ final class RequestBroker {
 	}
 
 	public function protocol_version(): int {
-		return 13;
+		return 14;
 	}
 
 	/** Register a physical runtime-copy.json without loading its runtime. */
@@ -425,7 +425,7 @@ final class RequestBroker {
 	public function diagnostics(): array {
 		$this->protocol_live();
 		return array(
-			'protocol_version'     => 13,
+			'protocol_version'     => 14,
 			'state'                => $this->state,
 			'activation_attempted' => $this->activation_attempted,
 			'candidate_count'      => count( $this->candidates ),
