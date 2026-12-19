@@ -19,21 +19,33 @@ final class CanonicalUpdateUriRegistrationBoundaryTest extends TestCase {
 	private const ORIGIN = 'https://updates.example.test';
 
 	public function test_explicit_canonical_update_uri_boundary_at_500_and_501_bytes(): void {
-		$uri_500 = $this->uri_of_length( CanonicalUpdateUri::MAX_URI_BYTES );
-		$uri_501 = $this->uri_of_length( CanonicalUpdateUri::MAX_URI_BYTES + 1 );
+		$uri_500       = $this->uri_of_length( CanonicalUpdateUri::MAX_URI_BYTES );
+		$uri_500_slash = $this->uri_of_length( CanonicalUpdateUri::MAX_URI_BYTES - 1 ) . '/';
+		$uri_501       = $this->uri_of_length( CanonicalUpdateUri::MAX_URI_BYTES + 1 );
+		$uri_501_slash = $uri_500 . '/';
 
 		self::assertSame( 500, strlen( $uri_500 ) );
+		self::assertSame( 500, strlen( $uri_500_slash ) );
 		self::assertSame( 501, strlen( $uri_501 ) );
+		self::assertSame( 501, strlen( $uri_501_slash ) );
 
-		$target_500  = $this->target_declaration( array( 'canonical_update_uri' => $uri_500 ) );
-		$target_501  = $this->target_declaration( array( 'canonical_update_uri' => $uri_501 ) );
-		$release_500 = $this->release_declaration( array( 'canonical_update_uri' => $uri_500 ) );
-		$release_501 = $this->release_declaration( array( 'canonical_update_uri' => $uri_501 ) );
+		$target_500        = $this->target_declaration( array( 'canonical_update_uri' => $uri_500 ) );
+		$target_500_slash  = $this->target_declaration( array( 'canonical_update_uri' => $uri_500_slash ) );
+		$target_501        = $this->target_declaration( array( 'canonical_update_uri' => $uri_501 ) );
+		$target_501_slash  = $this->target_declaration( array( 'canonical_update_uri' => $uri_501_slash ) );
+		$release_500       = $this->release_declaration( array( 'canonical_update_uri' => $uri_500 ) );
+		$release_500_slash = $this->release_declaration( array( 'canonical_update_uri' => $uri_500_slash ) );
+		$release_501       = $this->release_declaration( array( 'canonical_update_uri' => $uri_501 ) );
+		$release_501_slash = $this->release_declaration( array( 'canonical_update_uri' => $uri_501_slash ) );
 
 		self::assertNull( RequestProtocolValidator::declaration_code( $target_500 ) );
+		self::assertNull( RequestProtocolValidator::declaration_code( $target_500_slash ) );
 		self::assertSame( 'declaration_invalid', RequestProtocolValidator::declaration_code( $target_501 ) );
+		self::assertSame( 'declaration_invalid', RequestProtocolValidator::declaration_code( $target_501_slash ) );
 		self::assertNull( RequestProtocolValidator::release_declaration_field( $release_500 ) );
+		self::assertNull( RequestProtocolValidator::release_declaration_field( $release_500_slash ) );
 		self::assertSame( 'canonical_update_uri', RequestProtocolValidator::release_declaration_field( $release_501 ) );
+		self::assertSame( 'canonical_update_uri', RequestProtocolValidator::release_declaration_field( $release_501_slash ) );
 
 		self::assertSame(
 			array(
@@ -124,7 +136,7 @@ final class CanonicalUpdateUriRegistrationBoundaryTest extends TestCase {
 		yield 'parent dot segment' => array( 'https://updates.example.test/owner/../pkg' );
 		yield 'current dot segment' => array( 'https://updates.example.test/owner/./pkg' );
 		yield 'trailing dot segment' => array( 'https://updates.example.test/owner/..' );
-		yield 'trailing slash' => array( 'https://updates.example.test/owner/pkg/' );
+		yield 'double trailing slash' => array( 'https://updates.example.test/owner/pkg//' );
 		yield 'empty segment' => array( 'https://updates.example.test/owner//pkg' );
 		yield 'ipv4 literal' => array( 'https://127.0.0.1/owner/pkg' );
 		yield 'short ipv4 literal' => array( 'https://127.1/owner/pkg' );

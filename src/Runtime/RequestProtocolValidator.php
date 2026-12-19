@@ -416,14 +416,7 @@ final class RequestProtocolValidator {
 		if ( ! self::opaque( $value['repository_locator'], 512 ) ) {
 			return 'repository_locator_invalid';
 		}
-		if (
-			$has_source
-			&& ! array_key_exists( 'canonical_update_uri', $value )
-			&& is_array( $value['source'] )
-			&& is_string( $value['source']['web_origin'] ?? null )
-			&& is_string( $value['repository_locator'] )
-			&& ! self::valid_uri_shape( $value['source']['web_origin'] . '/' . $value['repository_locator'] )
-		) {
+		if ( $has_source && ! array_key_exists( 'canonical_update_uri', $value ) && ! self::valid_derived_uri( $value ) ) {
 			return 'declaration_invalid';
 		}
 		if ( ! self::opaque( $value['repository_identity'], 191 ) ) {
@@ -495,14 +488,7 @@ final class RequestProtocolValidator {
 		if ( ! self::opaque( $value['repository_locator'], 512 ) ) {
 			return 'repository_locator';
 		}
-		if (
-			$has_source
-			&& ! array_key_exists( 'canonical_update_uri', $value )
-			&& is_array( $value['source'] )
-			&& is_string( $value['source']['web_origin'] ?? null )
-			&& is_string( $value['repository_locator'] )
-			&& ! self::valid_uri_shape( $value['source']['web_origin'] . '/' . $value['repository_locator'] )
-		) {
+		if ( $has_source && ! array_key_exists( 'canonical_update_uri', $value ) && ! self::valid_derived_uri( $value ) ) {
 			return 'repository_locator';
 		}
 		if ( ! self::opaque( $value['repository_identity'], 191 ) ) {
@@ -538,6 +524,22 @@ final class RequestProtocolValidator {
 		return true;
 	}
 
+	/**
+	 * Validates the derived `web_origin + '/' + repository_locator` URI for a custom source
+	 * when no explicit `canonical_update_uri` is supplied.
+	 *
+	 * @param array<string,mixed> $value
+	 */
+	private static function valid_derived_uri( array $value ): bool {
+		$source  = $value['source'] ?? null;
+		$origin  = is_array( $source ) ? ( $source['web_origin'] ?? null ) : null;
+		$locator = $value['repository_locator'] ?? null;
+
+		return is_string( $origin )
+			&& is_string( $locator )
+			&& self::valid_uri_shape( $origin . '/' . $locator );
+	}
+
 	private static function valid_uri_shape( mixed $value ): bool {
 		if (
 			! is_string( $value )
@@ -545,12 +547,12 @@ final class RequestProtocolValidator {
 			|| 500 < strlen( $value )
 			|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $value )
 			|| str_contains( $value, '\\' )
-			|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)/(?<path>[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*)\z#Di', $value, $matches )
+			|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)/(?<path>[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?)\z#Di', $value, $matches )
 			|| ! self::valid_public_host( $matches['host'] )
 		) {
 			return false;
 		}
-		foreach ( explode( '/', $matches['path'] ) as $segment ) {
+		foreach ( explode( '/', rtrim( $matches['path'], '/' ) ) as $segment ) {
 			if ( '.' === $segment || '..' === $segment ) {
 				return false;
 			}

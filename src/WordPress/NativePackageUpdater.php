@@ -1542,23 +1542,12 @@ final class NativePackageUpdater {
 	 * @param array<string,mixed>|null $v2_payload
 	 */
 	private static function observe_check( string $stage, array $payload, bool $rate_limited = false, array $rejections = array(), ?array $v2_payload = null ): void {
-		if ( ! function_exists( 'do_action' ) ) {
-			return;
-		}
 		$extra = array() !== $rejections
 			? array( $rate_limited, $rejections )
 			: ( $rate_limited ? array( true ) : array() );
-		try {
-			do_action( 'ran_wp_release_updater_check_' . $stage . '_v1', $payload, ...$extra );
-			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must not abort WordPress update checks or prevent v2 observation.
-		} catch ( \Throwable ) {
-		}
+		do_action( 'ran_wp_release_updater_check_' . $stage . '_v1', $payload, ...$extra );
 		if ( 'completed' === $stage && null !== $v2_payload ) {
-			try {
-				do_action( 'ran_wp_release_updater_check_completed_v2', $v2_payload );
-				// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must not abort WordPress update checks.
-			} catch ( \Throwable ) {
-			}
+			do_action( 'ran_wp_release_updater_check_completed_v2', $v2_payload );
 		}
 	}
 
