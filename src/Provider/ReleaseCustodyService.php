@@ -460,7 +460,7 @@ final class ReleaseCustodyService {
 		return array(
 			'candidates'       => array_slice( $candidates, 0, self::MAX_CANDIDATES ),
 			'conditional'      => $next_conditional,
-			'diagnostics'      => $diagnostics['scanned_count'] <= 40 ? $diagnostics : null,
+			'diagnostics'      => $diagnostics,
 			'not_modified'     => false,
 			'rate_limit'       => $rate_limit,
 			'search_exhausted' => $search_exhausted,

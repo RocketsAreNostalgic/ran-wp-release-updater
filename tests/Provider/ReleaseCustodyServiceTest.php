@@ -564,6 +564,70 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		self::assertTrue( $store->remove( $copy['path'], $copy['directory'] ) );
 	}
 
+	public function test_list_releases_preserves_diagnostics_and_sorts_all_items_above_40(): void {
+		$items = array();
+		for ( $i = 1; $i <= 35; ++$i ) {
+			$items[] = array(
+				'release_identity'      => 'rel-' . $i,
+				'tag'                   => 'v1.0.' . $i,
+				'prerelease'            => false,
+				'draft'                 => false,
+				'publication_immutable' => true,
+				'published_at'          => '2026-12-01T00:00:00Z',
+				'details_url'           => 'https://bitbucket.org/acme/demo/downloads',
+			);
+		}
+		for ( $i = 1; $i <= 9; ++$i ) {
+			$items[] = array(
+				'release_identity'      => 'draft-' . $i,
+				'tag'                   => 'v1.1.' . $i,
+				'prerelease'            => false,
+				'draft'                 => true,
+				'publication_immutable' => true,
+				'published_at'          => '2026-12-01T00:00:00Z',
+				'details_url'           => 'https://bitbucket.org/acme/demo/downloads',
+			);
+		}
+		$items[] = array(
+			'release_identity'      => 'rel-newest',
+			'tag'                   => 'v9.0.0',
+			'prerelease'            => false,
+			'draft'                 => false,
+			'publication_immutable' => true,
+			'published_at'          => '2026-12-02T00:00:00Z',
+			'details_url'           => 'https://bitbucket.org/acme/demo/downloads',
+		);
+
+		$service = $this->custody_service(
+			list_releases: static fn (): array => array(
+				'ok'               => true,
+				'candidates'       => $items,
+				'conditional'      => array(
+					'etag'          => null,
+					'last_modified' => null,
+				),
+				'not_modified'     => false,
+				'rate_limit'       => array(
+					'limited'     => false,
+					'remaining'   => null,
+					'reset_at'    => null,
+					'retry_after' => 0,
+				),
+				'search_exhausted' => false,
+			)
+		);
+
+		$result = $service->list_releases();
+		self::assertSame( 'v9.0.0', $result['candidates'][0]['tag'] );
+		self::assertCount( 8, $result['candidates'] );
+		self::assertTrue( $result['search_exhausted'] );
+		self::assertIsArray( $result['diagnostics'] );
+		self::assertSame( 45, $result['diagnostics']['scanned_count'] );
+		self::assertSame( 9, $result['diagnostics']['dropped_count'] );
+		self::assertCount( 8, $result['diagnostics']['drops'] );
+		self::assertTrue( $result['diagnostics']['truncated'] );
+	}
+
 	/** @return array<string,mixed> */
 	private function digestless_descriptor_facts(): array {
 		return array(

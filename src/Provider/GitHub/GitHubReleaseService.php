@@ -365,7 +365,7 @@ final class GitHubReleaseService {
 				false,
 				$rate_limit,
 				$search_exhausted,
-				$diagnostics['scanned_count'] <= 40 ? $diagnostics : null
+				$diagnostics
 			);
 		} catch ( ReleaseFailure $failure ) {
 			throw $failure; } catch ( \Throwable $exception ) {
