@@ -29,7 +29,7 @@ final class ThemeActivationTimingTest extends TestCase {
 $active = null;
 add_action('after_setup_theme', static function () use ($data, &$active): void {
 	$registrar = require $data['bootstrap'];
-	$active = $registrar->theme('github', $data['active'], 'acme/active-theme', '123456789', 'stable', 'disabled');
+	$active = $registrar->theme($data['active'], 'acme/active-theme', '123456789', 'github', 'stable', 'disabled');
 	$active->register();
 }, 10, 0);
 do_action('after_setup_theme');
@@ -56,7 +56,7 @@ PHP
 $active = null;
 add_action('after_setup_theme', static function () use ($data, &$active): void {
 	$registrar = require $data['bootstrap'];
-	$active = $registrar->theme('github', $data['active'], 'acme/active-theme', '123456789', 'stable', 'disabled');
+	$active = $registrar->theme($data['active'], 'acme/active-theme', '123456789', 'github', 'stable', 'disabled');
 	$active->register();
 }, 10, 0);
 do_action('after_setup_theme');
@@ -64,7 +64,7 @@ apply_filters('update_themes_github.com', false, array('Version' => '1.0.0', 'Up
 $beforeHooks = 0;
 foreach ($GLOBALS['wp_filter'] as $hook) foreach ($hook->callbacks as $callbacks) $beforeHooks += count($callbacks);
 $calls = 0;
-$inactive = (require $data['bootstrap'])->theme('github', $data['inactive'], 'acme/inactive-theme', '987654321', 'stable', 'manual', static function () use (&$calls): string { ++$calls; return 'secret'; });
+$inactive = (require $data['bootstrap'])->theme($data['inactive'], 'acme/inactive-theme', '987654321', 'github', 'stable', 'manual', static function () use (&$calls): string { ++$calls; return 'secret'; });
 $registered = $inactive->register();
 $afterHooks = 0;
 foreach ($GLOBALS['wp_filter'] as $hook) foreach ($hook->callbacks as $callbacks) $afterHooks += count($callbacks);
@@ -113,9 +113,10 @@ PHP
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
 		mkdir( $copy, 0700, true );
 		copy( dirname( __DIR__, 2 ) . '/bootstrap.php', $copy . '/bootstrap.php' );
+		copy( dirname( __DIR__, 2 ) . '/json-manifest.php', $copy . '/json-manifest.php' );
 		copy( dirname( __DIR__, 2 ) . '/runtime.php', $copy . '/runtime.php' );
 		$this->copy_directory( dirname( __DIR__, 2 ) . '/src', $copy . '/src' );
-		$files    = array( 'bootstrap.php', 'runtime.php' );
+		$files    = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
 		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $copy . '/src', \FilesystemIterator::SKIP_DOTS ) );
 		foreach ( $iterator as $candidate ) {
 			if ( $candidate->isFile() && 'php' === $candidate->getExtension() ) {
@@ -137,7 +138,7 @@ PHP
 					'package_version'  => '0.1.0-beta.2',
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 14,
+					'runtime_protocol' => 15,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR

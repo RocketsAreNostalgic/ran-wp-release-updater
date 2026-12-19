@@ -712,7 +712,7 @@ function ran_wp_release_updater_test_create_manager_plugin( string $site, string
 		throw new RuntimeException( 'Could not create manager plugin directory.' );
 	}
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for the disposable integration fixture; WordPress helpers would alter the boundary under test.
-	file_put_contents( $root . '/phase24-manager.php', "<?php\n/*\nPlugin Name: Phase24 Manager\nVersion: 1.0.0\n*/\n\$phase24 = require dirname( __DIR__ ) . '/ran-wp-release-updater/bootstrap.php';\n\$phase24Handle = \$phase24->theme( 'github', WP_CONTENT_DIR . '/themes/{$theme}/style.css', 'phase24-owner/phase24-manager-theme', '102', 'stable', 'disabled' );\n\$phase24Handle->register();\n\$GLOBALS['phase24_handles']['manager'] = \$phase24Handle;\n" );
+	file_put_contents( $root . '/phase24-manager.php', "<?php\n/*\nPlugin Name: Phase24 Manager\nVersion: 1.0.0\n*/\n\$phase24 = require dirname( __DIR__ ) . '/ran-wp-release-updater/bootstrap.php';\n\$phase24Handle = \$phase24->theme( WP_CONTENT_DIR . '/themes/{$theme}/style.css', 'phase24-owner/phase24-manager-theme', '102', 'github', 'stable', 'disabled' );\n\$phase24Handle->register();\n\$GLOBALS['phase24_handles']['manager'] = \$phase24Handle;\n" );
 }
 
 function ran_wp_release_updater_test_make_fixture_archive( string $site, string $identity, string $uri, string $archive_tag, string $version, bool $is_theme ): string {
@@ -733,7 +733,7 @@ function ran_wp_release_updater_test_make_fixture_archive( string $site, string 
 }
 
 function ran_wp_release_updater_test_fixture_plugin_source( string $uri, string $version ): string {
-	return "<?php\n/*\nPlugin Name: Phase24 Plugin\nVersion: {$version}\nUpdate URI: {$uri}\nRequires PHP: 8.2\nRequires at least: 6.8\n*/\n// phase24-plugin-v{$version}\n\$phase24 = require dirname( __DIR__ ) . '/ran-wp-release-updater/bootstrap.php';\n\$phase24Handle = \$phase24->plugin( 'github', __FILE__, 'phase24-owner/phase24-plugin', '101', 'stable', getenv( 'RAN_WP_RELEASE_UPDATER_POLICY' ) ?: 'manual', static fn (): string => 'phase24-token' );\n\$phase24Handle->register();\n\$GLOBALS['phase24_handles']['plugin'] = \$phase24Handle;\n";
+	return "<?php\n/*\nPlugin Name: Phase24 Plugin\nVersion: {$version}\nUpdate URI: {$uri}\nRequires PHP: 8.2\nRequires at least: 6.8\n*/\n// phase24-plugin-v{$version}\n\$phase24 = require dirname( __DIR__ ) . '/ran-wp-release-updater/bootstrap.php';\n\$phase24Handle = \$phase24->plugin( __FILE__, 'phase24-owner/phase24-plugin', '101', 'github', 'stable', getenv( 'RAN_WP_RELEASE_UPDATER_POLICY' ) ?: 'manual', static fn (): string => 'phase24-token' );\n\$phase24Handle->register();\n\$GLOBALS['phase24_handles']['plugin'] = \$phase24Handle;\n";
 }
 
 function ran_wp_release_updater_test_fixture_theme_stylesheet( string $uri, string $version ): string {
@@ -741,7 +741,7 @@ function ran_wp_release_updater_test_fixture_theme_stylesheet( string $uri, stri
 }
 
 function ran_wp_release_updater_test_fixture_theme_registration_source(): string {
-	return "<?php\n\$phase24 = require dirname( __DIR__, 2 ) . '/plugins/ran-wp-release-updater/bootstrap.php';\n\$phase24Handle = \$phase24->theme( 'github', __DIR__ . '/style.css', 'phase24-owner/phase24-theme', '101', 'stable', getenv( 'RAN_WP_RELEASE_UPDATER_POLICY' ) ?: 'manual', static fn (): string => 'phase24-token' );\n\$phase24Handle->register();\n\$GLOBALS['phase24_handles']['theme'] = \$phase24Handle;\n";
+	return "<?php\n\$phase24 = require dirname( __DIR__, 2 ) . '/plugins/ran-wp-release-updater/bootstrap.php';\n\$phase24Handle = \$phase24->theme( __DIR__ . '/style.css', 'phase24-owner/phase24-theme', '101', 'github', 'stable', getenv( 'RAN_WP_RELEASE_UPDATER_POLICY' ) ?: 'manual', static fn (): string => 'phase24-token' );\n\$phase24Handle->register();\n\$GLOBALS['phase24_handles']['theme'] = \$phase24Handle;\n";
 }
 
 function ran_wp_release_updater_test_remove_tree( string $path ): void {

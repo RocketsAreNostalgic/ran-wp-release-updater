@@ -17,7 +17,7 @@ final class ArchiveScanner {
 		if ( $expanded_limit < 1 ) {
 			return ArchiveScanResult::blocked( 'archive_size_limit' );
 		}
-		$count_failure = ArchiveSafety::entry_count_failure( $zip->numFiles ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ZipArchive exposes this native extension property.
+		$count_failure = ArchiveSafety::entry_count_failure( $zip->numFiles ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native ZipArchive property.
 		if ( null !== $count_failure ) {
 			return ArchiveScanResult::blocked(
 				'archive_empty' === $count_failure ? 'archive_root_mismatch' : $count_failure,
@@ -31,7 +31,7 @@ final class ArchiveScanner {
 		$collision_entries = array();
 		$expanded          = 0;
 
-		for ( $index = 0; $index < $zip->numFiles; ++$index ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ZipArchive exposes this native extension property.
+		for ( $index = 0; $index < $zip->numFiles; ++$index ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native ZipArchive property.
 			$name = $zip->getNameIndex( $index, \ZipArchive::FL_UNCHANGED );
 			$stat = $zip->statIndex( $index, \ZipArchive::FL_UNCHANGED );
 			if ( ! is_string( $name ) ) {

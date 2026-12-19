@@ -26,7 +26,7 @@ final class GitHubCredentialResolver {
 		try {
 			$credential = ( $this->source )();
 		} catch ( \Throwable $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new GitHubReleaseReadUnavailable( 'The GitHub credential is unavailable.', 1001, $exception, 'credential_resolver_failed' );
 		}
 		if ( null === $credential ) {

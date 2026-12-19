@@ -55,7 +55,7 @@ final class SyncRuntimeCopyScriptTest extends TestCase {
 		self::assertSame( '1.0.0-beta.99', $decoded['package_version'] );
 		self::assertSame( '8.2.0', $decoded['php_floor'] );
 		self::assertSame( 'runtime.php', $decoded['runtime_file'] );
-		self::assertSame( 14, $decoded['runtime_protocol'] );
+		self::assertSame( 15, $decoded['runtime_protocol'] );
 		self::assertSame( '6.5.0', $decoded['wordpress_floor'] );
 		self::assertStringEndsWith( "\n", $raw );
 	}
@@ -97,6 +97,8 @@ final class SyncRuntimeCopyScriptTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated runtime fixture bytes directly.
 		file_put_contents( $this->fixture . '/bootstrap.php', "<?php\n// fixture bootstrap\n" );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated runtime fixture bytes directly.
+		file_put_contents( $this->fixture . '/json-manifest.php', "<?php\n// fixture json manifest\n" );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated runtime fixture bytes directly.
 		file_put_contents( $this->fixture . '/runtime.php', "<?php\n// fixture runtime\n" );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated runtime fixture bytes directly.
 		file_put_contents( $this->fixture . '/src/Runtime/Example.php', "<?php\n// fixture source\n" );
@@ -110,7 +112,7 @@ final class SyncRuntimeCopyScriptTest extends TestCase {
 					'package_version'  => '1.0.0-beta.99',
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 14,
+					'runtime_protocol' => 15,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
@@ -119,7 +121,7 @@ final class SyncRuntimeCopyScriptTest extends TestCase {
 	}
 
 	private function expected_revision( string $root ): string {
-		$files    = array( 'bootstrap.php', 'runtime.php' );
+		$files    = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
 		$iterator = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root . '/src', FilesystemIterator::SKIP_DOTS ) );
 		foreach ( $iterator as $file ) {
 			if ( $file instanceof SplFileInfo && $file->isFile() && 'php' === $file->getExtension() ) {

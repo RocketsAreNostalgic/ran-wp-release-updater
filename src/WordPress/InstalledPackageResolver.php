@@ -44,7 +44,7 @@ final class InstalledPackageResolver {
 
 		$file = self::normalize_path( $file );
 		clearstatcache( true, $file );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Observe native filesystem identity without following a replacement abstraction; missing or changed facts fail existing validation.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Stat path directly; failures reject safely.
 		$initial = @lstat( $file );
 		if ( ! is_array( $initial ) ) {
 			return array( 'code' => 'installed_file_missing' );
@@ -56,7 +56,7 @@ final class InstalledPackageResolver {
 			return array( 'code' => 'installed_file_not_regular' );
 		}
 
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve the actual local path for containment checks; failure is rejected without emitting warnings.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve real path for containment check.
 		$real = @realpath( $file );
 		if ( ! is_string( $real ) ) {
 			return array( 'code' => 'installed_file_unreadable' );
@@ -91,10 +91,7 @@ final class InstalledPackageResolver {
 	}
 
 	/**
-	 * Reads and strictly validates local package headers on demand.
-	 *
-	 * Delegates extraction to WordPress Core's get_file_data() when loaded while preserving
-	 * containment, canonical-path/stat continuity, and duplicate-header detection.
+	 * Reads and validates local package headers on demand with continuity and duplicate-header checks.
 	 *
 	 * @return array{code:string,headers?:array<string,string>,raw_update_uri?:string}
 	 */
@@ -104,7 +101,7 @@ final class InstalledPackageResolver {
 		}
 		$file = self::normalize_path( $file );
 		clearstatcache( true, $file );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Observe native filesystem identity without following a replacement abstraction; missing or changed facts fail existing validation.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Stat path directly; failures reject safely.
 		$initial = @lstat( $file );
 		if ( ! is_array( $initial ) ) {
 			return array( 'code' => 'installed_file_missing' );
@@ -116,7 +113,7 @@ final class InstalledPackageResolver {
 			return array( 'code' => 'installed_file_not_regular' );
 		}
 		$before_stat = RegularFileStat::read( $file );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve the actual local path for containment and continuity checks; failure is rejected without emitting warnings.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve real path for continuity check.
 		$real = @realpath( $file );
 		if ( null === $before_stat || ! is_string( $real ) ) {
 			return array( 'code' => 'installed_file_unreadable' );
@@ -124,7 +121,7 @@ final class InstalledPackageResolver {
 		$real = self::normalize_path( $real );
 		if ( null !== $containment_root ) {
 			$containment_root = self::untrailingslash_path( $containment_root );
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve the containment root for canonical containment verification; failure is rejected without emitting warnings.
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve containment root safely.
 			$real_root = @realpath( $containment_root );
 			if (
 				! is_string( $real_root )
@@ -142,7 +139,7 @@ final class InstalledPackageResolver {
 			return array( 'code' => 'installed_file_unreadable' );
 		}
 
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded local prefix read preserves duplicate-header detection and standalone parsing.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded local prefix read for header parsing.
 		$contents = @file_get_contents( $file, false, null, 0, self::MAX_HEADER_BYTES );
 		if ( ! is_string( $contents ) ) {
 			return array( 'code' => 'installed_file_unreadable' );
@@ -343,7 +340,7 @@ final class InstalledPackageResolver {
 		if ( ! $this->valid_path( $logical ) || ! $this->valid_path( $actual ) ) {
 			return;
 		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve the actual local path for containment checks; failure is rejected without emitting warnings.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve real path for containment check.
 		$real = @realpath( $actual );
 		if ( ! is_string( $real ) || ! is_dir( $real ) ) {
 			return;

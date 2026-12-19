@@ -108,8 +108,8 @@ final class SealedProviderCatalogTest extends TestCase {
 			$result = $this->probe(
 				<<<'PHP'
 $registrars = array(); foreach ($data['copies'] as $copy) $registrars[] = require $copy . '/bootstrap.php';
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker']; $broker->activate(array('php_version'=>PHP_VERSION,'runtime_protocol'=>14,'wordpress_version'=>'6.8.0'));
-$source = $registrars[0]->releases('synthetic', 'plugin', 'acme/source', 'opaque_repository_id');
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker']; $broker->activate(array('php_version'=>PHP_VERSION,'runtime_protocol'=>15,'wordpress_version'=>'6.8.0'));
+$source = $registrars[0]->releases('plugin', 'acme/source', 'opaque_repository_id', 'synthetic');
 $list = $source->list();
 echo json_encode(array('list'=>$list,'synthetic_calls'=>$GLOBALS['p0_2_synthetic_release_calls'] ?? 0,'github_calls'=>$GLOBALS['p0_2_github_release_calls'] ?? 0));
 PHP,
@@ -138,22 +138,22 @@ $syntheticResolver = static function () use ( &$syntheticCalls ): string {
 	return 'synthetic-secret';
 };
 $github = $registrars[0]->plugin(
-	'github', $data['github'], 'acme/github', '123456789',
+	$data['github'], 'acme/github', '123456789', 'github',
 	'stable', 'manual', $githubResolver
 );
 $conflict = $registrars[1]->plugin(
-	'synthetic', $data['github'], 'acme/synthetic', '987654321',
+	$data['github'], 'acme/synthetic', '987654321', 'synthetic',
 	'stable', 'manual', $syntheticResolver
 );
 $synthetic = $registrars[1]->plugin(
-	'synthetic', $data['synthetic'], 'acme/synthetic', '987654321',
+	$data['synthetic'], 'acme/synthetic', '987654321', 'synthetic',
 	'stable', 'manual', $syntheticResolver
 );
 $github->register();
 $conflict->register();
 $synthetic->register();
 $broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$activation = $broker->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0' ) );
+$activation = $broker->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0' ) );
 $before = $broker->diagnostics();
 foreach ( $GLOBALS['p0_2_hooks'] as $hook ) {
 	if ( 'update_plugins_synthetic.invalid' === $hook['hook'] ) {
@@ -191,12 +191,12 @@ $resolver = static function () use ( &$calls ): string {
 	return 'secret';
 };
 $before = $registrar->plugin(
-	'synthetic', $data['plugin'], 'acme/synthetic', '987654321',
+	$data['plugin'], 'acme/synthetic', '987654321', 'synthetic',
 	'stable', 'manual', $resolver
 );
 $before->register();
 $broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$broker->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0' ) );
+$broker->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0' ) );
 if ( $data['cutoff'] ) {
 	foreach ( $GLOBALS['p0_2_hooks'] as $hook ) {
 		if ( 'upgrader_package_options' === $hook['hook'] ) {
@@ -211,7 +211,7 @@ if ( $data['cutoff'] ) {
 	}
 }
 $after = $registrar->plugin(
-	'synthetic', $data['plugin'], 'acme/synthetic', '987654321',
+	$data['plugin'], 'acme/synthetic', '987654321', 'synthetic',
 	'stable', 'manual', $resolver
 );
 $after->register();
@@ -237,6 +237,7 @@ PHP;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
 		mkdir( $root . '/src', 0700, true );
 		copy( $source . '/bootstrap.php', $root . '/bootstrap.php' );
+		copy( $source . '/json-manifest.php', $root . '/json-manifest.php' );
 		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $source . '/src', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
 			if ( ! $file->isFile() || 'php' !== $file->getExtension() ) {
 				continue;
@@ -253,7 +254,7 @@ PHP;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
 		$runtime = (string) file_get_contents( $source . '/runtime.php' );
 		if ( $synthetic ) {
-			$needle      = "\n);\n\nreturn new class(";
+			$needle      = "\n\t);\n\n\treturn new class(";
 			$replacement = "\n" . $this->synthetic_catalog_entry() . $needle;
 			$runtime     = str_replace( $needle, $replacement, $runtime, $count );
 			self::assertSame( 1, $count, 'The synthetic fixture must replace exactly one catalog literal.' );
@@ -266,7 +267,7 @@ PHP;
 			'package_version'  => $version,
 			'php_floor'        => '8.2.0',
 			'runtime_file'     => 'runtime.php',
-			'runtime_protocol' => 14,
+			'runtime_protocol' => 15,
 			'wordpress_floor'  => '6.5.0',
 		);
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test. Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
@@ -379,7 +380,7 @@ PHP;
 	}
 
 	private function identity( string $root ): string {
-		$files = array( 'bootstrap.php', 'runtime.php' );
+		$files = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
 		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/src', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
 			if ( $file->isFile() && 'php' === $file->getExtension() ) {
 				$files[] = str_replace( '\\', '/', substr( $file->getPathname(), strlen( $root ) + 1 ) );

@@ -363,7 +363,7 @@ function ran_wp_release_updater_test_mixed_late_refusal( string $type, string $i
 	if ( ! wp_mkdir_p( $sibling_directory ) || false === file_put_contents( $sibling_file, "<?php\n/*\nPlugin Name: Broker sibling\nVersion: 1.0.0\nUpdate URI: https://github.com/exact-fixture/broker-sibling\n*/\n" ) ) {
 		throw new RuntimeException( 'Could not create the sibling plugin.' );
 	}
-	$sibling      = $registrar->plugin( 'github', $sibling_file, 'exact-fixture/broker-sibling', '102' );
+	$sibling      = $registrar->plugin( $sibling_file, 'exact-fixture/broker-sibling', '102', 'github' );
 	$branch_bytes = str_replace( 'Version: ' . $confirmation['installed_version'], 'Version: 8.0.0', $read_bytes( $header_file ) );
 	$host         = $registrar->with_operation_guard( static fn (): bool => true )->with_native_mutation_callbacks(
 		static function () use ( $header_file, $branch_bytes ): string {

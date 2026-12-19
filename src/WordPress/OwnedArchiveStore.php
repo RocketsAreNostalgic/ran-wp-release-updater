@@ -11,8 +11,7 @@ use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 final class OwnedArchiveStore {
 
 	/**
-	 * Copies a verified local archive into an updater-owned private directory, setting $failure_code
-	 * and $failure_reason to distinguish source identity/digest mismatches from local temp/I/O faults.
+	 * Copies a verified local archive into an updater-owned private directory.
 	 *
 	 * @param (\Closure(string,string): void)|null $on_allocate
 	 * @return array{directory:string,identity:array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int},path:string}|null
@@ -55,7 +54,7 @@ final class OwnedArchiveStore {
 
 		$temp_root = function_exists( 'get_temp_dir' ) ? get_temp_dir() : sys_get_temp_dir();
 		$directory = rtrim( $temp_root, '/\\' ) . DIRECTORY_SEPARATOR . 'ran-wp-release-updater-' . $suffix;
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an owned local directory or reject the copy.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create owned private directory.
 		if ( ! @mkdir( $directory, 0700 ) ) {
 			$failure_code   = 'acquisition_failed';
 			$failure_reason = 'temp_unwritable';
@@ -63,18 +62,18 @@ final class OwnedArchiveStore {
 		}
 		$path = $directory . DIRECTORY_SEPARATOR . 'package.zip';
 		$on_allocate?->__invoke( $path, $directory );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Keep native stream identity and access mode; failed opens follow the existing rejection and cleanup path.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Native read stream for verified local archive.
 		$input = @fopen( $source, 'rb' );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Keep native stream identity and access mode; failed opens follow the existing rejection and cleanup path.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusive native write stream for owned copy.
 		$output = @fopen( $path, 'x+b' );
 		if ( ! is_resource( $input ) || ! is_resource( $output ) ) {
 			$output_failed = ! is_resource( $output );
 			if ( is_resource( $input ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exact native stream owned by this operation; no WordPress filesystem abstraction applies.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close owned native stream.
 				fclose( $input );
 			}
 			if ( is_resource( $output ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exact native stream owned by this operation; no WordPress filesystem abstraction applies.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close owned native stream.
 				fclose( $output );
 			}
 			if ( ! $this->remove( $path, $directory ) ) {
@@ -90,7 +89,7 @@ final class OwnedArchiveStore {
 		$ok           = true;
 		$write_failed = false;
 		while ( ! feof( $input ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Read bounded bytes from the already opened native stream; existing type, length and identity checks govern acceptance.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Bounded read from owned native stream.
 			$chunk = fread( $input, 65536 );
 			if ( ! is_string( $chunk ) || ( '' === $chunk && ! feof( $input ) ) || strlen( $chunk ) > $target_size - $size ) {
 				$ok = false;
@@ -98,7 +97,7 @@ final class OwnedArchiveStore {
 			}
 			$length = strlen( $chunk );
 			for ( $written = 0; $written < $length; ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Complete short writes in the bounded loop; failed or zero-progress writes reject the copy.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Bounded write loop to owned native stream.
 				$result = fwrite( $output, substr( $chunk, $written ) );
 				if ( ! is_int( $result ) || 0 === $result ) {
 					$ok           = false;
@@ -111,12 +110,12 @@ final class OwnedArchiveStore {
 			hash_update( $context, $chunk );
 		}
 		fflush( $output );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exact native stream owned by this operation; no WordPress filesystem abstraction applies.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close owned native stream.
 		fclose( $input );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exact native stream owned by this operation; no WordPress filesystem abstraction applies.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close owned native stream.
 		fclose( $output );
 
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten permissions on the owned archive copy without rejecting ACL/setgid/Windows hosts.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort 0600 on owned copy.
 		@chmod( $path, 0600 );
 		$after = $this->stat_identity( $source, $descriptor, $target_size );
 		$copy  = $this->stat_identity( $path, $descriptor, $target_size );
@@ -154,20 +153,20 @@ final class OwnedArchiveStore {
 		$ok = true;
 		if ( is_string( $path ) && is_string( $directory ) && hash_equals( $directory . DIRECTORY_SEPARATOR . 'package.zip', $path ) ) {
 			clearstatcache( true, $path );
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect the exact cleanup entry type; leftover entries fail the post-removal check below.
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect exact cleanup entry type.
 			$entry = @lstat( $path );
 			if ( is_array( $entry ) ) {
 				if ( 0040000 === ( $entry['mode'] & 0170000 ) ) {
-					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the owned path natively and report failure via the boolean return.
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove owned path natively.
 					if ( ! @rmdir( $path ) ) {
 						$ok = false;
 					}
 				} else {
 					if ( 0100000 === ( $entry['mode'] & 0170000 ) ) {
-						// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable permissions on the regular owned copy before unlinking on Windows.
+						// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable mode before unlink on Windows.
 						@chmod( $path, 0600 );
 					}
-					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the owned archive copy natively and report failure via the boolean return.
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove owned archive copy natively.
 					if ( ! @unlink( $path ) ) {
 						$ok = false;
 					}
@@ -177,7 +176,7 @@ final class OwnedArchiveStore {
 		if ( is_string( $directory ) ) {
 			clearstatcache( true, $directory );
 			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the owned private directory natively and report failure via the boolean return.
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove owned private directory natively.
 				if ( ! @rmdir( $directory ) ) {
 					$ok = false;
 				}
@@ -242,7 +241,7 @@ final class OwnedArchiveStore {
 		if ( null === $target_sha256 || null === $target_size || ! $this->same_stat_identity( $path, $descriptor, $identity, $target_size ) ) {
 			return false;
 		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify the exact owned archive digest immediately before extraction; failed reads reject the archive.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify owned archive digest before extraction.
 		$hash = @hash_file( 'sha256', $path );
 		return is_string( $hash )
 			&& hash_equals( $target_sha256, $hash )

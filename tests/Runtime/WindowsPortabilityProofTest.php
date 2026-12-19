@@ -147,7 +147,7 @@ final class WindowsPortabilityProofTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
 		mkdir( $root, 0700, true );
 		$source = dirname( __DIR__, 2 );
-		foreach ( array( 'bootstrap.php', 'runtime.php' ) as $file ) {
+		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' ) as $file ) {
 			copy( $source . DIRECTORY_SEPARATOR . $file, $root . DIRECTORY_SEPARATOR . $file );
 		}
 		$this->copy_directory( $source . DIRECTORY_SEPARATOR . 'src', $root . DIRECTORY_SEPARATOR . 'src' );
@@ -163,7 +163,7 @@ final class WindowsPortabilityProofTest extends TestCase {
 					'package_version'  => $checked_in['package_version'],
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 14,
+					'runtime_protocol' => 15,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR
@@ -174,7 +174,7 @@ final class WindowsPortabilityProofTest extends TestCase {
 	}
 
 	private function identity( string $root ): string {
-		$files    = array( 'bootstrap.php', 'runtime.php' );
+		$files    = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
 		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . DIRECTORY_SEPARATOR . 'src', \FilesystemIterator::SKIP_DOTS ) );
 		foreach ( $iterator as $file ) {
 			if ( $file->isFile() && 'php' === $file->getExtension() ) {
@@ -225,9 +225,9 @@ $GLOBALS['wp_theme_directories'] = array($data['themes']);
 $GLOBALS['wp_version'] = '6.8.0';
 $registrar = require $data['package'] . '/bootstrap.php';
 $broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0'));
-$plugin = $registrar->plugin('github', $data['plugin'], 'acme/example-plugin', '123456789');
-$theme = $registrar->theme('github', $data['theme'], 'acme/example-theme', '987654321');
+$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
+$plugin = $registrar->plugin($data['plugin'], 'acme/example-plugin', '123456789', 'github');
+$theme = $registrar->theme($data['theme'], 'acme/example-theme', '987654321', 'github');
 $plugin->register();
 $theme->register();
 echo json_encode(array('activation' => $activation, 'hooks' => count($GLOBALS['windows_portability_hooks']), 'package' => $data['package'], 'plugin' => $plugin->status(), 'theme' => $theme->status()), JSON_THROW_ON_ERROR);

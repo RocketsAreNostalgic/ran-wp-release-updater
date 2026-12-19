@@ -9,14 +9,14 @@ use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
 /** Owns bounded WordPress HTTP metadata transport, redirect validation, and response projection for GitHub. */
 final class GitHubApiClient {
 
-	private const API_HOST   = 'api.github.com';
-	private const API_ORIGIN = 'https://' . self::API_HOST;
-	/** Timeout in seconds for GitHub JSON/text metadata API requests. */
-	private const HTTP_TIMEOUT        = 10;
-	private const RELEASE_ASSET_HOSTS = array(
-		'github-releases.githubusercontent.com',
-		'objects.githubusercontent.com',
-		'release-assets.githubusercontent.com',
+	private const API_HOST         = 'api.github.com';
+	private const API_ORIGIN       = 'https://' . self::API_HOST;
+	private const HTTP_TIMEOUT     = 10;
+	private const REDIRECT_ORIGINS = array(
+		'https://api.github.com',
+		'https://github-releases.githubusercontent.com',
+		'https://objects.githubusercontent.com',
+		'https://release-assets.githubusercontent.com',
 	);
 
 	/** @param null|callable():void $liveness_guard */
@@ -63,12 +63,12 @@ final class GitHubApiClient {
 			}
 
 			$redirect_reason = null;
-			$next_url        = self::validated_redirect_url( self::response_header( $response, 'location' ), $redirect_reason );
+			$next_url        = ReleaseDownloadTransport::validated_https_url( self::response_header( $response, 'location' ), self::REDIRECT_ORIGINS, $redirect_reason );
 			if ( null === $next_url ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 				throw new GitHubReleaseReadUnavailable( 'The GitHub redirect is unsafe.', 0, null, $redirect_reason ?? 'redirect_blocked' );
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
 			$next_host = strtolower( (string) parse_url( $next_url, PHP_URL_HOST ) );
 			if ( self::API_HOST !== $next_host ) {
 				$credentials_bound = false;
@@ -140,54 +140,11 @@ final class GitHubApiClient {
 			)
 		);
 		if ( is_wp_error( $response ) || ! is_array( $response ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new GitHubReleaseReadUnavailable( 'The GitHub request failed.', 0, null, ReleaseDownloadTransport::classify_transport_error( $response ) );
 		}
 		self::response_code( $response );
 		self::response_body( $response, $limit );
 		return $response;
-	}
-
-	/** Validates a GitHub API redirect Location against HTTPS, host allowlist, and signed-URL expiry. */
-	private static function validated_redirect_url( ?string $url, ?string &$reason = null ): ?string {
-		$reason = null;
-		if (
-			null === $url
-			|| '' === $url
-			|| strlen( $url ) > 4096
-			|| 1 === preg_match( '/[\x00-\x1f\x7f]/', $url )
-			|| ! function_exists( 'wp_http_validate_url' )
-			|| false === wp_http_validate_url( $url )
-		) {
-			$reason = 'redirect_blocked';
-			return null;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
-		$parts = parse_url( $url );
-		if (
-			! is_array( $parts )
-			|| 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
-			|| ! is_string( $parts['host'] ?? null )
-			|| isset( $parts['user'] )
-			|| isset( $parts['pass'] )
-			|| ( isset( $parts['port'] ) && 443 !== $parts['port'] )
-			|| isset( $parts['fragment'] )
-		) {
-			$reason = 'redirect_blocked';
-			return null;
-		}
-		$host = strtolower( $parts['host'] );
-		if (
-			false !== filter_var( $host, FILTER_VALIDATE_IP )
-			|| ( self::API_HOST !== $host && ! in_array( $host, self::RELEASE_ASSET_HOSTS, true ) )
-		) {
-			$reason = 'redirect_blocked';
-			return null;
-		}
-		if ( ReleaseDownloadTransport::signed_url_expired( (string) ( $parts['query'] ?? '' ) ) ) {
-			$reason = 'signed_url_expired';
-			return null;
-		}
-		return $url;
 	}
 }

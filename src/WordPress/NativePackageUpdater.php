@@ -31,6 +31,8 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
  * @phpstan-type TargetBinding array{allow_mutable_automatic_updates?:bool,canonical_repository_locator:string,canonical_update_uri:string,installed_package_identity:string,maximum_artifact_bytes:int,network_id:int,php_runtime_version:string,provider_code:string,release_channel:string,source_identity?:string,stable_repository_identity:string,target_type:string,theme_template:string,update_policy:string,wordpress_runtime_version:string}
  * @phpstan-type RejectedCandidate array{version:string,validation_code:string,reasons:list<string>}
  * @phpstan-type CheckFault array{code:string,reason:string,detail:?string,http_status:?int,retry_after:?int,reset_at:?int,remaining:?int,credential_present:?bool}
+ * @phpstan-type CheckReport array{status:string,reason:string,policy:string,relationship:string|null,installed_version:string|null,candidate_version:string|null,offered_version?:string|null,candidate_validation_code:string|null,offered:bool}
+ * @phpstan-type NativeStatus array{candidate_header_version:string|null,candidate_tag:string|null,candidate_validation_code:string|null,candidate_version:string|null,failure_code:string|null,installed_version:string|null,last_check:int|null,offered_release_identity:string|null,offered_version:string|null,relationship:string|null}
  */
 final class NativePackageUpdater {
 	private const LEGACY_TOKEN_PREFIX               = 'ran-wp-release-updater:v1:';
@@ -80,7 +82,7 @@ final class NativePackageUpdater {
 	private bool $queued_multi_run                      = false;
 	private bool $shutdown_scheduled                    = false;
 	/** @var list<string> */ private array $diagnostics = array();
-	/** @var array{candidate_header_version:string|null,candidate_tag:string|null,candidate_validation_code:string|null,candidate_version:string|null,failure_code:string|null,installed_version:string|null,last_check:int|null,offered_release_identity:string|null,offered_version:string|null,relationship:string|null} */
+	/** @var NativeStatus */
 	private array $status = array(
 		'candidate_header_version'  => null,
 		'candidate_tag'             => null,
@@ -325,7 +327,7 @@ final class NativePackageUpdater {
 	/** @param TargetBinding $facts */
 	private static function compute_binding_hash( array $facts ): ?string {
 		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Canonical JSON without WordPress filters.
 			return hash( 'sha256', json_encode( $facts, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
 		} catch ( \JsonException ) {
 			return null;
@@ -348,7 +350,7 @@ final class NativePackageUpdater {
 			return;
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
 		$host = parse_url( $this->update_uri, PHP_URL_HOST );
 		if ( ! is_string( $host ) || '' === $host ) {
 			return;
@@ -394,9 +396,9 @@ final class NativePackageUpdater {
 		if ( ! is_string( $candidate_uri ) || '' === $candidate_uri ) {
 			return;
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
 		$canonical_host = parse_url( $this->update_uri, PHP_URL_HOST );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
 		$raw_host = parse_url( $candidate_uri, PHP_URL_HOST );
 		if ( ! is_string( $canonical_host ) || '' === $canonical_host || ! is_string( $raw_host ) || '' === $raw_host ) {
 			return;
@@ -767,16 +769,7 @@ final class NativePackageUpdater {
 		);
 	}
 
-	/**
-	 * Host-requested authorisation of one exact release for this request: the same version as installed or newer,
-	 * or older only when $older_intended is exactly true, which the host passes after the operator confirmed it.
-	 *
-	 * The release is freshly inspected, bound and verified against the archive. Until a download
-	 * attempt consumes it, reads of the update check supply its offer; saves of the update check never keep it.
-	 * Another target's request, or a runtime that is not live, is returned unchanged.
-	 *
-	 * @return mixed Unchanged $result, or the offer report array for this target.
-	 */
+	/** Authorizes one exact verified release for this request (older only when $older_intended is true). */
 	public function filter_offer_release( mixed $result, mixed $target_type, mixed $installed_identity, mixed $release_identity, mixed $tag, mixed $older_intended = false ): mixed {
 		if ( $target_type !== $this->target_type || ! is_string( $installed_identity ) || ! hash_equals( $this->installed_identity, $installed_identity ) ) {
 			return $result;
@@ -1081,16 +1074,7 @@ final class NativePackageUpdater {
 		$this->exact_install = null;
 	}
 
-	/**
-	 * Host-requested release check that reports facts and never offers a release.
-	 *
-	 * Unlike filter_update(), `disabled` still discovers here. Nothing is written to
-	 * the WordPress update transient, no offer token is built and no install state is
-	 * touched. `forced-off` is blocked before any filesystem, lease or network work.
-	 * Another target's request, or a runtime that is not live, is returned unchanged.
-	 *
-	 * @return mixed Unchanged $result, or the check report array for this target.
-	 */
+	/** Read-only release check that reports facts without mutating transients or install state. */
 	public function filter_check_releases( mixed $result, mixed $target_type, mixed $installed_identity ): mixed {
 		if ( $target_type !== $this->target_type || ! is_string( $installed_identity ) || ! hash_equals( $this->installed_identity, $installed_identity ) ) {
 			return $result;
@@ -1118,7 +1102,7 @@ final class NativePackageUpdater {
 		}
 	}
 
-	/** @return array{status:string,reason:string,policy:string,relationship:string|null,installed_version:string|null,candidate_version:string|null,offered_version?:string|null,candidate_validation_code:string|null,offered:bool} */
+	/** @return CheckReport */
 	private function read_only_check(): array {
 		$reason           = 'unexpected_failure';
 		$check_id         = null;
@@ -1176,16 +1160,7 @@ final class NativePackageUpdater {
 		return $report;
 	}
 
-	/**
-	 * Host-requested single-target release check that updates only this target's cached offer.
-	 *
-	 * Unlike refresh() plus a full WordPress check, this never clears the whole site transient
-	 * or queries other targets. Eligible updates upsert only this target's key, definitive
-	 * up-to-date or rejected checks evict only this target while restoring checked[$id], and
-	 * failed or skipped checks leave the site transient untouched.
-	 *
-	 * @return mixed Unchanged $result, or the refresh report array for this target.
-	 */
+	/** Single-target release refresh that updates or evicts only this target's cached offer. */
 	public function filter_refresh_target( mixed $result, mixed $target_type, mixed $installed_identity ): mixed {
 		if ( $target_type !== $this->target_type || ! is_string( $installed_identity ) || ! hash_equals( $this->installed_identity, $installed_identity ) || ! $this->live() ) {
 			return $result;
@@ -1196,7 +1171,7 @@ final class NativePackageUpdater {
 		return $this->refresh_single_target();
 	}
 
-	/** @return array{status:string,reason:string,policy:string,relationship:string|null,installed_version:string|null,candidate_version:string|null,offered_version?:string|null,candidate_validation_code:string|null,offered:bool} */
+	/** @return CheckReport */
 	private function refresh_single_target(): array {
 		$this->authorized_offer         = null;
 		$this->authorized_fingerprint   = null;
@@ -1380,7 +1355,7 @@ final class NativePackageUpdater {
 
 	/**
 	 * @param RejectedCandidate|null $newest_rejection
-	 * @return array{status:string,reason:string,policy:string,relationship:string|null,installed_version:string|null,candidate_version:string|null,offered_version?:string|null,candidate_validation_code:string|null,offered:bool}
+	 * @return CheckReport
 	 */
 	private function check_report( string $reason, ?bool $offered = null, bool $clear_facts = false, ?array $newest_rejection = null ): array {
 		$saved = $this->status;
@@ -2733,7 +2708,7 @@ final class NativePackageUpdater {
 		$source            = rtrim( $source, '/\\' );
 		$registered_target = $allow_registered_plugin_path ? $this->registered_plugin_symlink_target( $source ) : null;
 		$inspect_directory = $registered_target ?? $source;
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Observe native filesystem identity without following a replacement abstraction; missing or changed facts fail existing validation.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Stat staged dir without warning leakage.
 		$directory = @lstat( $inspect_directory );
 		if (
 			! is_array( $directory )
@@ -2749,7 +2724,7 @@ final class NativePackageUpdater {
 			return null;
 		}
 
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the bounded staged header locally; unreadable content returns the existing metadata rejection.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded local staged header read.
 		$contents = @file_get_contents( $path, false, null, 0, 8192 );
 		if ( ! is_string( $contents ) ) {
 			return null;
@@ -3069,10 +3044,7 @@ final class NativePackageUpdater {
 		);
 	}
 	/**
-	 * Related to https://core.trac.wordpress.org/ticket/27365, which concerns
-	 * updater error returns rather than this Theme_Upgrader result-array read.
-	 * Before editing this area again, check the supported Core versions for an
-	 * upstream fix and remove this guard once that fix is qualified.
+	 * Guard Theme_Upgrader result-array error bridge (cf. Core #27365).
 	 *
 	 * @param array<string,mixed> $hook_extra
 	 */

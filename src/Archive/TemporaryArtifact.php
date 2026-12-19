@@ -93,15 +93,10 @@ final class TemporaryArtifact {
 	}
 
 	/**
-	 * Copy the verified bytes to a new caller-owned destination path and verify the written SHA-256 digest.
+	 * Copies verified bytes exclusively (`0600`) to a new destination path and re-verifies SHA-256.
 	 *
-	 * Rejects stream wrappers, existing paths, and symlinks (including dangling symlinks), creates
-	 * the destination exclusively with `0600` permissions on POSIX, verifies exact size and digest
-	 * through the open handle, and removes the destination on failure only if its file identity still
-	 * matches the file created by this call.
-	 *
-	 * @throws \InvalidArgumentException When the destination path is empty, contains a NUL byte, or uses a stream wrapper scheme.
-	 * @throws RuntimeException          When the copy, digest check, or an artifact custody guard fails.
+	 * @throws \InvalidArgumentException Invalid destination path or stream wrapper.
+	 * @throws RuntimeException          Copy, digest, or custody guard failure.
 	 */
 	public function copy_to( string $destination ): void {
 		if (
@@ -121,14 +116,14 @@ final class TemporaryArtifact {
 					if ( false !== self::run_silently( static fn (): array|false => lstat( $destination ) ) ) {
 						throw new RuntimeException( 'Unable to create artifact copy.' );
 					}
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the verified owned artifact read-only inside a scoped warning handler without requiring WordPress filesystem globals.
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Read verified local artifact directly.
 					$input = self::run_silently( static fn () => fopen( $path, 'rb' ) );
 					if ( ! is_resource( $input ) ) {
 						throw new RuntimeException( 'Unable to open verified artifact.' );
 					}
 					$output = false;
 					try {
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Create the caller destination exclusively with x+b so an existing file is never overwritten and hashing reads the open handle.
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusive x+b create for atomic destination custody.
 						$output = self::run_silently( static fn () => fopen( $destination, 'x+b' ) );
 						if ( ! is_resource( $output ) ) {
 							throw new RuntimeException( 'Unable to create artifact copy.' );
@@ -145,7 +140,7 @@ final class TemporaryArtifact {
 							throw new RuntimeException( 'Unable to verify created artifact copy.' );
 						}
 						$created_identity = $path_stat;
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten destination copy permissions before writing private archive bytes, tolerating Windows/ACL hosts.
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Tighten destination permissions to 0600 on POSIX.
 						self::run_silently( static fn (): bool => chmod( $destination, 0600 ) );
 						$tightened_stat = FileCustody::identity( $destination );
 						if (
@@ -174,7 +169,7 @@ final class TemporaryArtifact {
 
 						$closed = self::run_silently(
 							static function () use ( &$output ): bool {
-								// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close and verify the destination stream explicitly before completing the copy.
+								// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close destination stream explicitly.
 								$result = is_resource( $output ) ? fclose( $output ) : false;
 								$output = false;
 								return $result;
@@ -194,10 +189,10 @@ final class TemporaryArtifact {
 						$created_identity = $final_stat;
 					} finally {
 						if ( is_resource( $output ) ) {
-							// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release destination stream deterministically on failure.
+							// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close destination stream on failure.
 							self::run_silently( static fn (): bool => fclose( $output ) );
 						}
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release input stream deterministically.
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close input stream.
 						self::run_silently( static fn (): bool => fclose( $input ) );
 					}
 				}
@@ -219,14 +214,12 @@ final class TemporaryArtifact {
 	}
 
 	/**
-	 * Run a local filesystem operation under a scoped warning handler so host error handlers never leak warnings.
-	 *
 	 * @template T
 	 * @param \Closure(): T $operation
 	 * @return T|false
 	 */
 	private static function run_silently( \Closure $operation ): mixed {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped handler restored in finally keeps native filesystem warnings from host handlers.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped warning handler restored in finally.
 		set_error_handler( static fn (): bool => true );
 		try {
 			return $operation();
@@ -260,7 +253,7 @@ final class TemporaryArtifact {
 
 	private function assert_available(): void {
 		if ( $this->discard_attempted || ! $this->is_unchanged() ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Named integer guard code constant is internal failure data, not HTML output.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal integer error code.
 			throw new RuntimeException( 'The temporary archive is unavailable.', self::ERROR_UNAVAILABLE );
 		}
 	}
@@ -276,7 +269,7 @@ final class TemporaryArtifact {
 			$revocation = true;
 		}
 		if ( null !== $revocation ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Named integer guard code constant is internal failure data, not HTML output.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal integer error code.
 			throw new RuntimeException( 'The selected runtime is unavailable.', self::ERROR_RUNTIME_UNAVAILABLE );
 		}
 	}

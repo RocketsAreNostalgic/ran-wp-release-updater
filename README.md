@@ -4,7 +4,7 @@
 
 ---
 
-`rocketsarenostalgic/wp-release-updater` gives your WordPress plugin or theme updates through WordPress's own updater, wherever you publish your releases: GitHub, another Git host, a storage bucket such as S3 or R2, a private package registry, or your own server. GitHub Releases works out of the box. For any other host, you supply two functions.
+`rocketsarenostalgic/wp-release-updater` gives your WordPress plugin or theme updates through WordPress's own updater, wherever you publish your releases: GitHub Releases, a static JSON manifest on your server or S3/R2 bucket, another Git host, or a custom PHP provider object. GitHub Releases and static JSON manifests work out of the box.
 
 It's a Composer library that you bundle in your plugin or theme. [Booster](https://github.com/RocketsAreNostalgic/ran-booster) uses it too, but you don't need Booster.
 
@@ -12,7 +12,7 @@ It's in beta. Use a tagged version, and test a full update of your own plugin or
 
 ## What it does
 
-- **Updates from any HTTPS release host.** You write one function that lists your releases and one that describes a single release. The updater does the downloading and the checks, and WordPress installs it.
+- **Updates from any HTTPS release host.** GitHub Releases and static JSON manifests (`json_manifest()`) work out of the box; for custom APIs, pass a plain PHP object to `with_source()` or two functions to `with_release_source()`. The updater does the downloading and the checks, and WordPress installs it.
 - **Shows updates in the usual places:** **Plugins**, **Themes**, and **Dashboard → Updates**.
 - **Checks each release before and after install:** right repository, safe ZIP, matching version and headers, and a verified installed package.
 - **Coexists across plugins.** When several plugins bundle different versions, the newest copy that suits the site's PHP and WordPress handles them all.
@@ -59,22 +59,19 @@ Require `bootstrap.php` in your plugin's main file before `plugins_loaded`, then
 $registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 $release_updater = $registrar->plugin(
-    provider: 'github',
     plugin_file: __FILE__,
     repository: 'acme/example-plugin',
-    repository_id: '123456789',
-    channel: 'stable',
-    update_policy: 'manual'
+    repository_id: '123456789'
 );
 
 $release_updater->register();
 ```
 
-`repository_id` is GitHub's numeric repository ID as a string. `register()` doesn't contact GitHub; WordPress checks on its normal schedule. For a theme, use `$registrar->theme(...)`.
+`repository_id` is GitHub's numeric repository ID as a string. `provider` defaults to `'github'`, `channel` to `'stable'`, and `update_policy` to `'manual'`. `register()` doesn't contact GitHub; WordPress checks on its normal schedule. For a theme, use `$registrar->theme(...)`.
 
-### Releases anywhere else
+### Releases from a static JSON manifest (S3, R2, CDN, or your own server)
 
-Set `Update URI` in your plugin's header to a page on your own host, such as `https://releases.example.com/acme/example-plugin`. Then pass your two functions to `with_release_source()`. This outline shows where they go, and offers no updates until you fill them in:
+Set `Update URI` in your plugin's header to a canonical URL on the manifest's origin (for example `https://releases.example.com/acme/example-plugin`), then pass your manifest URL to `json_manifest()`:
 
 ```php
 <?php
@@ -82,31 +79,20 @@ Set `Update URI` in your plugin's header to a page on your own host, such as `ht
 $registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 $release_updater = $registrar
-    ->with_release_source(
-        source_identity: 'acme-releases',
-        web_origin: 'https://releases.example.com',
-        list_releases: static fn (array $conditional): array => array(
-            'ok'         => true,
-            'candidates' => array(),
-        ),
-        resolve_release: static fn (string $release_identity, ?string $expected_tag): array => array(
-            'ok'   => false,
-            'code' => 'release_unavailable',
-        )
+    ->json_manifest(
+        manifest_url: 'https://releases.example.com/acme/example-plugin/releases.json',
+        allowed_download_origins: array( 'https://cdn.example.com' )
     )
     ->plugin(
-        provider: 'custom',
         plugin_file: __FILE__,
         repository: 'acme/example-plugin',
-        repository_id: 'pkg-example-plugin',
-        channel: 'stable',
-        update_policy: 'manual'
+        repository_id: 'pkg-example-plugin'
     );
 
 $release_updater->register();
 ```
 
-[Using another release host](docs/other-hosts.md) has a complete example to copy. For either kind of host, [Integrating the release updater](docs/integration.md) covers the release ZIP, the settings, and what to check when no update appears.
+Need a custom API (GitLab, Bitbucket, Gitea, or a private registry)? [Using another release host](docs/other-hosts.md) covers `json_manifest()`, reusable plain-PHP provider objects via `with_source()`, and inline closures via `with_release_source()`. For any host, [Integrating the release updater](docs/integration.md) covers the release ZIP, settings, IDE/PHPStan stubs, and troubleshooting. Manager plugins integrating the control filters and prospective API start at [Controlling updates from a manager plugin](docs/controlling-updates.md).
 
 ## Before you rely on it
 

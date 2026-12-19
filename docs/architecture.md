@@ -72,7 +72,9 @@ Keeping those lifetimes separate is more important than giving the release updat
 
 ## Provider authority
 
-The release updater ships a sealed catalogue of built-in providers. Consumers choose a provider code through `plugin()`, `theme()`, or the request-local `releases()` source; they can't add adapter classes or provider loaders to that catalogue. To use another host, pass two functions to `with_release_source()` for one target. See [Using another release host](other-hosts.md).
+The release updater ships a sealed catalogue of built-in providers alongside lazy and host-supplied release sources. Consumers choose `'github'` (the default) through `plugin()`, `theme()`, or `releases()`, bind the built-in lazy-loaded static JSON manifest source through `json_manifest()`, or bind a custom host through `with_source()` / `with_release_source()` for one target; they can't add adapter classes or provider loaders to the sealed catalogue. See [Using another release host](other-hosts.md).
+
+`json-manifest.php` is a symbol-free root factory (declaring zero classes, interfaces, traits, enums, constants, or named functions) that is loaded only when a consumer calls `json_manifest()`. IDE/PHPStan type stubs live in `stubs/` and are never loaded at runtime.
 
 GitHub Releases is currently the only built-in provider. Provider-specific code owns GitHub repository identity, credentials, HTTP classification, release/asset identity, redirect rules and acquisition behaviour. The rest of the lifecycle consumes the provider-neutral `ReleaseAdapter` contract.
 
@@ -99,6 +101,19 @@ The first valid bootstrap establishes the request-local broker. Other physical c
 Different package versions are therefore expected to coexist. A newer copy can be ignored when its environment floor is not satisfied and an older compatible copy can be selected instead. The integrity boundary is narrower: physical copies that claim the same package version must agree on the runtime revision, protocol-incompatible copies fail closed, and a copy arriving after activation cannot replace the already selected authority.
 
 This mechanism lets downstream plugins/themes update the dependency independently while preventing separate bundled versions from competing for WordPress lifecycle authority.
+
+### 1.x frozen ABI boundaries and prefix-safe coexistence
+
+The `1.x` line freezes six wire and runtime boundaries at `runtime_protocol` `15` so independent `1.x` copies coexist safely across upgrades and downgrades:
+
+1. **Bootstrap & manifest:** `bootstrap.php` entrypoint and `runtime-copy.json` (`package_revision`, `package_version`, `php_floor`, `runtime_file`, `runtime_protocol: 15`, `wordpress_floor`), plus regular-file presence of `json-manifest.php`.
+2. **Broker global & ABI:** The request-local broker global and `RequestBroker`'s frozen 10-method public ABI (`protocol_version`, `register_candidate`, `activate`, `register_target`, `release_source`, `has_registered_target`, `target_status`, `target_diagnostics`, `refresh_target`, `diagnostics`). Unprefixed copies share `$GLOBALS['ran_wp_release_updater_v1_broker']`; Strauss/PHP-Scoper namespace-prefixed copies automatically bind a prefix-scoped key `$GLOBALS['ran_wp_release_updater_v1_broker_' . hash('sha256', RequestBroker::class)]` and never unset another class family's broker.
+3. **Selected-root handoff:** `runtime.php` receiving the broker's selected state and failure observer and returning the `boot` / `register_target` / `release_source` handoff object.
+4. **Registrar & handles:** Unified `plugin()`, `theme()`, and `releases()` signatures (required target arguments first, trailing optional `?string $provider = null`), `with_source()`, `json_manifest()`, `with_release_source()`, `with_allow_mutable_automatic_updates()`, `with_operation_guard()`, `with_native_mutation_callbacks()`, `with_descriptor_admission()`, `has_registered_target()`, and `diagnostics()`, plus the `TargetHandle` and `ReleaseSourceHandle` methods.
+5. **WordPress hooks & control filters:** `update_plugins_<host>`, `update_themes_<host>`, and the `ran_wp_release_updater_*_v1` control and observation hooks.
+6. **Sealed value & failure contracts:** `IdentityDescriptor`, `ProspectiveReleaseInspection`, `TemporaryArtifact`, `ReleaseRejection`, and the closed `ReleaseFailure` code and fault-reason sets.
+
+Any future breaking major line (`2.x`) will live in an isolated `RAN\WPReleaseUpdater\V2\*` namespace with its own `$GLOBALS['ran_wp_release_updater_v2_broker']` global so `1.x` and `2.x` bundled copies coexist in the same WordPress request without conflict.
 
 ## `rocketsarenostalgic/updater-support`
 

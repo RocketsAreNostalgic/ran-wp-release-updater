@@ -308,7 +308,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => '8.2.0',
-						'runtime_protocol'  => 14,
+						'runtime_protocol'  => 15,
 						'wordpress_version' => '6.8.0',
 					)
 				)
@@ -387,12 +387,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => PHP_VERSION,
-						'runtime_protocol'  => 14,
+						'runtime_protocol'  => 15,
 						'wordpress_version' => '6.8.0',
 					)
 				)['code']
 			);
-			$source              = $registrar->releases( 'github', 'plugin', 'owner/repository', '99' );
+			$source              = $registrar->releases( 'plugin', 'owner/repository', '99', 'github' );
 			$invalid_conditional = $source->list( array( 'etag' => 'invalid' ) );
 			self::assertSame( 'invalid_configuration', $invalid_conditional['code'] );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
@@ -451,10 +451,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 'release_unavailable', $source->inspect( '7', 'v1.2.3' )['code'] );
 			$calls   = 0;
 			$private = $registrar->releases(
-				'github',
 				'plugin',
 				'owner/repository',
 				'99',
+				'github',
 				'stable',
 				static function () use ( &$calls ): string {
 					++$calls;
@@ -484,14 +484,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => PHP_VERSION,
-						'runtime_protocol'  => 14,
+						'runtime_protocol'  => 15,
 						'wordpress_version' => '6.8.0',
 					)
 				)['code']
 			);
 			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
 			$archive = $this->prospective_archive( $header );
-			$source  = $registrar->releases( 'github', 'plugin', 'owner/repository', '99' );
+			$source  = $registrar->releases( 'plugin', 'owner/repository', '99', 'github' );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $source->inspect( '7', 'v1.2.3' );
@@ -513,7 +513,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 'release_changed', $changed['code'] );
 			self::assertSame( 'complete', $changed['cleanup_status'] );
 			self::assert_all_temporary_paths_absent();
-			$theme                          = $registrar->releases( 'github', 'theme', 'owner/repository', '99' );
+			$theme                          = $registrar->releases( 'theme', 'owner/repository', '99', 'github' );
 			$invalid                        = 'not-a-zip';
 			$release                        = $this->release( 7, 'v1.2.3' );
 			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $invalid );
@@ -1960,8 +1960,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.json_decode_json_decode -- Read exact local manifest bytes without WordPress filesystem initialization; native JSON preserves the manifest contract.
 			$copy = json_decode( (string) file_get_contents( $root . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
 			self::assertIsArray( $copy );
-			self::assertSame( 14, $copy['runtime_protocol'] );
-			self::assertSame( 14, ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class ) )->newInstanceWithoutConstructor()->protocol_version() );
+			self::assertSame( 15, $copy['runtime_protocol'] );
+			self::assertSame( 15, ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class ) )->newInstanceWithoutConstructor()->protocol_version() );
 			$methods = array();
 			foreach ( ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class ) )->getMethods( \ReflectionMethod::IS_PUBLIC ) as $method ) {
 				if ( ! $method->isConstructor() ) {
@@ -4469,7 +4469,7 @@ PHP;
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed the WordPress version consumed by the isolated public runtime fixture.
 			$GLOBALS['wp_version'] = '6.8.0';
 			$registrar             = require dirname( __DIR__, 2 ) . '/bootstrap.php';
-			$source                = $registrar->releases( 'github', $package_type, 'owner/repository', '99', 'stable', $credentials, 52428800 );
+			$source                = $registrar->releases( $package_type, 'owner/repository', '99', 'github', 'stable', $credentials, 52428800 );
 			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
 			if ( 'active' !== $broker->diagnostics()['state'] ) {
@@ -4478,7 +4478,7 @@ PHP;
 					$broker->activate(
 						array(
 							'php_version'       => PHP_VERSION,
-							'runtime_protocol'  => 14,
+							'runtime_protocol'  => 15,
 							'wordpress_version' => '6.8.0',
 						)
 					)['code']

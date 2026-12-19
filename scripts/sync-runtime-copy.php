@@ -33,7 +33,7 @@ function ran_wp_release_updater_sync_runtime_copy( string $root, array $argument
 		return 1;
 	}
 
-	$files = array( 'bootstrap.php', 'runtime.php' );
+	$files = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
 	foreach ( $files as $entrypoint ) {
 		$entrypoint_path = $root . '/' . $entrypoint;
 		if ( is_link( $entrypoint_path ) || ! is_file( $entrypoint_path ) || ! is_readable( $entrypoint_path ) ) {

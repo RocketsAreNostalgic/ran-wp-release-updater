@@ -30,11 +30,11 @@ $credentials = 0;
 $registrar = require $data['bootstrap'];
 $resolver = static function () use (&$credentials): string { ++$credentials; return 'credential'; };
 $handle = 'plugin' === $data['type']
-	? $registrar->plugin('github', $data['installed'], 'acme/example', '123456789', 'stable', 'manual', $resolver)
-	: $registrar->theme('github', $data['installed'], 'acme/example', '123456789', 'stable', 'manual', $resolver);
+	? $registrar->plugin($data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual', $resolver)
+	: $registrar->theme($data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual', $resolver);
 $registered = $handle->register();
 $activation = $GLOBALS['ran_wp_release_updater_v1_broker']->activate(
-	array('php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0')
+	array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0')
 );
 $before = $handle->status();
 $hook_name = 'plugin' === $data['type'] ? 'update_plugins_github.com' : 'update_themes_github.com';
@@ -80,13 +80,13 @@ PHP,
 		$result = $this->probe(
 			<<<'PHP'
 $registrar = require $data['bootstrap'];
-$handle    = $registrar->plugin( 'github', $data['installed'], 'acme/example', '123456789', 'stable', 'manual' );
+$handle    = $registrar->plugin( $data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual' );
 $handle->register();
 $broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
 $broker->activate(
 	array(
 		'php_version'       => PHP_VERSION,
-		'runtime_protocol'  => 14,
+		'runtime_protocol'  => 15,
 		'wordpress_version' => '6.8.0',
 	)
 );
@@ -170,12 +170,12 @@ PHP,
 $credentials = 0;
 $registrar = require $data['bootstrap'];
 $handle = $registrar->plugin(
-	'github', $data['installed'], 'acme/example', '123456789', 'stable', 'manual',
+	$data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual',
 	static function () use (&$credentials): string { ++$credentials; return 'credential'; }
 );
 $handle->register();
 $GLOBALS['ran_wp_release_updater_v1_broker']->activate(
-	array('php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0')
+	array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0')
 );
 $answers = array();
 foreach ($GLOBALS['p03_hooks'] as $registered) {
@@ -299,9 +299,10 @@ PHP,
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
 		mkdir( $copy, 0700, true );
 		copy( $source . '/bootstrap.php', $copy . '/bootstrap.php' );
+		copy( $source . '/json-manifest.php', $copy . '/json-manifest.php' );
 		copy( $source . '/runtime.php', $copy . '/runtime.php' );
 		$this->copy_directory( $source . '/src', $copy . '/src' );
-		$files    = array( 'bootstrap.php', 'runtime.php' );
+		$files    = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
 		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $copy . '/src', \FilesystemIterator::SKIP_DOTS ) );
 		foreach ( $iterator as $file ) {
 			if ( $file->isFile() && 'php' === $file->getExtension() ) {
@@ -323,7 +324,7 @@ PHP,
 					'package_version'  => '0.1.0-beta.3',
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 14,
+					'runtime_protocol' => 15,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR

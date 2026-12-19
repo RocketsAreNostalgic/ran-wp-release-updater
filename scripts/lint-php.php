@@ -8,7 +8,9 @@ $root = dirname( __DIR__ );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $paths = array(
 	$root . '/bootstrap.php',
+	$root . '/json-manifest.php',
 	$root . '/runtime.php',
+	$root . '/stubs',
 	$root . '/src',
 	$root . '/scripts',
 	$root . '/tests',

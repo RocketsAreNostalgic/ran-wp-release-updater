@@ -16,12 +16,9 @@ Require `bootstrap.php` and call `register()` at top level in your plugin's main
 $registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 $release_updater = $registrar->plugin(
-    provider: 'github',
     plugin_file: __FILE__,
     repository: 'acme/example-plugin',
-    repository_id: '123456789',
-    channel: 'stable',
-    update_policy: 'manual'
+    repository_id: '123456789'
 );
 
 $release_updater->register();
@@ -33,7 +30,6 @@ For an active theme, put the equivalent call in `functions.php` (for example `wp
 $registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 $release_updater = $registrar->theme(
-    provider: 'github',
     stylesheet_file: __DIR__ . '/style.css',
     repository: 'acme/example-theme',
     repository_id: '987654321'
@@ -54,13 +50,13 @@ An inactive theme doesn't run its own PHP, so register it from an active plugin 
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `provider` | `string` | required | `'github'`, or your own lowercase code (starts with `a–z`, up to 32 letters, digits, `_`, or `-`) with `with_release_source()`. |
 | `plugin_file` / `stylesheet_file` | `string` | required | Absolute path to your plugin's main `.php` file or theme's `style.css`. |
 | `repository` | `string` | required | Repository locator (`owner/repo` on GitHub; up to 512 bytes for custom sources). |
 | `repository_id` | `string` | required | Stable repository ID as a string (GitHub's numeric ID, not `owner/repo`). |
+| `provider` | `?string` | `null` | Defaults to `'github'` when unbound, `'json_manifest'` for `json_manifest()`, or the bound source's identity for `with_source()` / `with_release_source()`. |
 | `channel` | `string` | `'stable'` | `'stable'` or `'prerelease'`. |
 | `update_policy` | `string` | `'manual'` | `'manual'`, `'automatic'`, `'forced-off'`, or `'disabled'`. |
-| `credentials` | `?callable` | `null` | Request-local callback returning `?string` token. Must be `null` with `with_release_source()`. |
+| `credentials` | `?callable` | `null` | Request-local callback returning `?string` token. Must be `null` with `json_manifest()`, `with_source()`, or `with_release_source()`. |
 | `maximum_artifact_bytes` | `int` | `52428800` | Maximum compressed ZIP size in bytes (50 MiB). |
 
 A plugin or theme folder that's a version-control checkout is never overwritten.
@@ -83,7 +79,6 @@ Pass a `credentials` callback when declaring a private GitHub repository in your
 
 ```php
 $release_updater = $registrar->plugin(
-    provider: 'github',
     plugin_file: __FILE__,
     repository: 'acme/example-plugin',
     repository_id: '123456789',
@@ -134,6 +129,7 @@ example-plugin/
     └── rocketsarenostalgic/
         └── wp-release-updater/
             ├── bootstrap.php
+            ├── json-manifest.php
             ├── runtime.php
             ├── runtime-copy.json
             └── src/
@@ -228,6 +224,13 @@ Set `php-version` to the version in your `Requires PHP` header. A ZIP built on a
 Copy any extra plugin directories (such as `includes/` or `assets/`) into `$STAGE/$PLUGIN_SLUG/` in the `cp` line, and make sure the ZIP contains no symlinks.
 
 To check that it worked, open the release on GitHub and confirm that one `example-plugin-<version>.zip` is attached. Download it and run `unzip -l example-plugin-<version>.zip` to confirm that every entry starts with `example-plugin/` and includes `vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php`.
+
+## IDE and PHPStan support
+
+Because `bootstrap.php` returns an anonymous registrar object without loading runtime classes before election, the package ships dev-only type stubs under `stubs/`:
+
+- `stubs/ide-stubs.php` declares `RAN\WPReleaseUpdater\V1\Stub\Registrar`, `TargetHandle`, `ReleaseSourceHandle`, and `ReleaseSourceObject`. IDEs pick up `@var \RAN\WPReleaseUpdater\V1\Stub\Registrar` directly from `bootstrap.php`.
+- Include `vendor/rocketsarenostalgic/wp-release-updater/stubs/phpstan-extension.neon` in your `phpstan.neon` so PHPStan Level 8 types `$registrar = require '.../bootstrap.php';` and every chained handle method with zero runtime cost (`stubs/` is never loaded at runtime and doesn't need to be shipped in your release ZIP).
 
 ## Why isn't an update offered?
 

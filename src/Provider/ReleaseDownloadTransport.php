@@ -129,46 +129,34 @@ final class ReleaseDownloadTransport {
 	): TemporaryArtifact {
 		list( $current_url, $current_origin, $headers, $credential_present ) = self::prepare_hop1_request( $download );
 
-		$path             = null;
-		$initial_identity = null;
+		$origins  = $download['allowed_origins'];
+		$redirect = $download['redirect_origins'];
+		$max_red  = $download['max_redirects'];
+		$path     = null;
+		$initial  = null;
 		try {
-			list( $path, $initial_identity ) = self::allocate_temp_file( $filename );
-			$response                        = self::stream_download(
-				$current_url,
-				$current_origin,
-				$download['allowed_origins'],
-				$download['redirect_origins'],
-				$download['max_redirects'],
-				$headers,
-				$maximum_artifact_bytes,
-				$path,
-				$assert_live
-			);
-			$status                          = self::response_code( $response );
-			$rate_limit                      = self::classify_rate_limit( $response );
+			list( $path, $initial ) = self::allocate_temp_file( $filename );
+			$response               = self::stream_download( $current_url, $current_origin, $origins, $redirect, $max_red, $headers, $maximum_artifact_bytes, $path, $assert_live );
+			$status                 = self::response_code( $response );
+			$rate_limit             = self::classify_rate_limit( $response );
 			if ( $rate_limit['limited'] ) {
 				$failure = self::rate_limit_failure( $status, $rate_limit, $credential_present );
 				throw $failure;
 			}
 			self::require_http_success( $status, false, $credential_present );
-			list( $identity, $sha256 ) = self::verify_downloaded_file(
-				$path,
-				$maximum_artifact_bytes,
-				$expected_size,
-				$expected_sha256
-			);
+			list( $identity, $sha256 ) = self::verify_downloaded_file( $path, $maximum_artifact_bytes, $expected_size, $expected_sha256 );
 			$assert_live();
 			return new TemporaryArtifact( $path, $sha256, $identity, $liveness_guard );
 		} catch ( \Throwable $exception ) {
-			if ( is_string( $path ) && is_array( $initial_identity ) ) {
-				$clean = self::remove_temp_file( $path, $initial_identity );
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			if ( is_string( $path ) && is_array( $initial ) ) {
+				$clean = self::remove_temp_file( $path, $initial );
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 				throw self::post_allocation_failure( $exception, $clean );
 			}
 			if ( $exception instanceof ReleaseFailure ) {
 				throw $exception;
 			}
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
 		}
 	}
@@ -189,11 +177,11 @@ final class ReleaseDownloadTransport {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
 		if ( $identity['size'] > $maximum_artifact_bytes ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw ReleaseFailure::rejected( 'asset_too_large', $identity['size'] . ' bytes, limit ' . $maximum_artifact_bytes );
 		}
 		if ( null !== $expected_size && $identity['size'] !== $expected_size ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw ReleaseFailure::rejected( 'download_size_mismatch', 'downloaded ' . $identity['size'] . ' bytes, expected ' . $expected_size );
 		}
 		$sha256 = hash_file( 'sha256', $path );
@@ -286,20 +274,12 @@ final class ReleaseDownloadTransport {
 			$status >= 500 && $status <= 599 => array( 'operation_failed', 'http_5xx' ),
 			default => array( 'operation_failed', 'response_invalid' ),
 		};
-		$failure = new ReleaseFailure(
-			$code,
-			null,
-			'not_applicable',
-			null,
-			null,
-			null,
-			array(),
-			array(
-				'reason'             => $reason,
-				'http_status'        => $status,
-				'credential_present' => $credential_present,
-			)
+		$fault   = array(
+			'reason'             => $reason,
+			'http_status'        => $status,
+			'credential_present' => $credential_present,
 		);
+		$failure = new ReleaseFailure( $code, fault: $fault );
 		throw $failure;
 	}
 
@@ -401,7 +381,7 @@ final class ReleaseDownloadTransport {
 			throw new ReleaseFailure( 'operation_failed', null, $clean ? 'complete' : 'failed' );
 		}
 		try {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten temporary file permissions without rejecting Windows/ACL/setgid hosts.
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort 0600 on private temp file.
 			@chmod( $path, 0600 );
 		} catch ( \Throwable ) {
 			clearstatcache( true, $path );
@@ -441,13 +421,13 @@ final class ReleaseDownloadTransport {
 		if ( 0 === $stat['size'] ) {
 			return;
 		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Truncate the verified local stream target in place before following a redirect.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Truncate verified local stream before redirect.
 		$handle = @fopen( $filename, 'r+b' );
 		if ( ! is_resource( $handle ) ) {
 			throw new RuntimeException( 'The stream target cannot be reset.' );
 		}
 		try {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Confirm the opened descriptor matches the verified regular file before truncating in place.
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify opened descriptor before truncate.
 			$open = @fstat( $handle );
 			if (
 				! is_array( $open )
@@ -614,7 +594,7 @@ final class ReleaseDownloadTransport {
 		try {
 			$auth = $authorize( $url );
 		} catch ( \Throwable $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new ReleaseFailure( 'credential_unavailable', null, 'not_applicable', $exception, fault: array( 'reason' => 'credential_resolver_failed' ) );
 		}
 		if ( null === $auth || array() === $auth ) {
@@ -692,44 +672,25 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
+	 * @internal Shared HTTPS URL, origin allowlist, and signed-URL expiry check.
 	 * @param list<string>|null $allowed_origins
 	 */
-	private static function validated_https_url( #[\SensitiveParameter] ?string $url, ?array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
+	public static function validated_https_url( #[\SensitiveParameter] ?string $url, ?array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
 		$reason = null;
-		if (
-			null === $url
-			|| '' === $url
-			|| strlen( $url ) > 4096
-			|| 1 === preg_match( '/[\x00-\x1f\x7f]/', $url )
-			|| str_contains( $url, '\\' )
-		) {
+		if ( null === $url || '' === $url || strlen( $url ) > 4096 || 1 === preg_match( '/[\x00-\x1f\x7f]/', $url ) || str_contains( $url, '\\' )
+			|| ( $require_wp_safe_url && ( ! function_exists( 'wp_http_validate_url' ) || false === wp_http_validate_url( $url ) ) ) ) {
 			$reason = 'redirect_blocked';
 			return null;
 		}
-		if ( $require_wp_safe_url && ( ! function_exists( 'wp_http_validate_url' ) || false === wp_http_validate_url( $url ) ) ) {
-			$reason = 'redirect_blocked';
-			return null;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
 		$parts = parse_url( $url );
-		if (
-			! is_array( $parts )
-			|| 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
-			|| ! is_string( $parts['host'] ?? null )
-			|| isset( $parts['user'] )
-			|| isset( $parts['pass'] )
-			|| ( isset( $parts['port'] ) && 443 !== $parts['port'] )
-			|| isset( $parts['fragment'] )
-		) {
+		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || ! is_string( $parts['host'] ?? null )
+			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || ( isset( $parts['port'] ) && 443 !== $parts['port'] ) || isset( $parts['fragment'] ) ) {
 			$reason = 'redirect_blocked';
 			return null;
 		}
 		$origin = CanonicalUpdateUri::canonicalize_origin( 'https://' . $parts['host'] );
-		if ( null === $origin ) {
-			$reason = 'redirect_blocked';
-			return null;
-		}
-		if ( null !== $allowed_origins && ! in_array( $origin, $allowed_origins, true ) ) {
+		if ( null === $origin || ( null !== $allowed_origins && ! in_array( $origin, $allowed_origins, true ) ) ) {
 			$reason = 'redirect_blocked';
 			return null;
 		}
@@ -741,7 +702,7 @@ final class ReleaseDownloadTransport {
 	}
 
 	private static function url_origin( #[\SensitiveParameter] string $url ): ?string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
 		$host = parse_url( $url, PHP_URL_HOST );
 		return is_string( $host ) ? CanonicalUpdateUri::canonicalize_origin( 'https://' . $host ) : null;
 	}
