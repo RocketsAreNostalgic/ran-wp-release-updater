@@ -4,23 +4,26 @@
 
 ---
 
-`rocketsarenostalgic/wp-release-updater` gives your WordPress plugin or theme updates from its published releases, through WordPress's own updater. It's a Composer library that comes inside Booster. You can also bundle it in your own plugin or theme, without Booster, and publish updates from GitHub Releases or another host.
+`rocketsarenostalgic/wp-release-updater` gives your WordPress plugin or theme updates through WordPress's own updater, wherever you publish your releases: GitHub, another Git host, a storage bucket such as S3 or R2, a private package registry, or your own server. GitHub Releases works out of the box. For any other host, you supply two functions.
+
+It's a Composer library that you bundle in your plugin or theme. [Booster](https://github.com/RocketsAreNostalgic/ran-booster) uses it too, but you don't need Booster.
 
 It's in beta. Use a tagged version, and test a full update of your own plugin or theme before you ship it.
 
 ## What it does
 
-- Shows updates in the usual places: **Plugins**, **Themes** and **Dashboard → Updates**.
-- Checks each release before WordPress touches any files: that it came from the right repository, the ZIP is safe, and its version and headers match. It checks the installed package afterward.
-- Works when several plugins bundle different versions of it. The newest copy that suits the site's PHP and WordPress handles them all.
-- Supports private repositories and hosts other than GitHub. It can also read releases without installing them.
+- **Updates from any HTTPS release host.** You write one function that lists your releases and one that describes a single release. The updater does the downloading and the checks, and WordPress installs it.
+- **Shows updates in the usual places:** **Plugins**, **Themes**, and **Dashboard → Updates**.
+- **Checks each release before and after install:** right repository, safe ZIP, matching version and headers, and a verified installed package.
+- **Coexists across plugins.** When several plugins bundle different versions, the newest copy that suits the site's PHP and WordPress handles them all.
+- **Supports private repositories** and reading releases without installing them.
 
 ## Requirements and install
 
 - PHP 8.2 or newer, with the `hash`, `json`, and `zip` extensions
-- WordPress 6.5 or newer, on a single site (multisite is not supported at this time)
-- WordPress must be able to write files itself (its `direct` filesystem method)
-- Composer 2 to build your ZIP; the sites that install it don't need Composer
+- WordPress 6.5 or newer, on a single site (multisite isn't supported at this time)
+- WordPress's `direct` filesystem method
+- Composer 2 to build your ZIP; sites installing it don't need Composer
 
 Require a tagged beta:
 
@@ -28,11 +31,11 @@ Require a tagged beta:
 composer require rocketsarenostalgic/wp-release-updater:^1.0@beta
 ```
 
-Include `vendor/rocketsarenostalgic/wp-release-updater` in the ZIP you publish. Composer's autoloader doesn't load this library, so your plugin loads its `bootstrap.php` directly, as shown below.
+Include `vendor/rocketsarenostalgic/wp-release-updater` in your release ZIP. Composer's autoloader doesn't load this library; require `bootstrap.php` directly as shown below.
 
 ## Quick start: plugin
 
-Give your plugin a `Version`, and an `Update URI` that points to its repository:
+Give your plugin's main file a `Version` and a canonical `Update URI`:
 
 ```php
 <?php
@@ -46,7 +49,9 @@ Give your plugin a `Version`, and an `Update URI` that points to its repository:
  */
 ```
 
-Load `bootstrap.php` from your plugin's main file before `plugins_loaded`, then register it:
+### Releases on GitHub
+
+Require `bootstrap.php` in your plugin's main file before `plugins_loaded`, then register it:
 
 ```php
 <?php
@@ -65,28 +70,65 @@ $release_updater = $registrar->plugin(
 $release_updater->register();
 ```
 
-`repository_id` is GitHub's numeric ID for the repository, written as a string. `register()` doesn't contact GitHub; WordPress checks for updates on its normal schedule. For a theme, use `$registrar->theme(...)`.
+`repository_id` is GitHub's numeric repository ID as a string. `register()` doesn't contact GitHub; WordPress checks on its normal schedule. For a theme, use `$registrar->theme(...)`.
 
-To publish an update, attach one ready-to-install ZIP to a GitHub release. [Integrating the release updater](docs/integration.md) covers the ZIP, every setting, private repositories and status checks.
+### Releases anywhere else
+
+Set `Update URI` in your plugin's header to a page on your own host, such as `https://releases.example.com/acme/example-plugin`. Then pass your two functions to `with_release_source()`. This outline shows where they go, and offers no updates until you fill them in:
+
+```php
+<?php
+
+$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
+
+$release_updater = $registrar
+    ->with_release_source(
+        source_identity: 'acme-releases',
+        web_origin: 'https://releases.example.com',
+        list_releases: static fn (array $conditional, bool $asset_binding): array => array(
+            'ok'         => true,
+            'candidates' => array(),
+        ),
+        resolve_release: static fn (string $release_identity, ?string $expected_tag): array => array(
+            'ok'   => false,
+            'code' => 'release_unavailable',
+        )
+    )
+    ->plugin(
+        provider: 'custom',
+        plugin_file: __FILE__,
+        repository: 'acme/example-plugin',
+        repository_id: 'pkg-example-plugin',
+        channel: 'stable',
+        update_policy: 'manual'
+    );
+
+$release_updater->register();
+```
+
+[Using another release host](docs/other-hosts.md) has a complete example to copy. For either kind of host, [Integrating the release updater](docs/integration.md) covers the release ZIP, the settings, and what to check when no update appears.
 
 ## Before you rely on it
 
-- **Automatic updates need more than `update_policy: 'automatic'`.** By default, only releases that GitHub marks as immutable install automatically, because files in other releases can be replaced later. People can still install those by hand.
-- **GitHub's Source code downloads don't work.** They aren't built for installing, so the updater only accepts a ZIP you attached yourself.
-- **Other hosts need some code.** GitHub is the only host built in. For another one, write a source and pass it to `with_release_source()`. See [Release-source API](docs/release-sources.md).
-- **Sites that use FTP or SSH to write files get no updates.** The updater does nothing there, and doesn't ask for a password.
-- **Git checkouts are never overwritten.** If the plugin or theme folder contains `.git`, `.svn`, `.hg` or `.bzr`, the update is refused so local work isn't lost. You can't turn this off.
+- **Automatic updates need more than `update_policy: 'automatic'`.** By default, only immutable releases install automatically, because files in other releases can be replaced later. On GitHub, turn on immutable releases for the repository. People can still install the others by hand.
+- **Custom hosts have transport and sign-in limits.** Origins and downloads must use HTTPS on the standard port with a full host name, the source and each release need stable IDs, and download sign-in supports only `Authorization` (`Bearer`, `Basic`, or `token`) and `Private-Token` headers.
+- **GitHub's Source code downloads don't work.** The updater accepts only a ZIP you attached yourself.
+- **FTP and SSH sites get no updates.** The updater stays passive and never asks for credentials.
+- **Git checkouts are never overwritten.** Folders containing `.git`, `.svn`, `.hg`, or `.bzr` are always refused.
 - **ZIPs can be up to 50 MiB (52,428,800 bytes).** Set `maximum_artifact_bytes` if yours is larger.
-- **It can't protect a site from its own code.** Any other plugin on the site can still change the installed files.
+- **It can't protect a site from its own code.** Other PHP on the site can still change installed files.
 
 ## Where next
 
 | If you want to | Start here |
 | --- | --- |
 | Add updates to your plugin or theme | [Integrating the release updater](docs/integration.md) |
-| Read releases without installing them, or use another host | [Release-source API](docs/release-sources.md) |
+| Publish releases from a host other than GitHub | [Using another release host](docs/other-hosts.md) |
+| List, inspect, or download releases without installing them | [Release-source API](docs/release-sources.md) |
+| Control updates or listen to hooks from a manager plugin | [Controlling updates from a manager plugin](docs/controlling-updates.md) |
+| Look up a status, diagnostic, or error code | [Failure codes](docs/failure-codes.md) |
 | See how the parts fit together | [Architecture and package relationships](docs/architecture.md) |
-| Run the tests | [Testing](docs/testing.md) |
+| Run the tests | [Testing](docs/testing.md) and [Testing on a WordPress site](docs/testing-on-wordpress.md) |
 | Install releases with Booster | [RAN Booster](https://github.com/RocketsAreNostalgic/ran-booster) |
 | Ask a question | [Support](https://github.com/RocketsAreNostalgic/.github/blob/main/SUPPORT.md) |
 | Report a bug, suggest a change, or work on the code | [Contributing](CONTRIBUTING.md) |

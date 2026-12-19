@@ -1,0 +1,259 @@
+# Controlling updates from a manager plugin
+
+**Release updater technical documentation** · Rockets Are Nostalgic
+
+---
+
+Use this guide if your plugin manages updates for other plugins or themes, as [Booster](https://github.com/RocketsAreNostalgic/ran-booster) does. It shows how to check for releases, offer or install an exact one, refuse an operation, bring your own lock, and listen to what happens. If you only want updates for your own plugin or theme, you need [Integrating the release updater](integration.md) instead.
+
+## Shared rules for control filters
+
+Five WordPress filters let your plugin drive an already registered target. Follow these rules for all five:
+
+- **You check permissions.** None of these filters verify WordPress user capabilities or nonces. Authorize the current user and verify nonces before calling `apply_filters()`.
+- **Pass `null` as the first argument, and check for `null` back.** Only the matching live target answers. A `null` return means nothing answered (unregistered target, inactive handle, or runtime unavailable)—treat it as unavailable, never as up to date or succeeded.
+- **Check whether a target is registered** after `after_setup_theme` (priority `PHP_INT_MAX`) with `$registrar->has_registered_target(string $target_type, string $installed_package_identity): bool`. It returns `false` before activation or if the target isn't active.
+
+## Check without offering
+
+Use `ran_wp_release_updater_check_releases_v1` inside your authorized admin action (for example an `admin_post_*` or REST callback after `after_setup_theme`) behind a manual "Check releases" control—including for `disabled` targets, which skip discovery during WordPress's normal update check:
+
+```php
+$report = apply_filters(
+    'ran_wp_release_updater_check_releases_v1',
+    null,
+    'plugin',
+    'package/package.php'
+);
+```
+
+For a theme, pass `'theme'` and its stylesheet directory slug. To verify it worked, confirm `is_array($report)` and check `$report['status']` and `$report['reason']`.
+
+| Key | Value |
+| --- | --- |
+| `status` | `'succeeded'`, `'rejected'`, `'skipped'`, or `'failed'`. |
+| `reason` | Check reason (`newer_release_observed`, `no_newer_candidate`, `no_candidates`, `candidate_rejected`, `candidate_not_eligible`, `policy_forced_off`, `runtime_busy`, or a failure reason). |
+| `policy` | Target's `update_policy`. |
+| `relationship` | `'newer'`, `'same'`, `'older'`, `'invalid'`, or `null`. |
+| `installed_version`, `candidate_version` | Validated version string (max 64 bytes) or `null`. |
+| `candidate_validation_code` | Validation code or `null`. |
+| `offered` | Always `false`. |
+
+- **What it changes:** Discovers afresh using provider metadata only (zero ZIP downloads), emits `check_started_v1` and `check_completed_v1`/`v2` (except on `runtime_busy` or `null`), and marks the target type as operation-started after identity and `forced-off` checks. Run it only after targets are registered.
+- **What it never changes:** Never writes or deletes `update_plugins`/`update_themes`, never creates an offer or download token, takes no database lock, and leaves `$handle->status()['native']` untouched.
+- **Policy behavior:** Runs for `disabled`, `manual`, and `automatic`. `forced-off` stays blocked (`status: 'skipped'`, `reason: 'policy_forced_off'`, zero network or filesystem work).
+- **Not an offer:** `status: 'succeeded'` with `reason: 'newer_release_observed'` means a newer manually eligible release exists, not that WordPress can install it. Don't expose this filter to unauthenticated or high-frequency paths.
+
+## Refresh one target's cached offer
+
+`$handle->refresh()` deletes the whole `update_plugins` or `update_themes` site transient, forcing WordPress to query WordPress.org and every other plugin or theme. To refresh only one target, call `ran_wp_release_updater_refresh_target_v1`:
+
+```php
+$report = apply_filters(
+    'ran_wp_release_updater_refresh_target_v1',
+    null,
+    'plugin',
+    'package/package.php'
+);
+```
+
+It returns the same 8 keys as `check_releases_v1` plus `offered_version` (`?string`), and sets `offered` to `true` only when an eligible metadata offer was written to the site transient. To verify it worked, confirm `is_array($report)` and check `$report['status']` and `$report['offered']`. Note that rate limits appear in `$report['reason']` as `release_list_failed` or `candidate_inspection_failed` (read `check_completed_v2` for `rate_limited`).
+
+- **What it changes:** Only this target's entry in `update_plugins` or `update_themes`, as the table below shows. It checks release metadata without downloading a ZIP, and emits the check hooks. It also cancels a release you authorized with `offer_release_v1` but haven't installed yet.
+- **What it never changes:** Never calls `delete_site_transient()`. On `policy_disabled`, `policy_forced_off`, `runtime_busy`, rate limits, or transient provider errors, leaves the site transient untouched.
+
+| Result | What happens to this target's cached offer |
+| --- | --- |
+| `update_available` | The new offer is written. |
+| `no_candidates`, `no_newer_candidate`, `candidate_rejected`, `candidate_not_eligible` | Any old offer is removed. |
+| `search_exhausted`, with an offer already cached | That exact release is checked again. The offer stays if the release is still valid, or if the check hits a temporary error. It's removed if the release is invalid, withdrawn, or no longer newer. This doesn't mean the package is up to date. |
+
+## Offer one exact release
+
+WordPress's native checks offer only the newest release that's newer than installed. To let `Plugin_Upgrader` or `Theme_Upgrader` install a chosen release—such as a same-version release, a specific newer release, or a downgrade—authorize it for the current request with `ran_wp_release_updater_offer_release_v1`:
+
+```php
+$report = apply_filters(
+    'ran_wp_release_updater_offer_release_v1',
+    null,
+    'plugin',
+    'package/package.php',
+    $release_identity,
+    $tag,
+    $older_intended
+);
+```
+
+`$older_intended` is optional and defaults to `false`. Same-version and newer releases are admitted either way; an older release requires literal `true` (anything else returns `release_older`).
+
+**Warn the operator before passing `$older_intended: true`:** database migrations made by the newer version aren't undone, WordPress's next update check will offer the newest release again, and older releases may still be refused if they lack required headers or assurance facts.
+
+`disabled` and `forced-off` targets always refuse; enforce any extra downgrade policy yourself.
+
+An answering target returns `status` (`'authorized'` or `'refused'`), `code` (`'release_authorized'` or a [refusal code](failure-codes.md#exact-offer-and-exact-install-codes)), `version`, and `relationship` (`'newer'`, `'same'`, `'older'`, or `null`). Confirm `$report['status'] === 'authorized'` and `$report['code'] === 'release_authorized'` before calling `Plugin_Upgrader` or `Theme_Upgrader` in the same request.
+
+- **What it changes:** Freshly inspects the release, downloads, validates, and discards the ZIP once, then injects the offer when the `update_plugins` or `update_themes` site transient is read in this request.
+- **What it never changes:** The offer lasts for this request and is never stored. It's never installed automatically. The call takes no database lock and leaves `$handle->status()['native']` unchanged. If other code saves the update transient during this request, WordPress's ordinary offer for this target can disappear until the next check.
+- **Single use:** Every download attempt for the target consumes the authorization (even if refused), a new call replaces it, and `refresh()` clears it.
+
+## Install one exact release synchronously
+
+When your plugin needs to run the upgrade and know whether it finished before returning, load WordPress's admin filesystem and upgrader files (`wp-admin/includes/file.php` and `wp-admin/includes/class-wp-upgrader.php`), authorize the operator, and call `ran_wp_release_updater_install_exact_release_v1`:
+
+```php
+$report = apply_filters(
+    'ran_wp_release_updater_install_exact_release_v1',
+    null,
+    'plugin',
+    'package/package.php',
+    $release_identity,
+    $tag,
+    $listed_version,
+    $older_intended
+);
+```
+
+For a theme, pass `'theme'` and its stylesheet directory slug. Pass `$release_identity`, `$tag`, and three-part `$listed_version` from the same listing entry; only literal `true` allows an older release.
+
+### Binding operator confirmation
+
+When the operator confirmed a specific asset and installed version, call `ran_wp_release_updater_install_confirmed_release_v1` with an eighth argument:
+
+```php
+$report = apply_filters(
+    'ran_wp_release_updater_install_confirmed_release_v1',
+    null,
+    'plugin',
+    'package/package.php',
+    $release_identity,
+    $tag,
+    $listed_version,
+    $older_intended,
+    array(
+        'artifact_identity' => $artifact_identity,
+        'artifact_sha256'   => $artifact_sha256,
+        'installed_version' => $installed_version,
+    )
+);
+```
+
+Bind all three values to your authorized request. If any value differs before or during install (including verifying `artifact_sha256` against downloaded bytes for digestless custom sources), the call fails with `confirmation_changed` so the operator must review current values.
+
+### Reading the exact-install report
+
+| Key | Values |
+| --- | --- |
+| `status` | `'installed'`, `'refused'`, `'failed'`, or `'pending'`. |
+| `code` | `'update_completed'` on verified success, or a [failure code](failure-codes.md#exact-offer-and-exact-install-codes). |
+| `version`, `relationship` | Inspected version and relationship to installed, or `null`. |
+| `finalization_pending` | `bool` (`true` when shutdown finalization is still pending). |
+| `finalization` | `null` before finalization, or `['commit', 'host_completion', 'lease', 'archive_cleanup']`. |
+
+`finalization` values:
+
+| Field | Values |
+| --- | --- |
+| `commit` | `'completed'`, `'failed'`, or `'not_attempted'` |
+| `host_completion` | `'completed'`, `'failed'`, or `'not_applicable'` |
+| `lease` | `'released'`, `'failed'`, or `'not_held'` |
+| `archive_cleanup` | `'clean'` or `'failed'` |
+
+**Only `status === 'installed'` with `code === 'update_completed'` is success.** Everything else is not success:
+
+- `refused` stopped before WordPress touched files (missing upgrader classes return `wordpress_unavailable`; policy, working copy, or busy checks refuse early).
+- `failed` ran after WordPress started, or hit a post-commit error (`archive_cleanup_failed`, `host_completion_failed`, `lease_release_failed`, `install_commit_failed`). A completed `commit` can accompany a later cleanup or lease failure—verify your own host state before claiming clean completion.
+- `pending` (`backup_restore_pending` or an interrupted invocation) means WordPress Core's backup restoration or the updater's finalization still runs at shutdown.
+
+What it changes: acquires and verifies the ZIP into private custody, runs WordPress's `Plugin_Upgrader::bulk_upgrade()` or `Theme_Upgrader::upgrade()` with output buffered (no response flushing) and async translation updates deferred, verifies the installed destination and headers, and cleans up custody. WordPress Core owns temporary backup, rollback, and `.maintenance` mode.
+
+## Guarding operations, custom locks, and candidate admission
+
+Each modifier method returns a cloned registrar. Keep that clone and pass the exact same callable references (`===`) across duplicate registrations.
+
+### Refuse operations when authority changes
+
+```php
+$guarded = $registrar->with_operation_guard(
+    static fn (): bool => my_manager_is_active()
+);
+```
+
+Works with `plugin()`, `theme()`, and `releases()`. Your guard must return literal `true`; `false`, any other type, or an exception fails closed (blocking update checks, auto-updates, downloads, and `releases()` calls). Bind it to your current request authority—including for anonymous operations.
+
+### Bring your own mutation lock
+
+```php
+$locked = $registrar
+    ->with_operation_guard($operation_allowed)
+    ->with_native_mutation_callbacks($begin, $complete);
+```
+
+Both callbacks must be supplied as a pair and require `with_operation_guard()`. When set, your plugin owns installation-wide locking instead of the updater's standalone `auto_updater.lock`:
+
+- **`$begin(string $target_type, string $installed_identity): string`** runs after staged-package verification, right before WordPress changes installed files. Atomically acquire your lock, recheck authority, durably record uncertainty, and return an opaque owner tag (1–191 non-whitespace, non-control bytes). Returning anything else or throwing refuses mutation (retain any written marker for recovery).
+- **`$complete(string $owner_tag, string $target_type, string $installed_identity, string $outcome): void`** runs at most once after verification and archive cleanup, using the original `$owner_tag` even if the operation guard later fails. `$outcome` is `'verified_success'` only when Core's install result, lock, installed headers/destination, and archive cleanup all passed; otherwise `'uncertain'`. Clear your recovery marker only on `'verified_success'` or protected recovery—process termination can prevent `$complete` from running, so elapsed time alone can't clear it.
+
+### Allow or refuse candidates with `with_descriptor_admission()`
+
+Attach a candidate policy to any `plugin()` or `theme()` target (works for standalone plugins too, in your main plugin file before `plugins_loaded`):
+
+```php
+$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
+
+$release_updater = $registrar
+	->with_descriptor_admission(
+		static function ( \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor $descriptor ): bool {
+			$facts = $descriptor->to_array();
+			return true === version_compare( $facts['version'], '2.0.0', '<' );
+		}
+	)
+	->plugin(
+		provider: 'github',
+		plugin_file: __FILE__,
+		repository: 'acme/example-plugin',
+		repository_id: '123456789',
+		update_policy: 'manual'
+	);
+
+$release_updater->register();
+```
+
+Your callback is called again at discovery, cached-offer reuse, acquisition, staging, and final verification. Return literal `true` to admit; any other value or exception rejects the candidate. Don't cache an earlier acceptance as authority for a later update.
+
+`$descriptor->to_array()` provides: `provider_code`, `target_type`, `installed_package_identity`, `repository_locator`, `repository_identity`, `canonical_update_uri`, `channel`, `release_identity`, `tag`, `version`, `prerelease`, `commit_identity`, `artifact_identity`, `artifact_filename`, `artifact_size`, `artifact_sha256`, `assurance_facts`, and `fingerprint`.
+
+## Reading the last native update outcome
+
+`$handle->status()['native']['last_native_outcome']` keeps the most recent install attempt's outcome in memory for the current request (`null` until an attempt runs or when the handle is inactive; never written to `wp_options`):
+
+| Key | Value |
+| --- | --- |
+| `outcome` | `'verified_success'`, `'uncertain'`, or a [native failure code](failure-codes.md#native-install-and-wp_error-codes). |
+| `source` | `'wordpress'` for an attributable WordPress Core error, or `'release_updater'`. |
+| `wordpress_code` | Screened foreign `WP_Error` code (up to 64 chars) or `null`. |
+| `release_identity`, `version` | Release attempted. |
+| `last_observed_step` | `'archive_admitted'`, `'extraction_admitted'`, `'staging_verified'`, `'install_result_captured'`, `'completion_observed'`, or `null`. |
+| `recorded_at` | Unix timestamp in seconds. |
+
+`last_observed_step` shows the last step seen, not proof it succeeded, and `'uncertain'` never proves WordPress rolled back.
+
+## Observation hooks
+
+Register listeners with `add_action()` during normal plugin bootstrap:
+
+| Hook | When it fires | Payload keys | Listener exceptions |
+| --- | --- | --- | --- |
+| `ran_wp_release_updater_check_started_v1` | Before discovery on native checks, `check_releases_v1`, and `refresh_target_v1` (not on `refresh()`, plugin info, or reused snapshots). | `check_id` (32-char hex), `network_id`, `blog_id`, `target_type`, `installed_identity`, `provider_code`, `repository_identity`, `channel`, `binding_hash` (correlation only, not authority). | Propagate and abort execution. |
+| `ran_wp_release_updater_check_completed_v1` | After a started check finishes. | 1st arg: `check_id`, `status`, `reason`, `relationship`, `installed_version`, `candidate_version`, `offered_version`, `candidate_validation_code`. Optional 2nd arg: `bool $rate_limited`. Optional 3rd arg: `list<string> $rejections` (up to 16 codes when `status === 'rejected'`). | Propagate and abort execution. |
+| `ran_wp_release_updater_check_completed_v2` | Alongside `check_completed_v1`. | All 8 `v1` keys + `rejections` (`list<string>`) + `fault` (`null` or `['code', 'reason', 'detail', 'http_status', 'retry_after', 'reset_at', 'remaining', 'credential_present']`). Preserves underlying failure causes, `search_exhausted`, and `not_modified` (`status: 'skipped'`). | Propagate and abort execution. |
+| `ran_wp_release_updater_operation_failed_v1` | On native install hook failures (`upgrader_pre_download` through `upgrader_install_package_result`) and archive/lease cleanup failures (`stage: 'cleanup'`). Pre-WordPress exact-install refusals return in the exact-install report instead. | `target_type`, `installed_identity`, `stage` (`admission`, `acquire`, `verify`, `install`, `cleanup`), `failure_code`, `reason`, `detail`, `wordpress_code`, `fault`. | Caught and suppressed. |
+| `ran_wp_release_updater_runtime_failed_v1` | On bootstrap, candidate registration, runtime selection, load, handoff, target fault, or release-source creation failure. | `stage`, `code`, `reason`, `detail`, `target_type`, `submission_id`. | Caught and suppressed. |
+
+**Check listeners must not throw.** Handle errors inside your listener instead of letting exceptions escape, and tolerate missing start/completion pairs or process termination. Escape any `detail` string before output.
+
+## Where next
+
+- [Failure codes](failure-codes.md): every status, check, install, exact-install, and runtime failure code.
+- [Integrating the release updater](integration.md): registration, settings, headers, and release ZIPs.
+- [Using another release host](other-hosts.md): connect a custom host with `with_release_source()`.
+- [Release-source API](release-sources.md): list, inspect, and download releases without installing them.
