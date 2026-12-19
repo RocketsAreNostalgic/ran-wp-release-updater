@@ -50,12 +50,8 @@ composer install
 composer check
 ```
 
-On a Mac, set PHP's `memory_limit` to `1G` in `php.ini`, and use the real path of your
-temporary folder, or two of the tests fail:
-
-```sh
-TMPDIR="$(cd "$TMPDIR" && pwd -P)" composer check
-```
+If `composer standards` runs out of memory (common with PHP's default `128M` limit on a
+Mac), raise `memory_limit` to `512M` or `1G` in `php.ini`.
 
 Both this and `pnpm check` need a network connection, because they look up known security
 problems in our dependencies. If you change JavaScript or a workflow, also run:
@@ -78,9 +74,8 @@ the commands for smaller checks, and what the tests don't prove.
   `composer check` fails if they differ. Change them there, update the version here, and
   run `composer sync:updater-support`.
 - **Update the content fingerprint.** If you change `bootstrap.php`, `runtime.php`, or any
-  PHP in `src/`, `package_revision` in `runtime-copy.json` has to change too. No command
-  does it yet, but `composer check` fails if it's wrong, and shows the right value as
-  the expected one.
+  PHP in `src/`, run `composer sync:runtime-copy` to update `package_revision` in
+  `runtime-copy.json`. `composer check` fails if it's stale.
 - **Test namespace.** Tests go in `RAN\WPReleaseUpdater\V1\Tests`.
 
 These rules are the same in every RAN Booster package:

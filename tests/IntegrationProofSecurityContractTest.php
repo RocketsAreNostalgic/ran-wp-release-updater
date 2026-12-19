@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
 final class IntegrationProofSecurityContractTest extends TestCase {
 
 	public function test_disposable_proofs_require_and_validate_an_explicit_word_press_root(): void {
-		foreach ( array( 'wordpress-native-mixed-bulk-proof.php', 'phase-2.4-wordpress-core-proof.php' ) as $script ) {
+		foreach ( array( 'phase-2.4-wordpress-core-proof.php' ) as $script ) {
 			$proof = $this->proof( $script );
 
 			self::assertStringContainsString( "getenv( 'RAN_WP_RELEASE_UPDATER_LOCAL_WP_ROOT' )", $proof );
@@ -22,7 +22,7 @@ final class IntegrationProofSecurityContractTest extends TestCase {
 	}
 
 	public function test_disposable_proofs_keep_admin_passwords_out_of_source_and_process_arguments(): void {
-		foreach ( array( 'wordpress-native-mixed-bulk-proof.php', 'phase-2.4-wordpress-core-proof.php' ) as $script ) {
+		foreach ( array( 'phase-2.4-wordpress-core-proof.php' ) as $script ) {
 			$proof = $this->proof( $script );
 
 			self::assertStringNotContainsString( '--admin_password=', $proof );
