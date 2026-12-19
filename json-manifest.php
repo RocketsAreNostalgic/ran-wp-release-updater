@@ -13,9 +13,9 @@ use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
 
 return static function (
-	string $manifest_url,
+	#[SensitiveParameter] string $manifest_url,
 	array $allowed_download_origins,
-	?Closure $credentials,
+	#[SensitiveParameter] ?Closure $credentials,
 	string $repository_id,
 	?string $effective_details_url
 ): ?array {
@@ -91,7 +91,7 @@ return static function (
 		}
 	}
 
-	$valid_token  = static fn ( mixed $v ): bool => is_string( $v ) && 1 === preg_match( '/\A[\x21-\x7E]{1,4096}\z/D', $v );
+	$valid_token  = static fn ( #[SensitiveParameter] mixed $v ): bool => is_string( $v ) && 1 === preg_match( '/\A[\x21-\x7E]{1,4089}\z/D', $v );
 	$err          = static function ( string $code, string $reason, ?int $http = null, ?int $retry = null, ?bool $cred = null ): array {
 		$fault = array_filter(
 			array(
@@ -112,7 +112,7 @@ return static function (
 		}
 		return $out;
 	};
-	$is_presigned = static function ( string $query ): bool {
+	$is_presigned = static function ( #[SensitiveParameter] string $query ): bool {
 		foreach ( explode( '&', $query ) as $pair ) {
 			$name = strtolower( rawurldecode( explode( '=', $pair, 2 )[0] ) );
 			if ( str_starts_with( $name, 'x-amz-' ) || str_starts_with( $name, 'x-goog-' )
@@ -241,7 +241,7 @@ return static function (
 		? $item['asset_id']
 		: ( is_string( $item['id'] ?? null ) && is_string( $item['filename'] ?? null ) ? 'manifest:' . hash( 'sha256', $item['id'] . "\0" . $item['filename'] ) : null );
 
-	$authorize = null === $credentials ? null : static function ( string $url ) use ( $manifest_host, $credentials, $valid_token, $is_presigned ): ?array {
+	$authorize = null === $credentials ? null : static function ( #[SensitiveParameter] string $url ) use ( $manifest_host, $credentials, $valid_token, $is_presigned ): ?array {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Verify exact same-origin match before attaching Hop-1 Bearer auth.
 		$u = parse_url( $url );
 		if ( ! is_array( $u ) || 'https' !== strtolower( (string) ( $u['scheme'] ?? '' ) ) || isset( $u['port'] )
@@ -285,7 +285,7 @@ return static function (
 					'details_url'           => array_key_exists( 'details_url', $item ) ? $item['details_url'] : $effective_details_url,
 					'expected_asset_names'  => is_string( $item['filename'] ?? null ) ? array( $item['filename'] ) : array(),
 					'artifact_identity'     => $asset_id( $item ),
-					'artifact_sha256'       => array_key_exists( 'sha256', $item ) ? $item['sha256'] : null,
+					'artifact_sha256'       => $item['sha256'] ?? null,
 				);
 				if ( array_key_exists( 'draft', $item ) ) {
 					$candidate['draft'] = $item['draft'];
@@ -330,11 +330,11 @@ return static function (
 					'tag'                 => $item['tag'] ?? null,
 					'prerelease'          => array_key_exists( 'prerelease', $item ) ? $item['prerelease'] : false,
 					'details_url'         => array_key_exists( 'details_url', $item ) ? $item['details_url'] : $effective_details_url,
-					'commit_identity'     => array_key_exists( 'commit_identity', $item ) ? $item['commit_identity'] : null,
+					'commit_identity'     => $item['commit_identity'] ?? null,
 					'artifact_filename'   => $item['filename'] ?? null,
 					'artifact_identity'   => $asset_id( $item ),
-					'artifact_size'       => array_key_exists( 'size', $item ) ? $item['size'] : null,
-					'artifact_sha256'     => array_key_exists( 'sha256', $item ) ? $item['sha256'] : null,
+					'artifact_size'       => $item['size'] ?? null,
+					'artifact_sha256'     => $item['sha256'] ?? null,
 					'assurance_facts'     => array(
 						'publication_immutable' => false,
 						'provenance_verified'   => false,

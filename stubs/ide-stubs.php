@@ -37,9 +37,9 @@ interface Registrar {
 	 * @param list<string> $allowed_download_origins
 	 */
 	public function json_manifest(
-		string $manifest_url,
+		#[\SensitiveParameter] string $manifest_url,
 		array $allowed_download_origins = array(),
-		?callable $credentials = null,
+		#[\SensitiveParameter] ?callable $credentials = null,
 		?string $canonical_update_uri = null
 	): self;
 
@@ -50,7 +50,7 @@ interface Registrar {
 		?string $provider = null,
 		string $channel = 'stable',
 		string $update_policy = 'manual',
-		?callable $credentials = null,
+		#[\SensitiveParameter] ?callable $credentials = null,
 		mixed $maximum_artifact_bytes = 52428800
 	): TargetHandle;
 
@@ -61,7 +61,7 @@ interface Registrar {
 		?string $provider = null,
 		string $channel = 'stable',
 		string $update_policy = 'manual',
-		?callable $credentials = null,
+		#[\SensitiveParameter] ?callable $credentials = null,
 		mixed $maximum_artifact_bytes = 52428800
 	): TargetHandle;
 
@@ -71,7 +71,7 @@ interface Registrar {
 		string $repository_id,
 		?string $provider = null,
 		string $channel = 'stable',
-		?callable $credentials = null,
+		#[\SensitiveParameter] ?callable $credentials = null,
 		mixed $maximum_artifact_bytes = 52428800
 	): ReleaseSourceHandle;
 

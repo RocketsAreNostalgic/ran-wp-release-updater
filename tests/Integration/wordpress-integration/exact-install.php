@@ -375,7 +375,7 @@ function ran_wp_release_updater_test_mixed_late_refusal( string $type, string $i
 			$observed->completions[] = array( $owner, $kind, $package, $outcome );
 		}
 	);
-	$target       = $host->$type( 'github', $header_file, 'exact-fixture/offer-target', '101' );
+	$target       = $host->$type( $header_file, 'exact-fixture/offer-target', '101', 'github' );
 	if ( ! $target->register() || ! $sibling->register() ) {
 		throw new RuntimeException( 'The mixed-copy targets did not register.' );
 	}

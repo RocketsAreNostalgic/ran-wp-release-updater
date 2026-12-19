@@ -98,7 +98,10 @@ final class RuntimeCopySelector {
 			}
 		}
 		$this->regular_file( $root, 'bootstrap.php' );
-		$this->regular_file( $root, 'json-manifest.php' );
+		$manifest_path = $root . DIRECTORY_SEPARATOR . 'json-manifest.php';
+		if ( file_exists( $manifest_path ) || is_link( $manifest_path ) ) {
+			$this->regular_file( $root, 'json-manifest.php' );
+		}
 		$runtime = $this->regular_file( $root, 'runtime.php' );
 		foreach (
 			array(

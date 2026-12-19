@@ -790,8 +790,9 @@ function ran_wp_release_updater_test_consumer_archives( string $source, string $
 			. "\$credentials = static function (): ?string { ++\$GLOBALS['ran_updater_credential_calls']['" . $type . "']; return null; };\n"
 			. "\$phase = 'plugin' === '" . $type . "' ? getenv('RAN_UPDATER_METADATA_CACHE_PHASE') : false;\n"
 			. "\$policy = in_array(\$phase, array('write', 'warm', 'historical', 'incompatible', 'install'), true) ? 'automatic' : 'manual';\n"
-			. "\$GLOBALS['ran_updater_" . $type . "_handle'] = \$registrar->" . $type . "('github', " . $entry
-			. ", 'fixture/neutral-" . $type . "', '" . ( 'plugin' === $type ? '123456789' : '123456790' ) . "', 'stable', \$policy, \$credentials);\n"
+			. "\$GLOBALS['ran_updater_" . $type . "_handle'] = is_string(\$legacy)\n"
+			. '    ? $registrar->' . $type . "('github', " . $entry . ", 'fixture/neutral-" . $type . "', '" . ( 'plugin' === $type ? '123456789' : '123456790' ) . "', 'stable', \$policy, \$credentials)\n"
+			. '    : $registrar->' . $type . '(' . $entry . ", 'fixture/neutral-" . $type . "', '" . ( 'plugin' === $type ? '123456789' : '123456790' ) . "', 'github', 'stable', \$policy, \$credentials);\n"
 			. "\$GLOBALS['ran_updater_" . $type . "_handle']->register();\n";
 		if ( 'plugin' === $type ) {
 			ran_wp_release_updater_test_write_file( $root . '/' . $slug . '.php', $php );

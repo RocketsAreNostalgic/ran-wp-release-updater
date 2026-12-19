@@ -161,7 +161,8 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			}
 		}
 		$files = array( 'bootstrap.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RuntimeCopySelector.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' );
-		if ( 15 === $copy['runtime_protocol'] ) {
+		$jm    = $root . DIRECTORY_SEPARATOR . 'json-manifest.php';
+		if ( file_exists( $jm ) || is_link( $jm ) ) {
 			$files[] = 'json-manifest.php';
 		}
 		foreach ( $files as $file ) {
@@ -373,7 +374,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $bootstrap_failure['reason'], $bootstrap_failure['detail'] );
 		$broker = new class() {
 			/** @var list<array{code:string}> */
-			private array $diagnostics = array( array( 'code' => 'protocol_conflict_inactive' ) );
+			private array $d = array( array( 'code' => 'protocol_conflict_inactive' ) );
 
 			public function protocol_version(): int {
 				return 15;
@@ -392,7 +393,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 					'loaded'      => false,
 					'state'       => 'conflict',
 					'code'        => 'protocol_conflict_inactive',
-					'diagnostics' => $this->diagnostics,
+					'diagnostics' => $this->d,
 				);
 			}
 			/** @return array<string,mixed> */
@@ -404,7 +405,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 					'candidate_count'      => 0,
 					'submission_count'     => 0,
 					'logical_target_count' => 0,
-					'diagnostics'          => $this->diagnostics,
+					'diagnostics'          => $this->d,
 				);
 			}
 			/**
@@ -447,7 +448,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				unset( $id );
 				return array(
 					'state'       => 'inactive',
-					'diagnostics' => $this->diagnostics,
+					'diagnostics' => $this->d,
 				);
 			}
 			public function refresh_target( int $id ): bool {
@@ -736,9 +737,9 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		 * @param list<string> $allowed_download_origins
 		 */
 		public function json_manifest(
-			string $manifest_url,
+			#[SensitiveParameter] string $manifest_url,
 			array $allowed_download_origins = array(),
-			?callable $credentials = null,
+			#[SensitiveParameter] ?callable $credentials = null,
 			?string $canonical_update_uri = null
 		): object {
 			$registrar                       = clone $this;
@@ -767,22 +768,59 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				'factory'                  => $factory,
 				'manifest_url'             => $manifest_url,
 				'allowed_download_origins' => $allowed_download_origins,
-				'credentials'              => null === $credentials ? null : ( $credentials instanceof Closure ? $credentials : Closure::fromCallable( $credentials ) ),
+				'credentials'              => null === $credentials ? null : self::memoize_callable( $credentials ),
 			);
 			return $registrar;
 		}
 
+		private static function memoize_callable( #[SensitiveParameter] callable $cb ): Closure {
+			if ( $cb instanceof Closure ) {
+				return $cb;
+			}
+			/** @var ?WeakMap<object,array<string,Closure>> $objs */
+			static $objs = null;
+			/** @var array<string,Closure> $strs */
+			static $strs = array();
+			if ( is_object( $cb ) ) {
+				$objs ??= new WeakMap();
+				$map    = $objs[ $cb ] ?? array();
+				if ( ! isset( $map['__invoke'] ) ) {
+					$map['__invoke'] = Closure::fromCallable( $cb );
+					$objs[ $cb ]     = $map;
+				}
+				return $map['__invoke'];
+			}
+			if ( is_string( $cb ) ) {
+				return $strs[ 'f:' . strtolower( ltrim( $cb, '\\' ) ) ] ??= Closure::fromCallable( $cb );
+			}
+			if ( ! is_array( $cb ) ) {
+				return Closure::fromCallable( $cb );
+			}
+			$target = $cb[0];
+			$method = strtolower( $cb[1] );
+			if ( is_object( $target ) ) {
+				$objs ??= new WeakMap();
+				$map    = $objs[ $target ] ?? array();
+				if ( ! isset( $map[ $method ] ) ) {
+					$map[ $method ]  = Closure::fromCallable( $cb );
+					$objs[ $target ] = $map;
+				}
+				return $map[ $method ];
+			}
+			return $strs[ 's:' . strtolower( ltrim( $target, '\\' ) ) . '::' . $method ] ??= Closure::fromCallable( $cb );
+		}
+
 		/** Declares a plugin update target. */
-		public function plugin( string $plugin_file, string $repository, string $repository_id, ?string $provider = null, string $channel = 'stable', string $update_policy = 'manual', ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800 ): object {
+		public function plugin( string $plugin_file, string $repository, string $repository_id, ?string $provider = null, string $channel = 'stable', string $update_policy = 'manual', #[SensitiveParameter] ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800 ): object {
 			return $this->target( 'plugin', $plugin_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes );
 		}
 
 		/** Declares a theme update target. */
-		public function theme( string $stylesheet_file, string $repository, string $repository_id, ?string $provider = null, string $channel = 'stable', string $update_policy = 'manual', ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800 ): object {
+		public function theme( string $stylesheet_file, string $repository, string $repository_id, ?string $provider = null, string $channel = 'stable', string $update_policy = 'manual', #[SensitiveParameter] ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800 ): object {
 			return $this->target( 'theme', $stylesheet_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes );
 		}
 
-		public function releases( string $package_type, string $repository, string $repository_id, ?string $provider = null, string $channel = 'stable', ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800 ): object {
+		public function releases( string $package_type, string $repository, string $repository_id, ?string $provider = null, string $channel = 'stable', #[SensitiveParameter] ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800 ): object {
 			list( $resolved_provider, $source ) = $this->resolve_source( $provider, $repository, $repository_id );
 			$declaration                        = array(
 				'provider_code'          => $resolved_provider,
@@ -1094,7 +1132,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			return 'https://' . strtolower( $m['host'] ) . '/' . rtrim( $m['path'], '/' );
 		}
 
-		private function target( string $type, string $file, string $repository, string $repository_id, ?string $provider, string $channel, string $policy, ?callable $credentials, mixed $maximum_artifact_bytes ): object {
+		private function target( string $type, string $file, string $repository, string $repository_id, ?string $provider, string $channel, string $policy, #[SensitiveParameter] ?callable $credentials, mixed $maximum_artifact_bytes ): object {
 			list( $resolved_provider, $source ) = $this->resolve_source( $provider, $repository, $repository_id );
 			$declaration                        = array(
 				'target_type'              => $type,

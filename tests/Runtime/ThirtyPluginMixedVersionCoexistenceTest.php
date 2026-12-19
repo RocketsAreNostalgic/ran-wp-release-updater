@@ -593,8 +593,9 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 		sort( $hash_files, SORT_STRING );
 		$ctx = hash_init( 'sha256' );
 		foreach ( $hash_files as $rel ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Hash prefixed copy files deterministically.
-			hash_update( $ctx, $rel . "\0" . str_replace( array( "\r\n", "\r" ), "\n", (string) file_get_contents( $dest . '/' . $rel ) ) . "\0" );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Hash prefixed copy files deterministically matching scripts/sync-runtime-copy.php.
+			$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) file_get_contents( $dest . '/' . $rel ) );
+			hash_update( $ctx, $rel . "\n" . hash( 'sha256', $normalized ) . "\n" );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Update prefixed copy manifest revision.
 		$manifest                     = json_decode( (string) file_get_contents( $dest . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );

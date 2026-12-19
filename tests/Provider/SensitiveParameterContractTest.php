@@ -187,4 +187,29 @@ final class SensitiveParameterContractTest extends TestCase {
 			self::assertArrayHasKey( $frame_name, $seen_redacted_frames, 'Expected redacted SensitiveParameterValue argument in frame ' . $frame_name );
 		}
 	}
+
+	public function test_bootstrap_and_json_manifest_sensitive_parameters_are_marked(): void {
+		$repo    = dirname( __DIR__, 2 );
+		$factory = require $repo . '/json-manifest.php';
+		self::assertInstanceOf( \Closure::class, $factory );
+
+		$factory_params = array();
+		foreach ( ( new \ReflectionFunction( $factory ) )->getParameters() as $param ) {
+			$factory_params[ $param->getName() ] = $param->getAttributes( SensitiveParameter::class );
+		}
+		self::assertNotEmpty( $factory_params['manifest_url'] ?? array(), 'json-manifest.php $manifest_url must carry #[\\SensitiveParameter].' );
+		self::assertNotEmpty( $factory_params['credentials'] ?? array(), 'json-manifest.php $credentials must carry #[\\SensitiveParameter].' );
+
+		$manifest_source = (string) file_get_contents( $repo . '/json-manifest.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local repo source for attribute contract verification.
+		self::assertMatchesRegularExpression( '/\$valid_token\s*=\s*static fn\s*\(\s*#\[\\\\?SensitiveParameter\]/', $manifest_source );
+		self::assertMatchesRegularExpression( '/\$is_presigned\s*=\s*static function\s*\(\s*#\[\\\\?SensitiveParameter\]/', $manifest_source );
+		self::assertMatchesRegularExpression( '/\$authorize\s*=.*?static function\s*\(\s*#\[\\\\?SensitiveParameter\]/', $manifest_source );
+
+		$bootstrap_source = (string) file_get_contents( $repo . '/bootstrap.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local repo source for attribute contract verification.
+		self::assertMatchesRegularExpression( '/function json_manifest\s*\(\s*#\[\\\\?SensitiveParameter\]\s*string \$manifest_url,\s*array \$allowed_download_origins = array\(\),\s*#\[\\\\?SensitiveParameter\]\s*\?callable \$credentials = null/s', $bootstrap_source );
+		self::assertMatchesRegularExpression( '/function plugin\s*\([^)]*#\[\\\\?SensitiveParameter\]\s*\?callable \$credentials = null/s', $bootstrap_source );
+		self::assertMatchesRegularExpression( '/function theme\s*\([^)]*#\[\\\\?SensitiveParameter\]\s*\?callable \$credentials = null/s', $bootstrap_source );
+		self::assertMatchesRegularExpression( '/function releases\s*\([^)]*#\[\\\\?SensitiveParameter\]\s*\?callable \$credentials = null/s', $bootstrap_source );
+		self::assertMatchesRegularExpression( '/function target\s*\([^)]*#\[\\\\?SensitiveParameter\]\s*\?callable \$credentials/s', $bootstrap_source );
+	}
 }

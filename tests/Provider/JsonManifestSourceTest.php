@@ -413,6 +413,88 @@ final class JsonManifestSourceTest extends TestCase {
 		self::assertSame( 'invalid_configuration', $result['fail_9_code'] );
 	}
 
+	public function test_non_closure_callable_credentials_deduplicate_and_enforce_4089_byte_bearer_bound(): void {
+		$result = $this->run_subprocess(
+			<<<'PHP'
+			$plugin = $make_plugin('callable-demo', '1.0.0', 'https://releases.example.com/acme/callable-demo');
+			$zip    = $make_zip('callable-demo', '2.0.0', 'https://releases.example.com/acme/callable-demo');
+			$GLOBALS['http_handler'] = static function (string $url, array $args) use ($zip): array {
+				if (str_ends_with($url, '/releases.json')) {
+					return [
+						'response' => ['code' => 200],
+						'headers'  => [],
+						'body'     => json_encode([
+							'schema_version' => 1,
+							'package_id'     => 'pkg-callable-demo',
+							'releases'       => [[
+								'id'           => 'rel-200',
+								'version'      => '2.0.0',
+								'tag'          => 'v2.0.0',
+								'zip_url'      => 'https://releases.example.com/acme/callable-demo-2.0.0.zip',
+								'filename'     => 'callable-demo-2.0.0.zip',
+							]],
+						], JSON_THROW_ON_ERROR),
+					];
+				}
+				if (isset($args['filename']) && is_string($args['filename'])) {
+					file_put_contents($args['filename'], $zip);
+					return ['response' => ['code' => 200], 'headers' => ['content-length' => (string) strlen($zip)], 'body' => ''];
+				}
+				return ['response' => ['code' => 404], 'headers' => [], 'body' => ''];
+			};
+
+			$holder = new class () {
+				public string $token = 'tok-valid';
+				public function get_token(): string { return $this->token; }
+			};
+			function ran_test_named_manifest_token(): string { return 'tok-named'; }
+
+			$registrar = require $REPO . '/bootstrap.php';
+			$url       = 'https://releases.example.com/acme/callable-demo/releases.json';
+
+			// Duplicate registration with array callable [$holder, 'get_token'] must deduplicate cleanly.
+			$h1 = $registrar->json_manifest($url, [], [$holder, 'get_token'])->plugin($plugin, 'acme/callable-demo', 'pkg-callable-demo');
+			$h2 = $registrar->json_manifest($url, [], [$holder, 'get_token'])->plugin($plugin, 'acme/callable-demo', 'pkg-callable-demo');
+			$h1->register();
+			$h2->register();
+
+			// Duplicate registration with string function name must also deduplicate cleanly.
+			$plugin2 = $make_plugin('callable-fn', '1.0.0', 'https://releases.example.com/acme/callable-fn');
+			$url2    = 'https://releases.example.com/acme/callable-fn/releases.json';
+			$f1      = $registrar->json_manifest($url2, [], 'ran_test_named_manifest_token')->plugin($plugin2, 'acme/callable-fn', 'pkg-callable-fn');
+			$f2      = $registrar->json_manifest($url2, [], 'ran_test_named_manifest_token')->plugin($plugin2, 'acme/callable-fn', 'pkg-callable-fn');
+			$f1->register();
+			$f2->register();
+
+			do_action('after_setup_theme');
+
+			// Bearer token length bound: 4089 bytes (7 + 4089 = 4096) passes both hops; 4090 bytes fails closed.
+			$holder->token = str_repeat('a', 4089);
+			$ok_4089       = $registrar->json_manifest($url, [], [$holder, 'get_token'])->releases('plugin', 'acme/callable-demo', 'pkg-callable-demo')->inspect('rel-200', 'v2.0.0');
+			$holder->token = str_repeat('b', 4090);
+			$fail_4090     = $registrar->json_manifest($url, [], [$holder, 'get_token'])->releases('plugin', 'acme/callable-demo', 'pkg-callable-demo')->list();
+
+			echo json_encode([
+				'h1'          => $h1->status()['code'],
+				'h2'          => $h2->status()['code'],
+				'f1'          => $f1->status()['code'],
+				'f2'          => $f2->status()['code'],
+				'ok_4089'     => $ok_4089['ok'],
+				'fail_4090'   => $fail_4090['ok'],
+				'fail_4090_c' => $fail_4090['code'],
+			], JSON_THROW_ON_ERROR);
+			PHP
+		);
+
+		self::assertSame( 'target_active', $result['h1'] );
+		self::assertSame( 'target_active', $result['h2'] );
+		self::assertSame( 'target_active', $result['f1'] );
+		self::assertSame( 'target_active', $result['f2'] );
+		self::assertTrue( $result['ok_4089'] );
+		self::assertFalse( $result['fail_4090'] );
+		self::assertSame( 'credential_unavailable', $result['fail_4090_c'] );
+	}
+
 	/** @return array<string,mixed> */
 	private function run_subprocess( string $body ): array {
 		$repo    = dirname( __DIR__, 2 );
