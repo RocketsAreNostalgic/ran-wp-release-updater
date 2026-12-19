@@ -85,7 +85,7 @@ $release_updater = $registrar
     ->with_release_source(
         source_identity: 'acme-releases',
         web_origin: 'https://releases.example.com',
-        list_releases: static fn (array $conditional, bool $asset_binding): array => array(
+        list_releases: static fn (array $conditional): array => array(
             'ok'         => true,
             'candidates' => array(),
         ),

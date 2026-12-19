@@ -90,7 +90,7 @@ $report = apply_filters(
 
 `disabled` and `forced-off` targets always refuse; enforce any extra downgrade policy yourself.
 
-An answering target returns `status` (`'authorized'` or `'refused'`), `code` (`'release_authorized'` or a [refusal code](failure-codes.md#exact-offer-and-exact-install-codes)), `version`, and `relationship` (`'newer'`, `'same'`, `'older'`, `'invalid'`, or `null`). Confirm `$report['status'] === 'authorized'` and `$report['code'] === 'release_authorized'` before calling `Plugin_Upgrader` or `Theme_Upgrader` in the same request.
+An answering target returns `status` (`'authorized'` or `'refused'`), `code` (`'release_authorized'` or a [refusal code](failure-codes.md#exact-offer-and-exact-install-codes)), `version`, and `relationship` (`'newer'`, `'same'`, `'older'`, `'invalid'`, or `null`). Confirm `$report['status'] === 'authorized'` before calling `Plugin_Upgrader` or `Theme_Upgrader` in the same request.
 
 - **What it changes:** Freshly inspects the release, downloads, validates, and discards the ZIP once, then injects the offer when the `update_plugins` or `update_themes` site transient is read in this request.
 - **What it never changes:** The offer lasts for this request and is never stored. It's never installed automatically. The call takes no database lock and leaves `$handle->status()['native']` unchanged. While it's active, it replaces this target's ordinary offer. If other code saves the update transient during the same request, the ordinary offer is lost until the next check.
@@ -158,7 +158,7 @@ Take `artifact_identity` and `artifact_sha256` from the listing. If either is mi
 | `lease` | `'released'`, `'failed'`, or `'not_held'` |
 | `archive_cleanup` | `'clean'` or `'failed'` |
 
-**Only `status === 'installed'` with `code === 'update_completed'` is success.** Everything else is not success:
+**Only `status === 'installed'` is success.** Everything else is not success:
 
 - `refused` stopped before WordPress touched files (missing upgrader classes return `wordpress_unavailable`; policy, working copy, or busy checks refuse early).
 - `failed` ran after WordPress started, or hit a post-commit error (`archive_cleanup_failed`, `host_completion_failed`, `lease_release_failed`, `install_commit_failed`). When `finalization['commit']` is `'completed'`, the update itself succeeded and only the cleanup or the lock release failed. Check your own plugin's state before you report a clean update.

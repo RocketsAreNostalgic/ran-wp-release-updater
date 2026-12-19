@@ -87,7 +87,7 @@ $fetch_manifest = static function (array $headers = []) use ($get_token): array 
     ];
 };
 
-$list_releases = static function (array $conditional, bool $asset_binding) use ($fetch_manifest): array {
+$list_releases = static function (array $conditional) use ($fetch_manifest): array {
     $res = $fetch_manifest(array_filter([
         'If-None-Match' => $conditional['etag'],
         'If-Modified-Since' => $conditional['last_modified'],
@@ -100,7 +100,7 @@ $list_releases = static function (array $conditional, bool $asset_binding) use (
     }
     $candidates = [];
     foreach ($res['data']['releases'] as $item) {
-        $entry = [
+        $candidates[] = [
             'release_identity' => (string) $item['id'],
             'tag' => (string) $item['tag'],
             'prerelease' => (bool) ($item['prerelease'] ?? false),
@@ -108,12 +108,9 @@ $list_releases = static function (array $conditional, bool $asset_binding) use (
             'published_at' => (string) $item['published_at'],
             'details_url' => (string) $item['details_url'],
             'expected_asset_names' => [(string) $item['filename']],
+            'artifact_identity' => (string) $item['asset_id'],
+            'artifact_sha256' => $item['sha256'] ?? null,
         ];
-        if ($asset_binding) {
-            $entry['artifact_identity'] = (string) $item['asset_id'];
-            $entry['artifact_sha256'] = $item['sha256'] ?? null;
-        }
-        $candidates[] = $entry;
     }
     return ['ok' => true, 'conditional' => $res['conditional'], 'candidates' => $candidates];
 };
@@ -252,7 +249,7 @@ Paired declaration rules:
 list_releases( array $conditional, bool $asset_binding ): array
 ```
 
-`$conditional` holds `etag` and `last_modified` (`?string`). `$asset_binding` is `true` when asset identity and digest fields are requested.
+`$conditional` holds `etag` and `last_modified` (`?string`). `$asset_binding` is `true` when the updater will use `artifact_identity` and `artifact_sha256`. Ignore it, and leave it out of your function, unless your host needs extra requests to find them.
 
 ### Success (`ok: true`)
 
@@ -275,7 +272,7 @@ list_releases( array $conditional, bool $asset_binding ): array
 | `draft` | Optional `bool` (default `false`; `true` drops the row). |
 | `version` | Optional `?string`; must equal the tag's version if set. |
 | `expected_asset_names` | Optional list of safe `.zip` names (up to 2 kept). |
-| `artifact_identity`, `artifact_sha256` | Optional opaque ID and 64-char lowercase hex (or `null`); kept when `$asset_binding` is `true`. |
+| `artifact_identity`, `artifact_sha256` | Optional opaque ID and 64-char lowercase hex (or `null`). |
 
 ### Failure (`ok: false`)
 

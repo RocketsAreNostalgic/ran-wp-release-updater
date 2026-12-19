@@ -39,7 +39,7 @@ add_action('init', static function () use ($source): void {
 });
 ```
 
-To confirm it worked, check `$listing['ok'] === true` and `$listing['code'] === 'releases_listed'` (or `'releases_not_modified'` on a conditional hit). Calling any operation before `after_setup_theme` finishes returns `runtime_not_ready`.
+To confirm it worked, check `$listing['ok'] === true`. Calling any operation before `after_setup_theme` finishes returns `runtime_not_ready`.
 
 `inspect()` and `acquire()` require WordPress's `direct` filesystem method; `list()` does not. On hosts that use FTP or SSH, don't force `FS_METHOD` from plugin code—the source returns `filesystem_unsupported` without prompting for credentials or contacting the release host.
 
@@ -81,7 +81,7 @@ Two-part stable tags such as `v1.3` are listed as version `1.3.0` (matching head
 
 ### What `inspect()` returns in `value`
 
-`value` (also returned as `value['inspection']` by `acquire()`) contains: `fingerprint`, `provider_code`, `target_type`, `repository_locator`, `repository_identity`, `canonical_update_uri`, `channel`, `release_identity`, `tag`, `version`, `commit_identity`, `artifact_identity`, `artifact_filename`, `artifact_size`, `artifact_sha256`, `maximum_artifact_bytes`, `package_root`, `main_file`, `php_runtime_version`, `wordpress_runtime_version`, and `assurance_facts`. `package_root` follows the [package folder name rules](integration.md#folder-names-and-archive-layout). To confirm `inspect()` worked, check `$result['ok'] === true`, `$result['code'] === 'release_inspected'`, and `$result['cleanup_status'] === 'complete'`.
+`value` (also returned as `value['inspection']` by `acquire()`) contains: `fingerprint`, `provider_code`, `target_type`, `repository_locator`, `repository_identity`, `canonical_update_uri`, `channel`, `release_identity`, `tag`, `version`, `commit_identity`, `artifact_identity`, `artifact_filename`, `artifact_size`, `artifact_sha256`, `maximum_artifact_bytes`, `package_root`, `main_file`, `php_runtime_version`, `wordpress_runtime_version`, and `assurance_facts`. `package_root` follows the [package folder name rules](integration.md#folder-names-and-archive-layout). To confirm `inspect()` worked, check `$result['ok'] === true`.
 
 ## Result envelope and rejection reasons
 
