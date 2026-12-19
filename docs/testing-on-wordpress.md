@@ -61,9 +61,6 @@ export RAN_UPDATER_EXAMPLE_ROOT=/path/to/ran-wp-release-updater-example
 composer test:wordpress-automatic-example
 ```
 
-Don't use `composer test:wordpress-bulk`. It works only on a Mac with the Local app, and the
-first command already runs the same checks.
-
 ## What does it prove?
 
 - The updater works from its installed copy, not just from this repository.

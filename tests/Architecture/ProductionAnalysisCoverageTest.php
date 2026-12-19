@@ -70,7 +70,8 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function setUp(): void {
-		$this->fixture = sys_get_temp_dir() . '/ran-release-analysis-' . bin2hex( random_bytes( 8 ) );
+		$temp_dir      = realpath( sys_get_temp_dir() );
+		$this->fixture = ( is_string( $temp_dir ) ? $temp_dir : sys_get_temp_dir() ) . '/ran-release-analysis-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Private disposable analyzer fixture root.
 		mkdir( $this->fixture, 0700 );
 	}
@@ -714,7 +715,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 	 * @return array{exit: int, output: string}
 	 */
 	private function analyze_fixture( string $config, array $paths = array() ): array {
-		return $this->run_command( array_merge( array( PHP_BINARY, dirname( __DIR__, 2 ) . '/vendor/bin/phpstan', 'analyse', '--configuration=' . $config, '--no-progress', '--error-format=json' ), $paths ), $this->fixture );
+		return $this->run_command( array_merge( array( PHP_BINARY, dirname( __DIR__, 2 ) . '/vendor/bin/phpstan', 'analyse', '--configuration=' . $config, '--no-progress', '--memory-limit=512M', '--error-format=json' ), $paths ), $this->fixture );
 	}
 
 	/**
