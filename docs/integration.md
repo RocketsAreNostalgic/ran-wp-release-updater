@@ -243,7 +243,7 @@ $release_updater->refresh();
 - **`diagnostics()`** returns `state` and a `diagnostics` list of `['code' => string]` entries (at most 16). Call `$registrar->diagnostics()` for request-wide broker state.
 - **`refresh()`** clears request-local state and deletes WordPress's `update_plugins` or `update_themes` site transient so WordPress doesn't reuse its 12-hour cache. It doesn't run a check itself; call `wp_update_plugins()` or `wp_update_themes()` afterward when you need fresh results in the same request.
 
-`last_check` is when the updater last looked for releases. It stays empty if something stopped it first, such as the `disabled` policy. Read `failure_code`, `candidate_validation_code`, `offered_version`, and `diagnostics()` to see what happened.
+`last_check` is when the updater last looked for releases. It's `null` if something stopped it first, such as the `disabled` policy. Read `failure_code`, `candidate_validation_code`, `offered_version`, and `diagnostics()` to see what happened.
 
 ### Common blockers
 

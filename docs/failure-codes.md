@@ -82,7 +82,7 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 
 ## Native update checks and candidate validation
 
-Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`, `refresh_target_v1`, and `check_completed_v1`.
+Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`, `refresh_target_v1`, and `check_completed_v1`. The [installed-package codes](#installed-package-location-and-header-failures) and `runtime_liveness_lost` can appear here too.
 
 | Code / reason | Meaning | What to do |
 | --- | --- | --- |
@@ -91,7 +91,6 @@ Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`,
 | `no_candidates` | Listing succeeded and found no eligible releases. | Publish a valid release. |
 | `no_newer_candidate` | Listing succeeded; no release is newer than installed. | Site is up to date. |
 | `candidate_rejected` | One or more newer candidates failed inspection or admission. | Check `candidate_validation_code`, and `rejections` on `check_completed_v1`. |
-| `candidate_not_eligible` | Your admission callback refused the release. | Check what your callback returned. |
 | `policy_disabled` | Target policy is `'disabled'`. | Switch policy to `'manual'` or `'automatic'`, or use `check_releases_v1`. |
 | `policy_forced_off` | Target policy is `'forced-off'`. | Change site policy to enable checks or updates. |
 | `discovery_not_admitted` | Discovery skipped before listing. | Check target state and policy. |
@@ -174,7 +173,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 
 ## Exact-offer and exact-install codes
 
-Returned by `ran_wp_release_updater_offer_release_v1` and `ran_wp_release_updater_install_exact_release_v1` (alongside policy, `installed_*`, `candidate_*`, `archive_*`, `target_is_working_copy`, `filesystem_unsupported`, `plan_feature_unavailable`, and `runtime_busy` codes above).
+Returned by `ran_wp_release_updater_offer_release_v1` and `ran_wp_release_updater_install_exact_release_v1`. They can also return the installed-package, check, install, and archive codes above.
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
@@ -182,6 +181,7 @@ Returned by `ran_wp_release_updater_offer_release_v1` and `ran_wp_release_update
 | `update_completed` | Exact install succeeded and finalized (`status: 'installed'`). | Done. |
 | `release_older` | Release is older than installed and `$older_intended` wasn't literal `true`. | Confirm downgrade with the operator, then pass `true`. |
 | `invalid_release` | Invalid `release_identity`, `tag`, three-part `expected_version`, or uncomparable version. | Pass valid values from the same listing entry. |
+| `candidate_not_eligible` | Your admission callback refused the release during an exact install. Checks and offers report `candidate_admission_rejected` instead. | Check what your callback returned. |
 | `release_unavailable` | Release couldn't be resolved or bound. | Refresh the release list and verify the release still exists. |
 | `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` was missing or didn't match. | Re-inspect and have the operator confirm again. |
 | `wordpress_unavailable` | Required WordPress upgrader/skin classes aren't loaded. | Require `wp-admin/includes/file.php` and `class-wp-upgrader.php` first. |
@@ -301,5 +301,5 @@ Emitted on `ran_wp_release_updater_runtime_failed_v1` (`stage`, `code`, `reason`
 
 - [Integrating the release updater](integration.md): check target status and fix common setup blockers.
 - [Using another release host](other-hosts.md): return valid envelopes from custom release sources.
-- [Release-source API](release-sources.md): handle failure envelopes and opt-in rejection reasons.
+- [Release-source API](release-sources.md): handle failures and rejection reasons.
 - [Controlling updates from a manager plugin](controlling-updates.md): observe check, operation, and runtime failure hooks.

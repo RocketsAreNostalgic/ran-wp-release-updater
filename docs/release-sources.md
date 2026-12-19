@@ -133,7 +133,7 @@ if (!$discarded) {
 }
 ```
 
-`copy_to()` never overwrites anything. It refuses a path that already exists, including a symlink, and checks the copy's size and SHA-256 before it returns. On Linux and macOS, only PHP's own account can read the copy (`0600`). If it fails, it removes only the file it created.
+`copy_to()` never overwrites anything. It refuses a path that already exists, including a symlink, and checks the copy's size and SHA-256 before it returns. It also tries to limit the copy to PHP's own account (`0600`), but some hosts don't allow that. If it fails, it removes only the file it created.
 
 An empty path, or one with a NUL byte or a stream wrapper such as `https://`, throws `InvalidArgumentException`. Everything else throws `RuntimeException`. The temporary file stays until you call `discard()`.
 

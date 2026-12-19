@@ -8,7 +8,7 @@ Use this guide if your plugin manages updates for other plugins or themes, as [B
 
 ## Shared rules for control filters
 
-Five WordPress filters let your plugin drive an already registered target. Follow these rules for all five:
+Four WordPress filters let your plugin drive an already registered target. Follow these rules for all four:
 
 - **You check permissions.** None of these filters verify WordPress user capabilities or nonces. Authorize the current user and verify nonces before calling `apply_filters()`.
 - **Pass `null` as the first argument, and check for `null` back.** Only the matching live target answers. A `null` return means nothing answered (unregistered target, inactive handle, or runtime unavailable)—treat it as unavailable, never as up to date or succeeded.
@@ -65,7 +65,7 @@ It returns the same 8 keys as `check_releases_v1` plus `offered_version` (`?stri
 | Result | What happens to this target's cached offer |
 | --- | --- |
 | `update_available` | The new offer is written. |
-| `no_candidates`, `no_newer_candidate`, `candidate_rejected`, `candidate_not_eligible` | Any old offer is removed. |
+| `no_candidates`, `no_newer_candidate`, `candidate_rejected` | Any old offer is removed. |
 | `search_exhausted`, with an offer already cached | That exact release is checked again. The offer stays if the release is still valid, or if the check hits a temporary error. It's removed if the release is invalid, withdrawn, or no longer newer. This doesn't mean the package is up to date. |
 
 ## Offer one exact release
@@ -241,7 +241,7 @@ Register listeners with `add_action()` during normal plugin bootstrap:
 Each hook passes one array, and every key is always there. In `check_completed_v1`:
 
 - `rejections` lists up to 16 [rejection reasons](failure-codes.md#rejection-reasons) when `status` is `'rejected'`. Otherwise it's empty.
-- `fault` says why a check failed, or is `null`. Its keys are `code`, `reason`, `detail`, `http_status`, `retry_after`, `reset_at`, `remaining`, and `credential_present`.
+- `fault` gives the cause when the release host or the search was the problem, and also for `not_modified`. Otherwise it's `null`, even for some failures, so read `status` to tell whether a check failed. Its keys are `code`, `reason`, `detail`, `http_status`, `retry_after`, `reset_at`, `remaining`, and `credential_present`.
 
 **Your listener must not throw.** The updater releases its locks and removes its temporary files, then lets the error through. An error during a check stops the check. An error during an install can [leave the package half replaced](#reading-the-exact-install-report), and an exact-install call throws instead of returning a report. An error from a `runtime_failed_v1` listener can stop the whole page from loading. Catch errors inside your listener.
 
