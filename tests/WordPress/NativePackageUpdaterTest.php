@@ -4199,12 +4199,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 1, $adapter->list_calls );
 			self::assertSame( 1, $adapter->acquire_calls );
 
-			// An already-projected metadata advisory in response is also restored back to metadata storage.
+			// A metadata advisory projected before offer_release_v1 and saved after authorizing the same release is preserved.
 			$this->offer_release( $updater );
-			$over_projected  = $updater->filter_cached_update( $reprojected );
-			$saved_projected = $updater->filter_store_update( $over_projected );
-			self::assertArrayNotHasKey( 'package/package.php', $saved_projected->response );
-			self::assertArrayHasKey( 'package/package.php', $saved_projected->ran_wp_release_updater_metadata_offers );
+			$saved_pre_offer = $updater->filter_store_update( clone $reprojected );
+			self::assertArrayNotHasKey( 'package/package.php', $saved_pre_offer->response );
+			self::assertArrayHasKey( 'package/package.php', $saved_pre_offer->ran_wp_release_updater_metadata_offers );
 
 			// An ordinary non-metadata response entry + checked version is restored intact even after repeated reads.
 			$ordinary_token  = $this->token( $this->with_release_identity( $descriptor, 'release:3', 'v3.0.0' ), $this->binding( 'manual' ) );
@@ -4228,6 +4227,18 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( $ordinary_token, $saved_ordinary->response['package/package.php']->package );
 			self::assertSame( '1.0.0', $saved_ordinary->checked['package/package.php'] );
 			self::assertSame( '3.0.0', $saved_ordinary->checked['other/other.php'] );
+
+			// Reading a cleared/deleted transient clears displaced state so the old ordinary entry is not resurrected.
+			$after_clear = $updater->filter_cached_update( false );
+			$saved_clear = $updater->filter_store_update( $after_clear );
+			self::assertArrayNotHasKey( 'package/package.php', $saved_clear->response );
+			self::assertArrayNotHasKey( 'package/package.php', $saved_clear->checked ?? array() );
+
+			$re_read_ordinary = $updater->filter_cached_update( $ordinary_stored );
+			self::assertArrayHasKey( 'package/package.php', $re_read_ordinary->response );
+			$after_empty = $updater->filter_cached_update( (object) array( 'response' => array() ) );
+			$saved_empty = $updater->filter_store_update( $after_empty );
+			self::assertArrayNotHasKey( 'package/package.php', $saved_empty->response );
 		}
 
 		public function test_filter_pre_download_preserves_incoming_wp_error_when_mutation_lock_fails(): void {
