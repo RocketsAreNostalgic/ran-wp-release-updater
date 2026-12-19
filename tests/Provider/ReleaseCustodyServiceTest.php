@@ -1266,6 +1266,54 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		$this->assert_temp_files_cleaned();
 	}
 
+	public function test_custom_source_invalid_argument_exception_wraps_as_operation_failed_while_invalid_release_envelope_preserves_contract(): void {
+		$throwing = $this->custody_service(
+			resolve_release: static function (): array {
+				throw new InvalidArgumentException( 'Internal source bug.' );
+			}
+		);
+		foreach (
+			array(
+				'inspect'             => static fn () => $throwing->inspect( 'v2.0.0', 'v2.0.0' ),
+				'inspect_installed'   => static fn () => $throwing->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
+				'inspect_prospective' => static fn () => $throwing->inspect_prospective( 'v2.0.0', 'v2.0.0' ),
+			) as $label => $call
+		) {
+			try {
+				$call();
+				self::fail( 'Expected operation_failed for throwing custom source on: ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'operation_failed', $failure->release_code, $label );
+			}
+		}
+
+		$envelope = $this->custody_service(
+			resolve_release: static fn (): array => array(
+				'ok'   => false,
+				'code' => 'invalid_release',
+			)
+		);
+		try {
+			$envelope->inspect( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Expected invalid_release on inspect().' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'invalid_release', $failure->release_code );
+		}
+		foreach (
+			array(
+				'inspect_installed'   => static fn () => $envelope->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
+				'inspect_prospective' => static fn () => $envelope->inspect_prospective( 'v2.0.0', 'v2.0.0' ),
+			) as $label => $call
+		) {
+			try {
+				$call();
+				self::fail( 'Expected InvalidArgumentException for invalid_release envelope on: ' . $label );
+			} catch ( InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+	}
+
 	/** @return array<string,mixed> */
 	private function digestless_descriptor_facts(): array {
 		return array(

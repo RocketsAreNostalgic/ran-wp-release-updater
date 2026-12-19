@@ -602,8 +602,8 @@ final class NativePackageUpdater {
 			$this->installed_identity,
 			$entry,
 			$package,
-			$this->installed_version(),
-			$this->live() && ! $this->policy_blocked(),
+			fn (): string => $this->installed_version(),
+			fn (): bool => $this->live() && ! $this->policy_blocked(),
 			fn ( string $token ): ?IdentityDescriptor => $this->parse_token( $token )
 		);
 	}

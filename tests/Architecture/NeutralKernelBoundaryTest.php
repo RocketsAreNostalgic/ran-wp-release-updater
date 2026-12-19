@@ -114,6 +114,15 @@ final class NeutralKernelBoundaryTest extends TestCase {
 			self::assertIsString( $class_file );
 			self::assertSame( $root, dirname( $class_file, $levels ), $class );
 		}
+		$native_reflection = new \ReflectionClass( 'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' );
+		self::assertSame(
+			\RAN\WPReleaseUpdater\V1\WordPress\UpdateTransientMetadataCache::LEGACY_TOKEN_PREFIX,
+			$native_reflection->getConstant( 'LEGACY_TOKEN_PREFIX' )
+		);
+		self::assertSame(
+			\RAN\WPReleaseUpdater\V1\WordPress\UpdateTransientMetadataCache::METADATA_TOKEN_PREFIX,
+			$native_reflection->getConstant( 'METADATA_TOKEN_PREFIX' )
+		);
 	}
 
 	public function test_git_hub_protocol_is_confined_to_the_selected_provider_directory(): void {

@@ -488,7 +488,7 @@ final class ReleaseCustodyService {
 			throw new InvalidArgumentException( 'The installed package identity is invalid.' );
 		}
 		list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
-		list( $facts )                           = $this->resolve_facts( $release_identity, $expected_tag );
+		list( $facts )                           = $this->resolve_facts( $release_identity, $expected_tag, null, true );
 		return IdentityDescriptor::create(
 			array_merge(
 				$facts,
@@ -505,7 +505,7 @@ final class ReleaseCustodyService {
 		if ( ! $this->matches_configuration( $facts ) ) {
 			throw new InvalidArgumentException( 'The release descriptor does not match the bound target.' );
 		}
-		list( $fresh, $download ) = $this->resolve_facts( $facts['release_identity'], $facts['tag'], $facts );
+		list( $fresh, $download ) = $this->resolve_facts( $facts['release_identity'], $facts['tag'], $facts, true );
 		$fresh_descriptor         = IdentityDescriptor::create(
 			array_merge(
 				$fresh,
@@ -531,7 +531,7 @@ final class ReleaseCustodyService {
 		?string $expected_tag = null
 	): ProspectiveReleaseInspection {
 		list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
-		list( $inspection, $artifact )           = $this->prospective_proof( $release_identity, $expected_tag, false );
+		list( $inspection, $artifact )           = $this->prospective_proof( $release_identity, $expected_tag, false, true );
 		unset( $artifact );
 		return $inspection;
 	}
@@ -540,9 +540,10 @@ final class ReleaseCustodyService {
 	private function prospective_proof(
 		string $release_identity,
 		?string $expected_tag,
-		bool $retain_artifact
+		bool $retain_artifact,
+		bool $throw_invalid_argument = false
 	): array {
-		list( $release, $download ) = $this->resolve_facts( $release_identity, $expected_tag );
+		list( $release, $download ) = $this->resolve_facts( $release_identity, $expected_tag, null, $throw_invalid_argument );
 		$artifact                   = $this->download_archive(
 			$release['artifact_filename'],
 			$release['artifact_size'],
@@ -649,18 +650,28 @@ final class ReleaseCustodyService {
 	 * @param array<string,mixed>|null $locked_descriptor_facts
 	 * @return array{0:array<string,mixed>,1:DownloadDescriptor}
 	 */
-	private function resolve_facts( string $expected_release, ?string $expected_tag, ?array $locked_descriptor_facts = null ): array {
+	private function resolve_facts(
+		string $expected_release,
+		?string $expected_tag,
+		?array $locked_descriptor_facts = null,
+		bool $throw_invalid_argument = false
+	): array {
 		$this->assert_live();
 		try {
 			$raw = ( $this->resolve_release_callback )( $expected_release, $expected_tag, $locked_descriptor_facts );
-		} catch ( InvalidArgumentException $exception ) {
-			throw $exception;
 		} catch ( \Throwable $exception ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
 			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
 		}
 		$this->assert_live();
-		$data = $this->unpack_envelope( $raw, 'resolve' );
+		try {
+			$data = $this->unpack_envelope( $raw, 'resolve' );
+		} catch ( ReleaseFailure $failure ) {
+			if ( $throw_invalid_argument && 'invalid_release' === $failure->release_code ) {
+				throw new InvalidArgumentException( 'The release input is invalid.' );
+			}
+			throw $failure;
+		}
 
 		$repository_identity = $data['repository_identity'] ?? null;
 		if ( ! IdentityDescriptor::is_bounded_opaque_identity( $repository_identity ) ) {

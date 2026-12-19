@@ -148,15 +148,17 @@ final class UpdateTransientMetadataCache {
 	/**
 	 * Stores a validated metadata offer in the sidecar cache property while clearing checked for cold-check parity.
 	 *
-	 * @param callable(string):?IdentityDescriptor $parse_token
+	 * @param callable():string                     $installed_version
+	 * @param callable():bool                       $can_store
+	 * @param callable(string):?IdentityDescriptor  $parse_token
 	 */
 	public static function store(
 		object $transient,
 		string $installed_identity,
 		mixed $entry,
 		string $package,
-		string $installed_version,
-		bool $can_store,
+		callable $installed_version,
+		callable $can_store,
 		callable $parse_token
 	): object {
 		$checked = is_array( $transient->checked ?? null ) ? ( $transient->checked[ $installed_identity ] ?? null ) : null;
@@ -166,7 +168,7 @@ final class UpdateTransientMetadataCache {
 			self::set_transient_property( $transient, 'checked', $checked_map );
 		}
 		// Cold plugin checks on the WordPress floor can omit checked entirely.
-		$checked    = is_string( $checked ) ? $checked : $installed_version;
+		$checked    = is_string( $checked ) ? $checked : $installed_version();
 		$descriptor = $parse_token( $package );
 		$property   = self::CACHE_PROPERTY;
 		if (
@@ -174,7 +176,7 @@ final class UpdateTransientMetadataCache {
 			&& ( ! is_object( $entry ) || self::is_cloneable_object( $entry ) )
 			&& '' !== $checked
 			&& null !== $descriptor
-			&& $can_store
+			&& $can_store()
 		) {
 			$advisories                        = $transient->$property ?? null;
 			$advisories                        = is_array( $advisories ) ? $advisories : array();

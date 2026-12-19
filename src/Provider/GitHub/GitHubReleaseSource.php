@@ -524,10 +524,18 @@ final class GitHubReleaseSource {
 		?string $expected_tag = null,
 		?array $locked_descriptor_facts = null
 	): array {
-		$expected_release = self::canonical_decimal( $release_identity )
-			?? throw new InvalidArgumentException( 'The GitHub release identity is invalid.' );
+		$expected_release = self::canonical_decimal( $release_identity );
+		if ( null === $expected_release ) {
+			return array(
+				'ok'   => false,
+				'code' => 'invalid_release',
+			);
+		}
 		if ( null !== $expected_tag && null === ReleaseCustodyService::version_from_tag( $expected_tag ) ) {
-			throw new InvalidArgumentException( 'The expected GitHub release tag is invalid.' );
+			return array(
+				'ok'   => false,
+				'code' => 'invalid_release',
+			);
 		}
 		$locked_artifact_identity = null;
 		if ( null !== $locked_descriptor_facts ) {
@@ -542,7 +550,9 @@ final class GitHubReleaseSource {
 			if (
 				! is_string( $locked_release )
 				|| ! hash_equals( $expected_release, $locked_release )
-				|| ( null !== $expected_tag && ( ! is_string( $locked_tag ) || ! hash_equals( $expected_tag, $locked_tag ) ) )
+				|| ! is_string( $locked_tag )
+				|| null === ReleaseCustodyService::version_from_tag( $locked_tag )
+				|| ( null !== $expected_tag && ! hash_equals( $expected_tag, $locked_tag ) )
 				|| null === $locked_decimal
 				|| ! hash_equals( $locked_decimal, $locked_asset )
 				|| ! is_int( $locked_size )
@@ -556,7 +566,10 @@ final class GitHubReleaseSource {
 				|| true !== ( $locked_assurance['trusted_digest_source'] ?? false )
 				|| true !== ( $locked_assurance['exact_commit_identity'] ?? false )
 			) {
-				throw new InvalidArgumentException( 'The locked GitHub release descriptor is invalid.' );
+				return array(
+					'ok'   => false,
+					'code' => 'invalid_release',
+				);
 			}
 			$locked_artifact_identity = $locked_decimal;
 		}
