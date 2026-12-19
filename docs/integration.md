@@ -194,7 +194,7 @@ jobs:
             echo "$TAG isn't a supported version tag." >&2
             exit 1
           fi
-          HEADER="$(sed -nE 's/^[[:space:]*]*Version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' "$MAIN_FILE")"
+          HEADER="$(sed -nE 's/^[[:space:]*]*Version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' "$MAIN_FILE" | sed -n 1p)"
           if [ "$HEADER" != "$VERSION" ]; then
             echo "The Version header in $MAIN_FILE doesn't match $TAG." >&2
             exit 1

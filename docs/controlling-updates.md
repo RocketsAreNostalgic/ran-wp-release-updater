@@ -161,7 +161,7 @@ Take `artifact_identity` and `artifact_sha256` from the listing. If either is mi
 **Only `status === 'installed'` is success.** Everything else is not success:
 
 - `refused` stopped before WordPress touched files (missing upgrader classes return `wordpress_unavailable`; policy, working copy, or busy checks refuse early).
-- `failed` ran after WordPress started, or hit a post-commit error (`archive_cleanup_failed`, `host_completion_failed`, `lease_release_failed`, `install_commit_failed`). When `finalization['commit']` is `'completed'`, the update itself succeeded and only the cleanup or the lock release failed. Check your own plugin's state before you report a clean update.
+- `failed` ran after WordPress started, or hit a post-commit error (`archive_cleanup_failed`, `host_completion_failed`, `lease_release_failed`, `install_commit_failed`). When `finalization['commit']` is `'completed'`, the update itself succeeded and only the cleanup, your `complete()` callback, or the lock release failed. Check your own plugin's state before you report a clean update.
 - `pending` (`backup_restore_pending` or an interrupted invocation) means WordPress Core's backup restoration or the updater's finalization still runs at shutdown.
 
 What it changes: acquires and verifies the ZIP into private custody, runs WordPress's `Plugin_Upgrader::bulk_upgrade()` or `Theme_Upgrader::upgrade()` with output buffered (no response flushing) and async translation updates deferred, verifies the installed destination and headers, and cleans up custody. WordPress Core owns temporary backup, rollback, and `.maintenance` mode.

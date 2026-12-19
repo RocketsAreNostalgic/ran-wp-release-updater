@@ -206,6 +206,8 @@ $release_updater = $registrar
         repository_id: 'pkg-example-plugin',
         update_policy: 'automatic'
     );
+
+$release_updater->register();
 ```
 
 You need this on any host without immutable releases or SHA-256 digests. The risk is that someone could replace a ZIP after you publish it, and sites would install the new file without anyone checking. Limit who can change files on your host.

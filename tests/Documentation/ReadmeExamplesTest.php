@@ -72,7 +72,7 @@ final class ReadmeExamplesTest extends TestCase {
 		self::assertStringContainsString( "update_policy: 'automatic'", $other_hosts[1] );
 		$functions = strstr( $other_hosts[0], '$release_updater = $registrar', true );
 		self::assertIsString( $functions );
-		$this->assert_custom_plugin( $functions . $other_hosts[1] . "\n" . '$release_updater->register();', 'https://releases.example.com/acme/example-plugin', true, true );
+		$this->assert_custom_plugin( $functions . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true );
 
 		$controlling = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/controlling-updates.md' );
 		self::assertCount( 8, $controlling, 'Controlling-updates guide examples changed without updating their executable proof.' );
