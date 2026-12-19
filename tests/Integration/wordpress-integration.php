@@ -25,12 +25,12 @@ try {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$scenario = 'all';
 	if ( ! isset( $argv ) ) {
-		throw new RuntimeException( 'Use --scenario=all|automatic-example|distribution|multisite.' );
+		throw new RuntimeException( 'Use --scenario=all|automatic-example|distribution|multi-consumer|multisite.' );
 	}
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	foreach ( array_slice( $argv, 1 ) as $argument ) {
-		if ( ! preg_match( '/\A--scenario=(all|automatic-example|distribution|multisite)\z/', $argument, $match ) ) {
-			throw new RuntimeException( 'Use --scenario=all|automatic-example|distribution|multisite.' );
+		if ( ! preg_match( '/\A--scenario=(all|automatic-example|distribution|multi-consumer|multisite)\z/', $argument, $match ) ) {
+			throw new RuntimeException( 'Use --scenario=all|automatic-example|distribution|multi-consumer|multisite.' );
 		}
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$scenario = $match[1];
@@ -49,7 +49,7 @@ try {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$suite_bytes = '';
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	foreach ( array( __FILE__, __DIR__ . '/wordpress-integration/automatic-example.php', __DIR__ . '/wordpress-integration/automatic-example-http.php', __DIR__ . '/wordpress-integration/distribution.php', __DIR__ . '/wordpress-integration/metadata-cache.php', __DIR__ . '/wordpress-integration/multisite.php', __DIR__ . '/wordpress-integration/offer-release.php', __DIR__ . '/wordpress-integration/exact-install.php', __DIR__ . '/wordpress-native-mixed-bulk-proof-harness.php', __DIR__ . '/wordpress-native-mixed-bulk-fixtures.php' ) as $file ) {
+	foreach ( array( __FILE__, __DIR__ . '/wordpress-integration/automatic-example.php', __DIR__ . '/wordpress-integration/automatic-example-http.php', __DIR__ . '/wordpress-integration/distribution.php', __DIR__ . '/wordpress-integration/metadata-cache.php', __DIR__ . '/wordpress-integration/multi-consumer.php', __DIR__ . '/wordpress-integration/multisite.php', __DIR__ . '/wordpress-integration/offer-release.php', __DIR__ . '/wordpress-integration/exact-install.php', __DIR__ . '/wordpress-native-mixed-bulk-proof-harness.php', __DIR__ . '/wordpress-native-mixed-bulk-fixtures.php' ) as $file ) {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$suite_bytes .= basename( $file ) . "\0" . hash_file( 'sha256', $file ) . "\n";
 	}
@@ -208,6 +208,11 @@ try {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI integration state retains the existing report identity.
 		$result['scenarios']['automatic_example'] = array();
 		ran_wp_release_updater_test_automatic_example( $source, $wordpress, $run, $database, $socket, $wp_command, $password, $result['scenarios']['automatic_example'] );
+	}
+	if ( 'all' === $scenario || 'multi-consumer' === $scenario ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Preserve the existing integration report identity for this additional tested scenario.
+		$result['scenarios']['multi_consumer'] = array();
+		ran_wp_release_updater_test_installed_multi_consumer( $source, $wordpress, $run, $database, $socket, $wp_command, $password, $result['scenarios']['multi_consumer'] );
 	}
 	if ( 'all' === $scenario || 'multisite' === $scenario ) {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
@@ -1314,4 +1319,178 @@ function ran_wp_release_updater_test_installed_offer_release( string $source, st
 		ran_wp_release_updater_test_require_fact( true === ( $proof['pass'] ?? null ), 'Installed offer-release ' . $case . ' assertions failed.' );
 	}
 	unset( $runtime );
+}
+
+/**
+ * Install one multi-consumer fixture plugin with either a patched current runtime
+ * version or the verified historical protocol-11 runtime fixture.
+ */
+function ran_wp_release_updater_test_install_multi_plugin( string $source, string $site, string $slug, string $repo_id, string $package_version, ?string $historical_root = null ): string {
+	$plugin_dir  = $site . '/wp-content/plugins/' . $slug;
+	$runtime_dir = $plugin_dir . '/vendor/rocketsarenostalgic/wp-release-updater';
+	if ( is_dir( $plugin_dir ) ) {
+		ran_wp_release_updater_test_remove_owned_directory( $plugin_dir );
+	}
+	ran_wp_release_updater_test_make_directory( $plugin_dir );
+	ran_wp_release_updater_test_write_file( $plugin_dir . '/.integration-owner', RAN_WP_RELEASE_UPDATER_TEST_INTEGRATION_MARKER );
+	if ( null === $historical_root ) {
+		ran_wp_release_updater_test_copy_runtime( $source, $runtime_dir );
+		$manifest                    = ran_wp_release_updater_test_read_json( $runtime_dir . '/runtime-copy.json' );
+		$manifest['package_version'] = $package_version;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves the exact runtime-copy manifest format.
+		ran_wp_release_updater_test_write_file( $runtime_dir . '/runtime-copy.json', json_encode( $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n" );
+		ran_wp_release_updater_test_verify_runtime( $runtime_dir );
+	} else {
+		$iterator = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $historical_root, FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $iterator as $file ) {
+			if ( ! $file instanceof SplFileInfo || ! $file->isFile() ) {
+				continue;
+			}
+			$relative = substr( $file->getPathname(), strlen( $historical_root ) + 1 );
+			$target   = $runtime_dir . '/' . $relative;
+			if ( ! is_dir( dirname( $target ) ) ) {
+				ran_wp_release_updater_test_make_directory( dirname( $target ) );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Copy exact verified local historical fixture bytes.
+			ran_wp_release_updater_test_write_file( $target, (string) file_get_contents( $file->getPathname() ) );
+		}
+		ran_wp_release_updater_test_verify_runtime( $runtime_dir, 11 );
+	}
+	$php = "<?php\n"
+		. "/*\n"
+		. 'Plugin Name: Multi-Consumer Fixture ' . $slug . "\n"
+		. "Version: 1.0.0\n"
+		. 'Update URI: https://github.com/fixture/' . $slug . "\n"
+		. "Requires PHP: 8.2\n"
+		. "Requires at least: 6.5\n"
+		. "*/\n"
+		. "\$ran_multi_registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';\n"
+		. "\$GLOBALS['ran_multi_handles']['" . $slug . "'] = \$ran_multi_registrar->plugin(\n"
+		. "\t'github',\n"
+		. "\t__FILE__,\n"
+		. "\t'fixture/" . $slug . "',\n"
+		. "\t'" . $repo_id . "',\n"
+		. "\t'stable',\n"
+		. "\t'manual',\n"
+		. "\tstatic function (): ?string {\n"
+		. "\t\t\$GLOBALS['ran_multi_credential_calls']['" . $slug . "'] = ( \$GLOBALS['ran_multi_credential_calls']['" . $slug . "'] ?? 0 ) + 1;\n"
+		. "\t\treturn null;\n"
+		. "\t}\n"
+		. ");\n"
+		. "\$GLOBALS['ran_multi_handles']['" . $slug . "']->register();\n";
+	ran_wp_release_updater_test_write_file( $plugin_dir . '/' . $slug . '.php', $php );
+	return $runtime_dir;
+}
+
+/**
+ * Standalone multi-copy coexistence, load-order independence, deactivation/deletion,
+ * tampered-copy fallback, mid-request consumer replacement, and protocol-conflict
+ * fail-closed proofs on a real installed WordPress site (#195).
+ *
+ * @param list<string> $wp_command
+ * @param array<string,array<array-key,mixed>> $proofs
+ */
+function ran_wp_release_updater_test_installed_multi_consumer( string $source, string $wordpress, string $run, mysqli $database, string $socket, array $wp_command, string $password, array &$proofs ): void {
+	$base = ran_wp_release_updater_test_make_directory( $run . '/multi-consumer' );
+	$site = ran_wp_release_updater_test_create_site( $wordpress, $base . '/site', $database, $socket );
+	ran_wp_release_updater_test_install_wordpress( $wp_command, $site, $password, false );
+	$arguments = array_merge( $wp_command, array( '--path=' . $site ) );
+	$observer  = __DIR__ . '/wordpress-integration/multi-consumer.php';
+
+	ran_wp_release_updater_test_make_directory( $site . '/wp-content/mu-plugins' );
+	ran_wp_release_updater_test_write_file(
+		$site . '/wp-content/mu-plugins/multi-consumer-observer.php',
+		"<?php\n\$GLOBALS['ran_multi_runtime_failures'] = array();\nadd_action(\n\t'ran_wp_release_updater_runtime_failed_v1',\n\tstatic function ( mixed \$event ): void {\n\t\tif ( is_array( \$event ) ) {\n\t\t\t\$GLOBALS['ran_multi_runtime_failures'][] = \$event;\n\t\t}\n\t}\n);\n"
+	);
+
+	// Reconstruct the verified pinned protocol-11 fixture once for the protocol-disagreement sub-cases.
+	$historical = $base . '/historical-protocol11';
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Reconstruct the pinned historical copy for disposable installed protocol-conflict checks.
+	$compressed = base64_decode( (string) file_get_contents( $source . '/tests/Fixtures/protocol11-pre-discovery/runtime.json.gz.base64' ), true );
+	ran_wp_release_updater_test_require_fact( is_string( $compressed ) && '5b4ab74fea8230c8d344e778de7987504a0484e7ac96f13b800c7c919152b2ce' === hash( 'sha256', $compressed ), 'The historical protocol-11 fixture digest did not match.' );
+	$contents = gzdecode( $compressed );
+	ran_wp_release_updater_test_require_fact( is_string( $contents ), 'The historical protocol-11 fixture could not be decoded.' );
+	$files = json_decode( $contents, true, 32, JSON_THROW_ON_ERROR );
+	ran_wp_release_updater_test_require_fact( is_array( $files ) && 43 === count( $files ), 'The historical protocol-11 fixture path map did not match.' );
+	foreach ( $files as $name => $bytes ) {
+		ran_wp_release_updater_test_require_fact(
+			is_string( $name ) && 1 === preg_match( '~\A(?:bootstrap\.php|runtime\.php|runtime-copy\.json|src/(?:[A-Za-z]+/)*[A-Za-z]+\.php)\z~D', $name ) && is_string( $bytes ),
+			'The historical protocol-11 fixture contained an invalid path or file.'
+		);
+		$path = $historical . '/' . $name;
+		if ( ! is_dir( dirname( $path ) ) ) {
+			ran_wp_release_updater_test_make_directory( dirname( $path ) );
+		}
+		ran_wp_release_updater_test_write_file( $path, $bytes );
+	}
+	ran_wp_release_updater_test_verify_runtime( $historical, 11 );
+
+	$run_case = static function ( string $scenario_case, string $mode, string $winner, array $slugs, int $candidates, string $failure_code = '' ) use ( $arguments, $site, $base, $observer, &$proofs ): void {
+		$output = $base . '/' . $scenario_case . '.json';
+		ran_wp_release_updater_test_command(
+			array_merge( $arguments, array( 'eval-file', $observer ) ),
+			$site,
+			'multi-consumer-' . $scenario_case,
+			array(
+				'RAN_UPDATER_MULTI_MODE'         => $mode,
+				'RAN_UPDATER_MULTI_OUTPUT'       => $output,
+				'RAN_UPDATER_MULTI_WINNER'       => $winner,
+				'RAN_UPDATER_MULTI_SLUGS'        => implode( ',', $slugs ),
+				'RAN_UPDATER_MULTI_CANDIDATES'   => (string) $candidates,
+				'RAN_UPDATER_MULTI_FAILURE_CODE' => $failure_code,
+			)
+		);
+		$evidence                 = ran_wp_release_updater_test_read_json( $output );
+		$proofs[ $scenario_case ] = $evidence;
+		ran_wp_release_updater_test_require_fact( true === ( $evidence['pass'] ?? null ), 'Installed multi-consumer ' . $scenario_case . ' assertions failed.' );
+	};
+
+	// 1. Standalone two-copy coexistence without Booster: lower version loads first, higher wins.
+	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-alpha', '200000001', '1.0.0-beta.10' );
+	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-zeta', '200000003', '1.0.0-beta.20' );
+	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-alpha', 'ran-multi-zeta' ) ), $site, 'multi-activate-low-first' );
+	$run_case( 'low_first_no_booster', 'active', 'ran-multi-zeta', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+
+	// 2. Reverse load order without Booster: higher version loads first, higher wins.
+	$alpha_runtime = ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-alpha', '200000001', '1.0.0-beta.30' );
+	$run_case( 'high_first_no_booster', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+
+	// 3. Coexistence with a third host-style plugin carrying a lower version: standalone highest still wins.
+	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-booster-host', '200000002', '1.0.0-beta.5' );
+	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-booster-host' ) ), $site, 'multi-activate-host-lower' );
+	$run_case( 'with_booster_host_lower', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-booster-host', 'ran-multi-zeta' ), 3 );
+
+	// 4. Host-style plugin carries highest version: host wins across all three targets.
+	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-booster-host', '200000002', '1.0.0-beta.40' );
+	$run_case( 'with_booster_host_highest', 'active', 'ran-multi-booster-host', array( 'ran-multi-alpha', 'ran-multi-booster-host', 'ran-multi-zeta' ), 3 );
+
+	// 5. Deactivate then delete the highest-version winner: remaining highest takes over cleanly.
+	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-booster-host' ) ), $site, 'multi-deactivate-winner' );
+	$run_case( 'highest_deactivated', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'delete', 'ran-multi-booster-host' ) ), $site, 'multi-delete-winner' );
+	ran_wp_release_updater_test_require_fact( ! is_dir( $site . '/wp-content/plugins/ran-multi-booster-host' ), 'Deleted highest-version plugin directory still exists.' );
+	$run_case( 'highest_deleted', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+
+	// 6. Highest-version copy has a tampered runtime file: rejected, next valid copy serves both targets.
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local disposable fixture file for hash-tamper simulation.
+	$original_runtime = (string) file_get_contents( $alpha_runtime . '/runtime.php' );
+	ran_wp_release_updater_test_write_file( $alpha_runtime . '/runtime.php', $original_runtime . "\n// tampered\n" );
+	$run_case( 'highest_hash_tampered', 'active', 'ran-multi-zeta', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 1, 'runtime_candidate_invalid' );
+	ran_wp_release_updater_test_write_file( $alpha_runtime . '/runtime.php', $original_runtime );
+
+	// 7. Mid-request consumer replacement on disk: active request completes cleanly, next request elects updated version.
+	$run_case( 'mid_request_consumer_update', 'mid_request_update', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-alpha', '200000001', '1.0.0-beta.35' );
+	$run_case( 'after_mid_request_consumer_update', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+
+	// 8. Protocol disagreement (14 vs verified historical 11) in both active_plugins load orders: fail closed.
+	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-legacy', '200000004', '1.0.0-beta.23', $historical );
+	// Order A: ran-multi-alpha (protocol 14) loads before ran-multi-legacy (protocol 11).
+	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-zeta' ) ), $site, 'multi-deactivate-zeta-for-conflict-a' );
+	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-legacy' ) ), $site, 'multi-activate-legacy-for-conflict-a' );
+	$run_case( 'protocol_conflict_current_first', 'conflict', '', array( 'ran-multi-alpha', 'ran-multi-legacy' ), 0, 'protocol_conflict_inactive' );
+	// Order B: ran-multi-legacy (protocol 11) loads before ran-multi-zeta (protocol 14).
+	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-alpha' ) ), $site, 'multi-deactivate-alpha-for-conflict-b' );
+	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-zeta' ) ), $site, 'multi-activate-zeta-for-conflict-b' );
+	$run_case( 'protocol_conflict_legacy_first', 'conflict', '', array( 'ran-multi-legacy', 'ran-multi-zeta' ), 0, 'protocol_conflict_inactive' );
 }
