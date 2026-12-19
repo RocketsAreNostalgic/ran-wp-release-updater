@@ -190,6 +190,59 @@ PHP
 	}
 
 	#[Test]
+	public function single_provider_exception_or_malformed_envelope_does_not_latch_source_terminal(): void {
+		$result = $this->probe(
+			<<<'PHP'
+$registrar = require $data['bootstrap'];
+$source = $registrar->releases('github', 'plugin', 'acme/example', '123456789');
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 13, 'wordpress_version' => '6.8.0'));
+$valid = array(
+	'ok' => true,
+	'code' => 'releases_listed',
+	'value' => array(
+		'candidates' => array(),
+		'conditional' => array('etag' => null, 'last_modified' => null),
+		'diagnostics' => null,
+		'not_modified' => false,
+		'rate_limit' => array('limited' => false, 'remaining' => null, 'reset_at' => null, 'retry_after' => 0),
+		'search_exhausted' => false,
+	),
+	'retry_after' => null,
+	'cleanup_status' => 'not_applicable',
+	'rejections' => null,
+);
+$step = 0;
+(new ReflectionProperty($source, 'selected'))->setValue($source, new class($step, $valid) {
+	public function __construct(private int &$step, private array $valid) {}
+	public function list(array $c = array()): array {
+		++$this->step;
+		if (1 === $this->step) {
+			throw new RuntimeException('Transient provider throw.');
+		}
+		if (2 === $this->step) {
+			return array('ok' => true, 'code' => 'unexpected_shape');
+		}
+		return $this->valid;
+	}
+});
+$first = $source->list();
+$second = $source->list();
+$third = $source->list();
+echo json_encode(array('first' => $first, 'second' => $second, 'third' => $third));
+PHP
+		);
+
+		self::assertSame( 'runtime_unavailable', $result['first']['code'] );
+		self::assertNull( $result['first']['rejections'] );
+		self::assertSame( 'runtime_unavailable', $result['second']['code'] );
+		self::assertNull( $result['second']['rejections'] );
+		self::assertSame( 'releases_listed', $result['third']['code'] );
+		self::assertTrue( $result['third']['ok'] );
+		self::assertNull( $result['third']['rejections'] );
+	}
+
+	#[Test]
 	public function wp_cron_loads_file_php_for_direct_filesystem_detection_in_release_source_and_native_updater(): void {
 		$root = dirname( __DIR__, 2 ) . '/.workspaces/p0.3/php-tmp/cron-abspath-' . bin2hex( random_bytes( 6 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an isolated WordPress ABSPATH tree for WP-Cron filesystem-helper loading tests.

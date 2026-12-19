@@ -138,14 +138,8 @@ $resolve_release = static function (string $release_identity, ?string $expected_
             'artifact_size' => is_int($item['size'] ?? null) ? $item['size'] : null,
             'artifact_sha256' => $sha256,
             'assurance_facts' => [
-                'exact_artifact_identity' => true,
-                'exact_commit_identity' => false,
-                'exact_reacquisition_supported' => true,
-                'exact_release_identity' => true,
-                'provenance_verified' => false,
                 'publication_immutable' => false,
-                'repository_identity_stable' => true,
-                'trusted_digest_source' => null !== $sha256,
+                'provenance_verified' => false,
             ],
             'download' => [
                 'url' => (string) $item['zip_url'],

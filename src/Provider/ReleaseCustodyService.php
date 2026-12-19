@@ -57,10 +57,10 @@ use RuntimeException;
  */
 final class ReleaseCustodyService {
 
-	private const MAX_CANDIDATES        = 8;
-	private const MAX_REDIRECTS         = 5;
-	private const DOWNLOAD_HTTP_TIMEOUT = 120;
-	private const CONFIGURATION_KEYS    = array(
+	private const MAX_CANDIDATES           = 8;
+	private const MAX_REDIRECTS            = 5;
+	private const DOWNLOAD_HTTP_TIMEOUT    = 120;
+	private const CONFIGURATION_KEYS       = array(
 		'canonical_repository_locator',
 		'canonical_update_uri',
 		'maximum_artifact_bytes',
@@ -73,17 +73,11 @@ final class ReleaseCustodyService {
 		'web_origin',
 		'wordpress_runtime_version',
 	);
-	private const ASSURANCE_FACT_KEYS   = array(
-		'exact_artifact_identity',
-		'exact_commit_identity',
-		'exact_reacquisition_supported',
-		'exact_release_identity',
+	private const HOST_ASSURANCE_FACT_KEYS = array(
 		'provenance_verified',
 		'publication_immutable',
-		'repository_identity_stable',
-		'trusted_digest_source',
 	);
-	private const LIST_FAILURE_CODES    = array(
+	private const LIST_FAILURE_CODES       = array(
 		'credential_unavailable',
 		'repository_access_unavailable',
 		'repository_identity_changed',
@@ -93,7 +87,7 @@ final class ReleaseCustodyService {
 		'operation_failed',
 		'runtime_unavailable',
 	);
-	private const RESOLVE_FAILURE_CODES = array(
+	private const RESOLVE_FAILURE_CODES    = array(
 		'credential_unavailable',
 		'repository_access_unavailable',
 		'repository_identity_changed',
@@ -730,7 +724,7 @@ final class ReleaseCustodyService {
 			throw ReleaseFailure::rejected( 'asset_too_large', $artifact_size . ' bytes, limit ' . $this->binding['maximum_artifact_bytes'] );
 		}
 
-		$raw_assurance = $data['assurance_facts'] ?? null;
+		$raw_assurance = array_key_exists( 'assurance_facts', $data ) ? $data['assurance_facts'] : array();
 		$commit        = $data['commit_identity'] ?? null;
 		$assurance     = self::normalize_assurance_facts( $raw_assurance, $artifact_sha256, $commit );
 
@@ -1510,38 +1504,33 @@ final class ReleaseCustodyService {
 	}
 
 	/**
-	 * Validates host-reported assurance facts and enforces the digestless immutability/provenance cap.
+	 * Validates optional host assurance facts and derives the canonical 8-key assurance map.
 	 *
 	 * @return array<string, bool>
 	 */
 	private static function normalize_assurance_facts( mixed $raw_assurance, ?string $artifact_sha256, mixed $commit ): array {
-		if ( ! is_array( $raw_assurance ) || ! self::exact_keys( $raw_assurance, self::ASSURANCE_FACT_KEYS ) ) {
+		if ( ! is_array( $raw_assurance ) ) {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
-		foreach ( self::ASSURANCE_FACT_KEYS as $key ) {
-			if ( ! is_bool( $raw_assurance[ $key ] ) ) {
+		foreach ( $raw_assurance as $key => $value ) {
+			if ( ! is_string( $key ) || ! in_array( $key, self::HOST_ASSURANCE_FACT_KEYS, true ) || ! is_bool( $value ) ) {
 				throw new ReleaseFailure( 'package_incompatible' );
 			}
 		}
-		$trusted_digest = null !== $artifact_sha256;
-		if ( $raw_assurance['trusted_digest_source'] !== $trusted_digest ) {
+		if ( null !== $commit && ! IdentityDescriptor::is_bounded_opaque_identity( $commit ) ) {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
-		if ( $raw_assurance['exact_commit_identity'] ) {
-			if ( ! IdentityDescriptor::is_bounded_opaque_identity( $commit ) ) {
-				throw new ReleaseFailure( 'package_incompatible' );
-			}
-		} elseif ( null !== $commit && ! IdentityDescriptor::is_bounded_opaque_identity( $commit ) ) {
-			throw new ReleaseFailure( 'package_incompatible' );
-		}
+		$trusted_digest        = null !== $artifact_sha256;
+		$publication_immutable = $raw_assurance['publication_immutable'] ?? false;
+		$provenance_verified   = $raw_assurance['provenance_verified'] ?? false;
 		return array(
-			'exact_artifact_identity'       => $raw_assurance['exact_artifact_identity'],
-			'exact_commit_identity'         => $raw_assurance['exact_commit_identity'],
-			'exact_reacquisition_supported' => $raw_assurance['exact_reacquisition_supported'],
-			'exact_release_identity'        => $raw_assurance['exact_release_identity'],
-			'provenance_verified'           => $trusted_digest ? $raw_assurance['provenance_verified'] : false,
-			'publication_immutable'         => $trusted_digest ? $raw_assurance['publication_immutable'] : false,
-			'repository_identity_stable'    => $raw_assurance['repository_identity_stable'],
+			'exact_artifact_identity'       => true,
+			'exact_commit_identity'         => null !== $commit,
+			'exact_reacquisition_supported' => true,
+			'exact_release_identity'        => true,
+			'provenance_verified'           => $trusted_digest && $provenance_verified,
+			'publication_immutable'         => $trusted_digest && $publication_immutable,
+			'repository_identity_stable'    => true,
 			'trusted_digest_source'         => $trusted_digest,
 		);
 	}

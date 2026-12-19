@@ -1249,8 +1249,8 @@ PHP,
 			array( 'validator' => dirname( __DIR__, 2 ) . '/src/Runtime/RequestProtocolValidator.php' )
 		);
 		self::assertNull( $validator_check['omitted'] );
-		self::assertNull( $validator_check['false'] );
-		self::assertNull( $validator_check['true'] );
+		self::assertSame( 'declaration_invalid', $validator_check['false'] );
+		self::assertSame( 'declaration_invalid', $validator_check['true'] );
 		self::assertSame( 'declaration_invalid', $validator_check['invalid'] );
 
 		$installed = $this->parent . '/p12-installed';
@@ -1283,10 +1283,10 @@ $GLOBALS['wp_theme_directories'] = array($data['installed']);
 $first_registrar = require $data['first'] . '/bootstrap.php';
 $second_registrar = require $data['second'] . '/bootstrap.php';
 
-$from_first_true = $first_registrar->plugin('github', $data['installed'] . '/plugin/main.php', 'acme/working-plugin', '111', allow_working_copy: true);
-$from_second_dup = $second_registrar->plugin('github', $data['installed'] . '/plugin/main.php', 'acme/working-plugin', '111', allow_working_copy: false);
-$from_second_false = $second_registrar->theme('github', $data['installed'] . '/theme/style.css', 'acme/working-theme', '222', allow_working_copy: false);
-$from_second_true = $second_registrar->theme('github', $data['installed'] . '/theme-two/style.css', 'acme/working-theme-two', '333', 'stable', 'manual', null, 52428800, true);
+$from_first_true = $first_registrar->plugin('github', $data['installed'] . '/plugin/main.php', 'acme/working-plugin', '111');
+$from_second_dup = $second_registrar->plugin('github', $data['installed'] . '/plugin/main.php', 'acme/working-plugin', '111');
+$from_second_false = $second_registrar->theme('github', $data['installed'] . '/theme/style.css', 'acme/working-theme', '222');
+$from_second_true = $second_registrar->theme('github', $data['installed'] . '/theme-two/style.css', 'acme/working-theme-two', '333', 'stable', 'manual', null, 52428800);
 $from_first_true->register();
 $from_second_dup->register();
 $from_second_false->register();

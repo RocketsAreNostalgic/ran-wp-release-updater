@@ -196,14 +196,8 @@ final class ReleaseCustodyServiceTest extends TestCase {
 					'artifact_size'       => null,
 					'artifact_sha256'     => null,
 					'assurance_facts'     => array(
-						'exact_artifact_identity'       => true,
-						'exact_commit_identity'         => false,
-						'exact_reacquisition_supported' => true,
-						'exact_release_identity'        => true,
-						'provenance_verified'           => false,
-						'publication_immutable'         => false,
-						'repository_identity_stable'    => true,
-						'trusted_digest_source'         => false,
+						'provenance_verified'   => false,
+						'publication_immutable' => false,
 					),
 					'download'            => array(
 						'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
@@ -269,14 +263,8 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				'artifact_size'       => null,
 				'artifact_sha256'     => null,
 				'assurance_facts'     => array(
-					'exact_artifact_identity'       => true,
-					'exact_commit_identity'         => false,
-					'exact_reacquisition_supported' => true,
-					'exact_release_identity'        => true,
-					'provenance_verified'           => false,
-					'publication_immutable'         => false,
-					'repository_identity_stable'    => true,
-					'trusted_digest_source'         => false,
+					'provenance_verified'   => false,
+					'publication_immutable' => false,
 				),
 				'download'            => array(
 					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
@@ -353,14 +341,8 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				'artifact_size'       => null,
 				'artifact_sha256'     => null,
 				'assurance_facts'     => array(
-					'exact_artifact_identity'       => true,
-					'exact_commit_identity'         => false,
-					'exact_reacquisition_supported' => true,
-					'exact_release_identity'        => true,
-					'provenance_verified'           => false,
-					'publication_immutable'         => false,
-					'repository_identity_stable'    => true,
-					'trusted_digest_source'         => false,
+					'provenance_verified'   => false,
+					'publication_immutable' => false,
 				),
 				'download'            => array(
 					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
@@ -419,14 +401,8 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				'artifact_size'       => null,
 				'artifact_sha256'     => null,
 				'assurance_facts'     => array(
-					'exact_artifact_identity'       => true,
-					'exact_commit_identity'         => false,
-					'exact_reacquisition_supported' => true,
-					'exact_release_identity'        => true,
-					'provenance_verified'           => false,
-					'publication_immutable'         => false,
-					'repository_identity_stable'    => true,
-					'trusted_digest_source'         => false,
+					'provenance_verified'   => false,
+					'publication_immutable' => false,
 				),
 				'download'            => array(
 					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
@@ -626,6 +602,125 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		self::assertSame( 9, $result['diagnostics']['dropped_count'] );
 		self::assertCount( 8, $result['diagnostics']['drops'] );
 		self::assertTrue( $result['diagnostics']['truncated'] );
+	}
+
+	public function test_custom_resolve_release_derives_assurance_facts_and_rejects_unknown_keys(): void {
+		$zip_bytes  = $this->build_plugin_zip( 'demo', 'demo.php', '2.0.0', 'https://bitbucket.org/acme/demo' );
+		$zip_sha256 = hash( 'sha256', $zip_bytes );
+		$commit     = str_repeat( 'c', 40 );
+
+		// 1. Omitted assurance_facts defaults publication_immutable/provenance_verified to false and derives the rest.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'file'     => $zip_bytes,
+			),
+		);
+		$omitted                         = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'prerelease'          => false,
+				'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+				'commit_identity'     => $commit,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@120',
+				'artifact_size'       => strlen( $zip_bytes ),
+				'artifact_sha256'     => $zip_sha256,
+				'download'            => array(
+					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+				),
+			)
+		)->inspect_prospective( 'v2.0.0', 'v2.0.0' )->to_array();
+		self::assertSame(
+			array(
+				'exact_artifact_identity'       => true,
+				'exact_commit_identity'         => true,
+				'exact_reacquisition_supported' => true,
+				'exact_release_identity'        => true,
+				'provenance_verified'           => false,
+				'publication_immutable'         => false,
+				'repository_identity_stable'    => true,
+				'trusted_digest_source'         => true,
+			),
+			$omitted['assurance_facts']
+		);
+
+		// 2. Explicit publication_immutable/provenance_verified true survive with SHA-256 and cap to false when digestless.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'file'     => $zip_bytes,
+			),
+		);
+		$immutable                       = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'prerelease'          => false,
+				'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+				'commit_identity'     => null,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@120',
+				'artifact_size'       => strlen( $zip_bytes ),
+				'artifact_sha256'     => $zip_sha256,
+				'assurance_facts'     => array(
+					'publication_immutable' => true,
+					'provenance_verified'   => true,
+				),
+				'download'            => array(
+					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+				),
+			)
+		)->inspect_prospective( 'v2.0.0', 'v2.0.0' )->to_array();
+		self::assertTrue( $immutable['assurance_facts']['publication_immutable'] );
+		self::assertTrue( $immutable['assurance_facts']['provenance_verified'] );
+		self::assertFalse( $immutable['assurance_facts']['exact_commit_identity'] );
+
+		// 3. Retired derived keys and non-bool values in assurance_facts are rejected.
+		foreach ( array(
+			'retired key' => array( 'trusted_digest_source' => true ),
+			'non-bool'    => array( 'publication_immutable' => 'yes' ),
+			'non-array'   => 'invalid',
+		) as $label => $bad_assurance ) {
+			$service = $this->custody_service(
+				resolve_release: static fn ( string $id, ?string $tag ): array => array(
+					'ok'                  => true,
+					'repository_identity' => '{repo-uuid-1}',
+					'release_identity'    => $id,
+					'tag'                 => $tag ?? 'v2.0.0',
+					'prerelease'          => false,
+					'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+					'commit_identity'     => null,
+					'artifact_filename'   => 'demo-2.0.0.zip',
+					'artifact_identity'   => 'demo-2.0.0.zip@120',
+					'artifact_size'       => null,
+					'artifact_sha256'     => null,
+					'assurance_facts'     => $bad_assurance,
+					'download'            => array(
+						'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+						'allowed_origins' => array( 'https://api.bitbucket.org' ),
+					),
+				)
+			);
+			try {
+				$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+				self::fail( 'Expected package_incompatible for: ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'package_incompatible', $failure->release_code, $label );
+			}
+		}
+		$this->assert_temp_files_cleaned();
 	}
 
 	/** @return array<string,mixed> */

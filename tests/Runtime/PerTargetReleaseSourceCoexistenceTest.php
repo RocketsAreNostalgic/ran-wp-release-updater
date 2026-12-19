@@ -83,14 +83,8 @@ $resolve_bb = static function ( string $release_id, ?string $expected_tag ): arr
 		'artifact_size' => null,
 		'artifact_sha256' => null,
 		'assurance_facts' => array(
-			'exact_artifact_identity' => true,
-			'exact_commit_identity' => false,
-			'exact_reacquisition_supported' => true,
-			'exact_release_identity' => true,
 			'provenance_verified' => false,
 			'publication_immutable' => false,
-			'repository_identity_stable' => true,
-			'trusted_digest_source' => false,
 		),
 		'download' => array(
 			'url' => 'https://api.bitbucket.org/2.0/repositories/acme/booster-bb/downloads/booster-bb-2.0.0.zip',
@@ -299,14 +293,8 @@ $resolve = static fn ( string $id, ?string $tag ): array => array(
 	'artifact_size'       => null,
 	'artifact_sha256'     => null,
 	'assurance_facts'     => array(
-		'exact_artifact_identity'       => true,
-		'exact_commit_identity'         => false,
-		'exact_reacquisition_supported' => true,
-		'exact_release_identity'        => true,
-		'provenance_verified'           => false,
-		'publication_immutable'         => false,
-		'repository_identity_stable'    => true,
-		'trusted_digest_source'         => false,
+		'provenance_verified'   => false,
+		'publication_immutable' => false,
 	),
 	'download'            => array(
 		'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/wire-bb/downloads/wire-bb-1.0.0.zip',
@@ -329,14 +317,8 @@ $resolve_long = static fn ( string $id, ?string $tag ): array => array(
 	'artifact_size'       => null,
 	'artifact_sha256'     => null,
 	'assurance_facts'     => array(
-		'exact_artifact_identity'       => true,
-		'exact_commit_identity'         => false,
-		'exact_reacquisition_supported' => true,
-		'exact_release_identity'        => true,
-		'provenance_verified'           => false,
-		'publication_immutable'         => false,
-		'repository_identity_stable'    => true,
-		'trusted_digest_source'         => false,
+		'provenance_verified'   => false,
+		'publication_immutable' => false,
 	),
 	'download'            => array(
 		'url'             => 'https://git.corp.example/gitlab/short/wire-sub-1.0.0.zip',
@@ -476,14 +458,8 @@ $resolve = static fn ( string $id, ?string $tag ): array => array(
 	'artifact_size' => strlen( $zip_bytes ),
 	'artifact_sha256' => null,
 	'assurance_facts' => array(
-		'exact_artifact_identity' => true,
-		'exact_commit_identity' => false,
-		'exact_reacquisition_supported' => true,
-		'exact_release_identity' => true,
 		'provenance_verified' => false,
 		'publication_immutable' => false,
-		'repository_identity_stable' => true,
-		'trusted_digest_source' => false,
 	),
 	'download' => array(
 		'url' => 'https://api.bitbucket.org/2.0/repositories/acme/confirm-bb/downloads/confirm-bb-2.0.0.zip',

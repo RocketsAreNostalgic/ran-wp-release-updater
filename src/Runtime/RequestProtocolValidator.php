@@ -133,7 +133,7 @@ final class RequestProtocolValidator {
 		'unverified_pre_install',
 	);
 	private const RELATIONSHIPS              = array( 'invalid', 'newer', 'older', 'same' );
-	private const PRESELECTION_DETAILS       = array( 'anonymous', 'package_version', 'php_floor', 'wordpress_floor', 'declaration_keys', 'rejection_reasons', 'target_type', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'maximum_artifact_bytes', 'operation_guard', 'credential_resolver', 'canonical_update_uri', 'source', 'allow_mutable_automatic_updates' );
+	private const PRESELECTION_DETAILS       = array( 'anonymous', 'package_version', 'php_floor', 'wordpress_floor', 'declaration_keys', 'target_type', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'maximum_artifact_bytes', 'operation_guard', 'credential_resolver', 'canonical_update_uri', 'source', 'allow_mutable_automatic_updates' );
 
 	/** Shared validation for the persisted record and its identical status projection. */
 	public static function valid_native_outcome( mixed $value ): bool {
@@ -359,12 +359,6 @@ final class RequestProtocolValidator {
 			'native_mutation_complete',
 			'descriptor_admission',
 		);
-		if ( array_key_exists( 'allow_working_copy', $value ) ) {
-			if ( ! is_bool( $value['allow_working_copy'] ) ) {
-				return 'declaration_invalid';
-			}
-			$keys[] = 'allow_working_copy';
-		}
 		if ( array_key_exists( 'allow_mutable_automatic_updates', $value ) ) {
 			if ( ! is_bool( $value['allow_mutable_automatic_updates'] ) ) {
 				return 'declaration_invalid';
@@ -457,12 +451,6 @@ final class RequestProtocolValidator {
 	 */
 	public static function release_declaration_field( array $value ): ?string {
 		$keys = array( 'provider_code', 'target_type', 'repository_locator', 'repository_identity', 'channel', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard' );
-		if ( array_key_exists( 'rejection_reasons', $value ) ) {
-			if ( true !== $value['rejection_reasons'] ) {
-				return 'rejection_reasons';
-			}
-			$keys[] = 'rejection_reasons';
-		}
 		if ( array_key_exists( 'canonical_update_uri', $value ) ) {
 			if ( ! self::valid_uri_shape( $value['canonical_update_uri'] ) ) {
 				return 'canonical_update_uri';

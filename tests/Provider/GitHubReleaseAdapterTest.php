@@ -408,6 +408,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					'value'          => $result['value'],
 					'retry_after'    => null,
 					'cleanup_status' => 'not_applicable',
+					'rejections'     => null,
 				),
 				$result
 			);
@@ -427,6 +428,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					'value'          => null,
 					'retry_after'    => 12,
 					'cleanup_status' => 'not_applicable',
+					'rejections'     => null,
 				),
 				$limited
 			);
@@ -1193,7 +1195,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_listing_diagnostics_cross_the_handle_and_missing_digests_remain_inspection_failures(): void {
-			$source                = $this->prospective_source( null, 'plugin', true );
+			$source                = $this->prospective_source( null, 'plugin' );
 			$draft                 = $this->release( 6, 'v2.0.0' );
 			$draft['draft']        = true;
 			$draft['published_at'] = null;
@@ -1369,7 +1371,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'hostile_tag_provider' )]
 		public function test_public_rejection_detail_never_echoes_hostile_publisher_text( string $tag, ?string $detail ): void {
-			$source = $this->prospective_source( null, 'plugin', true );
+			$source = $this->prospective_source( null, 'plugin' );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $this->response( 200, $this->release( 7, $tag ) ) );
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
@@ -1389,7 +1391,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_rejection_detail_drops_a_hostile_update_uri(): void {
 			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://user:pw@github.com/owner/repository?token=abc\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
-			$source  = $this->prospective_source( null, 'plugin', true );
+			$source  = $this->prospective_source( null, 'plugin' );
 			$archive = $this->prospective_archive( $header );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
@@ -1411,7 +1413,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
 			$initial = $this->prospective_archive( $header );
 			$hostile = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
-			$source  = $this->prospective_source( null, 'plugin', true );
+			$source  = $this->prospective_source( null, 'plugin' );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $initial );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
@@ -1557,7 +1559,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$release                        = $this->release( 7, 'v1.2.3' );
 			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $archive );
 			$release['assets'][0]['size']   = strlen( $archive );
-			$source                         = $this->prospective_source( null, 'plugin', true );
+			$source                         = $this->prospective_source( null, 'plugin' );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
@@ -1667,7 +1669,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				if ( ! $enforced ) {
 					self::markTestSkipped( 'This process bypasses directory permissions.' );
 				}
-				$source = $this->prospective_source( null, 'plugin', true );
+				$source = $this->prospective_source( null, 'plugin' );
 				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 				$GLOBALS['ran_github_responses'] = array(
 					$this->response( 200, array( 'id' => 99 ) ),
@@ -1729,7 +1731,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$release                        = $this->release( 7, 'v1.2.3' );
 			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $archive );
 			$release['assets'][0]['size']   = strlen( $archive ) + 5;
-			$source                         = $this->prospective_source( null, 'plugin', true );
+			$source                         = $this->prospective_source( null, 'plugin' );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
@@ -1782,7 +1784,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'one_shot_release_rejection_provider' )]
 		public function test_one_shot_acquisition_rejects_release_facts_before_download( string $expected_tag, array $release_changes, string $reason, ?string $detail ): void {
-			$source = $this->prospective_source( null, 'plugin', true );
+			$source = $this->prospective_source( null, 'plugin' );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
@@ -1811,7 +1813,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_one_shot_acquisition_discards_an_invalid_package_and_reports_the_reason(): void {
 			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
 			$hostile = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
-			$source  = $this->prospective_source( null, 'plugin', true );
+			$source  = $this->prospective_source( null, 'plugin' );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $hostile );
 			$rejected                        = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
@@ -1906,8 +1908,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					++$calls;
 					return 'private-token';
 				},
-				'plugin',
-				true
+				'plugin'
 			);
 			$declaration = ( new \ReflectionProperty( $source, 'declaration' ) )->getValue( $source );
 			self::assertIsArray( $declaration );
@@ -2624,7 +2625,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_release_source_surfaces_repository_identity_changed_on_inspect_and_acquire(): void {
-			$source = $this->prospective_source( null, 'plugin', true );
+			$source = $this->prospective_source( null, 'plugin' );
 
 			// Matching repository ID succeeds cleanly.
 			$archive = $this->prospective_archive( $this->rejection_header() );
@@ -3897,7 +3898,7 @@ PHP;
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'rejection_reason_provider' )]
 		public function test_public_inspection_reports_each_exact_rejection_reason( string $name ): void {
 			$case   = $this->rejection_case( $name );
-			$source = $this->prospective_source( null, $case['type'], true );
+			$source = $this->prospective_source( null, $case['type'] );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $case['responses'];
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', $case['expected'] ) );
@@ -3927,7 +3928,7 @@ PHP;
 				$this->rejection_header(),
 				array( 'repository/style.css' => "/* Plain plugin styles */\nbody { color: #111; }\n" )
 			);
-			$source  = $this->prospective_source( null, 'theme', true );
+			$source  = $this->prospective_source( null, 'theme' );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
@@ -3953,7 +3954,7 @@ PHP;
 			$header   = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.0\n"
 				. "Update URI: https://github.com/owner/other\nRequires PHP: 9.0\nRequires at least: 7.9\n*/";
 			$archive  = $this->prospective_archive( $header );
-			$source   = $this->prospective_source( null, 'plugin', true );
+			$source   = $this->prospective_source( null, 'plugin' );
 			$expected = array(
 				array(
 					'reason' => 'header_update_uri_mismatch',
@@ -4003,7 +4004,7 @@ PHP;
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_inspection_reports_all_independent_listing_asset_rejections_in_check_order(): void {
-			$source = $this->prospective_source( null, 'plugin', true );
+			$source = $this->prospective_source( null, 'plugin' );
 			$cases  = array(
 				'oversized + not uploaded + missing digest' => array(
 					static function ( array $asset ): array {
@@ -4117,7 +4118,7 @@ PHP;
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_inspection_stops_at_blocking_failures_without_downstream_checks(): void {
-			$source = $this->prospective_source( null, 'plugin', true );
+			$source = $this->prospective_source( null, 'plugin' );
 
 			// Draft release with broken asset metadata stops at release_draft.
 			$draft                       = $this->release( 7, 'v1.2.3' );
@@ -4172,21 +4173,23 @@ PHP;
 
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-		public function test_rejection_key_is_absent_unless_the_source_opts_in(): void {
+		public function test_rejection_key_is_always_present_on_default_source(): void {
 			$case   = $this->rejection_case( 'multiple_package_zips' );
 			$source = $this->prospective_source();
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $case['responses'];
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', $case['expected'] ) );
-			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status' ), array_keys( $result ) );
+			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections' ), array_keys( $result ) );
 			self::assertSame( 'package_incompatible', $result['code'] );
+			self::assertIsArray( $result['rejections'] );
+			self::assertSame( 'multiple_package_zips', $result['rejections'][0]['reason'] ?? null );
 		}
 
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_opted_in_success_and_unrelated_failure_carry_a_null_rejection(): void {
 			$archive = $this->prospective_archive( $this->rejection_header() );
-			$source  = $this->prospective_source( null, 'plugin', true );
+			$source  = $this->prospective_source( null, 'plugin' );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$ok                              = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
@@ -4204,7 +4207,7 @@ PHP;
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_shared_failure_text_corpus_reaches_the_public_opted_in_source_only_when_safe(): void {
 			$corpus  = \RAN\WPReleaseUpdater\V1\Tests\Contract\ReleaseRejectionSharedScreenerTest::corpus();
-			$source  = $this->prospective_source( null, 'plugin', true );
+			$source  = $this->prospective_source( null, 'plugin' );
 			$case    = $this->rejection_case( 'tag_not_version' );
 			$reached = array(
 				'hostile'     => 0,
@@ -4453,11 +4456,11 @@ PHP;
 			return new GitHubReleaseService( $this->service_configuration( $binding ), $credentials, liveness_guard: null );
 		}
 
-		private function prospective_source( ?callable $credentials = null, string $package_type = 'plugin', bool $rejection_reasons = false ): object {
+		private function prospective_source( ?callable $credentials = null, string $package_type = 'plugin' ): object {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed the WordPress version consumed by the isolated public runtime fixture.
 			$GLOBALS['wp_version'] = '6.8.0';
 			$registrar             = require dirname( __DIR__, 2 ) . '/bootstrap.php';
-			$source                = $registrar->releases( 'github', $package_type, 'owner/repository', '99', 'stable', $credentials, 52428800, $rejection_reasons );
+			$source                = $registrar->releases( 'github', $package_type, 'owner/repository', '99', 'stable', $credentials, 52428800 );
 			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
 			if ( 'active' !== $broker->diagnostics()['state'] ) {

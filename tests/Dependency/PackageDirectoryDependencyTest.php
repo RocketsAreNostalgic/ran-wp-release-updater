@@ -24,7 +24,7 @@ final class PackageDirectoryDependencyTest extends TestCase {
 		$root = dirname( __DIR__, 2 );
 		foreach ( array( 'PackageDirectory', 'RepositoryRelativePath', 'InvalidRepositoryPathException', 'RegularFileStat', 'WordPressHeaders', 'RuntimeVersion', 'PluginFileIdentifier' ) as $class ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Compare exact locked dependency bytes for namespace-only generation.
-			$source = file_get_contents( $root . '/vendor/ran/updater-support/src/' . $class . '.php' );
+			$source = file_get_contents( $root . '/vendor/rocketsarenostalgic/updater-support/src/' . $class . '.php' );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Compare the exact generated runtime copy with its published source.
 			$generated = file_get_contents( $root . '/src/Dependency/' . $class . '.php' );
 			self::assertIsString( $source );

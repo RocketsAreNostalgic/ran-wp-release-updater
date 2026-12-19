@@ -132,7 +132,7 @@ $ran_wp_release_updater_provider_catalog = array(
 		},
 		'release'               => static function ( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): object {
 			$service = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::from_release_declaration( $d, $state );
-			return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( $service, $state, array_key_exists( 'rejection_reasons', $d ) && true === $d['rejection_reasons'] );
+			return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( $service, $state );
 		},
 		'invalid_release_field' => static function ( array $d ): ?string {
 			return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService::invalid_release_field( $d );
@@ -381,7 +381,7 @@ return new class(
 		$compose           = $has_custom_source
 			? static function ( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $runtime_state ): object {
 				$service = \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::from_release_declaration( $d, $runtime_state );
-				return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( $service, $runtime_state, array_key_exists( 'rejection_reasons', $d ) && true === $d['rejection_reasons'] );
+				return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( $service, $runtime_state );
 			}
 			: ( $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['release'] ?? null );
 		if ( ! $compose instanceof Closure ) {

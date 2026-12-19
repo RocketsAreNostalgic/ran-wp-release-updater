@@ -11,7 +11,7 @@ final class ReleaseSource {
 
 	private bool $terminal_unavailable = false;
 
-	public function __construct( private object $service, private SelectedRuntimeState $state, private bool $report_rejection = false ) {
+	public function __construct( private object $service, private SelectedRuntimeState $state ) {
 	}
 
 	/**
@@ -159,14 +159,14 @@ final class ReleaseSource {
 	}
 
 	/**
-	 * Adds the opt-in `rejections` key only for a source declared with rejection reasons.
+	 * Attaches the canonical `rejections` key to every release-source result envelope.
 	 *
 	 * @param array<string,mixed> $result
 	 * @param non-empty-list<array{reason:string,detail:?string}>|null $rejections
 	 * @return array<string,mixed>
 	 */
 	private function envelope( array $result, ?array $rejections ): array {
-		return $this->report_rejection ? $result + array( 'rejections' => $rejections ) : $result;
+		return $result + array( 'rejections' => $rejections );
 	}
 
 	/**

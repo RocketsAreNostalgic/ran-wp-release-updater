@@ -41,7 +41,7 @@
     "phpstan/phpstan": "^2.1",
     "phpunit/phpunit": "^11.0",
     "ran/coding-standards": "^1.0",
-    "ran/updater-support": "1.0.0-beta.16",
+    "rocketsarenostalgic/updater-support": "^1.0.0-beta.17",
     "szepeviktor/phpstan-wordpress": "^2.0"
   },
   "autoload-dev": {

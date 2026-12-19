@@ -115,16 +115,12 @@ final class GitHubReleaseService {
 	 * @param array<string, mixed> $declaration
 	 */
 	public static function from_release_declaration( array $declaration, SelectedRuntimeState $state ): object {
-		$keys     = array( 'provider_code', 'target_type', 'repository_locator', 'repository_identity', 'channel', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard' );
-		$opted_in = array_key_exists( 'rejection_reasons', $declaration );
-		if ( $opted_in ) {
-			$keys[] = 'rejection_reasons';
-		}
+		$keys    = array( 'provider_code', 'target_type', 'repository_locator', 'repository_identity', 'channel', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard' );
 		$has_uri = array_key_exists( 'canonical_update_uri', $declaration );
 		if ( $has_uri ) {
 			$keys[] = 'canonical_update_uri';
 		}
-		if ( ! ReleaseCustodyService::exact_keys( $declaration, $keys ) || ( $opted_in && true !== $declaration['rejection_reasons'] ) || 'github' !== $declaration['provider_code'] ) {
+		if ( ! ReleaseCustodyService::exact_keys( $declaration, $keys ) || 'github' !== $declaration['provider_code'] ) {
 			throw new InvalidArgumentException( 'The release declaration is invalid.' );
 		}
 		$derived_uri = CanonicalUpdateUri::canonicalize( 'https://github.com/' . $declaration['repository_locator'] );

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "f58136387b8aa57806561d6415281c9c",
+    "content-hash": "60605bc3c5de493381278891760762f5",
     "packages": [],
     "packages-dev": [
         {
@@ -1349,17 +1349,17 @@
             "time": "2026-09-23T13:30:00+00:00"
         },
         {
-            "name": "ran/updater-support",
-            "version": "v1.0.0-beta.16",
+            "name": "rocketsarenostalgic/updater-support",
+            "version": "v1.0.0-beta.17",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "67cd2d3e21db6179a30e358a3d9c6c61a43f70aa"
+                "reference": "4ef231da2fa28e033455e077f750cb2311a0012e"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/67cd2d3e21db6179a30e358a3d9c6c61a43f70aa",
-                "reference": "67cd2d3e21db6179a30e358a3d9c6c61a43f70aa",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/4ef231da2fa28e033455e077f750cb2311a0012e",
+                "reference": "4ef231da2fa28e033455e077f750cb2311a0012e",
                 "shasum": ""
             },
             "require": {
@@ -1451,13 +1451,27 @@
             "license": [
                 "GPL-2.0-or-later"
             ],
+            "authors": [
+                {
+                    "name": "Rockets Are Nostalgic",
+                    "homepage": "https://github.com/RocketsAreNostalgic"
+                }
+            ],
             "description": "Shared contracts and utilities for RAN updater packages.",
+            "homepage": "https://github.com/RocketsAreNostalgic/ran-updater-support",
+            "keywords": [
+                "archive-safety",
+                "php",
+                "security",
+                "updater",
+                "wordpress"
+            ],
             "support": {
                 "issues": "https://github.com/RocketsAreNostalgic/ran-updater-support/issues",
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-18T00:38:55+00:00"
+            "time": "2026-12-19T07:04:18+00:00"
         },
         {
             "name": "sebastian/cli-parser",
@@ -2762,7 +2776,7 @@
         "phpcompatibility/php-compatibility": 15,
         "phpcompatibility/phpcompatibility-paragonie": 15,
         "phpcompatibility/phpcompatibility-wp": 15,
-        "ran/updater-support": 10
+        "rocketsarenostalgic/updater-support": 10
     },
     "prefer-stable": false,
     "prefer-lowest": false,
