@@ -101,15 +101,16 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 
 	if ( 'exact-success' === $mode ) {
 		foreach ( array(
-			'artifact_identity' => '402',
-			'artifact_sha256'   => str_repeat( '0', 64 ),
-			'installed_version' => '9.9.9',
-		) as $field => $changed_value ) {
-			$stale           = $confirmation;
-			$stale[ $field ] = $changed_value;
-			$refusal         = apply_filters( 'ran_wp_release_updater_install_confirmed_release_v1', null, $type, $identity, '301', 'v2.0.0', '2.0.0', true, $stale );
+			null,
+			array_merge( $confirmation, array( 'artifact_identity' => '402' ) ),
+			array_merge( $confirmation, array( 'artifact_sha256' => str_repeat( '0', 64 ) ) ),
+			array_merge( $confirmation, array( 'installed_version' => '9.9.9' ) ),
+		) as $invalid_confirmation ) {
+			$refusal = null === $invalid_confirmation
+				? apply_filters( 'ran_wp_release_updater_install_exact_release_v1', null, $type, $identity, '301', 'v2.0.0', '2.0.0', true )
+				: apply_filters( 'ran_wp_release_updater_install_exact_release_v1', null, $type, $identity, '301', 'v2.0.0', '2.0.0', true, $invalid_confirmation );
 			if ( 'confirmation_changed' !== ( $refusal['code'] ?? null ) || 0 !== $observed->downloads || $read_bytes( $main_file ) !== $before ) {
-				throw new RuntimeException( 'A stale confirmation was accepted.' );
+				throw new RuntimeException( 'An invalid or missing confirmation was accepted.' );
 			}
 		}
 		$observed->inspections = 0;
@@ -126,7 +127,7 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 			},
 			0
 		);
-		$report = apply_filters( 'ran_wp_release_updater_install_confirmed_release_v1', null, $type, $identity, '301', 'v2.0.0', '2.0.0', true, $confirmation );
+		$report = apply_filters( 'ran_wp_release_updater_install_exact_release_v1', null, $type, $identity, '301', 'v2.0.0', '2.0.0', true, $confirmation );
 		$proof  = array(
 			'pass'      => 'confirmation_changed' === ( $report['code'] ?? null ) && $read_bytes( $header_file ) === $branch_bytes && 1 === $observed->downloads && ! is_dir( $backup ),
 			'report'    => $report,
@@ -199,9 +200,7 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 	}
 	try {
 		$allow_older = 'exact-refuse' !== $mode && 'older' === $direction;
-		$report      = 'exact-success' === $mode
-			? apply_filters( 'ran_wp_release_updater_install_confirmed_release_v1', null, $type, $identity, '301', 'v2.0.0', $expected_version, $allow_older, $confirmation )
-			: apply_filters( 'ran_wp_release_updater_install_exact_release_v1', null, $type, $identity, '301', 'v2.0.0', $expected_version, $allow_older );
+		$report      = apply_filters( 'ran_wp_release_updater_install_exact_release_v1', null, $type, $identity, '301', 'v2.0.0', $expected_version, $allow_older, $confirmation );
 	} finally {
 		$observed->block_backup_move = false;
 		if ( $credentials_refused ) {
@@ -233,12 +232,12 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 		'exact-success', 'exact-theme-cache', 'exact-pending-translation', 'exact-cache-file' => 'update_completed',
 		'exact-refuse'                => 'release_older',
 		'exact-listed-change'         => 'candidate_descriptor_mismatch',
-		'exact-changed'               => 'remote_release_changed',
+		'exact-changed'               => 'release_changed',
 		'exact-failure'               => 'backup_restore_pending',
 		'exact-alternate-destination', 'exact-credentials-refused', 'exact-early-refusal', 'exact-backup-move-fail' => 'unverified_install_result',
 		'exact-interrupted'           => 'unexpected_failure',
 		'exact-early-lease-fail', 'exact-lease-fail' => 'lease_release_failed',
-		'exact-archive-fail'          => 'archive_cleanup_failed',
+		'exact-archive-fail'          => 'cleanup_failed',
 		'exact-host-fail'             => 'host_completion_failed',
 		default                       => throw new RuntimeException( 'Invalid exact-install scenario.' ),
 	};
@@ -380,7 +379,7 @@ function ran_wp_release_updater_test_mixed_late_refusal( string $type, string $i
 	if ( ! $target->register() || ! $sibling->register() ) {
 		throw new RuntimeException( 'The mixed-copy targets did not register.' );
 	}
-	$report      = apply_filters( 'ran_wp_release_updater_install_confirmed_release_v1', null, $type, $identity, '301', 'v2.0.0', '2.0.0', true, $confirmation );
+	$report      = apply_filters( 'ran_wp_release_updater_install_exact_release_v1', null, $type, $identity, '301', 'v2.0.0', '2.0.0', true, $confirmation );
 	$status      = $target->status();
 	$diagnostics = array_column( $target->diagnostics()['diagnostics'], 'code' );
 	$sibling_now = $sibling->status()['state'];

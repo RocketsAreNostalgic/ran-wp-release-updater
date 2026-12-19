@@ -154,10 +154,6 @@ namespace {
 	if ( ! function_exists( 'do_action' ) ) {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress observation seam.
 		function do_action( string $hook, mixed ...$arguments ): void {
-			if ( 'ran_wp_release_updater_check_completed_v2' === $hook ) {
-				$GLOBALS['ran_wp_release_updater_test_observations_v2'][] = array( $hook, ...$arguments );
-				return;
-			}
 			if ( 'ran_wp_release_updater_operation_failed_v1' === $hook ) {
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'][] = array( $hook, ...$arguments );
 				if ( true === ( $GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] ?? false ) ) {
@@ -360,9 +356,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 			self::assertSame( 0, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
-			self::assertCount( 19, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 			$updater->register();
-			self::assertCount( 19, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 
 			$invalid           = $configuration;
 			$invalid['policy'] = 'unsupported';
@@ -372,7 +368,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertNull( GitHubReleaseAdapter::register_from_configuration( $configuration, $facts, null, new class() {}, array() ) );
 			self::assertSame( 0, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
-			self::assertCount( 19, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 		}
 
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -2152,7 +2148,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 		}
 
-		public function test_secondary_rate_limit_on_unauthenticated_listing_surfaces_on_check_completed_v2_while_v1_is_unchanged(): void {
+		public function test_secondary_rate_limit_on_unauthenticated_listing_surfaces_on_check_completed_v1(): void {
 			$binding       = $this->binding();
 			$configuration = array(
 				'installed_directory'        => dirname( __DIR__, 2 ) . '/.workspaces/absent-target',
@@ -2186,7 +2182,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertNotNull( $updater );
 
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses']                        = array(
+			$GLOBALS['ran_github_responses']                     = array(
 				$this->response(
 					403,
 					null,
@@ -2196,8 +2192,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					)
 				),
 			);
-			$GLOBALS['ran_wp_release_updater_test_observations']    = array();
-			$GLOBALS['ran_wp_release_updater_test_observations_v2'] = array();
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 
 			self::assertFalse(
 				$updater->filter_update(
@@ -2211,20 +2206,19 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				)
 			);
 
-			$v1 = $GLOBALS['ran_wp_release_updater_test_observations'][1];
-			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $v1[0] );
+			self::assertCount( 2, $GLOBALS['ran_wp_release_updater_test_observations'] );
+			$completed = $GLOBALS['ran_wp_release_updater_test_observations'][1];
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $completed[0] );
 			self::assertSame(
-				array( 'check_id', 'status', 'reason', 'relationship', 'installed_version', 'candidate_version', 'offered_version', 'candidate_validation_code' ),
-				array_keys( $v1[1] )
+				array( 'check_id', 'status', 'reason', 'relationship', 'installed_version', 'candidate_version', 'offered_version', 'candidate_validation_code', 'rejections', 'fault' ),
+				array_keys( $completed[1] )
 			);
-			self::assertSame( 'failed', $v1[1]['status'] );
-			self::assertSame( 'release_list_failed', $v1[1]['reason'] );
-			self::assertSame( array( true ), array_slice( $v1, 2 ) );
-
-			$v2 = $GLOBALS['ran_wp_release_updater_test_observations_v2'][0][1];
-			self::assertSame( $v1[1]['check_id'], $v2['check_id'] );
-			self::assertSame( 'failed', $v2['status'] );
-			self::assertSame( 'rate_limited', $v2['reason'] );
+			self::assertSame( array(), array_slice( $completed, 2 ) );
+			self::assertSame( 'failed', $completed[1]['status'] );
+			self::assertSame( 'rate_limited', $completed[1]['reason'] );
+			self::assertSame( 'rate_limited', $completed[1]['candidate_validation_code'] );
+			self::assertSame( 'rate_limited', $updater->status()['candidate_validation_code'] );
+			self::assertSame( array(), $completed[1]['rejections'] );
 			self::assertSame(
 				array(
 					'code'               => 'rate_limited',
@@ -2236,7 +2230,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					'remaining'          => 50,
 					'credential_present' => false,
 				),
-				$v2['fault']
+				$completed[1]['fault']
 			);
 		}
 
@@ -2739,9 +2733,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[1][0] );
 			self::assertSame( 'failed', $events[1][1]['status'] );
 			self::assertSame( 'repository_identity_changed', $events[1][1]['reason'] );
-			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $events[1][1]['candidate_validation_code'] );
 			self::assertSame( array(), array_slice( $events[1], 2 ) );
-			self::assertSame( 'candidate_inspection_failed', $updater->status()['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $updater->status()['candidate_validation_code'] );
 		}
 
 		public function test_native_check_emits_multi_rejection_reasons_from_github_release_service_without_details(): void {
@@ -2826,6 +2820,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					'candidate_version',
 					'offered_version',
 					'candidate_validation_code',
+					'rejections',
+					'fault',
 				),
 				array_keys( $events[1][1] )
 			);
@@ -2833,10 +2829,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 'candidate_rejected', $events[1][1]['reason'] );
 			self::assertSame( '3.0.0', $events[1][1]['candidate_version'] );
 			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
-			self::assertSame(
-				array( false, array( 'asset_too_large', 'asset_not_uploaded', 'digest_missing' ) ),
-				array_slice( $events[1], 2 )
-			);
+			self::assertSame( array( 'asset_too_large', 'asset_not_uploaded', 'digest_missing' ), $events[1][1]['rejections'] );
+			self::assertNull( $events[1][1]['fault'] );
+			self::assertSame( array(), array_slice( $events[1], 2 ) );
 
 			// 2. When the newest candidate disappears (HTTP 404 release_unavailable), older 2.0.0 reasons must not leak.
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
@@ -4343,8 +4338,9 @@ PHP;
 						'repository/same.php' => '<?php',
 					);
 					break;
-				case 'archive_root_not_single':
-					$extra = array( 'other/readme.txt' => 'x' );
+				case 'archive_root_mismatch':
+					$extra  = array( 'other/readme.txt' => 'x' );
+					$detail = 'archive_root_multiple';
 					break;
 				case 'archive_size_limit':
 					$extra  = array( 'repository/zeros.bin' => str_repeat( "\0", 300000 ) );

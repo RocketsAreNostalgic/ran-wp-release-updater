@@ -115,7 +115,12 @@ final class SelectedRuntimeState {
 					'wordpress_version' => self::normalize_word_press_version( $GLOBALS['wp_version'] ?? null ),
 				)
 			);
-		} catch ( \Throwable ) {
+		} catch ( \Throwable $error ) {
+			if ( class_exists( RequestProtocolValidator::class, false )
+				&& in_array( 'is_observer_error', get_class_methods( RequestProtocolValidator::class ), true )
+				&& RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
 			return array(
 				'loaded'      => false,
 				'state'       => 'inactive',

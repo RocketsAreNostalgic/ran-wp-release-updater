@@ -91,8 +91,8 @@ final class RequestBroker {
 			$candidate = $this->runtime_copy_selector->candidate( $copy_file );
 		} catch ( Throwable ) {
 			$failure = $this->runtime_copy_selector->last_failure();
-			$this->diagnose( 'candidate_invalid' );
-			$this->emit_failure( 'candidate_registration', 'candidate_invalid', $failure['reason'] ?? 'candidate_invalid', $failure['detail'] ?? null );
+			$this->diagnose( 'runtime_candidate_invalid' );
+			$this->emit_failure( 'candidate_registration', 'runtime_candidate_invalid', $failure['reason'] ?? 'runtime_candidate_invalid', $failure['detail'] ?? null );
 			return false;
 		}
 		if ( isset( $this->candidate_roots[ $candidate['source_root'] ] ) ) {
@@ -130,6 +130,23 @@ final class RequestBroker {
 		}
 		$this->activation_attempted = true;
 		$this->state                = 'activating';
+		try {
+			return $this->run_activation( $environment );
+		} finally {
+			if ( 'activating' === $this->state ) {
+				$this->diagnose( 'runtime_handoff_invalid' );
+				$this->terminal_code = 'runtime_handoff_invalid';
+				$this->state         = 'inactive';
+			}
+		}
+	}
+
+	/**
+	 * @phpstan-impure Activation mutates broker state and selection diagnostics.
+	 * @param array<string,mixed> $environment
+	 * @return array{loaded:bool,state:string,code:string,diagnostics:list<array{code:string}>}
+	 */
+	private function run_activation( array $environment ): array {
 		if ( ! $this->valid_environment( $environment ) ) {
 			$failure = $this->runtime_copy_selector->last_failure();
 			return $this->disable( 'runtime_environment_invalid', 'runtime_selection', $failure['reason'] ?? 'runtime_environment_invalid', $failure['detail'] ?? null );
@@ -146,8 +163,12 @@ final class RequestBroker {
 		try {
 			$entrypoint                            = $this->runtime_copy_selector->verify_selected_entrypoint( $selected['source_root'], $selected['runtime_file'] );
 			$ran_wp_release_updater_selected_state = $this->selected_runtime_state;
-			$ran_wp_release_updater_emit_failure   = $this->failure_observer;
-			$handoff                               = require $entrypoint;
+			$ran_wp_release_updater_emit_failure   = null === $this->failure_observer
+				? null
+				: function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ): void {
+					$this->emit_failure( $stage, $code, $reason, $detail, $target_type, $submission_id );
+				};
+			$handoff = require $entrypoint;
 		} catch ( Throwable $error ) {
 			if ( null === $entrypoint ) {
 				$failure = $this->runtime_copy_selector->last_failure();
@@ -190,6 +211,9 @@ final class RequestBroker {
 		try {
 			$result = $this->invoke( $this->handoff, 'boot', $environment, $batch );
 		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
 			return $this->protocol_live()
 				? $this->disable( 'runtime_handoff_invalid', 'runtime_handoff', 'boot_threw', RequestProtocolValidator::screen_exception_class( $error ) )
 				: $this->result( false, 'protocol_conflict_inactive' );
@@ -293,6 +317,9 @@ final class RequestBroker {
 		try {
 			$result = $this->invoke( $this->handoff, 'release_source', $declaration );
 		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
 			if ( $this->protocol_live() ) {
 				$this->disable( 'runtime_handoff_invalid', 'runtime_handoff', 'release_source_threw', RequestProtocolValidator::screen_exception_class( $error ) );
 			}
@@ -311,7 +338,7 @@ final class RequestBroker {
 		if ( true === $result['accepted'] && 'release_source_ready' === $result['code'] && $valid_handle && is_object( $result['source_handle'] ) ) {
 			return $result;
 		}
-		if ( false === $result['accepted'] && null === $result['source_handle'] && in_array( $result['code'], array( 'provider_unavailable', 'filesystem_unsupported', 'invalid_configuration', 'runtime_not_ready', 'runtime_unavailable' ), true ) ) {
+		if ( false === $result['accepted'] && null === $result['source_handle'] && in_array( $result['code'], array( 'unsupported_provider', 'filesystem_unsupported', 'invalid_configuration', 'runtime_not_ready', 'runtime_unavailable' ), true ) ) {
 			return $result;
 		}
 		$reason = true === $result['accepted'] && 'release_source_ready' === $result['code'] ? 'release_source_ownership_invalid' : 'release_source_result_invalid';
@@ -344,6 +371,9 @@ final class RequestBroker {
 		try {
 			$diagnostics = $this->invoke( $item['handle'], 'diagnostics' );
 		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
 			if ( $this->protocol_live() ) {
 				$this->contain_target_failure( $submission_id, 'target_diagnostics', 'target_diagnostics_threw', $error );
 			}
@@ -369,6 +399,9 @@ final class RequestBroker {
 		try {
 			$refreshed = $this->invoke( $item['handle'], 'refresh' );
 		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
 			if ( $this->protocol_live() ) {
 				$this->contain_target_failure( $submission_id, 'target_refresh', 'target_refresh_threw', $error );
 			}
@@ -494,6 +527,9 @@ final class RequestBroker {
 				)
 			);
 		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
 			if ( $this->broker_inactive() ) {
 				return $abort( $this->terminal_code ?? 'protocol_conflict_inactive' );
 			}
@@ -630,6 +666,9 @@ final class RequestBroker {
 			$step        = 'target_diagnostics_threw';
 			$diagnostics = $this->invoke( $result['target_handle'], 'diagnostics' );
 		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
 			if ( $this->broker_inactive() ) {
 				return null;
 			}
@@ -703,6 +742,9 @@ final class RequestBroker {
 		try {
 			$status = $this->invoke( $item['handle'], 'status' );
 		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
 			if ( $this->protocol_live() ) {
 				$this->contain_target_failure( $submission_id, 'target_status', 'target_status_threw', $error );
 			}
@@ -793,8 +835,9 @@ final class RequestBroker {
 		$screened = null !== $detail ? RequestProtocolValidator::screen_runtime_detail( $detail ) : null;
 		try {
 			( $this->failure_observer )( $stage, $code, $reason, $screened, $target_type, $submission_id );
-			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must never disrupt broker state or per-target failure containment.
-		} catch ( Throwable ) {
+		} catch ( Throwable $error ) {
+			RequestProtocolValidator::mark_observer_error( $error );
+			throw $error;
 		}
 	}
 

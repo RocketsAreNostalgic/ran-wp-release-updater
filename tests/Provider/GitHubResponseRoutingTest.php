@@ -363,7 +363,7 @@ final class GitHubResponseRoutingTest extends TestCase {
 		}
 	}
 
-	public function test_empty_valid_zip_reaches_caller_with_archive_root_not_single_on_prospective_inspection(): void {
+	public function test_empty_valid_zip_reaches_caller_with_archive_root_mismatch_on_prospective_inspection(): void {
 		$empty_bytes                    = "PK\x05\x06" . str_repeat( "\x00", 18 );
 		$release                        = $this->release( 7, 'v1.2.3' );
 		$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $empty_bytes );
@@ -377,15 +377,15 @@ final class GitHubResponseRoutingTest extends TestCase {
 		);
 		try {
 			$this->service()->inspect_prospective( '7', 'v1.2.3' );
-			self::fail( 'Expected empty ZIP inspection to fail with archive_root_not_single.' );
+			self::fail( 'Expected empty ZIP inspection to fail with archive_root_mismatch.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'package_incompatible', $failure->release_code );
-			self::assertSame( 'archive_root_not_single', $failure->rejection_reason );
+			self::assertSame( 'archive_root_mismatch', $failure->rejection_reason );
 			self::assertSame(
 				array(
 					array(
-						'reason' => 'archive_root_not_single',
-						'detail' => null,
+						'reason' => 'archive_root_mismatch',
+						'detail' => 'archive_empty',
 					),
 				),
 				$failure->rejections

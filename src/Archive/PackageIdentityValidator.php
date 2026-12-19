@@ -86,8 +86,8 @@ final class PackageIdentityValidator {
 			$root                   = $scan->root();
 			if ( ! $scan->is_valid() || ! is_string( $root ) ) {
 				return self::rejected(
-					'archive_root_mismatch' === $scan->failure_code() ? 'archive_root_not_single' : (string) $scan->failure_code(),
-					'archive_root_mismatch' === $scan->failure_code() ? null : $scan->failure_reason()
+					(string) $scan->failure_code(),
+					$scan->failure_reason()
 				);
 			}
 			$candidate          = null;

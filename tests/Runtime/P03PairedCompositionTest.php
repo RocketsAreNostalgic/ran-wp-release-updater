@@ -22,11 +22,11 @@ final class P03PairedCompositionTest extends TestCase {
 	public function test_concise_github_composition_matches_the_explicit_native_path( string $type ): void {
 		$result = $this->probe( $type );
 
-		self::assertCount( 6, $result['observations'] );
+		self::assertCount( 4, $result['observations'] );
 		self::assertSame( 'ran_wp_release_updater_check_completed_v1', $result['observations'][1][0] );
 		self::assertSame( 'update_available', $result['observations'][1][1]['reason'] );
-		self::assertSame( 'ran_wp_release_updater_check_completed_v2', $result['observations'][2][0] );
-		self::assertSame( 'update_available', $result['observations'][2][1]['reason'] );
+		self::assertSame( array(), $result['observations'][1][1]['rejections'] );
+		self::assertNull( $result['observations'][1][1]['fault'] );
 		self::assertSame( $type, $result['observations'][0][1]['target_type'] );
 		self::assertSame( $result['concise']['binding'], $result['explicit']['binding'] );
 		self::assertSame( $result['concise']['binding_hash'], $result['explicit']['binding_hash'] );
@@ -53,7 +53,7 @@ final class P03PairedCompositionTest extends TestCase {
 		self::assertSame( $result['provider_calls_before_status'], $result['provider_calls_after_status'] );
 		self::assertNull( $result['concise']['status']['candidate_validation_code'] );
 		self::assertSame( '2.0.0', $result['concise']['offer']['version'] );
-		self::assertSame( 'plugin' === $type ? 19 : 18, $result['concise']['hook_count'] );
+		self::assertSame( 'plugin' === $type ? 18 : 17, $result['concise']['hook_count'] );
 	}
 
 	#[DataProvider( 'target_types' )]

@@ -180,6 +180,8 @@ jobs:
           export RAN_UPDATER_WP_ROOT="$wp_root"
           php tests/Integration/wordpress-observation-dispatch.php started
           php tests/Integration/wordpress-observation-dispatch.php completed
+          php tests/Integration/wordpress-observation-dispatch.php operation_failed
+          php tests/Integration/wordpress-observation-dispatch.php runtime_failed
           export RAN_UPDATER_WP_CLI="$wp_cli"
           export RAN_UPDATER_MYSQLD_BIN="$mysqld_binary"
           export RAN_UPDATER_INTEGRATION_ROOT="$integration_root"

@@ -45,8 +45,12 @@ $ran_wp_release_updater_emit_failure            = static function ( string $stag
 				'submission_id' => $submission_id,
 			)
 		);
-		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must never disrupt bootstrap, selection, or failure containment.
-	} catch ( Throwable ) {
+	} catch ( Throwable $error ) {
+		$validator = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class;
+		if ( class_exists( $validator, false ) && in_array( 'mark_observer_error', get_class_methods( $validator ), true ) ) {
+			\RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::mark_observer_error( $error );
+		}
+		throw $error;
 	}
 };
 $ran_wp_release_updater_bootstrap_failure       = null;
@@ -357,18 +361,18 @@ if ( $ran_wp_release_updater_broker_compatible ) {
 			$ran_wp_release_updater_bootstrap_failure = $ran_wp_release_updater_fail( 'broker_origin_invalid' );
 		}
 	}
-	$ran_wp_release_updater_emit_failure(
-		'bootstrap',
-		'protocol_conflict_inactive',
-		$ran_wp_release_updater_bootstrap_failure['reason'],
-		$ran_wp_release_updater_bootstrap_failure['detail']
-	);
 	// A verified incompatible family copy must not leave the older broker operational.
 	if ( is_array( $ran_wp_release_updater_broker_provenance )
 		&& is_array( $ran_wp_release_updater_package_origin( $ran_wp_release_updater_broker_provenance['root'], $ran_wp_release_updater_broker_provenance['source'] ) ) ) {
 		unset( $GLOBALS['ran_wp_release_updater_v1_broker'] );
 	}
 	unset( $GLOBALS['ran_wp_release_updater_v1_broker_provenance'] );
+	$ran_wp_release_updater_emit_failure(
+		'bootstrap',
+		'protocol_conflict_inactive',
+		$ran_wp_release_updater_bootstrap_failure['reason'],
+		$ran_wp_release_updater_bootstrap_failure['detail']
+	);
 }
 
 if ( ! $ran_wp_release_updater_broker_compatible ) {
@@ -625,7 +629,13 @@ return new class( $ran_wp_release_updater_broker ) {
 							throw new RuntimeException( 'Invalid broker handle.' );
 						}
 						$resolved = $this->broker->release_source( $this->declaration );
-					} catch ( Throwable ) {
+					} catch ( Throwable $error ) {
+						$validator = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class;
+						if ( class_exists( $validator, false )
+							&& in_array( 'is_observer_error', get_class_methods( $validator ), true )
+							&& \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::is_observer_error( $error ) ) {
+							throw $error;
+						}
 						$this->terminal_now();
 						return $this->failure( 'runtime_unavailable' );
 					}
@@ -685,7 +695,7 @@ return new class( $ran_wp_release_updater_broker ) {
 				if ( $value['accepted'] ) {
 					return 'release_source_ready' === $value['code'] && is_object( $value['source_handle'] );
 				}
-				return null === $value['source_handle'] && in_array( $value['code'], array( 'invalid_configuration', 'runtime_not_ready', 'runtime_unavailable', 'provider_unavailable', 'filesystem_unsupported' ), true );
+				return null === $value['source_handle'] && in_array( $value['code'], array( 'invalid_configuration', 'runtime_not_ready', 'runtime_unavailable', 'unsupported_provider', 'filesystem_unsupported' ), true );
 			}
 
 			private function terminal_now(): bool {
@@ -698,7 +708,13 @@ return new class( $ran_wp_release_updater_broker ) {
 					}
 					$diagnostics    = $this->broker->diagnostics();
 					$this->terminal = ! is_array( $diagnostics ) || in_array( $diagnostics['state'] ?? null, array( 'inactive', 'conflict' ), true );
-				} catch ( Throwable ) {
+				} catch ( Throwable $error ) {
+					$validator = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class;
+					if ( class_exists( $validator, false )
+						&& in_array( 'is_observer_error', get_class_methods( $validator ), true )
+						&& \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::is_observer_error( $error ) ) {
+						throw $error;
+					}
 					$this->terminal = true;
 				}
 				return $this->terminal;
@@ -753,7 +769,7 @@ return new class( $ran_wp_release_updater_broker ) {
 					'invalid_release',
 					'runtime_not_ready',
 					'runtime_unavailable',
-					'provider_unavailable',
+					'unsupported_provider',
 					'filesystem_unsupported',
 					'credential_unavailable',
 					'repository_access_unavailable',
@@ -771,7 +787,7 @@ return new class( $ran_wp_release_updater_broker ) {
 					|| ( 'list' === $operation && ( 'not_applicable' !== $cleanup || in_array( $result['code'], array( 'invalid_release', 'package_incompatible', 'release_changed', 'cleanup_failed' ), true ) ) )
 					|| ( 'release_changed' === $result['code'] && ( 'acquire' !== $operation || 'not_applicable' === $cleanup ) )
 					|| ( 'cleanup_failed' === $result['code'] && 'failed' !== $cleanup )
-					|| ( in_array( $result['code'], array( 'invalid_configuration', 'invalid_release', 'runtime_not_ready', 'provider_unavailable', 'filesystem_unsupported', 'credential_unavailable' ), true ) && 'not_applicable' !== $cleanup ) ) {
+					|| ( in_array( $result['code'], array( 'invalid_configuration', 'invalid_release', 'runtime_not_ready', 'unsupported_provider', 'filesystem_unsupported', 'credential_unavailable' ), true ) && 'not_applicable' !== $cleanup ) ) {
 					return false;
 				}
 				return 'rate_limited' === $result['code']

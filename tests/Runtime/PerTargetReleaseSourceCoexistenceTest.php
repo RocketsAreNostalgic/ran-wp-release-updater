@@ -501,7 +501,7 @@ $GLOBALS['ran_wp_release_updater_v1_broker']->activate( array( 'php_version' => 
 
 $callback = null;
 foreach ( $GLOBALS['ran_coex_hooks'] as $entry ) {
-	if ( 'ran_wp_release_updater_install_confirmed_release_v1' === $entry['hook'] ) {
+	if ( 'ran_wp_release_updater_install_exact_release_v1' === $entry['hook'] ) {
 		$callback = $entry['callback'];
 		break;
 	}

@@ -78,8 +78,13 @@ final class RequestProtocolValidator {
 		'candidate_list_invalid',
 		'candidate_not_newer',
 		'candidate_validation_failed',
+		'credential_unavailable',
 		'plan_feature_unavailable',
+		'rate_limited',
 		'release_list_failed',
+		'repository_access_unavailable',
+		'repository_identity_changed',
+		'search_exhausted',
 	);
 	private const FAILURE_CODES              = array(
 		'acquisition_failed',
@@ -122,7 +127,7 @@ final class RequestProtocolValidator {
 		'outcome_uncertain',
 		'plan_feature_unavailable',
 		'policy_blocked',
-		'remote_release_changed',
+		'release_changed',
 		'runtime_liveness_lost',
 		'runtime_package_identity_invalid',
 		'staged_package_identity_invalid',
@@ -134,6 +139,18 @@ final class RequestProtocolValidator {
 	);
 	private const RELATIONSHIPS              = array( 'invalid', 'newer', 'older', 'same' );
 	private const PRESELECTION_DETAILS       = array( 'anonymous', 'package_version', 'php_floor', 'wordpress_floor', 'declaration_keys', 'target_type', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'maximum_artifact_bytes', 'operation_guard', 'credential_resolver', 'canonical_update_uri', 'source', 'allow_mutable_automatic_updates' );
+	/** @var \WeakReference<\Throwable>|null */
+	private static ?\WeakReference $observer_error = null;
+
+	/** Records an exception thrown inside a WordPress action listener so internal containment catches rethrow it intact. */
+	public static function mark_observer_error( \Throwable $error ): void {
+		self::$observer_error = \WeakReference::create( $error );
+	}
+
+	/** Checks whether an exception originated from a WordPress action listener and must not be swallowed. */
+	public static function is_observer_error( \Throwable $error ): bool {
+		return null !== self::$observer_error && self::$observer_error->get() === $error;
+	}
 
 	/** Shared validation for the persisted record and its identical status projection. */
 	public static function valid_native_outcome( mixed $value ): bool {
@@ -323,6 +340,7 @@ final class RequestProtocolValidator {
 			'activation_in_progress',
 			'late_candidate_rejected',
 			'runtime_active',
+			'runtime_candidate_invalid',
 			'declaration_deferred_operation_started',
 			'target_queued',
 			'target_unregistered',

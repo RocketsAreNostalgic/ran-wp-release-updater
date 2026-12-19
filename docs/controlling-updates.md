@@ -98,30 +98,11 @@ An answering target returns `status` (`'authorized'` or `'refused'`), `code` (`'
 
 ## Install one exact release synchronously
 
-When your plugin needs to run the upgrade and know whether it finished before returning, load WordPress's admin filesystem and upgrader files (`wp-admin/includes/file.php` and `wp-admin/includes/class-wp-upgrader.php`), authorize the operator, and call `ran_wp_release_updater_install_exact_release_v1`:
+When your plugin needs to run the upgrade and know whether it finished before returning, load WordPress's admin filesystem and upgrader files (`wp-admin/includes/file.php` and `wp-admin/includes/class-wp-upgrader.php`), authorize the operator, and call `ran_wp_release_updater_install_exact_release_v1` with the operator's confirmation array:
 
 ```php
 $report = apply_filters(
     'ran_wp_release_updater_install_exact_release_v1',
-    null,
-    'plugin',
-    'package/package.php',
-    $release_identity,
-    $tag,
-    $listed_version,
-    $older_intended
-);
-```
-
-For a theme, pass `'theme'` and its stylesheet directory slug. Pass `$release_identity`, `$tag`, and three-part `$listed_version` from the same listing entry; only literal `true` allows an older release.
-
-### Binding operator confirmation
-
-When the operator confirmed a specific asset and installed version, call `ran_wp_release_updater_install_confirmed_release_v1` with an eighth argument:
-
-```php
-$report = apply_filters(
-    'ran_wp_release_updater_install_confirmed_release_v1',
     null,
     'plugin',
     'package/package.php',
@@ -137,7 +118,7 @@ $report = apply_filters(
 );
 ```
 
-Take `artifact_identity` and `artifact_sha256` from the listing. If either is missing or `null` there, get them from [`inspect()`](release-sources.md#what-inspect-returns-in-value) first. `artifact_sha256` is 64 lowercase hex characters. `installed_version` must be exactly what the installed `Version` header says: `1.3` and `1.3.0` don't match. Bind all three values to your authorized request. If any value differs before or during install (including verifying `artifact_sha256` against downloaded bytes for digestless custom sources), the call fails with `confirmation_changed` so the operator must review current values.
+For a theme, pass `'theme'` and its stylesheet directory slug. Pass `$release_identity`, `$tag`, and three-part `$listed_version` from the same listing entry; only literal `true` allows an older release. Take `artifact_identity` and `artifact_sha256` from the listing. If either is missing or `null` there, get them from [`inspect()`](release-sources.md#what-inspect-returns-in-value) first. `artifact_sha256` is 64 lowercase hex characters. `installed_version` must be exactly what the installed `Version` header says: `1.3` and `1.3.0` don't match. Bind all three values to your authorized request. If the confirmation array is omitted or malformed, or any value differs before or during install (including verifying `artifact_sha256` against downloaded bytes for digestless custom sources), the call fails closed with `confirmation_changed` so the operator must review current values.
 
 ### Reading the exact-install report
 
