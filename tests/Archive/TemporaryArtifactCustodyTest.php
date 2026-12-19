@@ -225,6 +225,12 @@ final class TemporaryArtifactCustodyTest extends TestCase {
 		self::assertTrue( $artifact->discard() );
 	}
 
+	public function test_guard_error_constants_match_documented_codes(): void {
+		self::assertSame( 1001, TemporaryArtifact::ERROR_UNAVAILABLE );
+		self::assertSame( 1002, TemporaryArtifact::ERROR_RUNTIME_UNAVAILABLE );
+		self::assertSame( 1003, TemporaryArtifact::ERROR_BUSY );
+	}
+
 	private function artifact( string $contents, ?callable $liveness_guard = null ): TemporaryArtifact {
 		$path = $this->path();
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for archive custody and identity fixtures; WordPress helpers would alter the boundary under test.

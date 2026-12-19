@@ -4160,10 +4160,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			return $stored;
 		}
 
-		public function test_authorized_offer_save_clears_the_advisory_and_checked_version(): void {
-			list( $updater, $adapter ) = $this->subject();
-			$stored                    = $this->stored_advisory( $updater );
-			$sibling                   = array(
+		public function test_authorized_offer_save_preserves_advisory_and_restores_ordinary_entry(): void {
+			list( $updater, $adapter, , $descriptor ) = $this->subject();
+			$stored                                   = $this->stored_advisory( $updater );
+			$original_advisory                        = $stored->ran_wp_release_updater_metadata_offers['package/package.php'];
+			$sibling                                  = array(
 				'offer'   => (object) array( 'package' => 'sibling' ),
 				'checked' => '3.0.0',
 			);
@@ -4174,15 +4175,85 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			$this->offer_release( $updater );
 
-			$written = $updater->filter_store_update( $updater->filter_cached_update( $stored ) );
+			$filtered = $updater->filter_cached_update( $stored );
+			self::assertNotSame( $stored, $filtered );
+			self::assertArrayNotHasKey( 'package/package.php', $stored->response );
+
+			$written = $updater->filter_store_update( $filtered );
 			self::assertInstanceOf( \stdClass::class, $written );
-			self::assertSame( array( 'other/other.php' => $sibling ), $written->ran_wp_release_updater_metadata_offers );
+			self::assertSame(
+				array(
+					'package/package.php' => $original_advisory,
+					'other/other.php'     => $sibling,
+				),
+				$written->ran_wp_release_updater_metadata_offers
+			);
 			self::assertSame( array( 'other/other.php' => '3.0.0' ), $written->checked );
-			$this->assert_refused( 'candidate_descriptor_mismatch', $this->offer_release( $updater, 'release:2', 'v9.9.9' ) );
-			self::assertSame( $written, $updater->filter_cached_update( $written ) );
 			self::assertArrayNotHasKey( 'package/package.php', $written->response );
+
+			// Clearing the authorized offer lets the preserved ordinary advisory project again.
+			$this->assert_refused( 'candidate_descriptor_mismatch', $this->offer_release( $updater, 'release:2', 'v9.9.9' ) );
+			$reprojected = $updater->filter_cached_update( $written );
+			self::assertNotSame( $written, $reprojected );
+			self::assertArrayHasKey( 'package/package.php', $reprojected->response );
 			self::assertSame( 1, $adapter->list_calls );
 			self::assertSame( 1, $adapter->acquire_calls );
+
+			// A metadata advisory projected before offer_release_v1 and saved after authorizing the same release is preserved.
+			$this->offer_release( $updater );
+			$saved_pre_offer = $updater->filter_store_update( clone $reprojected );
+			self::assertArrayNotHasKey( 'package/package.php', $saved_pre_offer->response );
+			self::assertArrayHasKey( 'package/package.php', $saved_pre_offer->ran_wp_release_updater_metadata_offers );
+
+			// An ordinary non-metadata response entry + checked version is restored intact even after repeated reads.
+			$ordinary_token  = $this->token( $this->with_release_identity( $descriptor, 'release:3', 'v3.0.0' ), $this->binding( 'manual' ) );
+			$ordinary_entry  = (object) array(
+				'package'     => $ordinary_token,
+				'new_version' => '3.0.0',
+			);
+			$ordinary_stored = (object) array(
+				'checked'  => array(
+					'package/package.php' => '1.0.0',
+					'other/other.php'     => '3.0.0',
+				),
+				'response' => array(
+					'package/package.php' => $ordinary_entry,
+				),
+			);
+			$first_read      = $updater->filter_cached_update( $ordinary_stored );
+			$second_read     = $updater->filter_cached_update( $first_read );
+			$saved_ordinary  = $updater->filter_store_update( $second_read );
+			self::assertSame( '3.0.0', $saved_ordinary->response['package/package.php']->new_version );
+			self::assertSame( $ordinary_token, $saved_ordinary->response['package/package.php']->package );
+			self::assertSame( '1.0.0', $saved_ordinary->checked['package/package.php'] );
+			self::assertSame( '3.0.0', $saved_ordinary->checked['other/other.php'] );
+
+			// Reading a cleared/deleted transient clears displaced state so the old ordinary entry is not resurrected.
+			$after_clear = $updater->filter_cached_update( false );
+			$saved_clear = $updater->filter_store_update( $after_clear );
+			self::assertArrayNotHasKey( 'package/package.php', $saved_clear->response );
+			self::assertArrayNotHasKey( 'package/package.php', $saved_clear->checked ?? array() );
+
+			$re_read_ordinary = $updater->filter_cached_update( $ordinary_stored );
+			self::assertArrayHasKey( 'package/package.php', $re_read_ordinary->response );
+			$after_empty = $updater->filter_cached_update( (object) array( 'response' => array() ) );
+			$saved_empty = $updater->filter_store_update( $after_empty );
+			self::assertArrayNotHasKey( 'package/package.php', $saved_empty->response );
+		}
+
+		public function test_filter_pre_download_preserves_incoming_wp_error_when_mutation_lock_fails(): void {
+			$GLOBALS['ran_wp_release_updater_test_doing_action'] = 'wp_maybe_auto_update';
+			try {
+				list( $updater, $adapter, $database ) = $this->subject( 'automatic' );
+				$offer                                = $this->offer( $updater );
+				$incoming                             = new \WP_Error( 'upstream_abort', 'Blocked by another plugin.' );
+				$reply                                = $updater->filter_pre_download( $incoming, $offer['package'], null, $this->extra() );
+				self::assertSame( $incoming, $reply );
+				self::assertSame( array(), $database->rows() );
+				self::assertSame( 0, $adapter->acquire_calls );
+			} finally {
+				unset( $GLOBALS['ran_wp_release_updater_test_doing_action'] );
+			}
 		}
 
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
