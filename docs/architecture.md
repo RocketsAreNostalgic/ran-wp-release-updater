@@ -1,6 +1,10 @@
 # Architecture and package relationships
 
-This document explains the durable architectural boundaries that matter when embedding, maintaining, or extending `rocketsarenostalgic/wp-release-updater`. It deliberately omits the chronology of how the current design was reached.
+**Release updater technical documentation** · Rockets Are Nostalgic
+
+---
+
+This document explains the durable architectural boundaries that matter when embedding, maintaining, or extending `rocketsarenostalgic/wp-release-updater`.
 
 ## Conceptual lifecycle
 
@@ -50,7 +54,7 @@ The package does not introduce a generic updater base class, public provider reg
 
 `RequestBroker` is the single request-local broker for declarations and physical-runtime selection. It does not replace the mutation lock.
 
-The selected runtime captures the current network ID at activation. Target registration keys include the network, target type, and installed package identity rather than the current blog, while standalone mutation locking uses the site's `auto_updater.lock` option row. A host coordinating mutations across networks supplies its own installation-wide exclusion and recovery policy.
+The selected runtime captures the current network ID at activation. Target registration keys include the network, target type, and installed package identity rather than the current blog, while standalone mutation locking uses the `auto_updater.lock` row in the installation's main options table. A host that supplies mutation callbacks provides its own installation-wide exclusion and recovery policy.
 
 The runtime and its callbacks are request-local. Capturing a network ID does not
 bind host credentials or authorization to that origin, or follow later context
@@ -68,11 +72,11 @@ Keeping those lifetimes separate is more important than giving the release updat
 
 ## Provider authority
 
-The release updater ships a sealed catalogue of built-in providers. Consumers choose a provider code through `plugin()`, `theme()`, or the request-local `releases()` source; consumers do not register arbitrary adapter classes or provider loaders at runtime.
+The release updater ships a sealed catalogue of built-in providers. Consumers choose a provider code through `plugin()`, `theme()`, or the request-local `releases()` source; they can't add adapter classes or provider loaders to that catalogue. To use another host, pass two functions to `with_release_source()` for one target. See [Using another release host](other-hosts.md).
 
 GitHub Releases is currently the only built-in provider. Provider-specific code owns GitHub repository identity, credentials, HTTP classification, release/asset identity, redirect rules and acquisition behaviour. The rest of the lifecycle consumes the provider-neutral `ReleaseAdapter` contract.
 
-This is an intentional trust boundary. Adding another provider is a package change with its own identity, credential, transport, rate-limit and artifact rules; it is not a consumer extension hook.
+This is an intentional trust boundary. Adding a built-in provider is a package change with its own identity, credential, transport, rate-limit and artifact rules; it is not a consumer extension hook.
 
 ## WordPress Core owns installation
 
@@ -94,7 +98,7 @@ The first valid bootstrap establishes the request-local broker. Other physical c
 
 Different package versions are therefore expected to coexist. A newer copy can be ignored when its environment floor is not satisfied and an older compatible copy can be selected instead. The integrity boundary is narrower: physical copies that claim the same package version must agree on the runtime revision, protocol-incompatible copies fail closed, and a copy arriving after activation cannot replace the already selected authority.
 
-This mechanism lets downstream plugins/themes update the dependency independently while preventing separate bundled versions from competing for WordPress lifecycle authority. Historical runtime protocol transitions remain release history rather than standing architecture documentation.
+This mechanism lets downstream plugins/themes update the dependency independently while preventing separate bundled versions from competing for WordPress lifecycle authority.
 
 ## `ran/updater-support`
 
@@ -121,7 +125,7 @@ Shared support is appropriate only for stable, non-trivial correctness/security 
 | Consumer ends with `register()` | Consumer ends with `deploy()` |
 | Lifecycle is distributed over native callbacks | One admitted attempt has a synchronous ordered runner |
 | Providers are package-owned/sealed | Providers are supplied by the host |
-| Persistent fence state spans callbacks/processes | Deployment journal/runner state follows the explicit attempt |
+| The `auto_updater.lock` row spans callbacks/processes | Deployment journal/runner state follows the explicit attempt |
 | Generated updater-support copy is part of the sealed runtime | updater-support can be a normal production dependency |
 
 The common conceptual flow is useful for reasoning and review, but neither package should acquire abstractions solely to look structurally identical to the other.

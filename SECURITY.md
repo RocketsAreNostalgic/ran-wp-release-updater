@@ -1,10 +1,9 @@
 # Security
 
-There is no supported public release while the fresh package line is under
-development. Security reports about the development source are still welcome.
+Only the latest beta receives security fixes.
 
-When GitHub's private vulnerability reporting form is available, report
-suspected vulnerabilities there:
+Report suspected vulnerabilities through GitHub's private vulnerability
+reporting form:
 
 https://github.com/RocketsAreNostalgic/ran-wp-release-updater/security/advisories/new
 
