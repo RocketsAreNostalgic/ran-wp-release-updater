@@ -416,6 +416,9 @@ final class RequestProtocolValidator {
 		if ( ! self::opaque( $value['repository_locator'], 512 ) ) {
 			return 'repository_locator_invalid';
 		}
+		if ( $has_source && ! array_key_exists( 'canonical_update_uri', $value ) && ! self::valid_derived_uri( $value ) ) {
+			return 'declaration_invalid';
+		}
 		if ( ! self::opaque( $value['repository_identity'], 191 ) ) {
 			return 'repository_identity_invalid';
 		}
@@ -485,6 +488,9 @@ final class RequestProtocolValidator {
 		if ( ! self::opaque( $value['repository_locator'], 512 ) ) {
 			return 'repository_locator';
 		}
+		if ( $has_source && ! array_key_exists( 'canonical_update_uri', $value ) && ! self::valid_derived_uri( $value ) ) {
+			return 'repository_locator';
+		}
 		if ( ! self::opaque( $value['repository_identity'], 191 ) ) {
 			return 'repository_identity';
 		}
@@ -518,20 +524,75 @@ final class RequestProtocolValidator {
 		return true;
 	}
 
+	/**
+	 * Validates the derived `web_origin + '/' + repository_locator` URI for a custom source
+	 * when no explicit `canonical_update_uri` is supplied.
+	 *
+	 * @param array<string,mixed> $value
+	 */
+	private static function valid_derived_uri( array $value ): bool {
+		$source  = $value['source'] ?? null;
+		$origin  = is_array( $source ) ? ( $source['web_origin'] ?? null ) : null;
+		$locator = $value['repository_locator'] ?? null;
+
+		return is_string( $origin )
+			&& is_string( $locator )
+			&& self::valid_uri_shape( $origin . '/' . $locator );
+	}
+
 	private static function valid_uri_shape( mixed $value ): bool {
-		return is_string( $value )
-			&& '' !== $value
-			&& 2048 >= strlen( $value )
-			&& ! str_contains( $value, '\\' )
-			&& 1 === preg_match( '#\Ahttps://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/[A-Za-z0-9._~/-]+\z#Di', $value );
+		if (
+			! is_string( $value )
+			|| '' === $value
+			|| 500 < strlen( $value )
+			|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $value )
+			|| str_contains( $value, '\\' )
+			|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)/(?<path>[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?)\z#Di', $value, $matches )
+			|| ! self::valid_public_host( $matches['host'] )
+		) {
+			return false;
+		}
+		foreach ( explode( '/', rtrim( $matches['path'], '/' ) ) as $segment ) {
+			if ( '.' === $segment || '..' === $segment ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static function valid_origin_shape( mixed $value ): bool {
-		return is_string( $value )
-			&& '' !== $value
-			&& 261 >= strlen( $value )
-			&& ! str_contains( $value, '\\' )
-			&& 1 === preg_match( '#\Ahttps://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z#Di', $value );
+		if (
+			! is_string( $value )
+			|| '' === $value
+			|| 261 < strlen( $value )
+			|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $value )
+			|| str_contains( $value, '\\' )
+			|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di', $value, $matches )
+		) {
+			return false;
+		}
+		return self::valid_public_host( $matches['host'] );
+	}
+
+	private static function valid_public_host( string $raw_host ): bool {
+		$host = strtolower( $raw_host );
+		if (
+			strlen( $host ) > 253
+			|| str_ends_with( $host, '.' )
+			|| ! str_contains( $host, '.' )
+			|| 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host )
+		) {
+			return false;
+		}
+		foreach ( explode( '.', $host ) as $label ) {
+			if (
+				str_starts_with( $label, 'xn--' )
+				|| 1 !== preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label )
+			) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	public static function opaque( mixed $value, int $limit ): bool {

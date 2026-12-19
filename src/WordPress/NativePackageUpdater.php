@@ -723,7 +723,6 @@ final class NativePackageUpdater {
 			$installed = $headers_loaded ? $this->installed_version() : '';
 		}
 		$this->status['installed_version'] = '' !== $installed ? $installed : null;
-		$this->status['last_check']        = time();
 		if (
 			! $headers_loaded
 			|| null === ReleaseVersion::normalize_header( $installed )
@@ -750,8 +749,9 @@ final class NativePackageUpdater {
 			$check_id = $this->start_check_observation();
 			return null;
 		}
-		$search_exhausted = false;
-		$descriptor       = $this->discover(
+		$this->status['last_check'] = time();
+		$search_exhausted           = false;
+		$descriptor                 = $this->discover(
 			$installed,
 			$reason,
 			function () use ( &$check_id ): void {
@@ -1151,7 +1151,6 @@ final class NativePackageUpdater {
 		$headers_loaded                    = $this->ensure_headers_loaded();
 		$installed                         = $headers_loaded ? $this->installed_version() : '';
 		$this->status['installed_version'] = '' !== $installed ? $installed : null;
-		$this->status['last_check']        = time();
 		if ( ! $headers_loaded || null === ReleaseVersion::normalize_header( $installed ) ) {
 			$reason   = ! $headers_loaded && null !== $this->header_failure_code ? $this->header_failure_code : 'runtime_identity_invalid';
 			$check_id = $this->start_check_observation();
@@ -1164,6 +1163,7 @@ final class NativePackageUpdater {
 				$reason   = 'filesystem_unavailable';
 				$check_id = $this->start_check_observation();
 			} else {
+				$this->status['last_check'] = time();
 				// Always discover afresh: a native snapshot must not answer, so every check is observed.
 				$this->discovery_snapshot = null;
 				$search_exhausted         = false;

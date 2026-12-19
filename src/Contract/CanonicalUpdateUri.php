@@ -6,6 +6,9 @@ namespace RAN\WPReleaseUpdater\V1\Contract;
 
 final class CanonicalUpdateUri {
 
+	/** Matches PackageIdentityValidator::parse_header() header value ceiling. */
+	public const MAX_URI_BYTES = 500;
+
 	private const BOUNDARY_KEYS = array(
 		'archive_preflight',
 		'configuration',
@@ -47,6 +50,7 @@ final class CanonicalUpdateUri {
 	 */
 	public static function canonicalize( string $uri ): ?string {
 		if ( '' === $uri
+			|| strlen( $uri ) > self::MAX_URI_BYTES
 			|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $uri )
 			|| str_contains( $uri, '\\' )
 		) {

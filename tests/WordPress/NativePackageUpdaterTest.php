@@ -1343,6 +1343,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			self::assertSame( 'runtime_package_identity_invalid', $updater->status()['failure_code'] );
 			self::assertNull( $updater->status()['offered_release_identity'] );
+			self::assertNull( $updater->status()['last_check'] );
 			$updater->refresh();
 			self::assertSame(
 				array(
@@ -1360,6 +1361,59 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				),
 				$updater->status()
 			);
+		}
+		public function test_skipped_checks_do_not_stamp_last_check(): void {
+			foreach ( array( 'disabled', 'forced-off' ) as $blocked_policy ) {
+				list( $blocked_updater, $blocked_adapter ) = $this->subject( $blocked_policy );
+				self::assertFalse(
+					$blocked_updater->filter_update(
+						false,
+						array(
+							'Version'   => '1.0.0',
+							'UpdateURI' => $this->uri(),
+						),
+						'package/package.php',
+						array()
+					)
+				);
+				self::assertNull( $blocked_updater->status()['last_check'], $blocked_policy );
+				self::assertSame( 0, $blocked_adapter->list_calls, $blocked_policy );
+			}
+
+			list( $fs_updater, $fs_adapter )                          = $this->subject( 'manual' );
+			$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'ssh2';
+			try {
+				self::assertFalse(
+					$fs_updater->filter_update(
+						false,
+						array(
+							'Version'   => '1.0.0',
+							'UpdateURI' => $this->uri(),
+						),
+						'package/package.php',
+						array()
+					)
+				);
+				self::assertNull( $fs_updater->status()['last_check'] );
+				self::assertSame( 0, $fs_adapter->list_calls );
+			} finally {
+				$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'direct';
+			}
+
+			list( $uri_updater, $uri_adapter ) = $this->subject( 'manual' );
+			self::assertFalse(
+				$uri_updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => 'https://other.example.test/owner/package',
+					),
+					'package/package.php',
+					array()
+				)
+			);
+			self::assertNull( $uri_updater->status()['last_check'] );
+			self::assertSame( 0, $uri_adapter->list_calls );
 		}
 		public function test_refresh_drops_the_update_check_cache_so_wordpress_asks_the_provider_again(): void {
 			$GLOBALS['ran_wp_release_updater_test_deleted_transients'] = array();
