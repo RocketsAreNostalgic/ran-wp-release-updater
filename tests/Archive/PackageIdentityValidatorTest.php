@@ -1831,19 +1831,35 @@ PHP;
 
 		$validator   = new PackageIdentityValidator();
 		$prospective = $this->prospective_plugin( $empty_zip );
-		$this->assert_rejected( $prospective, 'archive_root_not_single', null, true );
+		$this->assert_rejected( $prospective, 'archive_root_mismatch', 'archive_empty', true );
 		if ( ! isset( $prospective['rejections'] ) ) {
 			self::fail( 'Expected rejections in prospective plugin inspection.' );
 		}
 		self::assertSame(
 			array(
 				array(
-					'reason' => 'archive_root_not_single',
-					'detail' => null,
+					'reason' => 'archive_root_mismatch',
+					'detail' => 'archive_empty',
 				),
 			),
 			\RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection::normalize_list( $prospective['rejections'] )
 		);
+
+		$multi_zip = $this->archive(
+			array(
+				'first-plugin/first.php'   => "<?php\n/*\nPlugin Name: First\nVersion: 1.0.0\n*/\n",
+				'second-plugin/second.php' => "<?php\n/*\nPlugin Name: Second\nVersion: 1.0.0\n*/\n",
+			)
+		);
+		$this->assert_rejected( $this->prospective_plugin( $multi_zip ), 'archive_root_mismatch', 'archive_root_multiple', true );
+
+		$loose_zip = $this->archive(
+			array(
+				'README.txt'                        => 'loose file at archive root',
+				'example-plugin/example-plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\n*/\n",
+			)
+		);
+		$this->assert_rejected( $this->prospective_plugin( $loose_zip ), 'archive_root_mismatch', 'archive_root_loose_file', true );
 
 		$validated = $validator->validate(
 			$this->descriptor( $empty_zip, 'plugin', 'example-plugin/example-plugin.php' ),

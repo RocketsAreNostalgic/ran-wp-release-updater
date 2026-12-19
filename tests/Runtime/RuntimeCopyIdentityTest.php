@@ -126,7 +126,7 @@ PHP,
 		self::assertSame( $result['before'], $result['after'] );
 		self::assertSame( 'target_active', $result['plugin']['code'] );
 		self::assertSame( 'target_active', $result['theme']['code'] );
-		self::assertSame( 37, $result['hooks'] );
+		self::assertSame( 35, $result['hooks'] );
 	}
 
 	public function test_later_genuine_copy_reuses_verified_broker_provenance_without_rehashing_its_established_root(): void {
@@ -151,7 +151,7 @@ PHP,
 		self::assertSame( 2, $result['candidates'] );
 		self::assertSame( $second, $result['selected'] );
 		self::assertSame( 'target_active', $result['target']['code'] );
-		self::assertSame( 19, $result['hooks'] );
+		self::assertSame( 18, $result['hooks'] );
 	}
 
 	public function test_bootstrap_and_selection_do_not_hash_source_files_on_request(): void {
@@ -772,7 +772,7 @@ PHP,
 		$result = $this->metadata_discovery_probe( 'probe', $type, $first, $winner, $scenario );
 
 		self::assertSame( realpath( $this->parent . '/' . $winner . '-probe' ), $result['selected'] );
-		self::assertSame( 'newer' === $winner ? 'confirmation_changed' : null, $result['confirmation_refusal'] );
+		self::assertSame( 'newer' === $winner ? 'confirmation_changed' : 'wordpress_unavailable', $result['confirmation_refusal'] );
 		self::assertSame( 'newer' === $first && 'newer' === $winner ? '8' : null, $result['listed_asset'] );
 		self::assertSame( 'newer' === $winner ? '8' : null, $result['current_listed_asset'] );
 		self::assertTrue( $result['registered'] );
@@ -1017,7 +1017,7 @@ if (!$data['cache_request']) {
 	if (!$current_listing['ok']) {
 		throw new RuntimeException('Current registrar could not read through the elected broker.');
 	}
-	$confirmation_refusal = apply_filters('ran_wp_release_updater_install_confirmed_release_v1', null, $type, $identity, '7', 'v2.0.0', '2.0.0', false, array());
+	$confirmation_refusal = apply_filters('ran_wp_release_updater_install_exact_release_v1', null, $type, $identity, '7', 'v2.0.0', '2.0.0', false, array());
 }
 $update_hook = $is_plugin ? 'update_plugins_github.com' : 'update_themes_github.com';
 $transient_name = $is_plugin ? 'update_plugins' : 'update_themes';
@@ -1177,9 +1177,9 @@ PHP,
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			yield "$type new broker and runtime" => array( $type, 'newer', 'newer', 'explicit', 0, 1, null );
 			yield "$type old broker and runtime" => array( $type, 'older', 'older', 'valid', 1, 1, null );
-			yield "$type replaced asset" => array( $type, 'newer', 'newer', 'changed_id', 0, 0, 'remote_release_changed' );
-			yield "$type replaced digest" => array( $type, 'newer', 'newer', 'changed_digest', 0, 0, 'remote_release_changed' );
-			yield "$type withdrawn release" => array( $type, 'newer', 'newer', 'withdrawn', 0, 0, 'remote_release_changed' );
+			yield "$type replaced asset" => array( $type, 'newer', 'newer', 'changed_id', 0, 0, 'release_changed' );
+			yield "$type replaced digest" => array( $type, 'newer', 'newer', 'changed_digest', 0, 0, 'release_changed' );
+			yield "$type withdrawn release" => array( $type, 'newer', 'newer', 'withdrawn', 0, 0, 'release_changed' );
 			yield "$type digest mismatch" => array( $type, 'newer', 'newer', 'digest_mismatch', 0, 1, 'download_digest_mismatch' );
 			yield "$type incompatible PHP" => array( $type, 'newer', 'newer', 'incompatible_php', 0, 1, 'archive_php_requirement_incompatible' );
 			yield "$type incompatible WordPress" => array( $type, 'newer', 'newer', 'incompatible_wp', 0, 1, 'archive_wordpress_requirement_incompatible' );

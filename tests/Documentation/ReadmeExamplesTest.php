@@ -75,16 +75,15 @@ final class ReadmeExamplesTest extends TestCase {
 		$this->assert_custom_plugin( $functions . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true );
 
 		$controlling = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/controlling-updates.md' );
-		self::assertCount( 8, $controlling, 'Controlling-updates guide examples changed without updating their executable proof.' );
+		self::assertCount( 7, $controlling, 'Controlling-updates guide examples changed without updating their executable proof.' );
 		self::assertStringContainsString( 'ran_wp_release_updater_check_releases_v1', $controlling[0] );
 		self::assertStringContainsString( 'ran_wp_release_updater_refresh_target_v1', $controlling[1] );
 		self::assertStringContainsString( 'ran_wp_release_updater_offer_release_v1', $controlling[2] );
 		self::assertStringContainsString( 'ran_wp_release_updater_install_exact_release_v1', $controlling[3] );
-		self::assertStringContainsString( 'ran_wp_release_updater_install_confirmed_release_v1', $controlling[4] );
-		self::assertStringContainsString( 'with_operation_guard(', $controlling[5] );
-		self::assertStringContainsString( 'with_native_mutation_callbacks(', $controlling[6] );
-		self::assertStringContainsString( 'with_descriptor_admission', $controlling[7] );
-		self::assertStringContainsString( 'IdentityDescriptor', $controlling[7] );
+		self::assertStringContainsString( 'with_operation_guard(', $controlling[4] );
+		self::assertStringContainsString( 'with_native_mutation_callbacks(', $controlling[5] );
+		self::assertStringContainsString( 'with_descriptor_admission', $controlling[6] );
+		self::assertStringContainsString( 'IdentityDescriptor', $controlling[6] );
 
 		$this->assert_script(
 			'check-releases.php',
@@ -117,23 +116,12 @@ final class ReadmeExamplesTest extends TestCase {
 		$this->assert_script(
 			'exact-install.php',
 			'function apply_filters(string $hook, mixed ...$args): array { return ["hook"=>$hook,"arguments"=>$args]; }'
-				. '$release_identity="301";$tag="v2.0.0";$listed_version="2.0.0";$older_intended=false;' . "\n"
+				. '$release_identity="301";$tag="v2.0.0";$listed_version="2.0.0";$older_intended=false;'
+				. '$artifact_identity="55";$artifact_sha256=str_repeat("a",64);$installed_version="1.2.3";' . "\n"
 				. $controlling[3],
 			'echo json_encode($report);',
 			array(
 				'hook'      => 'ran_wp_release_updater_install_exact_release_v1',
-				'arguments' => array( null, 'plugin', 'package/package.php', '301', 'v2.0.0', '2.0.0', false ),
-			)
-		);
-		$this->assert_script(
-			'confirmed-install.php',
-			'function apply_filters(string $hook, mixed ...$args): array { return ["hook"=>$hook,"arguments"=>$args]; }'
-				. '$release_identity="301";$tag="v2.0.0";$listed_version="2.0.0";$older_intended=false;'
-				. '$artifact_identity="55";$artifact_sha256=str_repeat("a",64);$installed_version="1.2.3";' . "\n"
-				. $controlling[4],
-			'echo json_encode($report);',
-			array(
-				'hook'      => 'ran_wp_release_updater_install_confirmed_release_v1',
 				'arguments' => array(
 					null,
 					'plugin',
@@ -157,7 +145,7 @@ final class ReadmeExamplesTest extends TestCase {
 				. '$operation_allowed = static fn (): bool => true;'
 				. '$begin = static fn (string $t, string $i): string => "owner-1";'
 				. '$complete = static function (string $o, string $t, string $i, string $out): void {};' . "\n"
-				. $controlling[5] . "\n" . $controlling[6],
+				. $controlling[4] . "\n" . $controlling[5],
 			'$target = ["provider" => "github", "plugin_file" => __DIR__ . "/example-plugin.php", "repository" => "acme/example-plugin", "repository_id" => "123456789"];'
 				. 'echo json_encode(["guarded" => $guarded->plugin(...$target)->register(), "locked" => $locked->plugin(...$target)->register()]);',
 			array(
@@ -165,7 +153,7 @@ final class ReadmeExamplesTest extends TestCase {
 				'locked'  => true,
 			)
 		);
-		$this->assert_plugin( $controlling[7], false, true );
+		$this->assert_plugin( $controlling[6], false, true );
 	}
 
 	private function json_fence( string $file ): string {

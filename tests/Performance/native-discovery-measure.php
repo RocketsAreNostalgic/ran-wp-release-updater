@@ -490,7 +490,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 					native_measure_assert( is_string( $reply ) && is_file( $reply ), 'Fresh installation preparation failed.' );
 				} else {
 					native_measure_assert( $reply instanceof \WP_Error || false === $reply, 'Changed remote evidence was admitted.' );
-					native_measure_assert( 'remote_release_changed' === $item ['native']->status() ['failure_code'], 'Changed remote evidence had the wrong rejection.' );
+					native_measure_assert( 'release_changed' === $item ['native']->status() ['failure_code'], 'Changed remote evidence had the wrong rejection.' );
 				}
 				$step_name            = ( 'install' === $scenario ? 'install_' : 'changed_' ) . $index;
 				$steps [ $step_name ] = native_measure_delta( $before_step );

@@ -279,7 +279,7 @@ final class RequestBrokerTest extends TestCase {
 		$copy   = $this->copy( 'copy', '0.1.0-beta.2', 'a' );
 		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; for ($index=0; $index<17; ++$index) $broker->register_candidate($data["copy"] . "/wrong.json"); $invalid=$broker->diagnostics(); $broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>14,"wordpress_version"=>"6.8.0")); for ($index=0; $index<17; ++$index) $broker->register_candidate($data["copy"] . "/runtime-copy.json"); echo json_encode(array("invalid"=>$invalid,"late"=>$broker->diagnostics()));', array( 'copy' => $copy ) );
 		self::assertCount( 16, $result['invalid']['diagnostics'] );
-		self::assertSame( array( 'candidate_invalid' ), array_values( array_unique( array_column( $result['invalid']['diagnostics'], 'code' ) ) ) );
+		self::assertSame( array( 'runtime_candidate_invalid' ), array_values( array_unique( array_column( $result['invalid']['diagnostics'], 'code' ) ) ) );
 		self::assertSame( $result['invalid']['diagnostics'], $result['late']['diagnostics'] );
 	}
 
@@ -380,7 +380,7 @@ return new class {
 	}
 	public function boot(array $environment, array $submissions): array { return array('accepted' => true, 'code' => 'runtime_active', 'results' => array_map(fn(array $submission): array => $this->result($submission), $submissions)); }
 	public function register_target(array $submission): array { return $this->result($submission); }
-	public function release_source(array $declaration): array { unset($declaration); return array('accepted' => false, 'code' => 'provider_unavailable', 'source_handle' => null); }
+	public function release_source(array $declaration): array { unset($declaration); return array('accepted' => false, 'code' => 'unsupported_provider', 'source_handle' => null); }
 };
 PHP
 		);
@@ -404,7 +404,7 @@ PHP
 
 	public function test_invalid_active_composition_result_fails_closed_and_terminates_the_handle(): void {
 		$copy = $this->copy( 'invalid-active-result', '0.1.0-beta.2', 'a' );
-		$this->replace_runtime( $copy, "<?php\nreturn new class { public function boot(array \$environment,array \$submissions): array { return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$submission): array { return array(); } public function release_source(array \$declaration): array { unset(\$declaration); return array('accepted'=>false,'code'=>'provider_unavailable','source_handle'=>null); } };\n" );
+		$this->replace_runtime( $copy, "<?php\nreturn new class { public function boot(array \$environment,array \$submissions): array { return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$submission): array { return array(); } public function release_source(array \$declaration): array { unset(\$declaration); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n" );
 		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $active=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>14,"wordpress_version"=>"6.8.0")); $registered=$broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); $status=$broker->target_status($registered["submission_id"]); $again=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>14,"wordpress_version"=>"6.8.0")); echo json_encode(array("active"=>$active,"registered"=>$registered,"status"=>$status,"again"=>$again));', array( 'copy' => $copy ) );
 
 		self::assertTrue( $result['active']['loaded'] );
@@ -445,7 +445,7 @@ return new class {
 	}
 	public function release_source(array $declaration): array {
 		unset($declaration);
-		return array('accepted' => false, 'code' => 'provider_unavailable', 'source_handle' => null);
+		return array('accepted' => false, 'code' => 'unsupported_provider', 'source_handle' => null);
 	}
 };
 PHP
@@ -511,7 +511,7 @@ return new class {
 	}
 	public function boot(array $environment, array $submissions): array { return array('accepted' => true, 'code' => 'runtime_active', 'results' => array_map(fn(array $submission): array => $this->result($submission), $submissions)); }
 	public function register_target(array $submission): array { return $this->result($submission); }
-	public function release_source(array $declaration): array { unset($declaration); return array('accepted' => false, 'code' => 'provider_unavailable', 'source_handle' => null); }
+	public function release_source(array $declaration): array { unset($declaration); return array('accepted' => false, 'code' => 'unsupported_provider', 'source_handle' => null); }
 };
 PHP
 		);
@@ -539,7 +539,7 @@ return new class {
 	}
 	public function boot(array $environment, array $submissions): array { return array('accepted' => true, 'code' => 'runtime_active', 'results' => array_map(fn(array $submission): array => $this->result($submission), $submissions)); }
 	public function register_target(array $submission): array { return $this->result($submission); }
-	public function release_source(array $declaration): array { unset($declaration); return array('accepted' => false, 'code' => 'provider_unavailable', 'source_handle' => null); }
+	public function release_source(array $declaration): array { unset($declaration); return array('accepted' => false, 'code' => 'unsupported_provider', 'source_handle' => null); }
 };
 PHP
 		);
@@ -573,7 +573,7 @@ PHP
 return new class {
 	public function boot(array $environment, array $submissions): array { return array('accepted' => true, 'code' => 'runtime_active', 'results' => array()); }
 	public function register_target(array $submission): array { return array('submission_id' => $submission['submission_id'] + 1, 'accepted' => false, 'code' => 'target_composition_failed', 'target_key' => null, 'target_handle' => null); }
-	public function release_source(array $declaration): array { unset($declaration); return array('accepted' => false, 'code' => 'provider_unavailable', 'source_handle' => null); }
+	public function release_source(array $declaration): array { unset($declaration); return array('accepted' => false, 'code' => 'unsupported_provider', 'source_handle' => null); }
 };
 PHP
 		);
@@ -617,7 +617,7 @@ return new class {
 	}
 	public function boot(array $environment,array $submissions): array { return array('accepted'=>true,'code'=>'runtime_active','results'=>array_map(fn(array $submission): array=>$this->result($submission),$submissions)); }
 	public function register_target(array $submission): array { return $this->result($submission); }
-	public function release_source(array $declaration): array { unset($declaration); return array('accepted'=>false,'code'=>'provider_unavailable','source_handle'=>null); }
+	public function release_source(array $declaration): array { unset($declaration); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); }
 };
 PHP
 		);
@@ -652,7 +652,7 @@ PHP
 			copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $root . '/runtime.php', "<?php\n// " . $revision . "\nfile_put_contents('" . addslashes( $this->parent . '/selected.txt' ) . "', basename(__DIR__));\nreturn new class { public function boot(array \$environment,array \$submissions): array { unset( \$environment ); return array('accepted'=>true,'code'=>'runtime_active','results'=>array_map(static fn(array \$submission): array => array('submission_id'=>\$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null), \$submissions)); } public function register_target(array \$submission): array { return array('submission_id'=>\$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$declaration): array { unset(\$declaration); return array('accepted'=>false,'code'=>'provider_unavailable','source_handle'=>null); } };\n" );
+		file_put_contents( $root . '/runtime.php', "<?php\n// " . $revision . "\nfile_put_contents('" . addslashes( $this->parent . '/selected.txt' ) . "', basename(__DIR__));\nreturn new class { public function boot(array \$environment,array \$submissions): array { unset( \$environment ); return array('accepted'=>true,'code'=>'runtime_active','results'=>array_map(static fn(array \$submission): array => array('submission_id'=>\$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null), \$submissions)); } public function register_target(array \$submission): array { return array('submission_id'=>\$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$declaration): array { unset(\$declaration); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n" );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents(
 			$root . '/runtime-copy.json',

@@ -116,11 +116,7 @@ $ran_wp_release_updater_runtime_failure_observer = $ran_wp_release_updater_emit_
 $ran_wp_release_updater_emit_runtime_failure     = $ran_wp_release_updater_runtime_failure_observer instanceof Closure
 	? static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $ran_wp_release_updater_runtime_failure_observer ): void {
 		$screened = null !== $detail ? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 ) : null;
-		try {
-			$ran_wp_release_updater_runtime_failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
-			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Observer errors must never disrupt runtime composition or release-source creation.
-		} catch ( Throwable ) {
-		}
+		$ran_wp_release_updater_runtime_failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
 	}
 	: null;
 
@@ -385,8 +381,8 @@ return new class(
 			}
 			: ( $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['release'] ?? null );
 		if ( ! $compose instanceof Closure ) {
-			$this->emit( 'release_source', 'provider_unavailable', 'unsupported_provider', null, $target_type );
-			return $this->release_failure( 'provider_unavailable' );
+			$this->emit( 'release_source', 'unsupported_provider', 'unsupported_provider', null, $target_type );
+			return $this->release_failure( 'unsupported_provider' );
 		}
 		try {
 			$source = $compose( $declaration, $state );

@@ -101,10 +101,6 @@ namespace {
 	if ( ! function_exists( 'do_action' ) ) {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress observation seam.
 		function do_action( string $hook, mixed ...$arguments ): void {
-			if ( 'ran_wp_release_updater_check_completed_v2' === $hook ) {
-				$GLOBALS['ran_wp_release_updater_test_observations_v2'][] = array( $hook, ...$arguments );
-				return;
-			}
 			if ( 'ran_wp_release_updater_operation_failed_v1' === $hook ) {
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'][] = array( $hook, ...$arguments );
 				if ( true === ( $GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] ?? false ) ) {
@@ -1028,7 +1024,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					)
 				);
 				$events = $GLOBALS['ran_wp_release_updater_test_observations'];
-				self::assertSame( $exhausted ? 'release_list_failed' : 'no_candidates', $events[1][1]['reason'] );
+				self::assertSame( $exhausted ? 'search_exhausted' : 'no_candidates', $events[1][1]['reason'] );
+				self::assertSame( $exhausted ? 'search_exhausted' : null, $updater->status()['candidate_validation_code'] );
 			}
 		}
 
@@ -1073,7 +1070,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
 			self::assertSame( array( 'check_id', 'network_id', 'blog_id', 'target_type', 'installed_identity', 'provider_code', 'repository_identity', 'channel', 'binding_hash' ), array_keys( $events[0][1] ) );
-			self::assertSame( array( 'check_id', 'status', 'reason', 'relationship', 'installed_version', 'candidate_version', 'offered_version', 'candidate_validation_code' ), array_keys( $events[1][1] ) );
+			self::assertSame( array( 'check_id', 'status', 'reason', 'relationship', 'installed_version', 'candidate_version', 'offered_version', 'candidate_validation_code', 'rejections', 'fault' ), array_keys( $events[1][1] ) );
+			self::assertSame( array(), array_slice( $events[1], 2 ) );
+			self::assertSame( array(), $events[1][1]['rejections'] );
+			self::assertNull( $events[1][1]['fault'] );
 			self::assertNull( $events[1][1]['installed_version'] );
 			self::assertSame( 'runtime_identity_invalid', $events[1][1]['reason'] );
 			self::assertSame( 0, $adapter->list_calls );
@@ -1125,9 +1125,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( array(), $database->read_option_names() );
 			$updater->register();
 			$updater->register();
-			self::assertCount( 19, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 			self::assertContains( array( 'filter', 'ran_wp_release_updater_refresh_target_v1', array( $updater, 'filter_refresh_target' ), 10, 3 ), $GLOBALS['ran_wp_release_updater_test_hooks'] );
-			self::assertContains( array( 'filter', 'ran_wp_release_updater_install_exact_release_v1', array( $updater, 'filter_install_exact_release' ), 10, 7 ), $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertContains( array( 'filter', 'ran_wp_release_updater_install_exact_release_v1', array( $updater, 'filter_install_exact_release' ), 10, 8 ), $GLOBALS['ran_wp_release_updater_test_hooks'] );
 			self::assertSame( array( 0, 0, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
 		}
 		public function test_offer_rechecks_runtime_uri_uses_unique_info_slug_and_default_denies_automatic(): void {
@@ -1462,14 +1462,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				)
 			);
 			self::assertSame( array( 1, 0, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			self::assertSame( 'release_list_failed', $updater->status()['candidate_validation_code'] );
+			self::assertSame( 'rate_limited', $updater->status()['candidate_validation_code'] );
 			$report = $this->manual_check( $updater );
-			self::assertSame( 'release_list_failed', $report['reason'] );
-			self::assertSame( 'release_list_failed', $report['candidate_validation_code'] );
+			self::assertSame( 'rate_limited', $report['reason'] );
+			self::assertSame( 'rate_limited', $report['candidate_validation_code'] );
 			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
 			$event  = end( $events );
-			self::assertSame( 'release_list_failed', $event[1]['reason'] );
-			self::assertTrue( $event[2] );
+			self::assertSame( 'rate_limited', $event[1]['reason'] );
+			self::assertSame( 'rate_limited', $event[1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $event, 2 ) );
+			self::assertSame( 'rate_limited', $event[1]['fault']['code'] ?? null );
 		}
 		public function test_theme_listing_rate_limit_facts_stop_before_any_candidate_inspection(): void {
 			$archive = $this->archive();
@@ -1526,7 +1528,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				)
 			);
 			self::assertSame( array( 1, 0, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			self::assertSame( 'release_list_failed', $updater->status()['candidate_validation_code'] );
+			self::assertSame( 'rate_limited', $updater->status()['candidate_validation_code'] );
 		}
 		public function test_malformed_candidate_stops_discovery_before_a_later_candidate(): void {
 			list( $updater, $adapter, , $descriptor ) = $this->subject();
@@ -1595,13 +1597,19 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				)
 			);
 			self::assertSame( array( 1, 1, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			self::assertSame( 'candidate_inspection_failed', $updater->status()['candidate_validation_code'] );
+			$expected_preserved = $failure instanceof ReleaseFailure && in_array( $failure->release_code, array( 'rate_limited', 'credential_unavailable', 'repository_access_unavailable', 'repository_identity_changed', 'plan_feature_unavailable' ), true )
+				? $failure->release_code
+				: 'candidate_inspection_failed';
+			$expected_event     = $failure instanceof ReleaseFailure ? $failure->release_code : 'operation_failed';
+			self::assertSame( $expected_preserved, $updater->status()['candidate_validation_code'] );
 			$report = $this->manual_check( $updater );
-			self::assertSame( 'candidate_inspection_failed', $report['reason'] );
+			self::assertSame( $expected_preserved, $report['reason'] );
+			self::assertSame( $expected_preserved, $report['candidate_validation_code'] );
 			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
 			$event  = end( $events );
-			self::assertSame( 'candidate_inspection_failed', $event[1]['reason'] );
-			self::assertSame( $failure instanceof ReleaseFailure && 'rate_limited' === $failure->release_code ? array( true ) : array(), array_slice( $event, 2 ) );
+			self::assertSame( $expected_event, $event[1]['reason'] );
+			self::assertSame( $expected_preserved, $event[1]['candidate_validation_code'] );
+			self::assertSame( array(), array_slice( $event, 2 ) );
 		}
 		/** @return array<string,array{\Throwable}> */
 		public static function operation_stopping_inspection_failures(): array {
@@ -1634,30 +1642,30 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				)
 			);
 			self::assertSame( array( 1, 1, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			self::assertSame( 'candidate_inspection_failed', $updater->status()['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $updater->status()['candidate_validation_code'] );
 			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $updater->status() ) );
 			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
 			self::assertCount( 2, $events );
 			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[1][0] );
 			self::assertSame( 'failed', $events[1][1]['status'] );
 			self::assertSame( 'repository_identity_changed', $events[1][1]['reason'] );
-			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $events[1][1]['candidate_validation_code'] );
 			self::assertSame( array(), array_slice( $events[1], 2 ) );
 
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 			$manual_report                                       = $this->manual_check( $updater );
 			self::assertSame( 'failed', $manual_report['status'] );
 			self::assertSame( 'repository_identity_changed', $manual_report['reason'] );
-			self::assertSame( 'candidate_inspection_failed', $manual_report['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $manual_report['candidate_validation_code'] );
 			self::assertFalse( $manual_report['offered'] );
 			$manual_events = $GLOBALS['ran_wp_release_updater_test_observations'];
 			self::assertCount( 2, $manual_events );
 			self::assertSame( 'failed', $manual_events[1][1]['status'] );
 			self::assertSame( 'repository_identity_changed', $manual_events[1][1]['reason'] );
-			self::assertSame( 'candidate_inspection_failed', $manual_events[1][1]['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $manual_events[1][1]['candidate_validation_code'] );
 			self::assertSame( array(), array_slice( $manual_events[1], 2 ) );
 
-			// 2. Listing mismatch surfaces reason repository_identity_changed with release_list_failed validation code.
+			// 2. Listing mismatch surfaces reason repository_identity_changed with repository_identity_changed validation code.
 			$this->tearDown();
 			$this->setUp();
 			list( $list_updater, $list_adapter )                 = $this->subject();
@@ -1676,19 +1684,19 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				)
 			);
 			self::assertSame( array( 1, 0, 0 ), array( $list_adapter->list_calls, $list_adapter->inspect_calls, $list_adapter->acquire_calls ) );
-			self::assertSame( 'release_list_failed', $list_updater->status()['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $list_updater->status()['candidate_validation_code'] );
 			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $list_updater->status() ) );
 			$list_events = $GLOBALS['ran_wp_release_updater_test_observations'];
 			self::assertCount( 2, $list_events );
 			self::assertSame( 'failed', $list_events[1][1]['status'] );
 			self::assertSame( 'repository_identity_changed', $list_events[1][1]['reason'] );
-			self::assertSame( 'release_list_failed', $list_events[1][1]['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $list_events[1][1]['candidate_validation_code'] );
 			self::assertSame( array(), array_slice( $list_events[1], 2 ) );
 
 			$list_report = $this->manual_check( $list_updater );
 			self::assertSame( 'failed', $list_report['status'] );
 			self::assertSame( 'repository_identity_changed', $list_report['reason'] );
-			self::assertSame( 'release_list_failed', $list_report['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $list_report['candidate_validation_code'] );
 
 			// 3. Exhausted-search cached-offer re-inspection mismatch surfaces repository_identity_changed and preserves cached transient.
 			$this->tearDown();
@@ -1719,7 +1727,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertIsArray( $refresh_report );
 			self::assertSame( 'failed', $refresh_report['status'] );
 			self::assertSame( 'repository_identity_changed', $refresh_report['reason'] );
-			self::assertSame( 'candidate_inspection_failed', $refresh_report['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $refresh_report['candidate_validation_code'] );
 			self::assertFalse( $refresh_report['offered'] );
 			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'] );
 			self::assertArrayHasKey( 'package/package.php', get_site_transient( 'update_plugins' )->response );
@@ -1728,7 +1736,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $refresh_events[1][0] );
 			self::assertSame( 'failed', $refresh_events[1][1]['status'] );
 			self::assertSame( 'repository_identity_changed', $refresh_events[1][1]['reason'] );
-			self::assertSame( 'candidate_inspection_failed', $refresh_events[1][1]['candidate_validation_code'] );
+			self::assertSame( 'repository_identity_changed', $refresh_events[1][1]['candidate_validation_code'] );
 			self::assertSame( array(), array_slice( $refresh_events[1], 2 ) );
 		}
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'candidate_local_inspection_failures' )]
@@ -1941,7 +1949,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$adapter->inspect_descriptor         = IdentityDescriptor::create( $descriptor_facts );
 			self::assertInstanceOf( \WP_Error::class, $updater->filter_pre_download( false, $offer['package'], null, $this->extra() ) );
 			self::assertSame( array( 1, 2, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			self::assertContains( 'remote_release_changed', $updater->diagnostics() );
+			self::assertContains( 'release_changed', $updater->diagnostics() );
 		}
 		public function test_fresh_inspection_must_remain_newer_than_the_installed_header(): void {
 			list( $updater, $adapter, , $descriptor ) = $this->subject();
@@ -2023,7 +2031,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$property->setValue( $broker, 'active' );
 			list( $updater, $adapter, $database ) = $this->subject( 'manual', null, 'stable', false, $state );
 			$updater->register();
-			self::assertCount( 19, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 
 			foreach ( array( 'stale_global', 'wrong_protocol' ) as $failure ) {
 				if ( 'stale_global' === $failure ) {
@@ -2357,7 +2365,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 			$updater->register();
-			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 			$offer = $updater->filter_update(
 				false,
 				array(
@@ -2382,7 +2390,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				$stock = new \Theme_Upgrader();
 				$GLOBALS['ran_wp_release_updater_test_doing_action'] = $automatic_action ? 'wp_maybe_auto_update' : null;
 				self::assertSame( $stage, $updater->filter_source_selection( $stage, '/tmp', $stock, $extra ) );
-				self::assertCount( 19, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+				self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 				if ( $failed_result ) {
 					$original      = new \WP_Error( 'post_copy_failed', 'Post-copy failure.' );
 					$stock->result = $original;
@@ -2394,11 +2402,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					self::assertNotSame( $original, $outgoing );
 					$bridged = ! $automatic_action && ! $replace_skin;
 					self::assertSame( $bridged ? array() : $original, $stock->result );
-					self::assertSame( $bridged ? 20 : 19, count( $GLOBALS['ran_wp_release_updater_test_hooks'] ) );
+					self::assertSame( $bridged ? 19 : 18, count( $GLOBALS['ran_wp_release_updater_test_hooks'] ) );
 					if ( $bridged ) {
 						self::assertSame(
 							array( 'action', 'upgrader_process_complete', array( $updater, 'restore_theme_error_result' ), PHP_INT_MIN, 2 ),
-							$GLOBALS['ran_wp_release_updater_test_hooks'][19]
+							$GLOBALS['ran_wp_release_updater_test_hooks'][18]
 						);
 					}
 					$stock->skin->result = $outgoing;
@@ -3532,7 +3540,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		}
 
 		public function test_refresh_target_preserves_cached_offer_on_transient_failures_and_skips(): void {
-			foreach ( array( 'release_list_failed', 'candidate_inspection_failed', 'rate_limited', 'policy_disabled', 'policy_forced_off', 'filesystem_unavailable', 'runtime_liveness_lost' ) as $case ) {
+			foreach ( array( 'not_modified', 'candidate_inspection_failed', 'rate_limited', 'policy_disabled', 'policy_forced_off', 'filesystem_unsupported', 'runtime_liveness_lost' ) as $case ) {
 				$this->tearDown();
 				$this->setUp();
 				$live                      = true;
@@ -3559,7 +3567,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				$GLOBALS['ran_wp_release_updater_test_set_transients']                    = array();
 				$GLOBALS['ran_wp_release_updater_test_observations']                      = array();
 
-				if ( 'release_list_failed' === $case ) {
+				if ( 'not_modified' === $case ) {
 					$adapter->list_response = array(
 						'candidates'       => array(),
 						'not_modified'     => true,
@@ -3569,7 +3577,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					$adapter->inspect_outcomes['release:2'] = new ReleaseFailure( 'operation_failed' );
 				} elseif ( 'rate_limited' === $case ) {
 					$adapter->list_failure = new ReleaseFailure( 'rate_limited', 60 );
-				} elseif ( 'filesystem_unavailable' === $case ) {
+				} elseif ( 'filesystem_unsupported' === $case ) {
 					$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'ssh2';
 				} elseif ( 'runtime_liveness_lost' === $case ) {
 					$adapter->on_inspect = static function () use ( &$live ): void {
@@ -3584,11 +3592,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				}
 				self::assertIsArray( $report );
 				self::assertFalse( $report['offered'], $case );
+				self::assertSame( $case, $report['reason'], $case );
 				self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'], $case );
 				self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_deleted_transients'], $case );
 				self::assertSame( $existing, $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->response['package/package.php'], $case );
 				if ( 'rate_limited' === $case ) {
-					self::assertTrue( $GLOBALS['ran_wp_release_updater_test_observations'][1][2] ?? false );
+					self::assertSame( 'rate_limited', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['reason'] );
+					self::assertSame( 'rate_limited', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_validation_code'] );
 				}
 			}
 		}
@@ -3623,7 +3633,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$withdrawn                              = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 			self::assertIsArray( $withdrawn );
 			self::assertSame( 'failed', $withdrawn['status'] );
-			self::assertSame( 'release_list_failed', $withdrawn['reason'] );
+			self::assertSame( 'search_exhausted', $withdrawn['reason'] );
+			self::assertSame( 'search_exhausted', $withdrawn['candidate_validation_code'] );
 			self::assertFalse( $withdrawn['offered'] );
 			self::assertSame( 'same', $updater->status()['relationship'] );
 			$after_withdrawn = get_site_transient( 'update_plugins' );
@@ -3669,7 +3680,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$transient_fail                                        = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 			self::assertIsArray( $transient_fail );
 			self::assertSame( 'failed', $transient_fail['status'] );
-			self::assertSame( 'candidate_inspection_failed', $transient_fail['reason'] );
+			self::assertSame( 'rate_limited', $transient_fail['reason'] );
+			self::assertSame( 'rate_limited', $transient_fail['candidate_validation_code'] );
 			self::assertFalse( $transient_fail['offered'] );
 			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'] );
 			self::assertArrayHasKey( 'package/package.php', get_site_transient( 'update_plugins' )->response );
@@ -3692,7 +3704,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$no_cache               = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 			self::assertIsArray( $no_cache );
 			self::assertSame( 'failed', $no_cache['status'] );
-			self::assertSame( 'release_list_failed', $no_cache['reason'] );
+			self::assertSame( 'search_exhausted', $no_cache['reason'] );
+			self::assertSame( 'search_exhausted', $no_cache['candidate_validation_code'] );
 			self::assertSame( 0, $adapter->inspect_calls );
 
 			// 6. Exhausted listing with a rejected newer candidate (3.0.0) still re-checks cached valid 2.0.0 instead of evicting it.
@@ -3875,7 +3888,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$stale_equal                 = $same_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 			self::assertIsArray( $stale_equal );
 			self::assertSame( 'failed', $stale_equal['status'] );
-			self::assertSame( 'release_list_failed', $stale_equal['reason'] );
+			self::assertSame( 'search_exhausted', $stale_equal['reason'] );
 			self::assertSame( 'candidate_not_newer', $stale_equal['candidate_validation_code'] );
 			self::assertFalse( $stale_equal['offered'] );
 			self::assertSame( 0, $same_adapter->inspect_calls );
@@ -4360,18 +4373,45 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$facts['commit_identity']    = 'changed';
 			$adapter->inspect_descriptor = IdentityDescriptor::create( $facts );
 			self::assertInstanceOf( \WP_Error::class, $updater->filter_pre_download( false, $entry['package'], null, $this->extra() ) );
-			self::assertContains( 'remote_release_changed', $updater->diagnostics() );
+			self::assertContains( 'release_changed', $updater->diagnostics() );
 			self::assertSame( 2, $adapter->inspect_calls );
 			self::assertSame( 1, $adapter->acquire_calls );
 		}
 
 		public function test_exact_install_answers_only_once_for_the_matching_live_target(): void {
+			$confirmation                         = array(
+				'artifact_identity' => 'asset:2',
+				'artifact_sha256'   => str_repeat( 'a', 64 ),
+				'installed_version' => '1.0.0',
+			);
 			list( $updater, $adapter, $database ) = $this->subject( operation_guard: static fn (): bool => false );
-			self::assertNull( $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0' ) );
+			self::assertNull( $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0', false, $confirmation ) );
 			list( $updater ) = $this->subject( mode: 'disabled', database: $database );
-			self::assertSame( 'keep', $updater->filter_install_exact_release( 'keep', 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0' ) );
-			self::assertNull( $updater->filter_install_exact_release( null, 'theme', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0' ) );
-			self::assertNull( $updater->filter_install_exact_release( null, 'plugin', 'other/other.php', 'release:2', 'v2.0.0', '2.0.0' ) );
+			self::assertSame( 'keep', $updater->filter_install_exact_release( 'keep', 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0', false, $confirmation ) );
+			self::assertNull( $updater->filter_install_exact_release( null, 'theme', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0', false, $confirmation ) );
+			self::assertNull( $updater->filter_install_exact_release( null, 'plugin', 'other/other.php', 'release:2', 'v2.0.0', '2.0.0', false, $confirmation ) );
+			// Omitting or malforming confirmation fails closed immediately with confirmation_changed.
+			foreach ( array(
+				null,
+				array(),
+				array(
+					'artifact_identity' => '',
+					'artifact_sha256'   => str_repeat( 'a', 64 ),
+					'installed_version' => '1.0.0',
+				),
+			) as $invalid_confirmation ) {
+				self::assertSame(
+					array(
+						'status'               => 'refused',
+						'code'                 => 'confirmation_changed',
+						'version'              => null,
+						'relationship'         => null,
+						'finalization_pending' => false,
+						'finalization'         => null,
+					),
+					$updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0', false, $invalid_confirmation )
+				);
+			}
 			self::assertSame(
 				array(
 					'status'               => 'refused',
@@ -4381,17 +4421,22 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					'finalization_pending' => false,
 					'finalization'         => null,
 				),
-				$updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0' )
+				$updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0', false, $confirmation )
 			);
 			self::assertSame( 0, $adapter->inspect_calls );
 			self::assertSame( array(), $database->rows() );
 		}
 
 		public function test_exact_install_requires_a_valid_listed_version_before_claiming_or_inspecting(): void {
+			$confirmation                         = array(
+				'artifact_identity' => 'asset:2',
+				'artifact_sha256'   => str_repeat( 'a', 64 ),
+				'installed_version' => '1.0.0',
+			);
 			list( $updater, $adapter, $database ) = $this->subject();
-			$report                               = $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0+unknown' );
+			$report                               = $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0+unknown', false, $confirmation );
 			self::assertIsArray( $report );
-			self::assertSame( 'release_invalid', $report['code'] );
+			self::assertSame( 'invalid_release', $report['code'] );
 			self::assertSame( 0, $adapter->inspect_calls );
 			self::assertSame( array(), $database->rows() );
 		}
@@ -5432,7 +5477,20 @@ foreach ( array( 'working_copy_before_verify', 'liveness_before_verify', 'begin_
 		}
 	);
 	$updater->register();
-	$report = $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0' );
+	$report = $updater->filter_install_exact_release(
+		null,
+		'plugin',
+		'package/package.php',
+		'release:2',
+		'v2.0.0',
+		'2.0.0',
+		false,
+		array(
+			'artifact_identity' => $args['descriptor']['artifact_identity'],
+			'artifact_sha256'   => $args['descriptor']['artifact_sha256'],
+			'installed_version' => '1.0.0',
+		)
+	);
 	$owned  = $GLOBALS['ran_exact_owned_archive'];
 	$results[ $scenario ] = array(
 		'report'         => $report,
@@ -5524,7 +5582,20 @@ PHP;
 			self::assertSame( 'refused', $offer['status'] );
 			self::assertSame( 'installed_header_missing', $offer['code'] );
 
-			$exact = $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0' );
+			$exact = $updater->filter_install_exact_release(
+				null,
+				'plugin',
+				'package/package.php',
+				'release:2',
+				'v2.0.0',
+				'2.0.0',
+				false,
+				array(
+					'artifact_identity' => 'asset:2',
+					'artifact_sha256'   => str_repeat( 'a', 64 ),
+					'installed_version' => '1.0.0',
+				)
+			);
 			self::assertIsArray( $exact );
 			self::assertSame( 'refused', $exact['status'] );
 			self::assertSame( 'installed_header_missing', $exact['code'] );
@@ -5798,6 +5869,8 @@ PHP;
 				'candidate_version',
 				'offered_version',
 				'candidate_validation_code',
+				'rejections',
+				'fault',
 			);
 			$expected_reasons      = array(
 				'header_duplicate',
@@ -5813,9 +5886,11 @@ PHP;
 			self::assertSame( 'candidate_rejected', $events[1][1]['reason'] );
 			self::assertSame( '3.0.0', $events[1][1]['candidate_version'] );
 			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
-			self::assertSame( array( false, $expected_reasons ), array_slice( $events[1], 2 ) );
+			self::assertSame( $expected_reasons, $events[1][1]['rejections'] );
+			self::assertNull( $events[1][1]['fault'] );
+			self::assertSame( array(), array_slice( $events[1], 2 ) );
 
-			// Read-only checks emit the same 3rd argument and keep native status intact.
+			// Read-only checks emit the same unified payload and keep native status intact.
 			$native_status                                       = $updater->status();
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 			$report = $this->manual_check( $updater );
@@ -5828,7 +5903,9 @@ PHP;
 			self::assertSame( $expected_payload_keys, array_keys( $manual_events[1][1] ) );
 			self::assertSame( '3.0.0', $manual_events[1][1]['candidate_version'] );
 			self::assertSame( 'candidate_inspection_failed', $manual_events[1][1]['candidate_validation_code'] );
-			self::assertSame( array( false, $expected_reasons ), array_slice( $manual_events[1], 2 ) );
+			self::assertSame( $expected_reasons, $manual_events[1][1]['rejections'] );
+			self::assertNull( $manual_events[1][1]['fault'] );
+			self::assertSame( array(), array_slice( $manual_events[1], 2 ) );
 			self::assertSame( $native_status, $updater->status() );
 
 			// At most ReleaseRejection::MAX_REJECTIONS (16) distinct codes are emitted in first-seen order.
@@ -5859,9 +5936,10 @@ PHP;
 			$capped_events = $GLOBALS['ran_wp_release_updater_test_observations'];
 			self::assertCount( 2, $capped_events );
 			self::assertSame(
-				array( false, array_slice( $eighteen, 0, ReleaseRejection::MAX_REJECTIONS ) ),
-				array_slice( $capped_events[1], 2 )
+				array_slice( $eighteen, 0, ReleaseRejection::MAX_REJECTIONS ),
+				$capped_events[1][1]['rejections']
 			);
+			self::assertSame( array(), array_slice( $capped_events[1], 2 ) );
 		}
 
 		public function test_check_completed_clears_rejection_reasons_when_older_candidate_admitted_or_later_check_succeeds(): void {
@@ -5938,10 +6016,8 @@ PHP;
 					array()
 				)
 			);
-			self::assertSame(
-				array( false, array( 'no_package_zip' ) ),
-				array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 )
-			);
+			self::assertSame( array( 'no_package_zip' ), $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['rejections'] );
+			self::assertSame( array(), array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 ) );
 
 			$adapter->list_response                              = array( 'candidates' => array( $this->candidate( $older ) ) );
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
@@ -6000,7 +6076,7 @@ PHP;
 			self::assertSame( 'failed', $recorded['failed'][1]['status'] );
 			self::assertSame( array(), array_slice( $recorded['failed'], 2 ) );
 
-			// 3. Rate-limited after an earlier rejected candidate keeps 2-arg (payload, true) without leaking rejections.
+			// 3. Rate-limited after an earlier rejected candidate carries rate_limited + fault without leaking rejections.
 			$failed_adapter->inspect_outcomes[ $older->release_identity() ] = new ReleaseFailure( 'rate_limited', 60 );
 			$GLOBALS['ran_wp_release_updater_test_observations']            = array();
 			$failed_updater->filter_update(
@@ -6014,7 +6090,10 @@ PHP;
 			);
 			$recorded['rate_limited'] = $GLOBALS['ran_wp_release_updater_test_observations'][1];
 			self::assertSame( 'failed', $recorded['rate_limited'][1]['status'] );
-			self::assertSame( array( true ), array_slice( $recorded['rate_limited'], 2 ) );
+			self::assertSame( 'rate_limited', $recorded['rate_limited'][1]['reason'] );
+			self::assertSame( array(), $recorded['rate_limited'][1]['rejections'] );
+			self::assertSame( 'rate_limited', $recorded['rate_limited'][1]['fault']['code'] ?? null );
+			self::assertSame( array(), array_slice( $recorded['rate_limited'], 2 ) );
 
 			// 4. Skipped (policy disabled).
 			list( $skipped_updater )                             = $this->subject( 'disabled' );
@@ -6030,9 +6109,11 @@ PHP;
 			);
 			$recorded['skipped'] = $GLOBALS['ran_wp_release_updater_test_observations'][1];
 			self::assertSame( 'skipped', $recorded['skipped'][1]['status'] );
+			self::assertSame( array(), $recorded['skipped'][1]['rejections'] );
+			self::assertNull( $recorded['skipped'][1]['fault'] );
 			self::assertSame( array(), array_slice( $recorded['skipped'], 2 ) );
 
-			// 5. Rejected with multi-rejection reasons passes (payload, false, list<string>).
+			// 5. Rejected with multi-rejection reasons passes a single unified payload array.
 			$failed_adapter->list_response                       = array( 'candidates' => array( $newest_candidate ) );
 			$failed_adapter->inspect_outcomes['release:3']       = ReleaseFailure::rejected_all(
 				array(
@@ -6058,55 +6139,29 @@ PHP;
 			);
 			$recorded['rejected'] = $GLOBALS['ran_wp_release_updater_test_observations'][1];
 			self::assertSame( 'rejected', $recorded['rejected'][1]['status'] );
-			self::assertSame( array( false, array( 'asset_too_large', 'digest_missing' ) ), array_slice( $recorded['rejected'], 2 ) );
+			self::assertSame( array( 'asset_too_large', 'digest_missing' ), $recorded['rejected'][1]['rejections'] );
+			self::assertNull( $recorded['rejected'][1]['fault'] );
+			self::assertSame( array(), array_slice( $recorded['rejected'], 2 ) );
 
-			// Verify strict-typed 1-arg, 2-arg, and 3-arg WordPress action listeners stay compatible across every outcome.
-			$seen_one_arg   = array();
-			$seen_two_arg   = array();
-			$seen_three_arg = array();
+			// Every outcome passes exactly one structured payload argument to strict-typed listeners.
+			$seen = array();
 			/** @param array<string,mixed> $payload */
-			$one_arg = static function ( array $payload ) use ( &$seen_one_arg ): void {
-				$seen_one_arg[] = $payload['status'];
+			$one_arg = static function ( array $payload ) use ( &$seen ): void {
+				$seen[] = array( $payload['status'], $payload['reason'], $payload['rejections'] );
 			};
-			/** @param array<string,mixed> $payload */
-			$two_arg = static function ( array $payload, bool $rate_limited = false ) use ( &$seen_two_arg ): void {
-				$seen_two_arg[] = array( $payload['status'], $rate_limited );
-			};
-			/**
-			 * @param array<string,mixed> $payload
-			 * @param list<string>        $rejections
-			 */
-			$three_arg = static function ( array $payload, bool $rate_limited = false, array $rejections = array() ) use ( &$seen_three_arg ): void {
-				$seen_three_arg[] = array( $payload['status'], $rate_limited, $rejections );
-			};
-
 			foreach ( $recorded as $event ) {
-				$args = array_slice( $event, 1 );
-				$one_arg( ...array_slice( $args, 0, 1 ) );
-				$two_arg( ...array_slice( $args, 0, 2 ) );
-				$three_arg( ...array_slice( $args, 0, 3 ) );
+				self::assertCount( 2, $event );
+				$one_arg( $event[1] );
 			}
-
-			self::assertSame( array( 'succeeded', 'failed', 'failed', 'skipped', 'rejected' ), $seen_one_arg );
 			self::assertSame(
 				array(
-					array( 'succeeded', false ),
-					array( 'failed', false ),
-					array( 'failed', true ),
-					array( 'skipped', false ),
-					array( 'rejected', false ),
+					array( 'succeeded', 'no_candidates', array() ),
+					array( 'failed', 'operation_failed', array() ),
+					array( 'failed', 'rate_limited', array() ),
+					array( 'skipped', 'policy_disabled', array() ),
+					array( 'rejected', 'candidate_rejected', array( 'asset_too_large', 'digest_missing' ) ),
 				),
-				$seen_two_arg
-			);
-			self::assertSame(
-				array(
-					array( 'succeeded', false, array() ),
-					array( 'failed', false, array() ),
-					array( 'failed', true, array() ),
-					array( 'skipped', false, array() ),
-					array( 'rejected', false, array( 'asset_too_large', 'digest_missing' ) ),
-				),
-				$seen_three_arg
+				$seen
 			);
 		}
 
@@ -6161,7 +6216,8 @@ PHP;
 			self::assertSame( 'candidate_rejected', $events[1][1]['reason'] );
 			self::assertSame( '2.0.0', $events[1][1]['candidate_version'] );
 			self::assertSame( 'candidate_inspection_failed', $events[1][1]['candidate_validation_code'] );
-			self::assertSame( array( false, array( 'asset_too_large', 'digest_missing' ) ), array_slice( $events[1], 2 ) );
+			self::assertSame( array( 'asset_too_large', 'digest_missing' ), $events[1][1]['rejections'] );
+			self::assertSame( array(), array_slice( $events[1], 2 ) );
 
 			// 2. Listed 3.0.0 oversized + cached 2.0.0 missing digest: newer listed 3.0.0 wins coherently.
 			$adapter->list_response                 = array( 'candidates' => array( $this->candidate( $cached ) ) );
@@ -6191,10 +6247,8 @@ PHP;
 			self::assertSame( 'candidate_inspection_failed', $both_rejected['candidate_validation_code'] );
 			self::assertSame( '3.0.0', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_version'] );
 			self::assertSame( 'candidate_inspection_failed', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_validation_code'] );
-			self::assertSame(
-				array( false, array( 'asset_too_large' ) ),
-				array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 )
-			);
+			self::assertSame( array( 'asset_too_large' ), $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['rejections'] );
+			self::assertSame( array(), array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 ) );
 
 			// 3. Re-seed cached 2.0.0 and verify admitting it on exhausted search clears newest-listed rejection reasons.
 			$adapter->list_response                 = array( 'candidates' => array( $this->candidate( $cached ) ) );
@@ -6242,10 +6296,8 @@ PHP;
 			self::assertSame( 'candidate_inspection_failed', $cached_newer_rejected['candidate_validation_code'] );
 			self::assertSame( '3.0.0', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_version'] );
 			self::assertSame( 'candidate_inspection_failed', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_validation_code'] );
-			self::assertSame(
-				array( false, array( 'asset_too_large' ) ),
-				array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 )
-			);
+			self::assertSame( array( 'asset_too_large' ), $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['rejections'] );
+			self::assertSame( array(), array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 ) );
 
 			// 5. Listed 2.0.0 missing digest + cached 3.0.0 admission refused: newer cached 3.0.0 wins with no reasons.
 			$this->tearDown();
@@ -6324,7 +6376,8 @@ PHP;
 			self::assertSame( 'candidate_rejected', $mixed_events[1][1]['reason'] );
 			self::assertSame( '3.0.0', $mixed_events[1][1]['candidate_version'] );
 			self::assertSame( 'candidate_inspection_failed', $mixed_events[1][1]['candidate_validation_code'] );
-			self::assertSame( array( false, array( 'asset_too_large' ) ), array_slice( $mixed_events[1], 2 ) );
+			self::assertSame( array( 'asset_too_large' ), $mixed_events[1][1]['rejections'] );
+			self::assertSame( array(), array_slice( $mixed_events[1], 2 ) );
 
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 			$mixed_report                                        = $this->manual_check( $mixed_updater );
@@ -6332,7 +6385,8 @@ PHP;
 			self::assertSame( 'candidate_inspection_failed', $mixed_report['candidate_validation_code'] );
 			self::assertSame( '3.0.0', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_version'] );
 			self::assertSame( 'candidate_inspection_failed', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['candidate_validation_code'] );
-			self::assertSame( array( false, array( 'asset_too_large' ) ), array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 ) );
+			self::assertSame( array( 'asset_too_large' ), $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['rejections'] );
+			self::assertSame( array(), array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 ) );
 
 			// 2. 3.0.0 oversized (asset_too_large), 2.0.0 missing digest -> coherent 3.0.0 inspection failure + reasons.
 			$mixed_adapter->inspect_outcomes[ $older->release_identity() ] = ReleaseFailure::rejected( 'digest_missing' );
@@ -6342,7 +6396,8 @@ PHP;
 			self::assertCount( 2, $two_reason_events );
 			self::assertSame( '3.0.0', $two_reason_events[1][1]['candidate_version'] );
 			self::assertSame( 'candidate_inspection_failed', $two_reason_events[1][1]['candidate_validation_code'] );
-			self::assertSame( array( false, array( 'asset_too_large' ) ), array_slice( $two_reason_events[1], 2 ) );
+			self::assertSame( array( 'asset_too_large' ), $two_reason_events[1][1]['rejections'] );
+			self::assertSame( array(), array_slice( $two_reason_events[1], 2 ) );
 
 			// 3. 3.0.0 throws release_unavailable, 2.0.0 throws digest_missing -> 3.0.0 with NO 3rd arg.
 			$mixed_adapter->inspect_outcomes['release:3']        = new ReleaseFailure( 'release_unavailable' );
@@ -6452,14 +6507,16 @@ PHP;
 			self::assertSame( '4.0.0', $events[2][1]['candidate_version'] );
 			self::assertNull( $events[2][1]['offered_version'] );
 			self::assertSame( 'candidate_inspection_failed', $events[2][1]['candidate_validation_code'] );
-			self::assertSame( array( false, array( 'digest_missing' ) ), array_slice( $events[2], 2 ) );
+			self::assertSame( array( 'digest_missing' ), $events[2][1]['rejections'] );
+			self::assertSame( array(), array_slice( $events[2], 2 ) );
 			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[3][0] );
 			self::assertSame( $outer_id, $events[3][1]['check_id'] );
 			self::assertSame( 'rejected', $events[3][1]['status'] );
 			self::assertSame( '3.0.0', $events[3][1]['candidate_version'] );
 			self::assertNull( $events[3][1]['offered_version'] );
 			self::assertSame( 'candidate_inspection_failed', $events[3][1]['candidate_validation_code'] );
-			self::assertSame( array( false, array( 'asset_too_large' ) ), array_slice( $events[3], 2 ) );
+			self::assertSame( array( 'asset_too_large' ), $events[3][1]['rejections'] );
+			self::assertSame( array(), array_slice( $events[3], 2 ) );
 
 			// 2. Outer refuses 2.0.0 (reasonless admission refusal) while nested check succeeds with 4.0.0 offer.
 			$state->nested_run                                   = false;
@@ -6500,7 +6557,8 @@ PHP;
 			self::assertSame( $admitted_events[1][1]['check_id'], $admitted_events[2][1]['check_id'] );
 			self::assertSame( 'rejected', $admitted_events[2][1]['status'] );
 			self::assertSame( '4.0.0', $admitted_events[2][1]['candidate_version'] );
-			self::assertSame( array( false, array( 'digest_missing' ) ), array_slice( $admitted_events[2], 2 ) );
+			self::assertSame( array( 'digest_missing' ), $admitted_events[2][1]['rejections'] );
+			self::assertSame( array(), array_slice( $admitted_events[2], 2 ) );
 			self::assertSame( $admitted_events[0][1]['check_id'], $admitted_events[3][1]['check_id'] );
 			self::assertSame( 'succeeded', $admitted_events[3][1]['status'] );
 			self::assertSame( 'update_available', $admitted_events[3][1]['reason'] );
@@ -6556,7 +6614,7 @@ PHP;
 				'unverified_pre_download_result',
 				'binding_fence_lost',
 				'target_is_working_copy',
-				'remote_release_changed',
+				'release_changed',
 				'acquisition_failed',
 				'acquisition_identity_invalid',
 				'download_digest_mismatch',
@@ -6591,7 +6649,7 @@ PHP;
 			$valid_token                                = $this->token( $descriptor, $binding );
 			$pre_cases                                  = array(
 				'exact_token_unexpected'        => array( 'ran-wp-release-updater:exact:v1:abc', 'direct', true, '1.0.0' ),
-				'filesystem_unavailable'        => array( $valid_token, 'ssh2', true, '1.0.0' ),
+				'filesystem_unsupported'        => array( $valid_token, 'ssh2', true, '1.0.0' ),
 				'download_token_invalid'        => array( 'not-a-valid-token', 'direct', true, '1.0.0' ),
 				'descriptor_admission_rejected' => array( $valid_token, 'direct', false, '1.0.0' ),
 				'download_version_not_admitted' => array( $valid_token, 'direct', true, '2.0.0' ),
@@ -6762,46 +6820,52 @@ PHP;
 			}
 		}
 
-		public function test_check_completed_v2_preserves_list_causes_exhausted_search_and_not_modified_while_v1_is_unchanged(): void {
+		public function test_check_completed_v1_preserves_list_causes_exhausted_search_and_not_modified_across_reports(): void {
 			$package_data = array(
 				'Version'   => '1.0.0',
 				'UpdateURI' => $this->uri(),
 			);
 
-			// 1. Exhausted search: v2 reports search_exhausted (not release_list_failed); v1 keeps release_list_failed.
-			list( $exhausted_updater, $exhausted_adapter )          = $this->subject();
-			$exhausted_adapter->list_response                       = array(
+			// 1. Exhausted search surfaces search_exhausted across status, reports, and check_completed_v1.
+			list( $exhausted_updater, $exhausted_adapter )       = $this->subject();
+			$exhausted_adapter->list_response                    = array(
 				'candidates'       => array(),
 				'not_modified'     => false,
 				'search_exhausted' => true,
 			);
-			$GLOBALS['ran_wp_release_updater_test_observations']    = array();
-			$GLOBALS['ran_wp_release_updater_test_observations_v2'] = array();
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 			$exhausted_updater->filter_update( false, $package_data, 'package/package.php', array() );
-			self::assertSame( 'release_list_failed', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['reason'] );
-			self::assertSame( array(), array_slice( $GLOBALS['ran_wp_release_updater_test_observations'][1], 2 ) );
-			$v2_exhausted = $GLOBALS['ran_wp_release_updater_test_observations_v2'][0][1];
-			self::assertSame( 'failed', $v2_exhausted['status'] );
-			self::assertSame( 'search_exhausted', $v2_exhausted['reason'] );
-			self::assertSame( 'search_exhausted', $v2_exhausted['fault']['reason'] ?? null );
+			self::assertCount( 2, $GLOBALS['ran_wp_release_updater_test_observations'] );
+			$exhausted = $GLOBALS['ran_wp_release_updater_test_observations'][1];
+			self::assertSame( array(), array_slice( $exhausted, 2 ) );
+			self::assertSame( 'failed', $exhausted[1]['status'] );
+			self::assertSame( 'search_exhausted', $exhausted[1]['reason'] );
+			self::assertSame( 'search_exhausted', $exhausted[1]['candidate_validation_code'] );
+			self::assertSame( 'search_exhausted', $exhausted[1]['fault']['reason'] ?? null );
+			self::assertSame( 'search_exhausted', $exhausted_updater->status()['candidate_validation_code'] );
+			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $exhausted_updater->status() ) );
+			$exhausted_report = $this->manual_check( $exhausted_updater );
+			self::assertSame( 'search_exhausted', $exhausted_report['reason'] );
+			self::assertSame( 'search_exhausted', $exhausted_report['candidate_validation_code'] );
 
-			// 2. 304 not_modified: v2 reports skipped / not_modified (not release_list_failed); v1 keeps release_list_failed.
-			$exhausted_adapter->list_response                       = array(
+			// 2. 304 not_modified reports skipped / not_modified across check_completed_v1 and check reports.
+			$exhausted_adapter->list_response                    = array(
 				'candidates'       => array(),
 				'not_modified'     => true,
 				'search_exhausted' => false,
 			);
-			$GLOBALS['ran_wp_release_updater_test_observations']    = array();
-			$GLOBALS['ran_wp_release_updater_test_observations_v2'] = array();
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 			$exhausted_updater->filter_update( false, $package_data, 'package/package.php', array() );
-			self::assertSame( 'release_list_failed', $GLOBALS['ran_wp_release_updater_test_observations'][1][1]['reason'] );
-			$v2_not_modified = $GLOBALS['ran_wp_release_updater_test_observations_v2'][0][1];
-			self::assertSame( 'skipped', $v2_not_modified['status'] );
-			self::assertSame( 'not_modified', $v2_not_modified['reason'] );
-			self::assertSame( 'not_modified', $v2_not_modified['fault']['reason'] ?? null );
+			$not_modified = $GLOBALS['ran_wp_release_updater_test_observations'][1][1];
+			self::assertSame( 'skipped', $not_modified['status'] );
+			self::assertSame( 'not_modified', $not_modified['reason'] );
+			self::assertSame( 'not_modified', $not_modified['fault']['reason'] ?? null );
+			$not_modified_report = $this->manual_check( $exhausted_updater );
+			self::assertSame( 'skipped', $not_modified_report['status'] );
+			self::assertSame( 'not_modified', $not_modified_report['reason'] );
 
-			// 3. F33: list_releases failures preserve underlying cause on v2 while v1 stays unchanged.
-			/** @var array<string,array{array<string,mixed>|null,\Throwable|null,string,string,bool,array<string,int|bool|null>}> $cases */
+			// 3. F33: list_releases failures preserve underlying cause on check_completed_v1 and preserved causes on status/reports.
+			/** @var array<string,array{array<string,mixed>|null,\Throwable|null,string,string,string,array<string,int|bool|null>}> $cases */
 			$cases = array(
 				'rate limited with timing' => array(
 					null,
@@ -6819,7 +6883,7 @@ PHP;
 					),
 					'rate_limited',
 					'rate_limited',
-					true,
+					'rate_limited',
 					array(
 						'http_status'        => 429,
 						'retry_after'        => 3600,
@@ -6844,7 +6908,7 @@ PHP;
 					),
 					'rate_limited',
 					'rate_limited_secondary',
-					true,
+					'rate_limited',
 					array(
 						'http_status'        => 403,
 						'retry_after'        => 60,
@@ -6869,7 +6933,7 @@ PHP;
 					),
 					'rate_limited',
 					'rate_limited',
-					true,
+					'rate_limited',
 					array(
 						'http_status'        => 429,
 						'retry_after'        => null,
@@ -6896,7 +6960,7 @@ PHP;
 					),
 					'repository_access_unavailable',
 					'http_401',
-					false,
+					'repository_access_unavailable',
 					array(
 						'http_status'        => 401,
 						'credential_present' => true,
@@ -6920,7 +6984,7 @@ PHP;
 					),
 					'repository_access_unavailable',
 					'http_404',
-					false,
+					'repository_access_unavailable',
 					array(
 						'http_status'        => 404,
 						'credential_present' => false,
@@ -6931,7 +6995,7 @@ PHP;
 					new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_resolver_failed' ) ),
 					'credential_unavailable',
 					'credential_resolver_failed',
-					false,
+					'credential_unavailable',
 					array(),
 				),
 				'runtime unavailable'      => array(
@@ -6939,7 +7003,7 @@ PHP;
 					new ReleaseFailure( 'runtime_unavailable' ),
 					'runtime_unavailable',
 					'runtime_unavailable',
-					false,
+					'release_list_failed',
 					array(),
 				),
 				'transport timeout'        => array(
@@ -6947,38 +7011,39 @@ PHP;
 					new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'http_timeout' ) ),
 					'operation_failed',
 					'http_timeout',
-					false,
+					'release_list_failed',
 					array(),
 				),
 			);
-			foreach ( $cases as $label => list( $list_response, $list_failure, $expected_v2_reason, $expected_fault_reason, $v1_rate_arg, $extra_fault_checks ) ) {
-				list( $updater, $adapter )                              = $this->subject();
-				$adapter->list_response                                 = $list_response;
-				$adapter->list_failure                                  = $list_failure;
-				$GLOBALS['ran_wp_release_updater_test_observations']    = array();
-				$GLOBALS['ran_wp_release_updater_test_observations_v2'] = array();
+			foreach ( $cases as $label => list( $list_response, $list_failure, $expected_reason, $expected_fault_reason, $expected_validation_code, $extra_fault_checks ) ) {
+				list( $updater, $adapter )                           = $this->subject();
+				$adapter->list_response                              = $list_response;
+				$adapter->list_failure                               = $list_failure;
+				$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 				$updater->filter_update( false, $package_data, 'package/package.php', array() );
 
-				$v1 = $GLOBALS['ran_wp_release_updater_test_observations'][1];
+				self::assertCount( 2, $GLOBALS['ran_wp_release_updater_test_observations'], $label );
+				$completed = $GLOBALS['ran_wp_release_updater_test_observations'][1];
 				self::assertSame(
-					array( 'check_id', 'status', 'reason', 'relationship', 'installed_version', 'candidate_version', 'offered_version', 'candidate_validation_code' ),
-					array_keys( $v1[1] ),
+					array( 'check_id', 'status', 'reason', 'relationship', 'installed_version', 'candidate_version', 'offered_version', 'candidate_validation_code', 'rejections', 'fault' ),
+					array_keys( $completed[1] ),
 					$label
 				);
-				self::assertSame( 'failed', $v1[1]['status'], $label );
-				self::assertSame( 'release_list_failed', $v1[1]['reason'], $label );
-				self::assertSame( $v1_rate_arg ? array( true ) : array(), array_slice( $v1, 2 ), $label );
-
-				$v2 = $GLOBALS['ran_wp_release_updater_test_observations_v2'][0][1];
-				self::assertSame( $v1[1]['check_id'], $v2['check_id'], $label );
-				self::assertSame( 'failed', $v2['status'], $label );
-				self::assertSame( $expected_v2_reason, $v2['reason'], $label );
-				self::assertSame( array(), $v2['rejections'], $label );
-				self::assertIsArray( $v2['fault'], $label );
-				self::assertSame( $expected_fault_reason, $v2['fault']['reason'], $label );
+				self::assertSame( array(), array_slice( $completed, 2 ), $label );
+				self::assertSame( 'failed', $completed[1]['status'], $label );
+				self::assertSame( $expected_reason, $completed[1]['reason'], $label );
+				self::assertSame( $expected_validation_code, $completed[1]['candidate_validation_code'], $label );
+				self::assertSame( $expected_validation_code, $updater->status()['candidate_validation_code'], $label );
+				self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $updater->status() ), $label );
+				self::assertSame( array(), $completed[1]['rejections'], $label );
+				self::assertIsArray( $completed[1]['fault'], $label );
+				self::assertSame( $expected_fault_reason, $completed[1]['fault']['reason'], $label );
 				foreach ( $extra_fault_checks as $key => $expected_value ) {
-					self::assertSame( $expected_value, $v2['fault'][ $key ], $label . '::' . $key );
+					self::assertSame( $expected_value, $completed[1]['fault'][ $key ], $label . '::' . $key );
 				}
+				$report = $this->manual_check( $updater );
+				self::assertSame( $expected_validation_code, $report['reason'], $label );
+				self::assertSame( $expected_validation_code, $report['candidate_validation_code'], $label );
 			}
 		}
 
@@ -7007,15 +7072,14 @@ PHP;
 				self::assertSame( 'acquisition_failed', $op['reason'], $candidate );
 				self::assertNull( $op['detail'], $candidate );
 
-				$adapter->list_failure                                  = new ReleaseFailure(
+				$adapter->list_failure                               = new ReleaseFailure(
 					'operation_failed',
 					fault: array(
 						'reason' => 'http_timeout',
 						'detail' => $candidate,
 					)
 				);
-				$GLOBALS['ran_wp_release_updater_test_observations']    = array();
-				$GLOBALS['ran_wp_release_updater_test_observations_v2'] = array();
+				$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 				$updater->filter_update(
 					false,
 					array(
@@ -7025,18 +7089,17 @@ PHP;
 					'package/package.php',
 					array()
 				);
-				$v2 = $GLOBALS['ran_wp_release_updater_test_observations_v2'][0][1];
-				self::assertIsArray( $v2['fault'], $candidate );
-				self::assertSame( 'http_timeout', $v2['fault']['reason'] ?? null, $candidate );
-				self::assertArrayHasKey( 'detail', $v2['fault'], $candidate );
-				self::assertNull( $v2['fault']['detail'], $candidate );
+				$completed = $GLOBALS['ran_wp_release_updater_test_observations'][1][1];
+				self::assertIsArray( $completed['fault'], $candidate );
+				self::assertSame( 'http_timeout', $completed['fault']['reason'] ?? null, $candidate );
+				self::assertArrayHasKey( 'detail', $completed['fault'], $candidate );
+				self::assertNull( $completed['fault']['detail'], $candidate );
 				self::assert_value_excludes_string(
 					array(
 						'error_message' => $error->get_error_message(),
 						'error_data'    => $error_data,
 						'operation'     => $op,
 						'check_v1'      => $GLOBALS['ran_wp_release_updater_test_observations'],
-						'check_v2'      => $v2,
 						'status'        => $updater->status(),
 						'diagnostics'   => $updater->diagnostics(),
 					),
@@ -7045,14 +7108,14 @@ PHP;
 			}
 		}
 
-		public function test_acquisition_discard_failure_keeps_primary_outcome_and_reports_cleanup_incomplete(): void {
+		public function test_acquisition_discard_failure_keeps_primary_outcome_and_reports_cleanup_failed(): void {
 			$locked_dir = $this->temporary_directory . '/ran-discard-locked-' . bin2hex( random_bytes( 5 ) );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real private directory to force deterministic artifact discard failure.
 			self::assertTrue( mkdir( $locked_dir, 0700 ) );
 			$this->paths[]  = $locked_dir;
 			$locked_adapter = null;
 			try {
-				// Case 1: Good acquisition whose provider artifact discard() fails keeps the valid owned archive and reports cleanup_incomplete separately.
+				// Case 1: Good acquisition whose provider artifact discard() fails keeps the valid owned archive and reports cleanup_failed separately.
 				list( $updater, $inner_adapter, $database, $descriptor ) = $this->subject();
 				$offer          = $this->offer( $updater );
 				$locked_adapter = new class( $inner_adapter, $locked_dir ) implements \RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter {
@@ -7095,14 +7158,14 @@ PHP;
 				self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
 				$cleanup_event = $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1];
 				self::assertSame( 'cleanup', $cleanup_event['stage'] );
-				self::assertSame( 'cleanup_incomplete', $cleanup_event['failure_code'] );
-				self::assertSame( 'cleanup_incomplete', $cleanup_event['reason'] );
+				self::assertSame( 'cleanup_failed', $cleanup_event['failure_code'] );
+				self::assertSame( 'cleanup_failed', $cleanup_event['reason'] );
 				self::assertNull( $cleanup_event['detail'] );
 				self::assert_value_excludes_string( $cleanup_event, $locked_dir );
 				$updater->finalize_pending_install();
 				self::assertSame( array(), $database->rows() );
 
-				// Case 1b (M2): verify_selected_archive() keeps a valid offer authorized while emitting cleanup_incomplete when temp discard() fails.
+				// Case 1b (M2): verify_selected_archive() keeps a valid offer authorized while emitting cleanup_failed when temp discard() fails.
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit before next locked artifact allocation.
 				chmod( $locked_dir, 0700 );
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
@@ -7112,9 +7175,9 @@ PHP;
 				self::assertSame( 'release_authorized', $offered['code'] );
 				self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
 				self::assertSame( 'cleanup', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['stage'] );
-				self::assertSame( 'cleanup_incomplete', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['failure_code'] );
+				self::assertSame( 'cleanup_failed', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['failure_code'] );
 
-				// Case 1c (M1): Exact installs preserve verified outcome when acquisition temp discard() fails while still emitting cleanup_incomplete.
+				// Case 1c (M1): Exact installs preserve verified outcome when acquisition temp discard() fails while still emitting cleanup_failed.
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit before exact-install artifact allocation.
 				chmod( $locked_dir, 0700 );
 				$exact = ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class ) )->newInstanceWithoutConstructor();
@@ -7129,7 +7192,7 @@ PHP;
 				self::assertFalse( $exact->artifact_cleanup_failed );
 				self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
 				self::assertSame( 'cleanup', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['stage'] );
-				self::assertSame( 'cleanup_incomplete', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['failure_code'] );
+				self::assertSame( 'cleanup_failed', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['failure_code'] );
 				$exact->artifact_cleanup_failed = true;
 				( new \ReflectionProperty( NativePackageUpdater::class, 'exact_install' ) )->setValue( $updater, $exact );
 				( new \ReflectionProperty( NativePackageUpdater::class, 'native_outcome' ) )->setValue( $updater, 'verified_success' );
@@ -7144,7 +7207,7 @@ PHP;
 				self::assertSame( 'clean', $exact_report['finalization']['archive_cleanup'] ?? null );
 				self::assertFileDoesNotExist( $owned_exact_path );
 
-				// Case 2: Failed acquisition (ReleaseFailure with cleanup_status=failed) preserves the primary failure and emits cleanup_incomplete separately.
+				// Case 2: Failed acquisition (ReleaseFailure with cleanup_status=failed) preserves the primary failure and emits cleanup_failed separately.
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit for cleanup.
 				chmod( $locked_dir, 0700 );
 				list( $fail_updater, $fail_adapter, , $fail_descriptor ) = $this->subject();
@@ -7167,7 +7230,7 @@ PHP;
 				self::assertSame( 'rate_limited', $err->get_error_data()['reason'] ?? null );
 				self::assertCount( 2, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
 				self::assertSame( 'cleanup', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['stage'] );
-				self::assertSame( 'cleanup_incomplete', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['reason'] );
+				self::assertSame( 'cleanup_failed', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['reason'] );
 				self::assertSame( 'acquire', $GLOBALS['ran_wp_release_updater_test_operation_failures'][1][1]['stage'] );
 				self::assertSame( 'rate_limited', $GLOBALS['ran_wp_release_updater_test_operation_failures'][1][1]['reason'] );
 				$observed_failure_surfaces = array(
@@ -7188,7 +7251,7 @@ PHP;
 		}
 
 		public function test_archive_cleanup_and_lease_release_failures_emit_screened_cleanup_observations(): void {
-			// Case 1: Owned archive directory rmdir failure surfaces cleanup_incomplete without leaking paths and isolates throwing listeners.
+			// Case 1: Owned archive directory rmdir failure completes cleanup, releases the lock, emits cleanup_failed, and propagates throwing listeners.
 			list( $dir_updater, , $dir_db ) = $this->subject();
 			$prepared                       = $this->prepare_install( $dir_updater );
 			$archive_dir                    = dirname( $prepared['archive'] );
@@ -7198,14 +7261,21 @@ PHP;
 			try {
 				$GLOBALS['ran_wp_release_updater_test_operation_failures']       = array();
 				$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] = true;
-				$dir_updater->finalize_pending_install();
+				$propagated = null;
+				try {
+					$dir_updater->finalize_pending_install();
+				} catch ( \RuntimeException $caught ) {
+					$propagated = $caught;
+				}
+				self::assertInstanceOf( \RuntimeException::class, $propagated );
+				self::assertSame( 'Operation failure observer failed.', $propagated->getMessage() );
 				self::assertSame( 'uncertain', $this->retained_outcome( $dir_updater )['outcome'] );
 				self::assertSame( array( 'outcome_uncertain' ), $dir_updater->diagnostics() );
 				self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
 				$dir_event = $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1];
 				self::assertSame( 'cleanup', $dir_event['stage'] );
-				self::assertSame( 'cleanup_incomplete', $dir_event['failure_code'] );
-				self::assertSame( 'cleanup_incomplete', $dir_event['reason'] );
+				self::assertSame( 'cleanup_failed', $dir_event['failure_code'] );
+				self::assertSame( 'cleanup_failed', $dir_event['reason'] );
 				self::assertNull( $dir_event['detail'] );
 				self::assert_value_excludes_string( $dir_event, $archive_dir );
 				self::assertSame( array(), $dir_db->rows() );
@@ -7215,6 +7285,28 @@ PHP;
 				@unlink( $stray_file );
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove fixture directory.
 				@rmdir( $archive_dir );
+			}
+
+			// Liveness-lost pre-download refusal preserves an incoming WP_Error unchanged when fail-closed.
+			foreach ( array( 'guard_false', 'native_beginning', 'native_owner' ) as $mode ) {
+				list( $liveness_updater ) = $this->subject(
+					operation_guard: static fn (): bool => 'guard_false' !== $mode
+				);
+				if ( 'native_beginning' === $mode ) {
+					( new \ReflectionProperty( NativePackageUpdater::class, 'native_beginning' ) )->setValue( $liveness_updater, true );
+				} elseif ( 'native_owner' === $mode ) {
+					( new \ReflectionProperty( NativePackageUpdater::class, 'native_owner' ) )->setValue( $liveness_updater, 'owner-1' );
+				}
+				$incoming = new \WP_Error( 'earlier_filter_error', 'Earlier filter refused.' );
+				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
+				$returned = $liveness_updater->filter_pre_download( $incoming, 'ran-wp-release-updater:v1:token', null, $this->extra() );
+				self::assertSame( $incoming, $returned, $mode );
+				self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_operation_failures'], $mode );
+				self::assertSame( array(), $liveness_updater->diagnostics(), $mode );
+
+				$refused = $liveness_updater->filter_pre_download( false, 'ran-wp-release-updater:v1:token', null, $this->extra() );
+				self::assertInstanceOf( \WP_Error::class, $refused, $mode );
+				self::assertSame( 'ran_wp_release_updater_runtime_liveness_lost', $refused->get_error_code(), $mode );
 			}
 
 			// Case 2: Standalone auto_updater.lock release failure surfaces lease_release_failed without leaking DB/OS error text.

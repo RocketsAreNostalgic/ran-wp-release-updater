@@ -61,7 +61,7 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled test-fixture global read by the synthetic runtime.
 		$GLOBALS['trigger_fault'] = false;
 		try {
-			$broker = new RequestBroker( false, null, false, $this->collector( $events, true ) );
+			$broker = new RequestBroker( false, null, false, $this->collector( $events ) );
 			$broker->register_candidate( $copy . '/runtime-copy.json' );
 			$healthy_id = $broker->register_target( $this->declaration( '/healthy.php', 'acme/healthy', '100' ) )['submission_id'];
 			$broken_id  = 'register_throws' === $mode ? 0 : $broker->register_target( $this->declaration( '/broken.php', 'acme/broken', '200' ) )['submission_id'];
@@ -315,6 +315,7 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 			'function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } $GLOBALS["ev"]=array(); $GLOBALS["wp_version"]="6.8.0"; $reg=require $data["copy"]."/bootstrap.php"; $GLOBALS["ran_wp_release_updater_v1_broker"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>14,"wordpress_version"=>"6.8.0")); $out=array(); foreach (array("unsupported"=>array("gitlab","plugin","acme/broken","12345"),"github_identity"=>array("github","plugin","acme/broken","not-numeric"),"github_locator"=>array("github","plugin","acme/..","12345"),"bad_wp"=>array("github","plugin","acme/broken","12345")) as $n=>$a) { $GLOBALS["ev"]=array(); $GLOBALS["wp_version"]="bad_wp"===$n?"invalid":"6.8.0"; $reg->releases(...$a)->list(); $out[$n]=$GLOBALS["ev"][0]??null; } echo json_encode($out);',
 			array( 'copy' => $copy )
 		);
+		self::assertSame( 'unsupported_provider', $rel['unsupported']['code'] );
 		self::assertSame( 'unsupported_provider', $rel['unsupported']['reason'] );
 		self::assertSame( array( 'release_declaration_invalid', 'repository_identity' ), array( $rel['github_identity']['reason'], $rel['github_identity']['detail'] ) );
 		self::assertSame( array( 'release_declaration_invalid', 'repository_locator' ), array( $rel['github_locator']['reason'], $rel['github_locator']['detail'] ) );
@@ -378,7 +379,7 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 			file_put_contents( $file, str_replace( $targets, array_map( static fn ( string $t ): string => str_replace( 'function ', 'function legacy_', $t ), $targets ), (string) file_get_contents( $file ) ) );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Strip observer binding from old broker fixture.
-		file_put_contents( $old . '/src/Runtime/RequestBroker.php', str_replace( array( '$ran_wp_release_updater_emit_failure   = $this->failure_observer;', '$this->selected_runtime_state->contain_target( $key )', 'RequestProtocolValidator::screen_exception_class', 'RequestProtocolValidator::screen_runtime_detail' ), array( '', 'true', 'RequestProtocolValidator::legacy_screen_exception_class', 'RequestProtocolValidator::legacy_screen_runtime_detail' ), (string) file_get_contents( $old . '/src/Runtime/RequestBroker.php' ) ) );
+		file_put_contents( $old . '/src/Runtime/RequestBroker.php', str_replace( array( '$this->emit_failure( $stage, $code, $reason, $detail, $target_type, $submission_id );', '$this->selected_runtime_state->contain_target( $key )', 'RequestProtocolValidator::screen_exception_class', 'RequestProtocolValidator::screen_runtime_detail' ), array( '', 'true', 'RequestProtocolValidator::legacy_screen_exception_class', 'RequestProtocolValidator::legacy_screen_runtime_detail' ), (string) file_get_contents( $old . '/src/Runtime/RequestBroker.php' ) ) );
 		$this->patch_manifest( $old . '/runtime-copy.json', array( 'package_revision' => $this->identity( $old ) ) );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local fixture runtime.php.
@@ -399,6 +400,22 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		self::assertTrue( $mixed['loaded'] );
 		self::assertSame( array( 'inactive', 'target_composition_failed' ), array( $mixed['broken']['state'], $mixed['broken']['code'] ) );
 		self::assertSame( array( 'active', 'target_active' ), array( $mixed['healthy']['state'], $mixed['healthy']['code'] ) );
+	}
+
+	public function test_runtime_failed_listener_exceptions_propagate_across_bootstrap_and_release_source_boundaries(): void {
+		$copy = $this->full_copy( 'runtime-failed-propagate' );
+		$res  = $this->probe(
+			'$GLOBALS["err"]=new RuntimeException("Observer threw."); function do_action(string $h, mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { throw $GLOBALS["err"]; } } $GLOBALS["wp_version"]="6.8.0"; $reg=require $data["copy"]."/bootstrap.php"; $GLOBALS["ran_wp_release_updater_v1_broker"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>14,"wordpress_version"=>"6.8.0")); $caught_same=false; try { $reg->releases("gitlab","plugin","acme/broken","12345")->list(); } catch (Throwable $e) { $caught_same=$e===$GLOBALS["err"]; } $conflict_same=false; $GLOBALS["ran_wp_release_updater_v1_broker"]=new stdClass(); try { require $data["copy"]."/bootstrap.php"; } catch (Throwable $e) { $conflict_same=$e===$GLOBALS["err"]; } echo json_encode(array("release_source"=>$caught_same,"bootstrap_conflict"=>$conflict_same,"provenance_cleared"=>!isset($GLOBALS["ran_wp_release_updater_v1_broker_provenance"])));',
+			array( 'copy' => $copy )
+		);
+		self::assertSame(
+			array(
+				'release_source'     => true,
+				'bootstrap_conflict' => true,
+				'provenance_cleared' => true,
+			),
+			$res
+		);
 	}
 
 	public function test_liveness_survives_mid_request_broker_source_removal_and_unscoped_containment_fails_closed(): void {
@@ -495,8 +512,8 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 	 * @param list<array<string,mixed>> $events
 	 * @return \Closure(string,string,string,?string,?string,?int):void
 	 */
-	private function collector( array &$events, bool $throw_after = false ): \Closure {
-		return static function ( string $stage, string $code, string $reason, ?string $detail, ?string $target_type, ?int $submission_id ) use ( &$events, $throw_after ): void {
+	private function collector( array &$events ): \Closure {
+		return static function ( string $stage, string $code, string $reason, ?string $detail, ?string $target_type, ?int $submission_id ) use ( &$events ): void {
 			$events[] = array(
 				'stage'         => $stage,
 				'code'          => $code,
@@ -505,9 +522,6 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 				'target_type'   => $target_type,
 				'submission_id' => $submission_id,
 			);
-			if ( $throw_after ) {
-				throw new \RuntimeException( 'Observer error must be suppressed.' );
-			}
 		};
 	}
 
@@ -583,7 +597,7 @@ return new class( $ran_wp_release_updater_selected_state ?? null ) {
 	}
 	public function boot( array $e, array $s ): array { unset( $e ); return array( 'accepted' => true, 'code' => 'runtime_active', 'results' => array_map( fn( array $v ): array => $this->compose( $v ), $s ) ); }
 	public function register_target( array $s ): array { return $this->compose( $s ); }
-	public function release_source( array $d ): array { unset( $d ); return array( 'accepted' => false, 'code' => 'provider_unavailable', 'source_handle' => null ); }
+	public function release_source( array $d ): array { unset( $d ); return array( 'accepted' => false, 'code' => 'unsupported_provider', 'source_handle' => null ); }
 };
 PHP;
 	}
@@ -602,7 +616,7 @@ PHP;
 			copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write minimal runtime stub for selection tests.
-		file_put_contents( $root . '/runtime.php', "<?php\n// " . $revision . "\nreturn new class { public function boot(array \$e, array \$s): array { unset(\$e,\$s); return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$s): array { return array('submission_id'=>\$s['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$d): array { unset(\$d); return array('accepted'=>false,'code'=>'provider_unavailable','source_handle'=>null); } };\n" );
+		file_put_contents( $root . '/runtime.php', "<?php\n// " . $revision . "\nreturn new class { public function boot(array \$e, array \$s): array { unset(\$e,\$s); return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$s): array { return array('submission_id'=>\$s['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$d): array { unset(\$d); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n" );
 		$this->write_manifest( $root, $version );
 		return $root;
 	}
