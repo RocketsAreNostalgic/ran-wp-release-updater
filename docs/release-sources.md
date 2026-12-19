@@ -1,12 +1,16 @@
 # Release-source API
 
-The `releases()` API is for applications that need verified release metadata or controlled release bytes without registering a plugin/theme with WordPress's native updater.
+**Release updater technical documentation** · Rockets Are Nostalgic
 
-It is an advanced public API. A release source is request-local, performs no installation, and gives the caller explicit ownership of scheduling and any application-level cache.
+---
 
-## Create a source
+This page is for developers who want to list, inspect, or download verified release ZIPs without registering a plugin or theme with WordPress's native updater.
 
-Create the source during normal early plugin/theme bootstrap so it can bind to the selected runtime, then call its operations later in the request:
+A release source is request-local, registers no update hooks, never installs a package, and leaves scheduling and caching to your application. It works with GitHub out of the box or with any custom host bound via [Using another release host](other-hosts.md).
+
+## List releases
+
+Create the source at top level in your plugin's main file before `plugins_loaded`, then call `list()` after `after_setup_theme` (for example on `init`):
 
 ```php
 $registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
@@ -31,162 +35,78 @@ add_action('init', static function () use ($source): void {
         return;
     }
 
-    // Choose from $listing['value'].
+    // Choose from $listing['value']['candidates'].
 });
 ```
 
-The source adds no native update hooks, does not schedule retries, and never installs the acquired archive.
+To confirm it worked, check `$listing['ok'] === true`. Calling any operation before `after_setup_theme` finishes returns `runtime_not_ready`.
 
-### Per-target custom source (`runtime_protocol` `13`)
+`inspect()` and `acquire()` require WordPress's `direct` filesystem method; `list()` does not. On hosts that use FTP or SSH, don't force `FS_METHOD` from plugin code—the source returns `filesystem_unsupported` without prompting for credentials or contacting the release host.
 
-Callers integrating non-GitHub hosts (or custom GitHub transports) bind host-protocol closures via `$registrar->with_release_source( $source_identity, $web_origin, $list_releases, $resolve_release, $canonical_update_uri )` before calling `plugin()`, `theme()`, or `releases()` (with `credentials: null`). The selected runtime wraps those closures inside `ReleaseCustodyService` so the updater retains 100% of download streaming, redirect auth stripping, byte-ceiling enforcement, on-disk SHA-256 hashing, and temp-file cleanup.
+### `releases()` arguments
 
-- **Declaration `source` shape:** `array{identity: string, web_origin: string, list_releases: Closure, resolve_release: Closure}` where `identity` is a bounded opaque string up to `184` bytes and `web_origin` is a canonical multi-label `https://<host>` origin (no port/path/query/fragment). `repository_locator` may be up to `512` bytes; optional `canonical_update_uri` may include a host subpath (for example `https://git.corp.example/gitlab/group/subgroup/repo`) provided it canonicalizes under `web_origin . '/'` (supply a shorter explicit `canonical_update_uri` when a very long `repository_locator` would exceed the package `Update URI` header limit).
-- **`list_releases( array $conditional, bool $asset_binding ): array`:** Receives `$conditional` (`array{etag: ?string, last_modified: ?string}`) and `$asset_binding` (`bool`). Returns either an error envelope `array{ok: false, code: string, retry_after?: ?int, rejections?: list<array{reason: string, detail: ?string}>, fault?: array<string, mixed>}` (stage-allowed codes: `credential_unavailable`, `repository_access_unavailable`, `repository_identity_changed`, `rate_limited`, `plan_feature_unavailable`, `release_unavailable`, `operation_failed`, `runtime_unavailable`; other codes normalize to `operation_failed`) or `array{ok: true, not_modified?: bool, search_exhausted?: bool, conditional?: array{etag: ?string, last_modified: ?string}, rate_limit?: array{limited: bool, remaining: ?int, reset_at: ?int, retry_after: ?int}, candidates: list<array<string, mixed>>}`.
-- **`resolve_release( string $release_identity, ?string $expected_tag ): array`:** Returns either an error envelope (same codes plus `package_incompatible` and `invalid_release`) or `array{ok: true, repository_identity: string, release_identity: string, tag: string, draft?: bool, prerelease: bool, details_url: string, commit_identity: ?string, artifact_filename: string, artifact_identity: string, artifact_size: ?int, artifact_sha256: ?string, assurance_facts: array<string, bool>, download: array{url: string, allowed_origins: non-empty-list<string>, headers?: array<string, string>, authorize?: ?callable}}`.
-- **Download custody & Hop-1 headers:** `download.url` must be HTTPS under `download.allowed_origins`. Static `download.headers` allows only `Accept` (for example `Accept: application/octet-stream`, validated safe MIME value, no CR/LF/control chars, no case-duplicates; all other static headers are rejected). Optional `download.authorize( string $url ): ?array<string, string>` runs once before temp-file allocation and may return ONLY `Authorization` (`Bearer`, `Basic`, or `token` schemes) and/or `Private-Token`. Redirects follow `301`/`302`/`303`/`307`/`308` up to 5 hops and permanently reset outbound headers to only the updater's own `User-Agent` on any cross-origin or outside-`allowed_origins` hop.
-- **Strict declaration identity:** Duplicate target registrations must share the exact effective canonical `Update URI` and strict `===` `source` closure references (`same_declaration()`).
-
-The optional `releases()` arguments are the same release-read policies used by native targets, without an update policy (plus `rejection_reasons`, described below): `channel` accepts `stable` or `prerelease` and defaults to `stable`; `credentials` is an optional request-local callable returning a token string or `null` and defaults to anonymous access; `maximum_artifact_bytes` is a positive compressed-ZIP byte ceiling and defaults to 52,428,800 bytes.
-
-Release-source operations require WordPress's `direct` filesystem implementation. On a normal request where `FS_METHOD` is not explicitly configured, initialize the WordPress Filesystem API before the operation as shown above and continue only when `$GLOBALS['wp_filesystem']` is a `WP_Filesystem_Direct`. If the host resolves to FTP/SSH or initialization fails, do not force `FS_METHOD` from plugin code; the source returns `filesystem_unsupported` and does not prompt for filesystem credentials or perform provider work. A site that explicitly configures `FS_METHOD` as `direct` already satisfies the source's direct-method gate.
-
-## Result envelope
-
-Every operation returns exactly these top-level fields:
-
-```text
-ok
-code
-value
-retry_after
-cleanup_status
-```
-
-A failure has `value: null`. Only rate-limited results carry a non-null retry delay. Cleanup status describes custody of any archive allocated by that operation rather than the application's own files.
-
-### Rejection reasons (opt-in)
-
-By default a rejected release is just `package_incompatible`. A source created with `rejection_reasons: true` (the last optional `releases()` argument) adds a sixth envelope key, `rejections`, to every result of that source. Sources created without it return exactly the five fields above, so a consumer that has not opted in never sees the key and a consumer that has can fall back to `package_incompatible` when `rejections` is `null`.
-
-`rejections` is `null` except on a failed `inspect()` or `acquire()` with code `package_incompatible` for one or more known causes, where it is a non-empty list (at most 16 entries) of `['reason' => string, 'detail' => string|null]` items in check order. Independent checks whose inputs are already known are reported together in one inspection: single-asset listing checks (`asset_metadata_invalid`, `asset_too_large`, `asset_not_uploaded`, `digest_missing`) before any download, and the four package header comparisons (`header_update_uri_mismatch`, `header_version_mismatch`, `header_requires_php_unmet`, `header_requires_wp_unmet`) once a package header is parsed. Blocking failures that prevent downstream checks from running (such as a draft release, zero or multiple package ZIPs, download size or digest mismatch, unreadable or unsafe archives, or a missing/invalid package header) stop immediately at the blocking failure.
-
-Each entry's `detail` is `null` or one short printable-ASCII string (at most 120 characters) such as `found 1.2.0, expected 1.2.3`. It is publisher-controlled text taken from a release tag or a downloaded package header: treat it as untrusted and escape it on output. The updater screens the complete text with the shared `FailureText::strict()` of `ran/updater-support` (generated into the sealed runtime) before bounding it to 120 bytes, and drops the whole detail (it never redacts or rewrites) when any rule matches. Text that is not printable ASCII is dropped, not repaired, and surrounding spaces are trimmed. The rules are by shape and deliberately broad: markup and entities; brackets, braces, pipes, backticks, `=`, `@`, `%XX` escapes, `/`, `\`, `~` and an attached `:` or `?`; URL schemes; provider-token prefixes (`ghp_`-family, `github_pat_`, `glpat-`, `xox*-`, `npm_`, `sk_live_`, `AKIA`/`ASIA`, `eyJ`, `ATBB` and others); `Basic` or `Bearer` followed by text; a credential word (password, secret, token, API key, authorization or authorisation, signature, nonce, cookie) beside any other text, and credential header names; hash-algorithm prefixes; hex runs and long or mixed-case random-looking words; WordPress path and session-cookie names; private-key material; and application-password shapes. Benign text that resembles one of these shapes is dropped by design; real updater details newly dropped are a tag with `/` or `~` (`release/v1.2.3`, `v1.2.3~1`), text with a trailing newline or non-ASCII characters (previously trimmed or replaced by `?`), and an Update URI containing `~`. The screen is a safety net and not a guarantee that no sensitive text can pass, so consumers must still escape the detail on output. The one exception is the `Update URI` echo of `header_update_uri_mismatch`: it is kept only when it is a canonical `https` URI on the expected host (no userinfo, port, query or fragment), no longer than the bound, with the host and path words, read together, passing the same screen (the producer has already tied the host to the expected one); any other text for that reason is screened like every other detail. The option takes exactly `true`; any other value is `invalid_configuration`. Treat an unknown `reason` as the generic code: new reasons may be added, existing names are stable.
-
-| Reason | Detail |
-| --- | --- |
-| `release_draft` | none |
-| `tag_not_version` | the release tag |
-| `tag_mismatch` | `found <tag>, expected <tag>` |
-| `prerelease_not_allowed` | the release tag (Stable channel) |
-| `no_package_zip` | none |
-| `multiple_package_zips` | `<n> ZIP assets` |
-| `asset_not_uploaded` | `state <state>` |
-| `asset_metadata_invalid` | none |
-| `asset_too_large` | `<bytes> bytes, limit <bytes>` |
-| `digest_missing` | none (no GitHub `sha256:` digest) |
-| `download_size_mismatch` | `downloaded <n> bytes, expected <n>` |
-| `download_digest_mismatch` | none |
-| `archive_unreadable`, `archive_encrypted`, `archive_entry_limit`, `archive_path_duplicate` | none |
-| `archive_size_limit`, `archive_path_unsafe` | closed `ArchiveSafety` or UTF-8 normalization rule identifier (never archive text), or none |
-| `archive_root_not_single` | none (empty archive, more than one top-level folder, or a loose top-level file; the folder name is not compared with an expected slug at inspection) |
-| `no_package_header` | none (no plugin main file or `style.css` header) |
-| `package_type_mismatch` | none (archive contains a theme header for a plugin source, or a plugin header for a theme source, and no valid header of the expected type) |
-| `header_plugin_ambiguous` | none (more than one plugin main file) |
-| `header_name_missing`, `header_version_missing`, `header_update_uri_missing` | none |
-| `header_invalid`, `header_duplicate` | the header key, for example `Version` |
-| `header_version_mismatch` | `found <header>, expected <tag version>` |
-| `header_update_uri_mismatch` | the header's `Update URI` |
-| `header_requires_php_unmet`, `header_requires_wp_unmet` | the header value; an absent `Requires PHP` or `Requires at least` header is accepted, a present empty, invalid or unmet one is not |
-
-Earlier bundled copies (through `1.0.0-beta.28`) supported `rejection_reasons: true` with a singular `rejection` envelope key rather than the ordered `rejections` list; copies from that earlier runtime generation and this generation fail closed when loaded together in the same request rather than mixing envelope shapes. An older standalone copy that predates `rejection_reasons` altogether fails with `invalid_configuration`, so create the source with the option and, on that code, create it again without it.
-
-## Operations
-
-| Operation | Successful code | What it does |
-| --- | --- | --- |
-| `list($conditional = array())` | `releases_listed` or `releases_not_modified` | Lists bounded candidate metadata, optionally using caller-supplied conditional metadata |
-| `inspect($release_id, $expected_tag)` | `release_inspected` | Freshly verifies the selected provider release and returns an opaque fingerprint plus release facts |
-| `acquire($release_id, $expected_tag, $expected_fingerprint = null)` | `release_acquired` | Re-inspects the release, requires the same fingerprint when one is given, and returns a controlled temporary artifact |
-
-The public value path is deliberate. `list()` returns candidate entries carrying the provider `release_identity` and `tag` that identify the release to inspect. Pass those values to `inspect()`. A successful inspection returns the opaque `fingerprint` for that exact inspected release; pass the same release identity/tag together with that fingerprint to `acquire()`.
-
-Passing `null` (or omitting the fingerprint) acquires in one pass. The release identity and tag are still validated before any network access, and the same full proof runs: live repository identity, the exact release, draft, tag and channel checks, the single ZIP asset with its digest and size limit, the tagged commit, a fresh download re-hashed locally, and package validation. The returned `inspection` carries the freshly computed `fingerprint`, so no earlier `inspect()` is required. Only `null` selects this mode: an empty string or any other malformed fingerprint is still `invalid_release` before network access, and a well-formed fingerprint that does not match is still `release_changed`. An older selected runtime that predates one-shot acquisition answers `null` with `invalid_release` and stays usable: inspect first, then acquire with that fingerprint.
-
-`inspect()` is not a metadata-only call: it downloads and validates the full ZIP, then discards those inspection bytes synchronously before returning. A later `acquire()` performs a fresh download and validation rather than reusing the inspection ZIP. Callers should therefore budget one full ZIP transfer for inspection and another for acquisition.
-
-The returned `package_root` uses the shared 1–191-byte folder-name rule described
-in [Package folder names](integration.md#package-folder-names). The main-file
-constraints remain unchanged.
-
-The fingerprint is opaque. Store and replay it unchanged; do not parse it or build your own equivalent token.
-
-## Failure codes
-
-| Code | Meaning / caller action |
-| --- | --- |
-| `invalid_configuration` | The source declaration or `list()` conditional metadata is invalid; fix the relevant input rather than retrying |
-| `invalid_release` | The release identifier/tag is invalid, or `acquire()` received a non-null malformed/unsupported fingerprint |
-| `runtime_not_ready` | The selected runtime has not reached the operation point yet |
-| `runtime_unavailable` | The request can no longer use the selected runtime; do not retry through the same source |
-| `provider_unavailable` | The requested provider code is not available in the sealed provider catalogue; choose a provider shipped by this package |
-| `filesystem_unsupported` | WordPress is not using the supported `direct` filesystem path |
-| `credential_unavailable` | The configured credentials callback did not produce usable material |
-| `repository_access_unavailable` | Provider authentication/authorization or repository access failed |
-| `repository_identity_changed` | The live repository at the configured locator no longer matches the bound stable repository identity |
-| `release_unavailable` | The concrete release/commit/asset is absent; discovery may choose another candidate where appropriate |
-| `package_incompatible` | The candidate/release ZIP does not satisfy the package contract; discovery may choose another candidate |
-| `rate_limited` | Retry is caller-owned; `retry_after` is an integer from 1 to 86,400 seconds (clamped when a provider delay exceeds one day), or `null` when the provider supplied no usable retry timing (pair matching runtime and facade versions to receive untimed `retry_after: null`; older bundled facades require an integer and fall back to `operation_failed`) |
-| `plan_feature_unavailable` | The remote host rejected the release operation with `HTTP 402` because the feature is unavailable on the repository's current plan |
-| `operation_failed` | Network, malformed provider response, provider/server failure, or another non-recoverable operation failure |
-| `release_changed` | `acquire()` found that the release no longer matches the fingerprint retained from inspection |
-| `cleanup_failed` | The primary operation succeeded or had no stronger error, but owned temporary bytes could not be discharged safely |
-
-Provider-specific HTTP details are intentionally mapped into these neutral codes. For GitHub, ordinary authorization failures remain distinct from rate limits; a rate-limit response is not silently treated as a missing release. `repository_identity_changed` was added to the failure-code set in pre-release `1.0.0-beta.27` and is also propagated as the `reason` on native check events (`ran_wp_release_updater_check_completed_v1`) and read-only/refresh check reports.
-
-### Additive structured failure reasons (native hooks and `WP_Error` data)
-
-Under `runtime_protocol` `13`, the five-key (or opt-in six-key) `releases()` envelope, `status()` / `diagnostics()` shapes, native hooks (`ran_wp_release_updater_check_completed_v2` and `ran_wp_release_updater_operation_failed_v1`), and native `WP_Error` data carry closed, screened failure reasons (including `plan_feature_unavailable` for `HTTP 402`):
-
-| Surface | Closed reasons |
-| --- | --- |
-| Transport & redirects | `http_timeout`, `dns_failed`, `tls_failed`, `transport_other`, `redirect_blocked`, `signed_url_expired` |
-| HTTP & rate limiting | `http_401`, `http_403`, `http_404`, `http_422`, `http_5xx`, `plan_feature_unavailable`, `rate_limited`, `rate_limited_secondary` (with bounded `http_status`, `retry_after` `1..86400` or `null`, `reset_at`, `remaining`, `credential_present`) |
-| Credentials & responses | `credential_resolver_failed`, `credential_format_invalid`, `response_invalid`, `repository_identity_changed` |
-| Check listing states (`v2`) | `search_exhausted`, `not_modified` (while `v1` keeps its allow-listed `release_list_failed`) |
-| Archive, custody & install | `archive_empty` (mapped to `archive_root_mismatch` / `archive_root_not_single`), `archive_root_unexpected`, `archive_root_multiple`, `archive_root_loose_file`, `zip_*` / `archive_open_failed`, `ArchiveSafety` path/type/size identifiers, `temp_unwritable`, `cleanup_incomplete`, `lease_release_failed`, `core_install_error` (with screened `wordpress_code`) |
-
-Every non-closed detail value is screened whole with `FailureText::strict()` before bounding to 120 bytes and dropped (never redacted) on failure. Raw exception text, URLs, credentials, filesystem paths, and markup never travel in reasons or details.
-
-### Deliberate redaction register
-
-The updater deliberately withholds raw internal failure details at its boundaries rather than attempting partial redaction. Every withheld class below is guarded by automated contract tests or PHPCS rules:
-
-| Boundary | Withheld fact | Why it is withheld | Guard |
+| Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `Runtime/ReleaseSource` | Caught `ReleaseFailure` / `\Throwable` messages, stack traces, and `$previous` causes | Provider/transport/PHP exceptions can carry credentials, Authorization headers, signed download URLs, absolute filesystem paths, or unbounded remote body text | `FailureRedactionContractTest::test_release_failure_and_release_source_never_leak_hostile_exception_text` |
-| `Runtime/ReleaseFailure` | Fixed `'Release operation failed.'` exception message; drops any hostile `rejection_detail` or `fault['detail']` via `FailureText::strict()` | Prevents credentials, signed URLs, digests, paths, or markup from surviving across throw/catch boundaries or being split at a truncation bound | `FailureRedactionContractTest::test_release_failure_and_release_source_never_leak_hostile_exception_text` |
-| Native failure surfaces (`NativePackageUpdater`, `WP_Error`, `status()`, `diagnostics()`, `check_completed_v1`/`v2`, `operation_failed_v1`) | Raw exception text, URLs, tokens, digests, filesystem paths, OS errors, and unscreened WordPress messages | Preserves protocol-12 closed-code contracts and stops secrets, local paths, or attacker-controlled archive text from leaving the package | `NativePackageUpdaterTest::test_hostile_details_are_dropped_whole_across_native_wp_error_operation_and_check_v2_surfaces` |
-| Production `@`-suppressed filesystem calls (`PackageIdentityValidator`, `RegularFileStat`, `WordPressHeaders`, `ReleaseCustodyService`, `InstalledPackageResolver`, `NativePackageUpdater`, `OwnedArchiveStore`) | PHP warning / OS `errno` text containing absolute local paths and host filesystem topology | Every `@` suppression is audited: `InstalledPackageResolver` (8 sites: `lstat`, `realpath`, `file_get_contents`), `PackageIdentityValidator` (`hash_file`), `RegularFileStat` (`lstat`), `WordPressHeaders` (`fopen`, `fread`), `ReleaseCustodyService` (`fopen`, `fstat`), `NativePackageUpdater` (`lstat`, `file_get_contents`), and `OwnedArchiveStore` (`mkdir`, `fopen`, `lstat`, `rmdir`, `unlink`, `hash_file`) all feed fail-closed checks or `cleanup_incomplete` reporting; the three `@chmod` sites (`ReleaseCustodyService::allocate_temp_file`, `OwnedArchiveStore::copy`, `OwnedArchiveStore::remove`) are best-effort permission adjustments governed by subsequent identity or unlink checks | `.phpcs.xml` (`WordPress.PHP.NoSilencedErrors`) |
+| `provider` | `string` | required | `'github'`, or your custom code with `with_release_source()`. |
+| `package_type` | `string` | required | `'plugin'` or `'theme'`. |
+| `repository` | `string` | required | Repository locator (`owner/repo` on GitHub; up to 512 bytes for custom sources). |
+| `repository_id` | `string` | required | Stable repository ID string (GitHub's numeric ID). |
+| `channel` | `string` | `'stable'` | `'stable'` or `'prerelease'`. |
+| `credentials` | `?callable` | `null` | Request-local callback returning `?string` token. Must be `null` with `with_release_source()`. |
+| `maximum_artifact_bytes` | `int` | `52428800` | Maximum compressed ZIP size in bytes (50 MiB). |
+| `rejection_reasons` | `bool` | `false` | When `true`, adds a `rejections` key to every result envelope. |
 
-## Conditional listing and caller-owned cache
+## Operations and return values
 
-A caller may retain the conditional metadata returned by `list()` in application-owned storage and pass it to a later listing. A successful conditional `304` appears as `releases_not_modified` and creates no new candidate work.
-A caller may also retain an inspection fingerprint alongside the exact release facts it selected. Scope retained data to the provider, repository identity, package type and other facts that make that selection meaningful. Do not reuse it for another repository/target merely because a tag or version is the same.
+| Call | Success `code` | What it does |
+| --- | --- | --- |
+| `$source->list(array $conditional = array())` | `releases_listed` or `releases_not_modified` | Fetches bounded candidate metadata (zero ZIP downloads). |
+| `$source->inspect(string $release_id, string $expected_tag)` | `release_inspected` | Downloads and validates the full ZIP, deletes it synchronously, and returns release facts plus an opaque `fingerprint`. |
+| `$source->acquire(string $release_id, string $expected_tag, ?string $expected_fingerprint = null)` | `release_acquired` | Downloads and validates afresh, verifies `$expected_fingerprint` when provided (`release_changed` if it differs), and returns a controlled temporary artifact. |
 
-The library itself keeps source credentials request-local. It does not provide an application persistence layer or retry scheduler.
+Passing `null` (or omitting `$expected_fingerprint`) in `acquire()` runs the same full proof in one pass and returns the fresh `fingerprint` in `value['inspection']`. An empty or malformed string still fails before any network call with `invalid_release`.
 
-## Artifact custody
+**Budget two ZIP downloads if you call `inspect()` and then `acquire()`.** `inspect()` always discards its ZIP before returning, and `acquire()` always downloads fresh bytes. Store and pass `fingerprint` unchanged; don't parse or construct it yourself.
 
-A successful `acquire()` returns a controlled artifact. The artifact exposes only scoped `inspect()` and `discard()` operations; its path is not an application-owned file.
+Two-part stable tags such as `v1.3` are listed as version `1.3.0` (matching header `Version: 1.3`); if both `v1.3` and `v1.3.0` exist, `v1.3.0` is listed first.
 
-Copy bytes inside `inspect()` if the application needs a durable copy, verify the copied size/digest against the returned inspection facts, and then call `discard()` on the updater-owned artifact.
+### What `list()` returns in `value`
 
-Before running this custody step, supply the ready `$source`, the selected
-`$release_id`/`$tag` and retained `$fingerprint` from a successful inspection.
-Set `$application_storage_directory` from your application's configuration to
-an existing, writable, private directory owned by the application. The example
-constructs its destination there; it does not create or select a storage directory.
+- **`candidates`:** Up to 8 releases, highest version first. Each entry has `release_identity`, `tag`, `version`, `prerelease`, `publication_immutable`, `published_at` (UTC ISO-8601), `details_url`, `expected_asset_names` (0–2 `.zip` names), and—when one valid uploaded ZIP can be bound from metadata—`artifact_identity` and `artifact_sha256`.
+- **`conditional`:** `['etag' => ?string, 'last_modified' => ?string]`.
+- **`not_modified`:** `bool` (`true` on HTTP `304`, with empty `candidates` and `diagnostics: null`).
+- **`rate_limit`:** `['limited' => false, 'remaining' => ?int, 'reset_at' => ?int, 'retry_after' => 0]`.
+- **`search_exhausted`:** `bool` (`true` if more releases existed beyond the bounded scan).
+- **`diagnostics`:** Skipped-release report—`null` on `304` or if more than 40 records were scanned; otherwise `scanned_count` (0–40), `dropped_count` (0–40), `drops` (up to 8 `['release_identity' => ?string, 'tag' => ?string, 'reason' => string]` samples in scan order), and `truncated` (`bool`). Duplicates and valid entries beyond the 8-item cap aren't drops. See [Listing drop reasons](failure-codes.md#listing-drop-reasons).
+
+### What `inspect()` returns in `value`
+
+`value` (also returned as `value['inspection']` by `acquire()`) contains: `fingerprint`, `provider_code`, `target_type`, `repository_locator`, `repository_identity`, `canonical_update_uri`, `channel`, `release_identity`, `tag`, `version`, `commit_identity`, `artifact_identity`, `artifact_filename`, `artifact_size`, `artifact_sha256`, `maximum_artifact_bytes`, `package_root`, `main_file`, `php_runtime_version`, `wordpress_runtime_version`, and `assurance_facts`. `package_root` follows the [package folder name rules](integration.md#folder-names-and-archive-layout). To confirm `inspect()` worked, check `$result['ok'] === true`.
+
+## Result envelope and rejection reasons
+
+Every operation returns these five keys (plus `rejections` when created with `rejection_reasons: true`):
+
+| Key | Value |
+| --- | --- |
+| `ok` | `bool` |
+| `code` | Success code above, or one of the 16 [release-source failure codes](failure-codes.md#release-source-codes). |
+| `value` | Result array on success, or `null` on failure. |
+| `retry_after` | Integer `1`–`86400` seconds or `null` on `rate_limited`; always `null` otherwise. |
+| `cleanup_status` | `not_applicable`, `complete`, `retained`, or `failed`. |
+| `rejections` | Opt-in only. `null` except on `package_incompatible` in `inspect()` or `acquire()`, where it holds up to 16 `['reason' => string, 'detail' => ?string]` items in check order. |
+
+Asset problems found before the download are listed together, and so are header problems found in the ZIP. An error that stops the later checks, such as a draft release or an unreadable ZIP, is listed on its own. Each `detail` is screened printable ASCII (up to 120 bytes) or `null`—it comes from publisher tags or headers, so escape it on output. Treat any unknown `reason` as `package_incompatible`. See [Opt-in rejection reasons](failure-codes.md#opt-in-rejection-reasons) for all 31 reasons.
+
+## Conditional listing and caching
+
+Save `value['conditional']` in your own storage and pass `['etag' => ..., 'last_modified' => ...]` to the next `list()` call. A `304` response returns `releases_not_modified` without re-scanning candidates.
+
+Scope any cached candidates, conditional headers, or retained `fingerprint` to the provider, `repository_id`, and `package_type`—never reuse them across repositories just because a tag matches.
+
+## Copy and discard an acquired artifact
+
+Run this inside an `init` or later callback (after `after_setup_theme`, with `WP_Filesystem_Direct` ready). Supply a ready `$source`, `$release_id`, `$tag`, `$fingerprint` from `inspect()`, and an existing writable private `$application_storage_directory` owned by your application:
 
 ```php
 $application_owned_path = $application_storage_directory . '/prepared-release.zip';
@@ -247,33 +167,15 @@ try {
 }
 ```
 
-Opening the destination with `xb` deliberately refuses to overwrite an existing application file. Failure cleanup removes the destination only when this invocation actually created it.
+Opening your destination with `xb` refuses to overwrite an existing file, and error cleanup deletes it only if this call created it. To verify it worked, confirm `$acquisition['ok'] === true`, `$artifact->discard() === true`, and `hash_file('sha256', $application_owned_path) === $facts['artifact_sha256']`.
 
-The reader is synchronous. Do not retain, rename, modify, or persist the updater-owned artifact path after the callback.
+The artifact object exposes four methods: `inspect(callable $fn)`, `discard(): bool`, `sha256(): string`, and `size(): int`. It can't be cloned or serialized. **Never save, rename, or modify `$path` outside `inspect()`.** Guard failures throw `RuntimeException` with code `1001` (file changed or unavailable), `1002` (runtime unavailable), or `1003` (artifact already busy).
 
-Artifact guard exceptions use `RuntimeException` codes:
+Treat `cleanup_status: 'failed'` or `$artifact->discard() === false` as an operational fault—the updater couldn't confirm its temporary file was removed.
 
-- `1001`: changed or unavailable artifact;
-- `1002`: selected runtime unavailable;
-- `1003`: artifact already busy/in use.
+## Where next
 
-## Cleanup semantics
-
-`cleanup_status` is one of the library's bounded custody outcomes:
-
-- `not_applicable`: the operation did not allocate owned archive bytes;
-- `complete`: allocated updater-owned bytes were discharged;
-- `retained`: successful acquisition intentionally returned custody through the controlled artifact object;
-- `failed`: updater-owned bytes could not be proven cleaned.
-
-If cleanup reports `failed`, treat that as an operational fault rather than ignoring it. The library does not claim a clean terminal outcome when it cannot discharge bytes it owns.
-
-## When to use this API
-
-Use `releases()` when your application needs prospective release inspection, release selection, metadata display, or a verified archive for a purpose other than the native WordPress update target.
-
-Use `plugin()` or `theme()` plus `register()` when the goal is to participate in WordPress Core's normal plugin/theme update lifecycle. See [Integrating the release updater](integration.md).
-
-## Two-part stable tags
-
-A stable tag such as `v1.3` is listed and offered as version `1.3.0` (`new_version` `1.3.0`) while its package header may still read `Version: 1.3`; the two compare equal. When `v1.3` and `v1.3.0` both exist the complete tag is listed first.
+- [Using another release host](other-hosts.md): list and download releases from a host other than GitHub.
+- [Failure codes](failure-codes.md): every release-source failure code, rejection reason, and listing drop reason.
+- [Integrating the release updater](integration.md): connect a plugin or theme to WordPress's native updater.
+- [Controlling updates from a manager plugin](controlling-updates.md): check, offer, or install exact releases on registered targets.

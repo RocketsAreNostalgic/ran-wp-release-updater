@@ -44,51 +44,207 @@ final class ReadmeExamplesTest extends TestCase {
 
 	public function test_public_documentation_php_examples_execute(): void {
 		$examples = $this->php_examples();
-		self::assertCount( 2, $examples, 'Update this proof when materially changing the README public examples.' );
+		self::assertCount( 3, $examples, 'Update this proof when materially changing the README public examples.' );
 		self::assertStringContainsString( 'Plugin Name: Example Plugin', $examples[0] );
 		self::assertStringContainsString( '$registrar->plugin(', $examples[1] );
+		self::assertStringContainsString( 'with_release_source(', $examples[2] );
 
 		$this->assert_script( 'header.php', $examples[0], 'echo json_encode(["header" => true]);', array( 'header' => true ) );
 		$this->assert_plugin( $examples[1], false );
+		$this->assert_custom_plugin( $examples[2], 'https://releases.example.com/acme/example-plugin', false );
 
 		$integration = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/integration.md' );
-		self::assertCount( 7, $integration, 'Integration guide examples changed without updating their executable proof.' );
+		self::assertCount( 4, $integration, 'Integration guide examples changed without updating their executable proof.' );
 		self::assertStringContainsString( '$registrar->plugin(', $integration[0] );
 		self::assertStringContainsString( '$registrar->theme(', $integration[1] );
 		self::assertStringContainsString( 'EXAMPLE_PLUGIN_GITHUB_TOKEN', $integration[2] );
 		self::assertStringContainsString( '$release_updater->status()', $integration[3] );
-		self::assertStringContainsString( 'with_operation_guard', $integration[5] );
-		self::assertStringContainsString( 'with_descriptor_admission', $integration[6] );
-		self::assertStringContainsString( 'IdentityDescriptor', $integration[6] );
 		$this->assert_plugin( $integration[0], false );
 		$this->assert_theme( $integration[1] );
 		$this->assert_plugin( $integration[2], true );
 		$this->assert_status_methods( $integration[0], $integration[3] );
+
+		$other_hosts = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/other-hosts.md' );
+		self::assertCount( 2, $other_hosts, 'Other-hosts guide examples changed without updating their executable proof.' );
+		self::assertStringContainsString( 'with_release_source(', $other_hosts[0] );
+		$this->assert_custom_plugin( $other_hosts[0], 'https://releases.example.com/acme/example-plugin', true );
+		self::assertStringContainsString( 'with_allow_mutable_automatic_updates(true)', $other_hosts[1] );
+		self::assertStringContainsString( "update_policy: 'automatic'", $other_hosts[1] );
+		$functions = strstr( $other_hosts[0], '$release_updater = $registrar', true );
+		self::assertIsString( $functions );
+		$this->assert_custom_plugin( $functions . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true );
+
+		$controlling = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/controlling-updates.md' );
+		self::assertCount( 8, $controlling, 'Controlling-updates guide examples changed without updating their executable proof.' );
+		self::assertStringContainsString( 'ran_wp_release_updater_check_releases_v1', $controlling[0] );
+		self::assertStringContainsString( 'ran_wp_release_updater_refresh_target_v1', $controlling[1] );
+		self::assertStringContainsString( 'ran_wp_release_updater_offer_release_v1', $controlling[2] );
+		self::assertStringContainsString( 'ran_wp_release_updater_install_exact_release_v1', $controlling[3] );
+		self::assertStringContainsString( 'ran_wp_release_updater_install_confirmed_release_v1', $controlling[4] );
+		self::assertStringContainsString( 'with_operation_guard(', $controlling[5] );
+		self::assertStringContainsString( 'with_native_mutation_callbacks(', $controlling[6] );
+		self::assertStringContainsString( 'with_descriptor_admission', $controlling[7] );
+		self::assertStringContainsString( 'IdentityDescriptor', $controlling[7] );
+
+		$this->assert_script(
+			'check-releases.php',
+			'function apply_filters(string $hook, mixed ...$args): array { return ["hook"=>$hook,"arguments"=>$args]; }' . "\n" . $controlling[0],
+			'echo json_encode($report);',
+			array(
+				'hook'      => 'ran_wp_release_updater_check_releases_v1',
+				'arguments' => array( null, 'plugin', 'package/package.php' ),
+			)
+		);
+		$this->assert_script(
+			'refresh-target.php',
+			'function apply_filters(string $hook, mixed ...$args): array { return ["hook"=>$hook,"arguments"=>$args]; }' . "\n" . $controlling[1],
+			'echo json_encode($report);',
+			array(
+				'hook'      => 'ran_wp_release_updater_refresh_target_v1',
+				'arguments' => array( null, 'plugin', 'package/package.php' ),
+			)
+		);
+		$this->assert_script(
+			'offer-release.php',
+			'function apply_filters(string $hook, mixed ...$args): array { return ["hook"=>$hook,"arguments"=>$args]; }'
+				. '$release_identity="301";$tag="v2.0.0";$older_intended=false;' . "\n" . $controlling[2],
+			'echo json_encode($report);',
+			array(
+				'hook'      => 'ran_wp_release_updater_offer_release_v1',
+				'arguments' => array( null, 'plugin', 'package/package.php', '301', 'v2.0.0', false ),
+			)
+		);
 		$this->assert_script(
 			'exact-install.php',
 			'function apply_filters(string $hook, mixed ...$args): array { return ["hook"=>$hook,"arguments"=>$args]; }'
 				. '$release_identity="301";$tag="v2.0.0";$listed_version="2.0.0";$older_intended=false;' . "\n"
-				. $integration[4],
+				. $controlling[3],
 			'echo json_encode($report);',
 			array(
 				'hook'      => 'ran_wp_release_updater_install_exact_release_v1',
 				'arguments' => array( null, 'plugin', 'package/package.php', '301', 'v2.0.0', '2.0.0', false ),
 			)
 		);
-		$this->assert_origin_bound_source( $integration[5] );
-		$this->assert_plugin( $integration[6], false, true );
+		$this->assert_script(
+			'confirmed-install.php',
+			'function apply_filters(string $hook, mixed ...$args): array { return ["hook"=>$hook,"arguments"=>$args]; }'
+				. '$release_identity="301";$tag="v2.0.0";$listed_version="2.0.0";$older_intended=false;'
+				. '$artifact_identity="55";$artifact_sha256=str_repeat("a",64);$installed_version="1.2.3";' . "\n"
+				. $controlling[4],
+			'echo json_encode($report);',
+			array(
+				'hook'      => 'ran_wp_release_updater_install_confirmed_release_v1',
+				'arguments' => array(
+					null,
+					'plugin',
+					'package/package.php',
+					'301',
+					'v2.0.0',
+					'2.0.0',
+					false,
+					array(
+						'artifact_identity' => '55',
+						'artifact_sha256'   => str_repeat( 'a', 64 ),
+						'installed_version' => '1.2.3',
+					),
+				),
+			)
+		);
+		$this->assert_script(
+			'guard-and-lock.php',
+			'function my_manager_is_active(): bool { return true; }'
+				. '$registrar = require __DIR__ . "/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php";'
+				. '$operation_allowed = static fn (): bool => true;'
+				. '$begin = static fn (string $t, string $i): string => "owner-1";'
+				. '$complete = static function (string $o, string $t, string $i, string $out): void {};' . "\n"
+				. $controlling[5] . "\n" . $controlling[6],
+			'$target = ["provider" => "github", "plugin_file" => __DIR__ . "/example-plugin.php", "repository" => "acme/example-plugin", "repository_id" => "123456789"];'
+				. 'echo json_encode(["guarded" => $guarded->plugin(...$target)->register(), "locked" => $locked->plugin(...$target)->register()]);',
+			array(
+				'guarded' => true,
+				'locked'  => true,
+			)
+		);
+		$this->assert_plugin( $controlling[7], false, true );
 	}
 
-	private function assert_origin_bound_source( string $example ): void {
-		$body   = 'function get_current_network_id(): int { return $GLOBALS["example_network"]; }'
-			. 'function get_current_blog_id(): int { return $GLOBALS["example_blog"]; }'
-			. '$GLOBALS["example_network"]=17;$GLOBALS["example_blog"]=1;putenv("EXAMPLE_PLUGIN_GITHUB_TOKEN=fixture-token");'
-			. $example . "\n"
-			. '$d=(new ReflectionProperty($source,"declaration"))->getValue($source);$guard=$d["operation_guard"];$credentials=$d["credential_resolver"];'
-			. '$origin=[$guard(),$credentials()];$GLOBALS["example_blog"]=2;$other_blog=[$guard(),$credentials()];'
-			. '$GLOBALS["example_blog"]=1;$GLOBALS["example_network"]=18;echo json_encode([$origin,$other_blog,[$guard(),$credentials()]]);';
-		$result = $this->execute_example( 'origin-source.php', $body, $this->root . '/plugins/example-plugin' );
-		self::assertSame( array( array( true, 'fixture-token' ), array( false, null ), array( false, null ) ), $result );
+	private function json_fence( string $file ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
+		$guide = file_get_contents( $file );
+		self::assertIsString( $guide );
+		if ( 1 !== preg_match( '/^```json\n(.*?)^```$/ms', $guide, $match ) ) {
+			self::fail( 'The guide needs one JSON example.' );
+		}
+		return $match[1];
+	}
+
+	private function assert_custom_plugin( string $example, string $update_uri, bool $run_full_flow, bool $automatic = false ): void {
+		$header = '/* Plugin Name: Example Plugin' . "\n" . 'Version: 1.2.3' . "\n" . 'Update URI: ' . $update_uri . "\n" . '*/';
+		$stubs  = 'final class WP_Error {}'
+			. 'function is_wp_error(mixed $v): bool { return $v instanceof WP_Error; }'
+			. 'function wp_http_validate_url(string $u): string { return $u; }'
+			. 'function get_filesystem_method(): string { return "direct"; }'
+			. 'function wp_tempnam(string $n): string|false { $p = tempnam(sys_get_temp_dir(), "oh-"); if (is_string($p)) { chmod($p, 0600); } return $p; }'
+			. 'function wp_remote_retrieve_response_code(array $r): int|string { return $r["response"]["code"]; }'
+			. 'function wp_remote_retrieve_header(array $r, string $n): mixed { return $r["headers"][strtolower($n)] ?? null; }'
+			. 'function wp_remote_retrieve_body(array $r): string { return $r["body"] ?? ""; }'
+			. 'function wp_safe_remote_get(string $url, array $args): array|WP_Error {'
+			. '  $GLOBALS["oh_requests"][] = ["url" => $url, "headers" => $args["headers"] ?? [], "redirection" => $args["redirection"] ?? null];'
+			. '  if (str_contains($url, "releases.json")) {'
+			. '    return ["response" => ["code" => 200], "headers" => ["etag" => "\"v2\""], "body" => $GLOBALS["oh_manifest"]];'
+			. '  }'
+			. '  if (isset($args["filename"])) {'
+			. '    file_put_contents($args["filename"], $GLOBALS["oh_zip_bytes"]);'
+			. '    chmod($args["filename"], 0600);'
+			. '    return ["response" => ["code" => 200], "headers" => [], "body" => ""];'
+			. '  }'
+			. '  return new WP_Error();'
+			. '}';
+		$tail   = '$before = readmeSnapshot($registrar); runAfterSetupTheme();';
+		if ( $run_full_flow ) {
+			$tail .= '$zip_path = sys_get_temp_dir() . "/custom-release.zip";'
+				. '$zip = new ZipArchive(); $zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE);'
+				. '$zip->addFromString("example-plugin/example-plugin.php", "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 2.0.0\nUpdate URI: https://releases.example.com/acme/example-plugin\nRequires at least: 6.5\nRequires PHP: 8.2\n*/");'
+				. '$zip->close(); $GLOBALS["oh_zip_bytes"] = file_get_contents($zip_path); unlink($zip_path);'
+				. '$sha = hash("sha256", $GLOBALS["oh_zip_bytes"]);'
+				. '$manifest = json_decode(' . "<<<'JSON'\n" . $this->json_fence( dirname( __DIR__, 2 ) . '/docs/other-hosts.md' ) . "JSON\n" . ', true, 512, JSON_THROW_ON_ERROR);'
+				. '$manifest["releases"][0]["size"] = strlen($GLOBALS["oh_zip_bytes"]); $manifest["releases"][0]["sha256"] = $sha;'
+				. '$GLOBALS["oh_manifest"] = json_encode($manifest, JSON_THROW_ON_ERROR);'
+				. 'putenv("EXAMPLE_RELEASE_TOKEN=test-bearer-token");'
+				. '$update_offer = null;'
+				. 'foreach ($GLOBALS["readme_hooks"] as $h) {'
+				. '  if ("update_plugins_releases.example.com" === $h["hook"]) {'
+				. '    $update_offer = ($h["callback"])(false, ["Version" => "1.2.3", "UpdateURI" => "https://releases.example.com/acme/example-plugin"], "example-plugin/example-plugin.php", []);'
+				. '  }'
+				. '}'
+				. '$source = $registrar->with_release_source(source_identity: "acme-manifest", web_origin: "https://releases.example.com", list_releases: $list_releases, resolve_release: $resolve_release)'
+				. '  ->releases(provider: "custom", package_type: "plugin", repository: "acme/example-plugin", repository_id: "pkg-example-plugin");'
+				. '$listed = $source->list();'
+				. '$inspected = $source->inspect("rel-200", "v2.0.0");'
+				. '$acquired = $source->acquire("rel-200", "v2.0.0", $inspected["value"]["fingerprint"] ?? null);'
+				. '$discarded = $acquired["ok"] ? $acquired["value"]["artifact"]->discard() : false;'
+				. 'echo json_encode(["before" => $before, "registered" => $release_updater->register(), "status" => $release_updater->status(), "diagnostics" => $release_updater->diagnostics(),'
+				. '  "offer_version" => $update_offer["version"] ?? null, "offer_automatic" => $update_offer["autoupdate"] ?? null, "listed_ok" => $listed["ok"], "inspected_ok" => $inspected["ok"], "acquired_ok" => $acquired["ok"], "discarded" => $discarded,'
+				. '  "auth_seen" => array_values(array_unique(array_map(static fn(array $r): ?string => $r["headers"]["Authorization"] ?? null, $GLOBALS["oh_requests"] ?? []))),'
+				. '  "redirections" => array_values(array_unique(array_column($GLOBALS["oh_requests"] ?? [], "redirection")))]);';
+		} else {
+			$tail .= 'echo json_encode(["before" => $before, "registered" => $release_updater->register(), "status" => $release_updater->status(), "diagnostics" => $release_updater->diagnostics()]);';
+		}
+		$result = $this->execute_example( 'example-plugin.php', $header . "\n" . $stubs . "\n" . $example . "\n" . $tail, $this->root . '/plugins/example-plugin' );
+		self::assertTrue( $result['registered'] );
+		self::assertSame( 'target_active', $result['status']['code'] );
+		self::assertSame( 'active', $result['diagnostics']['state'] );
+		$this->assert_activation_ordering( $result, 'plugin', 'example-plugin.php', 'acme/example-plugin' );
+		if ( $run_full_flow ) {
+			self::assertSame( '2.0.0', $result['offer_version'] );
+			self::assertSame( $automatic, $result['offer_automatic'] );
+			self::assertTrue( $result['listed_ok'] );
+			self::assertTrue( $result['inspected_ok'] );
+			self::assertTrue( $result['acquired_ok'] );
+			self::assertTrue( $result['discarded'] );
+			self::assertSame( array( 'Bearer test-bearer-token' ), $result['auth_seen'] );
+			self::assertSame( array( 0 ), $result['redirections'] );
+		}
 	}
 
 	public function test_public_guides_stay_forward_looking_and_link_the_durable_documentation_set(): void {
@@ -99,13 +255,21 @@ final class ReadmeExamplesTest extends TestCase {
 		$contributing = file_get_contents( $root . '/CONTRIBUTING.md' );
 		$guides       = array(
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
-			'architecture'    => file_get_contents( $root . '/docs/architecture.md' ),
+			'architecture'         => file_get_contents( $root . '/docs/architecture.md' ),
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
-			'integration'     => file_get_contents( $root . '/docs/integration.md' ),
+			'controlling-updates'  => file_get_contents( $root . '/docs/controlling-updates.md' ),
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
-			'release-sources' => file_get_contents( $root . '/docs/release-sources.md' ),
+			'failure-codes'        => file_get_contents( $root . '/docs/failure-codes.md' ),
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
-			'testing'         => file_get_contents( $root . '/docs/testing.md' ),
+			'integration'          => file_get_contents( $root . '/docs/integration.md' ),
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
+			'other-hosts'          => file_get_contents( $root . '/docs/other-hosts.md' ),
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
+			'release-sources'      => file_get_contents( $root . '/docs/release-sources.md' ),
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
+			'testing'              => file_get_contents( $root . '/docs/testing.md' ),
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
+			'testing-on-wordpress' => file_get_contents( $root . '/docs/testing-on-wordpress.md' ),
 		);
 		self::assertIsString( $readme );
 		self::assertIsString( $contributing );
@@ -118,7 +282,7 @@ final class ReadmeExamplesTest extends TestCase {
 			self::assertIsString( $guide );
 			self::assertDoesNotMatchRegularExpression( '/\\bProtocol\\s+\\d+\\b|ran\\/wp-github-release-updater|adjacent worktree/i', $guide );
 		}
-		foreach ( array( 'integration', 'release-sources', 'architecture', 'testing' ) as $name ) {
+		foreach ( array( 'integration', 'other-hosts', 'release-sources', 'controlling-updates', 'failure-codes', 'architecture', 'testing', 'testing-on-wordpress' ) as $name ) {
 			self::assertStringContainsString( 'docs/' . $name . '.md', $readme );
 			self::assertFileExists( $root . '/docs/' . $name . '.md' );
 		}
@@ -293,8 +457,8 @@ final class ReadmeExamplesTest extends TestCase {
 	}
 
 	private function assert_status_methods( string $registration, string $example ): void {
-		$body   = $this->plugin_header() . "\n" . $registration . "\n" . $example . "\n"
-			. '$before=readmeSnapshot($registrar);runAfterSetupTheme();echo json_encode(["before"=>$before,"status"=>$release_updater->status(),"diagnostics"=>$release_updater->diagnostics(),"refresh"=>$release_updater->refresh()]);';
+		$body   = $this->plugin_header() . "\n" . $registration . "\n"
+			. '$before=readmeSnapshot($registrar);runAfterSetupTheme();' . "\n" . $example . "\n" . 'echo json_encode(["before"=>$before,"status"=>$release_updater->status(),"diagnostics"=>$release_updater->diagnostics(),"refresh"=>$release_updater->refresh()]);';
 		$result = $this->execute_example( 'example-plugin.php', $body, $this->root . '/plugins/example-plugin' );
 		self::assertSame( 'target_active', $result['status']['code'] );
 		self::assertSame( 'active', $result['diagnostics']['state'] );
@@ -348,7 +512,13 @@ final class ReadmeExamplesTest extends TestCase {
 			. 'function runAfterSetupTheme():void{foreach($GLOBALS["readme_hooks"] as $registered){if("after_setup_theme"===$registered["hook"]){$registered["callback"]();}}}';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for executable documentation fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents( $file, $prefix . "\n" . $body );
-		$command = escapeshellarg( PHP_BINARY ) . ' -n -d sys_temp_dir=' . escapeshellarg( $this->root ) . ' ' . escapeshellarg( $file );
+		$command             = escapeshellarg( PHP_BINARY ) . ' -n -d sys_temp_dir=' . escapeshellarg( $this->root );
+		$extension_directory = ini_get( 'extension_dir' );
+		$zip_library         = is_string( $extension_directory ) ? $extension_directory . DIRECTORY_SEPARATOR . ( DIRECTORY_SEPARATOR === '\\' ? 'php_zip.dll' : 'zip.so' ) : '';
+		if ( extension_loaded( 'zip' ) && is_file( $zip_library ) ) {
+			$command .= ' -d extension=' . escapeshellarg( $zip_library );
+		}
+		$command .= ' ' . escapeshellarg( $file );
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the fixture in a separate PHP process with escaped arguments; assertions inspect its exit status and output.
 		exec( $command, $output, $status );
 		self::assertSame( 0, $status, implode( "\n", $output ) );
