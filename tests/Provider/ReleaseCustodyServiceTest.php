@@ -1275,6 +1275,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		foreach (
 			array(
 				'inspect'             => static fn () => $throwing->inspect( 'v2.0.0', 'v2.0.0' ),
+				'acquire'             => static fn () => $throwing->acquire( 'v2.0.0', 'v2.0.0', null ),
 				'inspect_installed'   => static fn () => $throwing->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
 				'inspect_prospective' => static fn () => $throwing->inspect_prospective( 'v2.0.0', 'v2.0.0' ),
 			) as $label => $call
@@ -1287,29 +1288,95 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			}
 		}
 
-		$envelope = $this->custody_service(
+		// Custom sources returning invalid_release keep ReleaseFailure with full fault intact across every entry point.
+		$custom_envelope = $this->custody_service(
 			resolve_release: static fn (): array => array(
-				'ok'   => false,
-				'code' => 'invalid_release',
+				'ok'    => false,
+				'code'  => 'invalid_release',
+				'fault' => array(
+					'reason'      => 'http_422',
+					'http_status' => 422,
+				),
 			)
 		);
-		try {
-			$envelope->inspect( 'v2.0.0', 'v2.0.0' );
-			self::fail( 'Expected invalid_release on inspect().' );
-		} catch ( ReleaseFailure $failure ) {
-			self::assertSame( 'invalid_release', $failure->release_code );
-		}
 		foreach (
 			array(
-				'inspect_installed'   => static fn () => $envelope->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
-				'inspect_prospective' => static fn () => $envelope->inspect_prospective( 'v2.0.0', 'v2.0.0' ),
+				'inspect'             => static fn () => $custom_envelope->inspect( 'v2.0.0', 'v2.0.0' ),
+				'acquire'             => static fn () => $custom_envelope->acquire( 'v2.0.0', 'v2.0.0', null ),
+				'inspect_installed'   => static fn () => $custom_envelope->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
+				'inspect_prospective' => static fn () => $custom_envelope->inspect_prospective( 'v2.0.0', 'v2.0.0' ),
 			) as $label => $call
 		) {
 			try {
 				$call();
-				self::fail( 'Expected InvalidArgumentException for invalid_release envelope on: ' . $label );
-			} catch ( InvalidArgumentException ) {
-				self::addToAssertionCount( 1 );
+				self::fail( 'Expected invalid_release ReleaseFailure on: ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'invalid_release', $failure->release_code, $label );
+				self::assertSame( 422, $failure->fault['http_status'] ?? null, $label );
+				self::assertSame( 'http_422', $failure->fault['reason'] ?? null, $label );
+			}
+		}
+
+		// Built-in sources returning invalid_release keep ReleaseFailure on inspect()/acquire() and throw InvalidArgumentException on typed callers.
+		$builtin = new ReleaseCustodyService(
+			array(
+				'canonical_repository_locator' => 'acme/demo',
+				'canonical_update_uri'         => 'https://github.com/acme/demo',
+				'maximum_artifact_bytes'       => 52428800,
+				'php_runtime_version'          => '8.2.0',
+				'provider_code'                => 'github',
+				'release_channel'              => 'stable',
+				'source_identity'              => 'builtin:github',
+				'stable_repository_identity'   => '99',
+				'target_type'                  => 'plugin',
+				'web_origin'                   => 'https://github.com',
+				'wordpress_runtime_version'    => '6.8.0',
+			),
+			static fn (): array => array(
+				'ok'               => true,
+				'candidates'       => array(),
+				'conditional'      => array(
+					'etag'          => null,
+					'last_modified' => null,
+				),
+				'not_modified'     => false,
+				'rate_limit'       => array(
+					'limited'     => false,
+					'remaining'   => null,
+					'reset_at'    => null,
+					'retry_after' => 0,
+				),
+				'search_exhausted' => false,
+			),
+			static fn (): array => array(
+				'ok'   => false,
+				'code' => 'invalid_release',
+			)
+		);
+		foreach (
+			array(
+				'inspect' => static fn () => $builtin->inspect( 'v2.0.0', 'v2.0.0' ),
+				'acquire' => static fn () => $builtin->acquire( 'v2.0.0', 'v2.0.0', null ),
+			) as $label => $call
+		) {
+			try {
+				$call();
+				self::fail( 'Expected invalid_release on builtin ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'invalid_release', $failure->release_code, $label );
+			}
+		}
+		foreach (
+			array(
+				'inspect_installed'   => static fn () => $builtin->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
+				'inspect_prospective' => static fn () => $builtin->inspect_prospective( 'v2.0.0', 'v2.0.0' ),
+			) as $label => $call
+		) {
+			try {
+				$call();
+				self::fail( 'Expected InvalidArgumentException on builtin ' . $label );
+			} catch ( InvalidArgumentException $exception ) {
+				self::assertInstanceOf( ReleaseFailure::class, $exception->getPrevious(), $label );
 			}
 		}
 	}

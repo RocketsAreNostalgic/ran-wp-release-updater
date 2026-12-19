@@ -277,7 +277,9 @@ final class ReleaseCustodyService {
 	public function inspect( string $release_identity, string $expected_tag ): array {
 		try {
 			$this->assert_live();
-			$result = $this->inspect_prospective( $release_identity, $expected_tag );
+			list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
+			list( $result, $artifact )               = $this->prospective_proof( $release_identity, $expected_tag, false );
+			unset( $artifact );
 			$this->assert_live();
 			return $result->to_array();
 		} catch ( ReleaseFailure $failure ) {
@@ -667,8 +669,13 @@ final class ReleaseCustodyService {
 		try {
 			$data = $this->unpack_envelope( $raw, 'resolve' );
 		} catch ( ReleaseFailure $failure ) {
-			if ( $throw_invalid_argument && 'invalid_release' === $failure->release_code ) {
-				throw new InvalidArgumentException( 'The release input is invalid.' );
+			if (
+				$throw_invalid_argument
+				&& 'invalid_release' === $failure->release_code
+				&& str_starts_with( $this->binding['source_identity'], 'builtin:' )
+			) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Chains the internal ReleaseFailure object as $previous, not HTML output.
+				throw new InvalidArgumentException( 'The release input is invalid.', 0, $failure );
 			}
 			throw $failure;
 		}
