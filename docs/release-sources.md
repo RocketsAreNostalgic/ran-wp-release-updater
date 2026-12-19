@@ -76,7 +76,7 @@ Two-part stable tags such as `v1.3` are listed as version `1.3.0` (matching head
 - **`not_modified`:** `bool` (`true` on HTTP `304`, with empty `candidates` and `diagnostics: null`).
 - **`rate_limit`:** `['limited' => false, 'remaining' => ?int, 'reset_at' => ?int, 'retry_after' => 0]`.
 - **`search_exhausted`:** `bool` (`true` if more releases existed beyond the bounded scan).
-- **`diagnostics`:** Skipped-release report—`null` on `304` or if more than 40 records were scanned; otherwise `scanned_count` (0–40), `dropped_count` (0–40), `drops` (up to 8 `['release_identity' => ?string, 'tag' => ?string, 'reason' => string]` samples in scan order), and `truncated` (`bool`). Duplicates and valid entries beyond the 8-item cap aren't drops. See [Listing drop reasons](failure-codes.md#listing-drop-reasons).
+- **`diagnostics`:** Skipped-release report: `null` on `304`, or `scanned_count` (`int`), `dropped_count` (`0` to `scanned_count`), `drops` (up to 8 `['release_identity' => ?string, 'tag' => ?string, 'reason' => string]` samples in scan order), and `truncated` (`bool`, `true` when `dropped_count > 8`). Duplicates and valid entries beyond the 8-item cap aren't drops. See [Listing drop reasons](failure-codes.md#listing-drop-reasons).
 
 ### What `inspect()` returns in `value`
 
@@ -121,54 +121,23 @@ if (!$acquisition['ok']) {
 }
 
 $artifact = $acquisition['value']['artifact'];
-$facts = $acquisition['value']['inspection'];
-$created_application_copy = false;
 
 try {
-    $artifact->inspect(static function (string $path) use ($application_owned_path, $facts, &$created_application_copy): void {
-        $input = fopen($path, 'rb');
-        if (false === $input) {
-            throw new \RuntimeException('Unable to open verified artifact.');
-        }
+    $artifact->copy_to($application_owned_path);
+} finally {
+    $discarded = $artifact->discard();
+}
 
-        $output = fopen($application_owned_path, 'xb');
-        if (false === $output) {
-            fclose($input);
-            throw new \RuntimeException('Unable to create application copy.');
-        }
-        $created_application_copy = true;
-
-        try {
-            stream_copy_to_stream($input, $output, $facts['artifact_size']);
-        } finally {
-            fclose($input);
-            fclose($output);
-        }
-
-        if (hash_file('sha256', $application_owned_path) !== $facts['artifact_sha256']) {
-            throw new \RuntimeException('Application copy did not preserve the verified digest.');
-        }
-    });
-
-    if (!$artifact->discard()) {
-        throw new \RuntimeException('Updater-owned artifact cleanup failed.');
-    }
-} catch (\Throwable $failure) {
-    try {
-        $artifact->discard();
-    } catch (\Throwable) {
-        // Preserve the primary failure.
-    }
-    if ($created_application_copy) {
-        @unlink($application_owned_path);
-    }
-    throw $failure;
+if (!$discarded) {
+    throw new \RuntimeException('Updater-owned artifact cleanup failed.');
 }
 ```
 
-Opening your destination with `xb` refuses to overwrite an existing file, and error cleanup deletes it only if this call created it. To verify it worked, confirm `$acquisition['ok'] === true`, `$artifact->discard() === true`, and `hash_file('sha256', $application_owned_path) === $facts['artifact_sha256']`.
+`copy_to()` never overwrites anything. It refuses a path that already exists, including a symlink, and checks the copy's size and SHA-256 before it returns. It also tries to limit the copy to PHP's own account (`0600`), but some hosts don't allow that. If it fails, it removes only the file it created.
 
-The artifact object exposes four methods: `inspect(callable $fn)`, `discard(): bool`, `sha256(): string`, and `size(): int`. It can't be cloned or serialized. **Never save, rename, or modify `$path` outside `inspect()`.** Guard failures throw `RuntimeException` with code `1001` (file changed or unavailable), `1002` (runtime unavailable), or `1003` (artifact already busy).
+An empty path, or one with a NUL byte or a stream wrapper such as `https://`, throws `InvalidArgumentException`. Everything else throws `RuntimeException`. The temporary file stays until you call `discard()`.
+
+The `RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact` object exposes five methods: `copy_to(string $destination): void`, `inspect(callable $fn)`, `discard(): bool`, `sha256(): string`, and `size(): int`. It can't be cloned or serialized. **Never save, rename, or modify `$path` outside `inspect()`.** Guard failures throw `RuntimeException` with `TemporaryArtifact::ERROR_UNAVAILABLE`, `TemporaryArtifact::ERROR_RUNTIME_UNAVAILABLE`, or `TemporaryArtifact::ERROR_BUSY`; see [Artifact exception codes](failure-codes.md#artifact-exception-codes).
 
 Treat `cleanup_status: 'failed'` or `$artifact->discard() === false` as an operational fault—the updater couldn't confirm its temporary file was removed.
 

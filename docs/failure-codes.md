@@ -70,7 +70,7 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `activation_boundary_missed` | First bootstrap loaded after `after_setup_theme` already ran. | Require `bootstrap.php` before `plugins_loaded`. |
-| `candidate_invalid` | A bundled copy of the library is damaged or incomplete (in `$registrar->diagnostics()`). | Reinstall the plugin that bundles it. Listen to `ran_wp_release_updater_runtime_failed_v1` for the reason. |
+| `runtime_candidate_invalid` | A bundled copy of the library is damaged or incomplete (in `$registrar->diagnostics()`). | Reinstall the plugin that bundles it. Listen to `ran_wp_release_updater_runtime_failed_v1` for the reason. |
 | `late_candidate_rejected` | Another copy registered after runtime selection finished. | Load all bundled copies before `after_setup_theme`. |
 | `runtime_environment_invalid` | Current PHP or WordPress version or network ID couldn't be validated. | Check `$wp_version` and PHP runtime configuration. |
 | `runtime_selection_inactive` | No bundled copy matched this site's PHP/WordPress floor, or same-version copies had different revisions. | Update bundled copies so compatible, matching versions ship together. |
@@ -82,7 +82,7 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 
 ## Native update checks and candidate validation
 
-Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`, `refresh_target_v1`, and `check_completed_v1`/`v2`.
+Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`, `refresh_target_v1`, and `check_completed_v1`. The [installed-package codes](#installed-package-location-and-header-failures) and `runtime_liveness_lost` can appear here too.
 
 | Code / reason | Meaning | What to do |
 | --- | --- | --- |
@@ -90,18 +90,24 @@ Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`,
 | `newer_release_observed` | Read-only check found a newer manually eligible release (not offered). | Offer or install explicitly if desired. |
 | `no_candidates` | Listing succeeded and found no eligible releases. | Publish a valid release. |
 | `no_newer_candidate` | Listing succeeded; no release is newer than installed. | Site is up to date. |
-| `candidate_rejected` | One or more newer candidates failed inspection or admission. | Check `candidate_validation_code` and `rejections` on `check_completed_v2`. |
-| `candidate_not_eligible` | Release lacks required manual assurance facts (or failed admission in exact install). | Ensure `assurance_facts` meet manual rules and check your admission callback. |
+| `candidate_rejected` | One or more newer candidates failed inspection or admission. | Check `candidate_validation_code`, and `rejections` on `check_completed_v1`. |
 | `policy_disabled` | Target policy is `'disabled'`. | Switch policy to `'manual'` or `'automatic'`, or use `check_releases_v1`. |
 | `policy_forced_off` | Target policy is `'forced-off'`. | Change site policy to enable checks or updates. |
 | `discovery_not_admitted` | Discovery skipped before listing. | Check target state and policy. |
-| `filesystem_unavailable` | WordPress isn't using the `direct` filesystem method. | Enable `direct` filesystem access on the host. |
+| `filesystem_unsupported` | WordPress isn't using the `direct` filesystem method. | Enable `direct` filesystem access on the host. |
 | `runtime_identity_invalid` | Installed version or `Update URI` passed by WordPress didn't match the target. | Check the installed plugin/theme headers. |
-| `release_list_failed` | Release listing failed (network, auth, rate limit, or incomplete scan). | Check `check_completed_v2` `fault` for the exact cause. |
+| `rate_limited` | Release host limited the request. | Wait, then try again. `fault['retry_after']` on `check_completed_v1` says how many seconds, when the host gives a time. |
+| `credential_unavailable` | `credentials` callback threw or returned something that isn't a token. | Fix the callback or the token. |
+| `repository_access_unavailable` | Release host refused access to the repository, or it doesn't exist. | Check the token's access and the repository name. |
+| `repository_identity_changed` | Live repository ID no longer matches `repository_id`. | Stop; check whether the repository was moved or replaced. |
+| `plan_feature_unavailable` | Release host returned HTTP `402`. | Check your release host plan. |
+| `search_exhausted` | The search reached its limit without finding an eligible release. | This doesn't mean the package is up to date. Offer or install a chosen release instead. |
+| `not_modified` | Release host says nothing changed since the last check (`status: 'skipped'`). | No action needed. |
+| `release_list_failed` | Release listing failed for another reason, such as a network error. | Check `fault` on `check_completed_v1` for the cause. |
 | `candidate_list_invalid` | Provider returned a malformed or oversized (>8) candidate list. | Fix custom `list_releases()` output. |
-| `candidate_invalid` | Candidate lacked valid identity, tag, or version. | Fix release tag or custom source metadata. |
+| `candidate_invalid` | Candidate lacked valid identity, tag, or version, or the list itself was invalid. | Fix release tag or custom source metadata. |
 | `candidate_not_newer` | Candidate version is same as or older than installed. | Normal for older releases; use exact offer/install to downgrade. |
-| `candidate_inspection_failed` | Resolving candidate metadata failed. | Check `check_completed_v2` `fault` or `rejections`. |
+| `candidate_inspection_failed` | Resolving candidate metadata failed. | Check `fault` or `rejections` on `check_completed_v1`. |
 | `candidate_admission_rejected` | Your `with_descriptor_admission()` callback didn't return `true`. | Check your admission callback rules. |
 | `candidate_descriptor_mismatch` | Resolved release didn't match the listed `release_identity`, `tag`, or `version`. | Ensure `list_releases()` and `resolve_release()` agree. |
 | `candidate_validation_failed` | Archive verification failed during validation. | Inspect archive or check `rejections`. |
@@ -110,7 +116,7 @@ Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`,
 | `runtime_busy` | Native install is already running for this target. | Retry after the install completes. |
 | `unexpected_failure` | Unclassified error during check or install. | Check error logs and retry. |
 
-`check_completed_v2` also passes underlying causes directly in `reason` and `fault['code']`: `rate_limited`, `repository_access_unavailable`, `credential_unavailable`, `repository_identity_changed`, `plan_feature_unavailable`, `runtime_unavailable`, `operation_failed`, `search_exhausted`, and `not_modified` (with `status: 'skipped'`). Of these, `repository_identity_changed` and `plan_feature_unavailable` also appear as the `reason` in `check_completed_v1` and in the two check reports.
+When `reason` is `release_list_failed` or `candidate_inspection_failed` in a report, `check_completed_v1` gives the cause instead, in both `reason` and `fault['code']`. It's usually `operation_failed` or `runtime_unavailable`.
 
 ## Native install and `WP_Error` codes
 
@@ -122,15 +128,15 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | --- | --- | --- |
 | `policy_blocked` | Target policy is `'disabled'` or `'forced-off'`. | Change policy before updating. |
 | `runtime_liveness_lost` | Runtime or `with_operation_guard()` became inactive, or mutation `begin()` failed. | Re-establish authority and retry in a fresh request. |
-| `binding_fence_lost` | Couldn't acquire, keep, or verify WordPress's `auto_updater.lock`. | Wait for the competing update to finish and retry. |
+| `binding_fence_lost` | Couldn't acquire, keep, or verify WordPress's `auto_updater.lock`. An earlier `upgrader_pre_download` `WP_Error` comes back unchanged instead. | Wait for the competing update to finish and retry. |
 | `target_is_working_copy` | Target folder contains `.git`, `.svn`, `.hg`, or `.bzr`. | Update via version control; release updates refuse working copies. |
 | `runtime_package_identity_invalid` | Installed package path, version, or `Update URI` no longer matches. | Check installed headers and files. |
 | `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` changed. | Refresh release details and have the operator confirm again. |
 | `descriptor_admission_rejected` | `with_descriptor_admission()` refused the release. | Check your admission policy. |
-| `unverified_pre_download` | Pre-download check failed (`reason`: `filesystem_unavailable`, `download_token_invalid`, `descriptor_admission_rejected`, `download_version_not_admitted`, `candidate_not_eligible`, `exact_token_unexpected`, `runtime_liveness_lost`). | Refresh updates and retry from a fresh offer. |
+| `unverified_pre_download` | Pre-download check failed (`reason`: `filesystem_unsupported`, `download_token_invalid`, `descriptor_admission_rejected`, `download_version_not_admitted`, `candidate_not_eligible`, `exact_token_unexpected`, `runtime_liveness_lost`). | Refresh updates and retry from a fresh offer. |
 | `unverified_pre_download_result` | Another `upgrader_pre_download` filter returned an unexpected value. | Check conflicting plugins hooking `upgrader_pre_download`. |
 | `acquisition_failed` | Couldn't inspect, download, or copy the ZIP (`reason` may be a transport/HTTP fault or `temp_unwritable`). | Check host connectivity, credentials, and temp directory permissions. |
-| `remote_release_changed` | Release metadata or asset changed after it was offered. | Refresh updates to inspect the updated release. |
+| `release_changed` | Release metadata or asset changed after it was offered. | Refresh updates to inspect the updated release. |
 | `download_digest_mismatch` | Downloaded bytes didn't match the expected SHA-256 digest. | Retry; if persistent, check the published asset. |
 | `download_size_mismatch` | Downloaded byte count didn't match expected size. | Retry; if persistent, check the release host. |
 | `acquisition_identity_invalid` | Acquired archive failed validation or changed before custody copy. | Check archive validity or retry. |
@@ -140,7 +146,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | `unverified_install_result` | WordPress returned an error (`reason: 'core_install_error'`, check `wordpress_code`) or missing result (`install_result_missing`). | Inspect `wordpress_code` and filesystem permissions. |
 | `outcome_uncertain` | WordPress ran, but final post-install or cleanup checks couldn't prove success. | Inspect the installed package on disk before retrying. |
 | `plan_feature_unavailable` | Release host returned HTTP `402` (plan feature unavailable). | Check your release host plan. |
-| `cleanup_incomplete` | Emitted on `operation_failed_v1` (`stage: 'cleanup'`) when a temp archive couldn't be removed. | Check temp directory permissions and remove stray files. |
+| `cleanup_failed` | Emitted on `operation_failed_v1` (`stage: 'cleanup'`) when a temp archive couldn't be removed. | Check temp directory permissions and remove stray files. |
 | `lease_release_failed` | Emitted on `operation_failed_v1` (`stage: 'cleanup'`) when `auto_updater.lock` couldn't be released. | Check database health and lock option state. |
 
 ### Archive validation codes
@@ -167,19 +173,20 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 
 ## Exact-offer and exact-install codes
 
-Returned by `ran_wp_release_updater_offer_release_v1`, `ran_wp_release_updater_install_exact_release_v1`, and `ran_wp_release_updater_install_confirmed_release_v1` (alongside policy, `installed_*`, `candidate_*`, `archive_*`, `target_is_working_copy`, `filesystem_unavailable`, `plan_feature_unavailable`, and `runtime_busy` codes above).
+Returned by `ran_wp_release_updater_offer_release_v1` and `ran_wp_release_updater_install_exact_release_v1`. They can also return the installed-package, check, install, and archive codes above.
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `release_authorized` | Exact release authorized for this request (`offer_release_v1`). | Run WordPress's upgrader in the same request. |
 | `update_completed` | Exact install succeeded and finalized (`status: 'installed'`). | Done. |
 | `release_older` | Release is older than installed and `$older_intended` wasn't literal `true`. | Confirm downgrade with the operator, then pass `true`. |
-| `release_invalid` | Invalid `release_identity`, `tag`, three-part `expected_version`, or uncomparable version. | Pass valid values from the same listing entry. |
+| `invalid_release` | Invalid `release_identity`, `tag`, three-part `expected_version`, or uncomparable version. | Pass valid values from the same listing entry. |
+| `candidate_not_eligible` | Your admission callback refused the release during an exact install. Checks and offers report `candidate_admission_rejected` instead. | Check what your callback returned. |
 | `release_unavailable` | Release couldn't be resolved or bound. | Refresh the release list and verify the release still exists. |
-| `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` didn't match. | Re-inspect and have the operator confirm again. |
+| `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` was missing or didn't match. | Re-inspect and have the operator confirm again. |
 | `wordpress_unavailable` | Required WordPress upgrader/skin classes aren't loaded. | Require `wp-admin/includes/file.php` and `class-wp-upgrader.php` first. |
 | `backup_restore_pending` | WordPress scheduled temporary backup restoration at shutdown (`status: 'pending'`). | Wait for shutdown; verify package state on the next request. |
-| `archive_cleanup_failed` | Install ran, but private archive cleanup failed. | Inspect `finalization['commit']` and clean temp storage. |
+| `cleanup_failed` | The updater couldn't remove its temporary ZIP. | Inspect `finalization['commit']` and clean temp storage. |
 | `host_completion_failed` | Your `complete()` mutation callback threw. | Inspect `finalization['commit']` and reconcile your host marker. |
 | `lease_release_failed` | Standalone `auto_updater.lock` couldn't be released. | Check database health and lock option state. |
 | `install_commit_failed` | Commit step didn't complete synchronously. | Verify the installed package before retrying. |
@@ -195,14 +202,14 @@ Success codes: `releases_listed`, `releases_not_modified`, `release_inspected`, 
 | `invalid_configuration` | Invalid `releases()` arguments or `list()` `$conditional` array. | Fix configuration or conditional header format. |
 | `invalid_release` | Invalid `release_id`, `expected_tag`, or malformed non-null `expected_fingerprint`. | Pass valid values from `list()` / `inspect()`, or `null` for one-shot acquire. |
 | `runtime_not_ready` | Called before `after_setup_theme` finished. | Call operations on `init` or later. |
-| `runtime_unavailable` | Runtime is inactive, displaced, or `operation_guard` refused. | Stop retrying on this source handle. |
-| `provider_unavailable` | Unknown `provider` without `with_release_source()`. | Use `'github'` or bind a custom source. |
+| `runtime_unavailable` | Runtime is inactive, displaced, or hit an unexpected error, or `operation_guard` refused. | Try once more. If it fails again, stop for this request. |
+| `unsupported_provider` | Unknown `provider` without `with_release_source()`. | Use `'github'` or bind a custom source. |
 | `filesystem_unsupported` | `inspect()` or `acquire()` called without `direct` filesystem access. | Requires `direct` filesystem method. |
 | `credential_unavailable` | `credentials` callback or `download.authorize` threw or returned invalid headers/token. | Fix credential callback or token format. |
 | `repository_access_unavailable` | Release host returned HTTP `401`, `403`, or `404` on repository access. | Verify token scopes and repository access. |
 | `repository_identity_changed` | Live repository ID no longer matches `repository_id`. | Stop; verify repository wasn't renamed, moved, or swapped. |
 | `release_unavailable` | Release, commit, or asset wasn't found. | Refresh the listing or choose another release. |
-| `package_incompatible` | Release or ZIP violated the package contract. | Inspect `$result['rejections']` to see exact reasons below. |
+| `package_incompatible` | Release or ZIP violated the package contract. | Read `$result['rejections']` for the exact reasons, listed below. |
 | `rate_limited` | Release host rate-limited the request (`retry_after`: `1`–`86400` seconds or `null`). | Wait before retrying; pass conditional headers when listing. |
 | `plan_feature_unavailable` | Release host returned HTTP `402`. | Check your release host plan. |
 | `operation_failed` | Network, malformed response, server error, or unclassified failure. | Retry with backoff or inspect host response. |
@@ -211,7 +218,7 @@ Success codes: `releases_listed`, `releases_not_modified`, `release_inspected`, 
 
 ### Rejection reasons
 
-Always returned in `$result['rejections']` on `package_incompatible` (`null` otherwise), and in `check_completed_v1`/`v2` without details.
+Returned in `$result['rejections']` with `package_incompatible` (and in `check_completed_v1`, without details).
 
 | Reason | `detail` | What to do |
 | --- | --- | --- |
@@ -229,7 +236,7 @@ Always returned in `$result['rejections']` on `package_incompatible` (`null` oth
 | `download_digest_mismatch` | `null` | Retry or re-upload the asset. |
 | `archive_unreadable`, `archive_encrypted`, `archive_entry_limit`, `archive_path_duplicate` | `null` | Rebuild a clean, unencrypted ZIP within limits. |
 | `archive_size_limit`, `archive_path_unsafe` | closed rule ID or `null` | Fix the ZIP entry or size rule named in `detail`. |
-| `archive_root_not_single` | `null` | Wrap files in exactly one top-level folder with no loose root files. |
+| `archive_root_mismatch` | `archive_empty`, `archive_root_multiple`, or `archive_root_loose_file` | Put every file in exactly one top-level folder. |
 | `no_package_header` | `null` | Add a valid plugin main file or theme `style.css` header. |
 | `package_type_mismatch` | `null` | Match `package_type` (`plugin` vs. `theme`) to the archive. |
 | `header_plugin_ambiguous` | `null` | Keep only one file with a `Plugin Name:` header at the root. |
@@ -255,7 +262,7 @@ Found in `$listing['value']['diagnostics']['drops'][*]['reason']`:
 
 ### Transport and provider fault reasons
 
-Found in `fault['reason']` on `check_completed_v2` and `operation_failed_v1`:
+Found in `fault['reason']` on `check_completed_v1` and `operation_failed_v1`:
 
 | Category | Reasons | What to do |
 | --- | --- | --- |
@@ -266,7 +273,15 @@ Found in `fault['reason']` on `check_completed_v2` and `operation_failed_v1`:
 
 ### Artifact exception codes
 
-`TemporaryArtifact::inspect()` throws a `RuntimeException` with code `1001` (file changed or unavailable), `1002` (selected runtime unavailable), or `1003` (artifact already busy inside `inspect()`). `discard()` throws only `1003`. Otherwise it returns `true` or `false`.
+`RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact` throws `RuntimeException` with these codes from `inspect()` and `copy_to()`:
+
+| Constant | Code | Meaning |
+| --- | --- | --- |
+| `TemporaryArtifact::ERROR_UNAVAILABLE` | `1001` | File changed or was discarded. |
+| `TemporaryArtifact::ERROR_RUNTIME_UNAVAILABLE` | `1002` | Selected runtime is unavailable. |
+| `TemporaryArtifact::ERROR_BUSY` | `1003` | Artifact is busy inside `inspect()`. |
+
+`discard()` throws only `TemporaryArtifact::ERROR_BUSY`; otherwise it returns `true` or `false`. `copy_to()` also throws `InvalidArgumentException` for invalid paths and `RuntimeException` (code `0`) for existing files, symlinks, or copy and digest failures.
 
 ## Runtime failure hook reasons
 
@@ -275,7 +290,7 @@ Emitted on `ran_wp_release_updater_runtime_failed_v1` (`stage`, `code`, `reason`
 | Stage | Closed reasons | Bounded `detail` |
 | --- | --- | --- |
 | `bootstrap` | `candidate_unreadable`, `symlink_in_runtime`, `manifest_json_invalid`, `manifest_keys_invalid`, `package_revision_invalid`, `runtime_file_invalid`, `runtime_protocol_mismatch`, `manifest_version_invalid`, `candidate_files_missing`, `broker_origin_invalid`, `broker_abi_incompatible`, `broker_protocol_check_failed`, `symbol_conflict` | Protocol mismatch string, manifest version field name, or `null`. |
-| `candidate_registration` | `candidate_filename_invalid`, `candidate_unreadable`, `symlink_in_runtime`, `manifest_json_invalid`, `manifest_keys_invalid`, `package_revision_invalid`, `runtime_file_invalid`, `runtime_protocol_mismatch`, `manifest_version_invalid`, `candidate_files_missing`, `late_candidate_rejected`, `activation_boundary_missed`, `candidate_invalid` | Protocol mismatch string, manifest version field name, or `null`. |
+| `candidate_registration` | `candidate_filename_invalid`, `candidate_unreadable`, `symlink_in_runtime`, `manifest_json_invalid`, `manifest_keys_invalid`, `package_revision_invalid`, `runtime_file_invalid`, `runtime_protocol_mismatch`, `manifest_version_invalid`, `candidate_files_missing`, `late_candidate_rejected`, `activation_boundary_missed`, `runtime_candidate_invalid` | Protocol mismatch string, manifest version field name, or `null`. |
 | `runtime_selection` | `environment_keys_invalid`, `runtime_protocol_mismatch`, `php_version_invalid`, `wp_version_invalid`, `no_candidates`, `php_floor_unmet`, `wp_floor_unmet`, `environment_floors_unmet`, `revision_conflict`, `runtime_environment_invalid`, `runtime_selection_inactive` | `php <v>, required <floor>`, `wp <v>, required <floor>`, `version <v>`, protocol mismatch string, or `null`. |
 | `runtime_load` | `symlink_in_runtime`, `candidate_unreadable`, `runtime_file_invalid`, `symbol_conflict`, `runtime_parse_error`, `runtime_fatal_error`, `runtime_load_threw` | Screened short exception class name or `null`. |
 | `runtime_handoff` | `broker_replaced`, `handoff_ownership_invalid`, `handoff_abi_invalid`, `boot_threw`, `boot_result_invalid`, `target_result_invalid`, `target_handle_ownership_invalid`, `target_handle_abi_invalid`, `target_status_invalid`, `target_diagnostics_invalid`, `release_source_threw`, `release_source_result_invalid`, `release_source_ownership_invalid` | Screened short exception class name or `null`. |
@@ -286,5 +301,5 @@ Emitted on `ran_wp_release_updater_runtime_failed_v1` (`stage`, `code`, `reason`
 
 - [Integrating the release updater](integration.md): check target status and fix common setup blockers.
 - [Using another release host](other-hosts.md): return valid envelopes from custom release sources.
-- [Release-source API](release-sources.md): handle failure envelopes and opt-in rejection reasons.
+- [Release-source API](release-sources.md): handle failures and rejection reasons.
 - [Controlling updates from a manager plugin](controlling-updates.md): observe check, operation, and runtime failure hooks.

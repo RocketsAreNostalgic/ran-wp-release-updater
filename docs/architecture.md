@@ -100,13 +100,13 @@ Different package versions are therefore expected to coexist. A newer copy can b
 
 This mechanism lets downstream plugins/themes update the dependency independently while preventing separate bundled versions from competing for WordPress lifecycle authority.
 
-## `ran/updater-support`
+## `rocketsarenostalgic/updater-support`
 
-The release updater uses `ran/updater-support` differently from the branch updater.
+The release updater uses `rocketsarenostalgic/updater-support` differently from the branch updater.
 
 During development/build, shared archive-safety primitives come from the Composer dependency. The release package then generates/reviews a namespace-scoped copy inside its sealed runtime. The distributed runtime therefore does not depend on another production Composer package being loaded in the WordPress request.
 
-The branch updater can use `ran/updater-support` as an ordinary production dependency. This difference reflects their loading/trust models and is not dependency drift that should be normalized away.
+The branch updater can use `rocketsarenostalgic/updater-support` as an ordinary production dependency. This difference reflects their loading/trust models and is not dependency drift that should be normalized away.
 
 Folder-name comparison uses the shared `PackageDirectory` methods (`installed_folder_matches`, `collision_key`, `names_collide`) wherever this package compares folder names. It has no such comparison today, and these places stay exact or outside the folder rule on purpose:
 
@@ -117,7 +117,7 @@ Shared support is appropriate only for stable, non-trivial correctness/security 
 
 ## Relationship to the branch updater
 
-`rocketsarenostalgic/wp-release-updater` and `ran/wp-branch-updater` share security vocabulary and some low-level archive rules, but they solve different product problems.
+`rocketsarenostalgic/wp-release-updater` and `rocketsarenostalgic/wp-branch-updater` share security vocabulary and some low-level archive rules, but they solve different product problems.
 
 | Release updater | Branch updater |
 | --- | --- |
