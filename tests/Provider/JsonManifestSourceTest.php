@@ -495,6 +495,55 @@ final class JsonManifestSourceTest extends TestCase {
 		self::assertSame( 'credential_unavailable', $result['fail_4090_c'] );
 	}
 
+	public function test_json_manifest_fails_closed_when_directory_and_preserves_magic_call_case(): void {
+		$result = $this->run_subprocess(
+			<<<'PHP'
+			// Copy bootstrap.php + runtime files into a temp copy where json-manifest.php is a directory.
+			$bad_copy = $TMP . '/bad-copy';
+			mkdir($bad_copy . '/src/Runtime', 0700, true);
+			copy($REPO . '/bootstrap.php', $bad_copy . '/bootstrap.php');
+			copy($REPO . '/runtime.php', $bad_copy . '/runtime.php');
+			copy($REPO . '/runtime-copy.json', $bad_copy . '/runtime-copy.json');
+			foreach (['RequestBroker.php', 'RuntimeCopySelector.php', 'RequestProtocolValidator.php', 'SelectedRuntimeState.php'] as $rt) {
+				copy($REPO . '/src/Runtime/' . $rt, $bad_copy . '/src/Runtime/' . $rt);
+			}
+			mkdir($bad_copy . '/json-manifest.php', 0700, true);
+
+			$bad_reg    = require $bad_copy . '/bootstrap.php';
+			$bad_handle = $bad_reg->json_manifest('https://releases.example.com/acme/dir-demo/releases.json')
+				->releases('plugin', 'acme/dir-demo', 'pkg-dir-demo');
+			$bad_list   = $bad_handle->list();
+
+			// Verify __call objects preserve method-name casing ([$magic, 'Foo'] != [$magic, 'foo']).
+			$magic = new class () {
+				/** @param list<mixed> $args */
+				public function __call(string $name, array $args): string {
+					return 'tok-' . $name;
+				}
+			};
+			$good_reg  = require $REPO . '/bootstrap.php';
+			$rm        = new ReflectionMethod($good_reg, 'memoize_callable');
+			$c_upper   = $rm->invoke(null, [$magic, 'Foo']);
+			$c_lower   = $rm->invoke(null, [$magic, 'foo']);
+			$c_upper_2 = $rm->invoke(null, [$magic, 'Foo']);
+
+			echo json_encode([
+				'bad_ok'      => $bad_list['ok'],
+				'upper_val'   => $c_upper(),
+				'lower_val'   => $c_lower(),
+				'same_upper'  => $c_upper === $c_upper_2,
+				'diff_case'   => $c_upper !== $c_lower,
+			], JSON_THROW_ON_ERROR);
+			PHP
+		);
+
+		self::assertFalse( $result['bad_ok'] );
+		self::assertSame( 'tok-Foo', $result['upper_val'] );
+		self::assertSame( 'tok-foo', $result['lower_val'] );
+		self::assertTrue( $result['same_upper'] );
+		self::assertTrue( $result['diff_case'] );
+	}
+
 	/** @return array<string,mixed> */
 	private function run_subprocess( string $body ): array {
 		$repo    = dirname( __DIR__, 2 );

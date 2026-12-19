@@ -750,6 +750,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			$real_root                       = realpath( $this->package_root );
 			$real_file                       = realpath( $file );
 			if ( ! is_string( $real_root ) || ! is_string( $real_file ) || is_link( $file )
+				|| ! is_file( $real_file ) || ! is_readable( $real_file )
 				|| $real_file !== $real_root . DIRECTORY_SEPARATOR . 'json-manifest.php' ) {
 				return $registrar;
 			}
@@ -797,7 +798,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				return Closure::fromCallable( $cb );
 			}
 			$target = $cb[0];
-			$method = strtolower( $cb[1] );
+			$method = method_exists( $target, $cb[1] ) ? strtolower( $cb[1] ) : $cb[1];
 			if ( is_object( $target ) ) {
 				$objs ??= new WeakMap();
 				$map    = $objs[ $target ] ?? array();
