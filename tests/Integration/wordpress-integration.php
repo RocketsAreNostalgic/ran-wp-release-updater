@@ -1397,7 +1397,6 @@ function ran_wp_release_updater_test_installed_multi_consumer( string $source, s
 	$arguments = array_merge( $wp_command, array( '--path=' . $site ) );
 	$observer  = __DIR__ . '/wordpress-integration/multi-consumer.php';
 
-	ran_wp_release_updater_test_make_directory( $site . '/wp-content/mu-plugins' );
 	ran_wp_release_updater_test_write_file(
 		$site . '/wp-content/mu-plugins/multi-consumer-observer.php',
 		"<?php\n\$GLOBALS['ran_multi_runtime_failures'] = array();\nadd_action(\n\t'ran_wp_release_updater_runtime_failed_v1',\n\tstatic function ( mixed \$event ): void {\n\t\tif ( is_array( \$event ) ) {\n\t\t\t\$GLOBALS['ran_multi_runtime_failures'][] = \$event;\n\t\t}\n\t}\n);\n"
@@ -1425,72 +1424,80 @@ function ran_wp_release_updater_test_installed_multi_consumer( string $source, s
 	}
 	ran_wp_release_updater_test_verify_runtime( $historical, 11 );
 
-	$run_case = static function ( string $scenario_case, string $mode, string $winner, array $slugs, int $candidates, string $failure_code = '' ) use ( $arguments, $site, $base, $observer, &$proofs ): void {
+	$run_case = static function ( string $scenario_case, string $mode, string $winner, array $slugs, int $candidates, string $expected_version = '', string $failure_code = '' ) use ( $arguments, $site, $base, $observer, &$proofs ): void {
 		$output = $base . '/' . $scenario_case . '.json';
 		ran_wp_release_updater_test_command(
 			array_merge( $arguments, array( 'eval-file', $observer ) ),
 			$site,
 			'multi-consumer-' . $scenario_case,
 			array(
-				'RAN_UPDATER_MULTI_MODE'         => $mode,
-				'RAN_UPDATER_MULTI_OUTPUT'       => $output,
-				'RAN_UPDATER_MULTI_WINNER'       => $winner,
-				'RAN_UPDATER_MULTI_SLUGS'        => implode( ',', $slugs ),
-				'RAN_UPDATER_MULTI_CANDIDATES'   => (string) $candidates,
-				'RAN_UPDATER_MULTI_FAILURE_CODE' => $failure_code,
+				'RAN_UPDATER_MULTI_MODE'             => $mode,
+				'RAN_UPDATER_MULTI_OUTPUT'           => $output,
+				'RAN_UPDATER_MULTI_WINNER'           => $winner,
+				'RAN_UPDATER_MULTI_EXPECTED_VERSION' => $expected_version,
+				'RAN_UPDATER_MULTI_SLUGS'            => implode( ',', $slugs ),
+				'RAN_UPDATER_MULTI_CANDIDATES'       => (string) $candidates,
+				'RAN_UPDATER_MULTI_FAILURE_CODE'     => $failure_code,
 			)
 		);
 		$evidence                 = ran_wp_release_updater_test_read_json( $output );
 		$proofs[ $scenario_case ] = $evidence;
-		ran_wp_release_updater_test_require_fact( true === ( $evidence['pass'] ?? null ), 'Installed multi-consumer ' . $scenario_case . ' assertions failed.' );
+		$failed_list              = is_array( $evidence['failed_checks'] ?? null ) ? implode( ', ', array_map( 'strval', $evidence['failed_checks'] ) ) : 'unknown';
+		ran_wp_release_updater_test_require_fact( true === ( $evidence['pass'] ?? null ), 'Installed multi-consumer ' . $scenario_case . ' failed checks: ' . $failed_list );
 	};
 
 	// 1. Standalone two-copy coexistence without Booster: lower version loads first, higher wins.
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-alpha', '200000001', '1.0.0-beta.10' );
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-zeta', '200000003', '1.0.0-beta.20' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-alpha', 'ran-multi-zeta' ) ), $site, 'multi-activate-low-first' );
-	$run_case( 'low_first_no_booster', 'active', 'ran-multi-zeta', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+	$run_case( 'low_first_no_booster', 'active', 'ran-multi-zeta', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.20' );
 
 	// 2. Reverse load order without Booster: higher version loads first, higher wins.
 	$alpha_runtime = ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-alpha', '200000001', '1.0.0-beta.30' );
-	$run_case( 'high_first_no_booster', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+	$run_case( 'high_first_no_booster', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.30' );
 
-	// 3. Coexistence with a third host-style plugin carrying a lower version: standalone highest still wins.
+	// 3. Coexistence with a Booster-style third plugin carrying a lower version: standalone highest still wins.
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-booster-host', '200000002', '1.0.0-beta.5' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-booster-host' ) ), $site, 'multi-activate-host-lower' );
-	$run_case( 'with_booster_host_lower', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-booster-host', 'ran-multi-zeta' ), 3 );
+	$run_case( 'with_booster_host_lower', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-booster-host', 'ran-multi-zeta' ), 3, '1.0.0-beta.30' );
 
-	// 4. Host-style plugin carries highest version: host wins across all three targets.
+	// 4. Booster-style third plugin carries highest version: it wins across all three targets.
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-booster-host', '200000002', '1.0.0-beta.40' );
-	$run_case( 'with_booster_host_highest', 'active', 'ran-multi-booster-host', array( 'ran-multi-alpha', 'ran-multi-booster-host', 'ran-multi-zeta' ), 3 );
+	$run_case( 'with_booster_host_highest', 'active', 'ran-multi-booster-host', array( 'ran-multi-alpha', 'ran-multi-booster-host', 'ran-multi-zeta' ), 3, '1.0.0-beta.40' );
 
 	// 5. Deactivate then delete the highest-version winner: remaining highest takes over cleanly.
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-booster-host' ) ), $site, 'multi-deactivate-winner' );
-	$run_case( 'highest_deactivated', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+	$run_case( 'highest_deactivated', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.30' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'delete', 'ran-multi-booster-host' ) ), $site, 'multi-delete-winner' );
 	ran_wp_release_updater_test_require_fact( ! is_dir( $site . '/wp-content/plugins/ran-multi-booster-host' ), 'Deleted highest-version plugin directory still exists.' );
-	$run_case( 'highest_deleted', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+	$run_case( 'highest_deleted', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.30' );
 
-	// 6. Highest-version copy has a tampered runtime file: rejected, next valid copy serves both targets.
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local disposable fixture file for hash-tamper simulation.
-	$original_runtime = (string) file_get_contents( $alpha_runtime . '/runtime.php' );
-	ran_wp_release_updater_test_write_file( $alpha_runtime . '/runtime.php', $original_runtime . "\n// tampered\n" );
-	$run_case( 'highest_hash_tampered', 'active', 'ran-multi-zeta', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 1, 'runtime_candidate_invalid' );
-	ran_wp_release_updater_test_write_file( $alpha_runtime . '/runtime.php', $original_runtime );
+	// 6. Higher-version copy (ran-multi-zeta at beta.35) has an invalid runtime-copy.json manifest: rejected at request time, valid alpha (beta.30) serves both targets.
+	$zeta_runtime                           = ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-zeta', '200000003', '1.0.0-beta.35' );
+	$corrupted_manifest                     = ran_wp_release_updater_test_read_json( $zeta_runtime . '/runtime-copy.json' );
+	$corrupted_manifest['package_revision'] = 'invalid-not-sha256';
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write disposable corrupted manifest to prove request-time candidate rejection.
+	ran_wp_release_updater_test_write_file( $zeta_runtime . '/runtime-copy.json', json_encode( $corrupted_manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n" );
+	$run_case( 'highest_candidate_invalid', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 1, '1.0.0-beta.30', 'runtime_candidate_invalid' );
+	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-zeta', '200000003', '1.0.0-beta.20' );
 
-	// 7. Mid-request consumer replacement on disk: active request completes cleanly, next request elects updated version.
-	$run_case( 'mid_request_consumer_update', 'mid_request_update', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
+	// 7a. Completed mid-request replacement of winning copy (1.0.0-beta.30 -> 1.0.0-beta.35): active request completes, and next request elects beta.35 over zeta's beta.32 without reinstalling alpha.
+	$run_case( 'mid_request_completed_replacement', 'mid_request_completed_replacement', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.30' );
+	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-zeta', '200000003', '1.0.0-beta.32' );
+	$run_case( 'after_mid_request_consumer_update', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.35' );
+
+	// 7b. Missing-file mid-upgrade window (RequestBroker.php absent during check): fails closed with runtime_handoff_invalid across active targets.
+	$run_case( 'mid_request_missing_broker_fails_closed', 'mid_request_missing_broker', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.35' );
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-alpha', '200000001', '1.0.0-beta.35' );
-	$run_case( 'after_mid_request_consumer_update', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2 );
 
 	// 8. Protocol disagreement (14 vs verified historical 11) in both active_plugins load orders: fail closed.
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-legacy', '200000004', '1.0.0-beta.23', $historical );
 	// Order A: ran-multi-alpha (protocol 14) loads before ran-multi-legacy (protocol 11).
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-zeta' ) ), $site, 'multi-deactivate-zeta-for-conflict-a' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-legacy' ) ), $site, 'multi-activate-legacy-for-conflict-a' );
-	$run_case( 'protocol_conflict_current_first', 'conflict', '', array( 'ran-multi-alpha', 'ran-multi-legacy' ), 0, 'protocol_conflict_inactive' );
+	$run_case( 'protocol_conflict_current_first', 'conflict', '', array( 'ran-multi-alpha', 'ran-multi-legacy' ), 0, '', 'protocol_conflict_inactive' );
 	// Order B: ran-multi-legacy (protocol 11) loads before ran-multi-zeta (protocol 14).
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-alpha' ) ), $site, 'multi-deactivate-alpha-for-conflict-b' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-zeta' ) ), $site, 'multi-activate-zeta-for-conflict-b' );
-	$run_case( 'protocol_conflict_legacy_first', 'conflict', '', array( 'ran-multi-legacy', 'ran-multi-zeta' ), 0, 'protocol_conflict_inactive' );
+	$run_case( 'protocol_conflict_legacy_first', 'conflict', '', array( 'ran-multi-legacy', 'ran-multi-zeta' ), 0, '', 'protocol_conflict_inactive' );
 }
