@@ -987,6 +987,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$facts['artifact_identity'] = 'invalid-asset';
 			$invalid_descriptor         = IdentityDescriptor::create( $facts );
 
+			$digestless_facts = $descriptor->to_array();
+			unset( $digestless_facts['fingerprint'] );
+			$digestless_facts['artifact_sha256']                          = null;
+			$digestless_facts['artifact_size']                            = null;
+			$digestless_facts['commit_identity']                          = null;
+			$digestless_facts['assurance_facts']['trusted_digest_source'] = false;
+			$digestless_facts['assurance_facts']['exact_commit_identity'] = false;
+			$digestless_facts['assurance_facts']['publication_immutable'] = false;
+			$digestless_facts['assurance_facts']['provenance_verified']   = false;
+			$digestless_descriptor                                        = IdentityDescriptor::create( $digestless_facts );
+
 			$calls   = 0;
 			$service = $this->service(
 				$this->binding(),
@@ -1013,6 +1024,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			array(
 				static fn (): IdentityDescriptor => $adapter->inspect( 'not-a-release' ),
 				static fn (): TemporaryArtifact => $adapter->acquire( $invalid_descriptor ),
+				static fn (): TemporaryArtifact => $adapter->acquire( $digestless_descriptor ),
 				static fn (): ProspectiveReleaseInspection => $service->inspect_prospective( 'not-a-release' ),
 			) as $operation
 			) {

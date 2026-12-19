@@ -46,11 +46,11 @@ final class ReleaseDownloadTransport {
 		}
 		$origins          = self::normalize_origins( $value['allowed_origins'] ?? null );
 		$redirect_origins = null;
-		if ( array_key_exists( 'redirect_origins', $value ) && null !== $value['redirect_origins'] ) {
+		if ( array_key_exists( 'redirect_origins', $value ) ) {
 			$redirect_origins = self::normalize_origins( $value['redirect_origins'] );
 		}
 		$max_redirects = self::DEFAULT_MAX_REDIRECTS;
-		if ( array_key_exists( 'max_redirects', $value ) && null !== $value['max_redirects'] ) {
+		if ( array_key_exists( 'max_redirects', $value ) ) {
 			if ( ! is_int( $value['max_redirects'] ) || 0 > $value['max_redirects'] || self::DEFAULT_MAX_REDIRECTS < $value['max_redirects'] ) {
 				throw new ReleaseFailure( 'package_incompatible' );
 			}

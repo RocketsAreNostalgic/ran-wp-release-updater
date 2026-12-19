@@ -408,14 +408,13 @@ final class ReleaseCustodyService {
 		}
 		$has_source_diagnostics = array_key_exists( 'diagnostics', $envelope ) && null !== $envelope['diagnostics'];
 		$diagnostics            = $has_source_diagnostics
-			? self::normalize_source_diagnostics( $envelope['diagnostics'] )
+			? self::normalize_source_diagnostics( $envelope['diagnostics'], count( $raw_candidates ) )
 			: array(
 				'scanned_count' => 0,
 				'dropped_count' => 0,
 				'drops'         => array(),
 				'truncated'     => false,
 			);
-		$source_dropped         = $diagnostics['dropped_count'];
 		$candidates             = array();
 		$seen                   = array();
 		foreach ( $raw_candidates as $item ) {
@@ -441,9 +440,6 @@ final class ReleaseCustodyService {
 				$seen[ $candidate['release_identity'] ] = true;
 				$candidates[]                           = $candidate;
 			}
-		}
-		if ( $has_source_diagnostics ) {
-			$diagnostics['scanned_count'] = max( $diagnostics['scanned_count'], $source_dropped + count( $raw_candidates ) );
 		}
 
 		self::sort_listed_releases( $candidates );
@@ -832,43 +828,20 @@ final class ReleaseCustodyService {
 	}
 
 	/**
+	 * Validates source-supplied listing diagnostics strictly against ReleaseRejection's closed wire contract.
+	 *
 	 * @return array{scanned_count:int,dropped_count:int,drops:list<array{release_identity:?string,tag:?string,reason:string}>,truncated:bool}
 	 */
-	private static function normalize_source_diagnostics( mixed $raw ): array {
+	private static function normalize_source_diagnostics( mixed $raw, int $raw_candidate_count ): array {
 		if (
 			! is_array( $raw )
-			|| ! is_int( $raw['scanned_count'] ?? null )
-			|| 0 > $raw['scanned_count']
-			|| ! is_int( $raw['dropped_count'] ?? null )
-			|| 0 > $raw['dropped_count']
-			|| ! is_array( $raw['drops'] ?? null )
-			|| ! array_is_list( $raw['drops'] )
-			|| ! is_bool( $raw['truncated'] ?? null )
+			|| ! ReleaseRejection::valid_diagnostics( $raw )
+			|| $raw['scanned_count'] < $raw['dropped_count'] + $raw_candidate_count
 		) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
 		}
-		$drops     = array();
-		$truncated = $raw['truncated'];
-		foreach ( $raw['drops'] as $drop ) {
-			if ( ! is_array( $drop ) || ! is_string( $drop['reason'] ?? null ) ) {
-				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
-			}
-			if ( count( $drops ) < self::MAX_CANDIDATES ) {
-				$drops[] = ReleaseRejection::sample(
-					$drop['release_identity'] ?? null,
-					$drop['tag'] ?? null,
-					$drop['reason']
-				);
-			} else {
-				$truncated = true;
-			}
-		}
-		return array(
-			'scanned_count' => $raw['scanned_count'],
-			'dropped_count' => $raw['dropped_count'],
-			'drops'         => $drops,
-			'truncated'     => $truncated,
-		);
+		/** @var array{scanned_count:int,dropped_count:int,drops:list<array{release_identity:?string,tag:?string,reason:string}>,truncated:bool} $raw */
+		return $raw;
 	}
 
 	/** @return ListedRelease|null */

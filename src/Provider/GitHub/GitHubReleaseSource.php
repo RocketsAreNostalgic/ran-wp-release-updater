@@ -531,8 +531,34 @@ final class GitHubReleaseSource {
 		}
 		$locked_artifact_identity = null;
 		if ( null !== $locked_descriptor_facts ) {
-			$locked_artifact_identity = self::canonical_decimal( $locked_descriptor_facts['artifact_identity'] ?? null )
-				?? throw new InvalidArgumentException( 'The GitHub artifact identity is invalid.' );
+			$locked_release   = $locked_descriptor_facts['release_identity'] ?? null;
+			$locked_tag       = $locked_descriptor_facts['tag'] ?? null;
+			$locked_asset     = $locked_descriptor_facts['artifact_identity'] ?? null;
+			$locked_size      = $locked_descriptor_facts['artifact_size'] ?? null;
+			$locked_sha256    = $locked_descriptor_facts['artifact_sha256'] ?? null;
+			$locked_commit    = $locked_descriptor_facts['commit_identity'] ?? null;
+			$locked_assurance = $locked_descriptor_facts['assurance_facts'] ?? null;
+			$locked_decimal   = is_string( $locked_asset ) ? self::canonical_decimal( $locked_asset ) : null;
+			if (
+				! is_string( $locked_release )
+				|| ! hash_equals( $expected_release, $locked_release )
+				|| ( null !== $expected_tag && ( ! is_string( $locked_tag ) || ! hash_equals( $expected_tag, $locked_tag ) ) )
+				|| null === $locked_decimal
+				|| ! hash_equals( $locked_decimal, $locked_asset )
+				|| ! is_int( $locked_size )
+				|| 1 > $locked_size
+				|| $locked_size > $this->maximum_artifact_bytes
+				|| ! is_string( $locked_sha256 )
+				|| 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $locked_sha256 )
+				|| ! is_string( $locked_commit )
+				|| 1 !== preg_match( '/\A[a-f0-9]{40}\z/D', $locked_commit )
+				|| ! is_array( $locked_assurance )
+				|| true !== ( $locked_assurance['trusted_digest_source'] ?? false )
+				|| true !== ( $locked_assurance['exact_commit_identity'] ?? false )
+			) {
+				throw new InvalidArgumentException( 'The locked GitHub release descriptor is invalid.' );
+			}
+			$locked_artifact_identity = $locked_decimal;
 		}
 
 		try {

@@ -102,11 +102,13 @@ final class SensitiveParameterContractTest extends TestCase {
 		$code = 'require ' . var_export( $bootstrap, true ) . ';'
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode a controlled non-secret sentinel literal for the isolated child script; this is not debug output.
 			. '$sentinel = ' . var_export( $sentinel, true ) . ';'
+			. 'function is_wp_error( mixed $v ): bool { unset( $v ); return false; }'
+			. 'function wp_http_validate_url( string $url ): string { return $url; }'
+			. 'function wp_tempnam( string $f = "" ): string { unset( $f ); $p = tempnam( sys_get_temp_dir(), "ran-sens-" ); chmod( $p, 0600 ); return $p; }'
+			. 'function wp_safe_remote_get( string $url, array $args ): array { unset( $url, $args ); throw new \\RuntimeException( "Forced stream transport fault" ); }'
 			. '$client = new \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubApiClient();'
 			. '$traces = array();'
-			. 'try {'
-			. '$client->request( "https://api.github.com/repos/owner/repository", $sentinel, array(), 65536 );'
-			. '} catch ( \\Throwable $exception ) {'
+			. '$collect = static function ( \\Throwable $exception ) use ( &$traces ): void {'
 			. 'for ( $current = $exception; null !== $current; $current = $current->getPrevious() ) {'
 			. '$traces[] = array('
 			. "'string' => \$current->getTraceAsString(),"
@@ -119,6 +121,29 @@ final class SensitiveParameterContractTest extends TestCase {
 			. '}, $current->getTrace() ),'
 			. ');'
 			. '}'
+			. '};'
+			. 'try {'
+			. '$client->request( "https://api.github.com/repos/owner/repository", $sentinel, array(), 65536 );'
+			. '} catch ( \\Throwable $exception ) {'
+			. '$collect( $exception );'
+			. '}'
+			. 'try {'
+			. '\\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::download_archive('
+			. '"release.zip", null, null,'
+			. 'array('
+			. '"url" => "https://api.github.com/repos/owner/repository/releases/assets/1",'
+			. '"allowed_origins" => array( "https://api.github.com" ),'
+			. '"redirect_origins" => null,'
+			. '"max_redirects" => 1,'
+			. '"headers" => array( "Accept" => "application/octet-stream" ),'
+			. '"authorize" => static fn ( string $u ): array => array( "Authorization" => "Bearer " . $sentinel ),'
+			. '),'
+			. '52428800,'
+			. 'static function (): void {},'
+			. 'null'
+			. ');'
+			. '} catch ( \\Throwable $exception ) {'
+			. '$collect( $exception );'
 			. '}'
 			. 'echo json_encode( $traces, JSON_THROW_ON_ERROR );';
 		$output = array();
@@ -154,6 +179,9 @@ final class SensitiveParameterContractTest extends TestCase {
 			array(
 				GitHubApiClient::class . '::send',
 				GitHubApiClient::class . '::request',
+				ReleaseDownloadTransport::class . '::send_stream_request',
+				ReleaseDownloadTransport::class . '::stream_download',
+				ReleaseDownloadTransport::class . '::download_archive',
 			) as $frame_name
 		) {
 			self::assertArrayHasKey( $frame_name, $seen_redacted_frames, 'Expected redacted SensitiveParameterValue argument in frame ' . $frame_name );

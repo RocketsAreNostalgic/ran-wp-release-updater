@@ -33,8 +33,8 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
  * @phpstan-type CheckFault array{code:string,reason:string,detail:?string,http_status:?int,retry_after:?int,reset_at:?int,remaining:?int,credential_present:?bool}
  */
 final class NativePackageUpdater {
-	private const LEGACY_TOKEN_PREFIX               = UpdateTransientMetadataCache::LEGACY_TOKEN_PREFIX;
-	private const METADATA_TOKEN_PREFIX             = UpdateTransientMetadataCache::METADATA_TOKEN_PREFIX;
+	private const LEGACY_TOKEN_PREFIX               = 'ran-wp-release-updater:v1:';
+	private const METADATA_TOKEN_PREFIX             = 'ran-wp-release-updater:metadata:v1:';
 	private const MAX_DIAGNOSTICS                   = 16;
 	private const CONFIGURATION_KEYS                = array( 'headers', 'installed_directory', 'installed_package_identity', 'policy', 'target_type', 'update_uri' );
 	private const HEADER_KEYS                       = array( 'Author', 'Description', 'Name', 'PluginURI', 'RequiresPHP', 'RequiresWP', 'UpdateURI', 'Version' );
