@@ -21,14 +21,26 @@ final class CanonicalUpdateUriTest extends TestCase {
 	 * @return array<string, array{string, string}>
 	 */
 	public static function canonical_uris(): array {
+		$prefix   = 'https://updates.example.test/';
+		$uri_500  = $prefix . str_repeat( 'a', CanonicalUpdateUri::MAX_URI_BYTES - strlen( $prefix ) );
+		$uri_499s = $prefix . str_repeat( 'b', CanonicalUpdateUri::MAX_URI_BYTES - strlen( $prefix ) - 1 );
+
 		return array(
-			'scheme and host case' => array(
+			'scheme and host case'         => array(
 				'HTTPS://Updates.Example.test/Release/Plugin',
 				'https://updates.example.test/Release/Plugin',
 			),
-			'one terminal slash'   => array(
+			'one terminal slash'           => array(
 				'https://updates.example.test/Release/Plugin/',
 				'https://updates.example.test/Release/Plugin',
+			),
+			'exact 500-byte ceiling'       => array(
+				$uri_500,
+				$uri_500,
+			),
+			'500-byte with terminal slash' => array(
+				$uri_499s . '/',
+				$uri_499s,
 			),
 		);
 	}
@@ -42,32 +54,38 @@ final class CanonicalUpdateUriTest extends TestCase {
 	 * @return array<string, array{string}>
 	 */
 	public static function invalid_uris(): array {
+		$prefix  = 'https://updates.example.test/';
+		$uri_501 = $prefix . str_repeat( 'a', CanonicalUpdateUri::MAX_URI_BYTES - strlen( $prefix ) + 1 );
+		$uri_500 = $prefix . str_repeat( 'b', CanonicalUpdateUri::MAX_URI_BYTES - strlen( $prefix ) );
+
 		return array(
-			'leading whitespace'     => array( ' https://updates.example.test/release' ),
-			'trailing whitespace'    => array( "https://updates.example.test/release\n" ),
-			'control byte'           => array( "https://updates.example.test/re\x01lease" ),
-			'non ascii'              => array( 'https://updates.example.test/rélease' ),
-			'backslash'              => array( 'https://updates.example.test\\release' ),
-			'relative'               => array( '/release' ),
-			'non https'              => array( 'http://updates.example.test/release' ),
-			'invalid host'           => array( 'https://-updates.example.test/release' ),
-			'idna host'              => array( 'https://xn--bcher-kva.example/release' ),
-			'ip literal'             => array( 'https://127.0.0.1/release' ),
-			'short ip literal'       => array( 'https://127.1/release' ),
-			'shorter ip literal'     => array( 'https://127.0.1/release' ),
-			'integer ip literal'     => array( 'https://2130706433/release' ),
-			'hexadecimal ip literal' => array( 'https://0x7f000001/release' ),
-			'trailing host dot'      => array( 'https://updates.example.test./release' ),
-			'userinfo'               => array( 'https://user@updates.example.test/release' ),
-			'port'                   => array( 'https://updates.example.test:443/release' ),
-			'query'                  => array( 'https://updates.example.test/release?channel=stable' ),
-			'fragment'               => array( 'https://updates.example.test/release#current' ),
-			'root path'              => array( 'https://updates.example.test/' ),
-			'missing path'           => array( 'https://updates.example.test' ),
-			'percent encoding'       => array( 'https://updates.example.test/re%6cease' ),
-			'empty interior segment' => array( 'https://updates.example.test/release//plugin' ),
-			'dot segment'            => array( 'https://updates.example.test/release/./plugin' ),
-			'dot dot segment'        => array( 'https://updates.example.test/release/../plugin' ),
+			'leading whitespace'        => array( ' https://updates.example.test/release' ),
+			'trailing whitespace'       => array( "https://updates.example.test/release\n" ),
+			'control byte'              => array( "https://updates.example.test/re\x01lease" ),
+			'non ascii'                 => array( 'https://updates.example.test/rélease' ),
+			'backslash'                 => array( 'https://updates.example.test\\release' ),
+			'relative'                  => array( '/release' ),
+			'non https'                 => array( 'http://updates.example.test/release' ),
+			'invalid host'              => array( 'https://-updates.example.test/release' ),
+			'idna host'                 => array( 'https://xn--bcher-kva.example/release' ),
+			'ip literal'                => array( 'https://127.0.0.1/release' ),
+			'short ip literal'          => array( 'https://127.1/release' ),
+			'shorter ip literal'        => array( 'https://127.0.1/release' ),
+			'integer ip literal'        => array( 'https://2130706433/release' ),
+			'hexadecimal ip literal'    => array( 'https://0x7f000001/release' ),
+			'trailing host dot'         => array( 'https://updates.example.test./release' ),
+			'userinfo'                  => array( 'https://user@updates.example.test/release' ),
+			'port'                      => array( 'https://updates.example.test:443/release' ),
+			'query'                     => array( 'https://updates.example.test/release?channel=stable' ),
+			'fragment'                  => array( 'https://updates.example.test/release#current' ),
+			'root path'                 => array( 'https://updates.example.test/' ),
+			'missing path'              => array( 'https://updates.example.test' ),
+			'percent encoding'          => array( 'https://updates.example.test/re%6cease' ),
+			'empty interior segment'    => array( 'https://updates.example.test/release//plugin' ),
+			'dot segment'               => array( 'https://updates.example.test/release/./plugin' ),
+			'dot dot segment'           => array( 'https://updates.example.test/release/../plugin' ),
+			'501 bytes exceeds ceiling' => array( $uri_501 ),
+			'501 bytes with slash'      => array( $uri_500 . '/' ),
 		);
 	}
 
