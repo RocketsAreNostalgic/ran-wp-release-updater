@@ -5381,12 +5381,16 @@ class Plugin_Upgrader {
 			$filtered = apply_filters( 'upgrader_install_package_result', $source, $extra );
 			return array( $plugin => $filtered );
 		}
+		if ( 'observer_throws_after_staging' === $GLOBALS['ran_exact_scenario'] ) {
+			$filtered = apply_filters( 'upgrader_install_package_result', new WP_Error( 'copy_failed', 'Copy failed.' ), $extra );
+			return array( $plugin => $filtered );
+		}
 		return array( $plugin => true );
 	}
 }
 
 $results = array();
-foreach ( array( 'working_copy_before_verify', 'liveness_before_verify', 'begin_mutation_refused', 'working_copy_after_begin' ) as $scenario ) {
+foreach ( array( 'working_copy_before_verify', 'liveness_before_verify', 'begin_mutation_refused', 'working_copy_after_begin', 'observer_throws_after_staging' ) as $scenario ) {
 	$GLOBALS['ran_exact_hooks']         = array();
 	$GLOBALS['ran_exact_scenario']      = $scenario;
 	$GLOBALS['ran_exact_live']          = true;
@@ -5477,26 +5481,47 @@ foreach ( array( 'working_copy_before_verify', 'liveness_before_verify', 'begin_
 		}
 	);
 	$updater->register();
-	$report = $updater->filter_install_exact_release(
-		null,
-		'plugin',
-		'package/package.php',
-		'release:2',
-		'v2.0.0',
-		'2.0.0',
-		false,
-		array(
-			'artifact_identity' => $args['descriptor']['artifact_identity'],
-			'artifact_sha256'   => $args['descriptor']['artifact_sha256'],
-			'installed_version' => '1.0.0',
-		)
-	);
-	$owned  = $GLOBALS['ran_exact_owned_archive'];
+	$expected_observer_error = null;
+	if ( 'observer_throws_after_staging' === $scenario ) {
+		$expected_observer_error = new RuntimeException( 'Exact install observer failure.' );
+		add_action(
+			'ran_wp_release_updater_operation_failed_v1',
+			static function () use ( $expected_observer_error ): void {
+				throw $expected_observer_error;
+			}
+		);
+	}
+	$observer_propagated = false;
+	$report              = null;
+	try {
+		$report = $updater->filter_install_exact_release(
+			null,
+			'plugin',
+			'package/package.php',
+			'release:2',
+			'v2.0.0',
+			'2.0.0',
+			false,
+			array(
+				'artifact_identity' => $args['descriptor']['artifact_identity'],
+				'artifact_sha256'   => $args['descriptor']['artifact_sha256'],
+				'installed_version' => '1.0.0',
+			)
+		);
+	} catch ( Throwable $caught ) {
+		$observer_propagated = ( $expected_observer_error === $caught );
+	}
+	$follow_up            = 'observer_throws_after_staging' === $scenario
+		? $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0', false, null )
+		: null;
+	$owned                = $GLOBALS['ran_exact_owned_archive'];
 	$results[ $scenario ] = array(
-		'report'         => $report,
-		'archive_exists' => is_string( $owned ) && ( file_exists( $owned ) || is_link( $owned ) ),
-		'lock_rows'      => count( $database->rows() ),
-		'completions'    => $completions,
+		'report'              => $report,
+		'observer_propagated' => $observer_propagated,
+		'follow_up_code'      => is_array( $follow_up ) ? ( $follow_up['code'] ?? null ) : null,
+		'archive_exists'      => is_string( $owned ) && ( file_exists( $owned ) || is_link( $owned ) ),
+		'lock_rows'           => count( $database->rows() ),
+		'completions'         => $completions,
 	);
 }
 echo json_encode( $results, JSON_THROW_ON_ERROR );
@@ -5547,6 +5572,14 @@ PHP;
 				self::assertSame( 0, $entry['lock_rows'], $scenario );
 				self::assertSame( $expected_completions, $entry['completions'], $scenario );
 			}
+
+			$observer_entry = $actual['observer_throws_after_staging'] ?? null;
+			self::assertIsArray( $observer_entry );
+			self::assertTrue( $observer_entry['observer_propagated'] );
+			self::assertFalse( $observer_entry['archive_exists'] );
+			self::assertSame( 0, $observer_entry['lock_rows'] );
+			self::assertSame( array( array( 'exact-owner', 'plugin', 'package/package.php', 'uncertain' ) ), $observer_entry['completions'] );
+			self::assertSame( 'confirmation_changed', $observer_entry['follow_up_code'] );
 		}
 
 		public function test_header_failure_code_is_surfaced_across_status_diagnostics_and_operations(): void {
@@ -7484,6 +7517,32 @@ PHP;
 			self::assertSame( 'ran_wp_release_updater_binding_fence_lost', $blocked->get_error_code() );
 
 			$first_updater->finalize_pending_install();
+			self::assertSame( array(), $database->rows() );
+		}
+
+		public function test_throwing_operation_failed_observer_cleans_up_core_install_error_immediately(): void {
+			list( $updater, , $database ) = $this->subject();
+			$offer                        = $this->offer( $updater );
+			$extra                        = array(
+				'action' => 'update',
+				'type'   => 'plugin',
+				'plugin' => 'package/package.php',
+			);
+			$archive                      = $updater->filter_pre_download( false, $offer['package'], null, $extra );
+			self::assertIsString( $archive );
+			self::assertFileExists( $archive );
+			self::assertArrayHasKey( WordPressUpdaterLock::OPTION_NAME, $database->rows() );
+
+			$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] = true;
+			try {
+				$updater->capture_install_package_result( new \WP_Error( 'mkdir_failed', 'Could not create directory.' ), $extra );
+				self::fail( 'Expected throwing operation_failed_v1 observer to propagate.' );
+			} catch ( \RuntimeException $caught ) {
+				self::assertSame( 'Operation failure observer failed.', $caught->getMessage() );
+			} finally {
+				$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] = false;
+			}
+			self::assertFileDoesNotExist( $archive );
 			self::assertSame( array(), $database->rows() );
 		}
 

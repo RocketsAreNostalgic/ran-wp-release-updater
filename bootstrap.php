@@ -46,7 +46,8 @@ $ran_wp_release_updater_emit_failure            = static function ( string $stag
 			)
 		);
 	} catch ( Throwable $error ) {
-		if ( class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false ) ) {
+		$validator = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class;
+		if ( class_exists( $validator, false ) && in_array( 'mark_observer_error', get_class_methods( $validator ), true ) ) {
 			\RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::mark_observer_error( $error );
 		}
 		throw $error;
@@ -629,7 +630,9 @@ return new class( $ran_wp_release_updater_broker ) {
 						}
 						$resolved = $this->broker->release_source( $this->declaration );
 					} catch ( Throwable $error ) {
-						if ( class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false )
+						$validator = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class;
+						if ( class_exists( $validator, false )
+							&& in_array( 'is_observer_error', get_class_methods( $validator ), true )
 							&& \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::is_observer_error( $error ) ) {
 							throw $error;
 						}
@@ -706,7 +709,9 @@ return new class( $ran_wp_release_updater_broker ) {
 					$diagnostics    = $this->broker->diagnostics();
 					$this->terminal = ! is_array( $diagnostics ) || in_array( $diagnostics['state'] ?? null, array( 'inactive', 'conflict' ), true );
 				} catch ( Throwable $error ) {
-					if ( class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false )
+					$validator = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class;
+					if ( class_exists( $validator, false )
+						&& in_array( 'is_observer_error', get_class_methods( $validator ), true )
 						&& \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::is_observer_error( $error ) ) {
 						throw $error;
 					}

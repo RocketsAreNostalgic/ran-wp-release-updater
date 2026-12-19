@@ -471,6 +471,28 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		self::assertSame( array( 'target_status', 'runtime_handoff_invalid', 'target_status_threw', 'RuntimeException' ), array( $fail_closed['events'][0]['stage'], $fail_closed['events'][0]['code'], $fail_closed['events'][0]['reason'], $fail_closed['events'][0]['detail'] ) );
 	}
 
+	public function test_throwing_runtime_failed_observer_settles_broker_activation_and_survives_older_validator_class(): void {
+		// B2: a runtime_failed_v1 listener exception during boot containment settles broker state to inactive and propagates through SelectedRuntimeState::activate().
+		$copy = $this->copy( 'boot-observer-throw' );
+		$this->replace_runtime( $copy, $this->dual_target_runtime() );
+		$boot_result = $this->probe(
+			'$expected = new RuntimeException("Boot observer boom"); function do_action(string $h,mixed ...$a): void { unset($a); if ("ran_wp_release_updater_runtime_failed_v1"===$h) { throw $GLOBALS["expected_err"]; } } $GLOBALS["expected_err"]=$expected; $GLOBALS["wp_version"]="6.8.0"; $GLOBALS["fault_mode"]="boot_status_throws"; $reg=require $data["copy"]."/bootstrap.php"; $b=$GLOBALS["ran_wp_release_updater_v1_broker"]; $sp=(new ReflectionProperty($b,"selected_runtime_state"))->getValue($b); $f=$reg->plugin("github","/healthy.php","acme/healthy","100"); $s=$reg->plugin("github","/broken.php","acme/broken","200"); $f->register(); $s->register(); $same=false; try { $sp->activate(); } catch (Throwable $e) { $same = ($e === $expected); } $second=$b->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>14,"wordpress_version"=>"6.8.0")); echo json_encode(array("same"=>$same,"state"=>$b->diagnostics()["state"],"second_code"=>$second["code"],"live"=>$sp->broker_is_live()));',
+			array( 'copy' => $copy )
+		);
+		self::assertTrue( $boot_result['same'] );
+		self::assertSame( 'inactive', $boot_result['state'] );
+		self::assertSame( 'runtime_handoff_invalid', $boot_result['second_code'] );
+		self::assertFalse( $boot_result['live'] );
+
+		// B3: when an older protocol-13 copy loaded RequestProtocolValidator without mark_observer_error(), a throwing listener still propagates intact.
+		$older_validator_result = $this->probe(
+			'eval("namespace RAN\\\\WPReleaseUpdater\\\\V1\\\\Runtime; final class RequestProtocolValidator {}"); $expected = new RuntimeException("Legacy validator observer boom"); $GLOBALS["expected_err"] = $expected; function do_action(string $h,mixed ...$a): void { unset($a); if ("ran_wp_release_updater_runtime_failed_v1"===$h) { throw $GLOBALS["expected_err"]; } } $GLOBALS["ran_wp_release_updater_v1_broker"] = new stdClass(); $same = false; $caught_class = null; try { require $data["bootstrap"]; } catch (Throwable $e) { $same = ($e === $expected); $caught_class = $e::class; } echo json_encode(array("same"=>$same,"caught_class"=>$caught_class));',
+			array( 'bootstrap' => dirname( __DIR__, 2 ) . '/bootstrap.php' )
+		);
+		self::assertTrue( $older_validator_result['same'] );
+		self::assertSame( 'RuntimeException', $older_validator_result['caught_class'] );
+	}
+
 	private function mutate_candidate( string $target, string $scenario ): ?string {
 		$outside = $this->parent . '/out-' . $scenario;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create external symlink target for candidate validation tests.

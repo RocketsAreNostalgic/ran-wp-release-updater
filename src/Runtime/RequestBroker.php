@@ -130,6 +130,23 @@ final class RequestBroker {
 		}
 		$this->activation_attempted = true;
 		$this->state                = 'activating';
+		try {
+			return $this->run_activation( $environment );
+		} finally {
+			if ( 'activating' === $this->state ) {
+				$this->diagnose( 'runtime_handoff_invalid' );
+				$this->terminal_code = 'runtime_handoff_invalid';
+				$this->state         = 'inactive';
+			}
+		}
+	}
+
+	/**
+	 * @phpstan-impure Activation mutates broker state and selection diagnostics.
+	 * @param array<string,mixed> $environment
+	 * @return array{loaded:bool,state:string,code:string,diagnostics:list<array{code:string}>}
+	 */
+	private function run_activation( array $environment ): array {
 		if ( ! $this->valid_environment( $environment ) ) {
 			$failure = $this->runtime_copy_selector->last_failure();
 			return $this->disable( 'runtime_environment_invalid', 'runtime_selection', $failure['reason'] ?? 'runtime_environment_invalid', $failure['detail'] ?? null );
