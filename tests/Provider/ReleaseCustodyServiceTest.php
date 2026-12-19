@@ -723,6 +723,446 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		$this->assert_temp_files_cleaned();
 	}
 
+	public function test_redirect_origins_and_max_redirects_enforce_bounded_cdn_hops(): void {
+		$zip = $this->build_plugin_zip( 'demo', 'demo.php', '2.0.0', 'https://bitbucket.org/acme/demo' );
+
+		$service = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+				'commit_identity'     => null,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@120',
+				'artifact_size'       => strlen( $zip ),
+				'artifact_sha256'     => hash( 'sha256', $zip ),
+				'download'            => array(
+					'url'              => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins'  => array( 'https://api.bitbucket.org' ),
+					'redirect_origins' => array( 'https://cdn.example.test' ),
+					'max_redirects'    => 1,
+					'headers'          => array(
+						'Accept'               => 'application/octet-stream',
+						'X-GitHub-Api-Version' => '2026-03-10',
+					),
+					'authorize'        => static fn (): array => array( 'Authorization' => 'Bearer secret-token' ),
+				),
+			)
+		);
+
+		// 1. Hop-1 carries Accept, X-GitHub-Api-Version, and Authorization; Hop-2 on allowlisted CDN strips all three.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://cdn.example.test/releases/demo-2.0.0.zip' ),
+				'body'     => '',
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '',
+				'file'     => $zip,
+			),
+		);
+
+		$inspection = $service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+		self::assertSame( '2.0.0', $inspection->to_array()['version'] );
+		self::assertCount( 2, $GLOBALS['ran_github_requests'] );
+		self::assertSame( '2026-03-10', $GLOBALS['ran_github_requests'][0][1]['headers']['X-GitHub-Api-Version'] );
+		self::assertSame( 'Bearer secret-token', $GLOBALS['ran_github_requests'][0][1]['headers']['Authorization'] );
+		self::assertSame( array( 'User-Agent' => 'ran-wp-release-updater' ), $GLOBALS['ran_github_requests'][1][1]['headers'] );
+
+		// 2. Non-allowlisted redirect host is refused.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_requests'] = array();
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://evil.example.test/releases/demo-2.0.0.zip' ),
+				'body'     => '',
+			),
+		);
+		try {
+			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Non-allowlisted redirect origin must be refused.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+			self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null );
+			self::assertSame( 'complete', $failure->cleanup_status );
+		}
+
+		// 3. Exceeding max_redirects (1) is refused.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_requests'] = array();
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://cdn.example.test/hop-1.zip' ),
+				'body'     => '',
+			),
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://cdn.example.test/hop-2.zip' ),
+				'body'     => '',
+			),
+		);
+		try {
+			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Exceeding max_redirects must be refused.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+			self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null );
+			self::assertSame( 'complete', $failure->cleanup_status );
+		}
+
+		// 4. Out-of-range max_redirects and invalid redirect_origins fail closed before HTTP.
+		foreach ( array( -1, 6, '1' ) as $bad_max ) {
+			$bad = $this->custody_service(
+				resolve_release: static fn ( string $id, ?string $tag ): array => array(
+					'ok'                  => true,
+					'repository_identity' => '{repo-uuid-1}',
+					'release_identity'    => $id,
+					'tag'                 => $tag ?? 'v2.0.0',
+					'commit_identity'     => null,
+					'artifact_filename'   => 'demo-2.0.0.zip',
+					'artifact_identity'   => 'demo-2.0.0.zip@120',
+					'artifact_size'       => null,
+					'artifact_sha256'     => null,
+					'download'            => array(
+						'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+						'allowed_origins' => array( 'https://api.bitbucket.org' ),
+						'max_redirects'   => $bad_max,
+					),
+				)
+			);
+			try {
+				$bad->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+				self::fail( 'Out-of-range max_redirects must fail closed.' );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'package_incompatible', $failure->release_code );
+			}
+		}
+		$this->assert_temp_files_cleaned();
+	}
+
+	public function test_download_phase_classifies_403_and_429_rate_limit_headers(): void {
+		$service = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'commit_identity'     => null,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@120',
+				'artifact_size'       => null,
+				'artifact_sha256'     => null,
+				'download'            => array(
+					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+				),
+			)
+		);
+
+		$cases = array(
+			'403 primary zero remaining' => array(
+				403,
+				array(
+					'x-ratelimit-remaining' => '0',
+					'x-ratelimit-reset'     => (string) ( time() + 120 ),
+				),
+				'rate_limited',
+			),
+			'403 secondary retry-after'  => array(
+				403,
+				array( 'retry-after' => '45' ),
+				'rate_limited_secondary',
+			),
+			'429 retry-after'            => array(
+				429,
+				array( 'retry-after' => '90' ),
+				'rate_limited',
+			),
+		);
+		foreach ( $cases as $label => $case ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+			$GLOBALS['ran_github_responses'] = array(
+				array(
+					'response' => array( 'code' => $case[0] ),
+					'headers'  => $case[1],
+					'body'     => '',
+				),
+			);
+			try {
+				$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+				self::fail( 'Expected rate_limited for: ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'rate_limited', $failure->release_code, $label );
+				self::assertSame( $case[2], $failure->fault['reason'] ?? null, $label );
+				self::assertSame( 'complete', $failure->cleanup_status, $label );
+				self::assertIsInt( $failure->retry_after, $label );
+				self::assertGreaterThan( 0, $failure->retry_after, $label );
+			}
+		}
+		$this->assert_temp_files_cleaned();
+	}
+
+	public function test_list_releases_merges_optional_diagnostics_and_rejects_malformed_diagnostics(): void {
+		$service = $this->custody_service(
+			list_releases: static fn (): array => array(
+				'ok'               => true,
+				'candidates'       => array(),
+				'conditional'      => array(
+					'etag'          => null,
+					'last_modified' => null,
+				),
+				'not_modified'     => false,
+				'rate_limit'       => array(
+					'limited'     => false,
+					'remaining'   => null,
+					'reset_at'    => null,
+					'retry_after' => 0,
+				),
+				'search_exhausted' => false,
+				'diagnostics'      => array(
+					'scanned_count' => 2,
+					'dropped_count' => 1,
+					'drops'         => array(
+						array(
+							'release_identity' => 'v1.9.0',
+							'tag'              => 'not-semver',
+							'reason'           => 'tag_not_version',
+						),
+					),
+					'truncated'     => false,
+				),
+			)
+		);
+		$result  = $service->list_releases();
+		self::assertSame(
+			array(
+				'scanned_count' => 2,
+				'dropped_count' => 1,
+				'drops'         => array(
+					array(
+						'release_identity' => 'v1.9.0',
+						'tag'              => 'not-semver',
+						'reason'           => 'tag_not_version',
+					),
+				),
+				'truncated'     => false,
+			),
+			$result['diagnostics']
+		);
+
+		$malformed = $this->custody_service(
+			list_releases: static fn (): array => array(
+				'ok'               => true,
+				'candidates'       => array(),
+				'conditional'      => array(
+					'etag'          => null,
+					'last_modified' => null,
+				),
+				'not_modified'     => false,
+				'rate_limit'       => array(
+					'limited'     => false,
+					'remaining'   => null,
+					'reset_at'    => null,
+					'retry_after' => 0,
+				),
+				'search_exhausted' => false,
+				'diagnostics'      => 'not-an-array',
+			)
+		);
+		try {
+			$malformed->list_releases();
+			self::fail( 'Malformed diagnostics must fail closed.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+		}
+	}
+
+	public function test_resolve_release_receives_locked_descriptor_facts_only_on_acquire_installed(): void {
+		$zip      = $this->build_plugin_zip( 'demo', 'demo.php', '2.0.0', 'https://bitbucket.org/acme/demo' );
+		$captured = array();
+
+		$service = $this->custody_service(
+			resolve_release: static function ( string $id, ?string $tag, ?array $locked_facts = null ) use ( $zip, &$captured ): array {
+				$captured[] = $locked_facts;
+				return array(
+					'ok'                  => true,
+					'repository_identity' => '{repo-uuid-1}',
+					'release_identity'    => $id,
+					'tag'                 => $tag ?? 'v2.0.0',
+					'commit_identity'     => null,
+					'artifact_filename'   => 'demo-2.0.0.zip',
+					'artifact_identity'   => 'demo-2.0.0.zip@120',
+					'artifact_size'       => strlen( $zip ),
+					'artifact_sha256'     => hash( 'sha256', $zip ),
+					'download'            => array(
+						'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+						'allowed_origins' => array( 'https://api.bitbucket.org' ),
+					),
+				);
+			}
+		);
+
+		$descriptor = $service->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' );
+		self::assertCount( 1, $captured );
+		self::assertNull( $captured[0] );
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '',
+				'file'     => $zip,
+			),
+		);
+
+		$artifact = $service->acquire_installed( $descriptor );
+		try {
+			self::assertCount( 2, $captured );
+			self::assertIsArray( $captured[1] );
+			self::assertSame( 'demo-2.0.0.zip@120', $captured[1]['artifact_identity'] );
+			self::assertSame( 'v2.0.0', $captured[1]['release_identity'] );
+		} finally {
+			$artifact->discard();
+		}
+		$this->assert_temp_files_cleaned();
+	}
+
+	public function test_omitted_optional_fields_use_defaults_while_explicit_null_boolean_fields_fail_closed(): void {
+		$zip = $this->build_plugin_zip( 'demo', 'demo.php', '2.0.0', 'https://bitbucket.org/acme/demo' );
+
+		// 1. list_releases(): omitting prerelease, publication_immutable, details_url applies defaults; explicit null drops the candidate.
+		$listed = $this->custody_service(
+			list_releases: static fn (): array => array(
+				'ok'               => true,
+				'candidates'       => array(
+					array(
+						'release_identity' => 'v2.0.0',
+						'tag'              => 'v2.0.0',
+						'published_at'     => '2026-12-10T14:25:52Z',
+					),
+					array(
+						'release_identity' => 'v2.0.1',
+						'tag'              => 'v2.0.1',
+						'published_at'     => '2026-12-10T14:25:52Z',
+						'prerelease'       => null,
+					),
+					array(
+						'release_identity'      => 'v2.0.2',
+						'tag'                   => 'v2.0.2',
+						'published_at'          => '2026-12-10T14:25:52Z',
+						'publication_immutable' => null,
+					),
+					array(
+						'release_identity' => 'v2.0.3',
+						'tag'              => 'v2.0.3',
+						'published_at'     => '2026-12-10T14:25:52Z',
+						'details_url'      => null,
+					),
+				),
+				'conditional'      => array(
+					'etag'          => null,
+					'last_modified' => null,
+				),
+				'not_modified'     => false,
+				'rate_limit'       => array(
+					'limited'     => false,
+					'remaining'   => null,
+					'reset_at'    => null,
+					'retry_after' => 0,
+				),
+				'search_exhausted' => false,
+			)
+		)->list_releases();
+		self::assertCount( 1, $listed['candidates'] );
+		self::assertSame( 'v2.0.0', $listed['candidates'][0]['release_identity'] );
+		self::assertFalse( $listed['candidates'][0]['prerelease'] );
+		self::assertFalse( $listed['candidates'][0]['publication_immutable'] );
+		self::assertSame( 'https://bitbucket.org/acme/demo', $listed['candidates'][0]['details_url'] );
+		self::assertSame( 3, $listed['diagnostics']['dropped_count'] ?? null );
+
+		// 2. resolve_release(): omitting prerelease and assurance_facts.publication_immutable succeeds with defaults.
+		$service = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'commit_identity'     => null,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@120',
+				'artifact_size'       => strlen( $zip ),
+				'artifact_sha256'     => hash( 'sha256', $zip ),
+				'assurance_facts'     => array(),
+				'download'            => array(
+					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+				),
+			)
+		);
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '',
+				'file'     => $zip,
+			),
+		);
+
+		$installed_facts = $service->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' )->to_array();
+		self::assertFalse( $installed_facts['prerelease'] );
+		self::assertFalse( $installed_facts['assurance_facts']['publication_immutable'] );
+		$facts = $service->inspect_prospective( 'v2.0.0', 'v2.0.0' )->to_array();
+		self::assertFalse( $facts['assurance_facts']['publication_immutable'] );
+
+		// 3. resolve_release(): explicit null for prerelease or publication_immutable MUST still fail closed (never defaulted).
+		foreach (
+			array(
+				'explicit null prerelease'            => array( 'prerelease' => null ),
+				'explicit null publication_immutable' => array( 'assurance_facts' => array( 'publication_immutable' => null ) ),
+			) as $label => $override
+		) {
+			$bad = $this->custody_service(
+				resolve_release: static fn ( string $id, ?string $tag ): array => array_merge(
+					array(
+						'ok'                  => true,
+						'repository_identity' => '{repo-uuid-1}',
+						'release_identity'    => $id,
+						'tag'                 => $tag ?? 'v2.0.0',
+						'commit_identity'     => null,
+						'artifact_filename'   => 'demo-2.0.0.zip',
+						'artifact_identity'   => 'demo-2.0.0.zip@120',
+						'artifact_size'       => strlen( $zip ),
+						'artifact_sha256'     => hash( 'sha256', $zip ),
+						'download'            => array(
+							'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+							'allowed_origins' => array( 'https://api.bitbucket.org' ),
+						),
+					),
+					$override
+				)
+			);
+			try {
+				$bad->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+				self::fail( 'Explicit null must fail closed for: ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'package_incompatible', $failure->release_code, $label );
+			}
+		}
+		$this->assert_temp_files_cleaned();
+	}
+
 	/** @return array<string,mixed> */
 	private function digestless_descriptor_facts(): array {
 		return array(

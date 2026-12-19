@@ -76,7 +76,7 @@ final class NeutralKernelBoundaryTest extends TestCase {
 
 		self::assertIsString( $catalog );
 		self::assertStringContainsString( "'github'", $catalog );
-		self::assertStringContainsString( 'GitHubReleaseAdapter::', $catalog );
+		self::assertStringContainsString( 'GitHubReleaseSource::', $catalog );
 		self::assertStringNotContainsString( 'github.com', $catalog );
 		self::assertDoesNotMatchRegularExpression(
 			'/repository_(?:locator|identity).*preg_match|preg_match.*repository_(?:locator|identity)/s',
@@ -100,12 +100,14 @@ final class NeutralKernelBoundaryTest extends TestCase {
 			'RAN\\WPReleaseUpdater\\V1\\Archive\\TemporaryArtifact',
 			'RAN\\WPReleaseUpdater\\V1\\Archive\\PackageIdentityValidator',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\WordPressUpdaterLock',
+			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeFailureCatalog',
+			'RAN\\WPReleaseUpdater\\V1\\WordPress\\UpdateTransientMetadataCache',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater',
+			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyService',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubCredentialResolver',
-			'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseService',
-			'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseAdapter',
+			'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource',
 		) as $class ) {
 			$levels     = str_starts_with( $class, 'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\' ) ? 4 : 3;
 			$class_file = ( new \ReflectionClass( $class ) )->getFileName();
@@ -118,8 +120,11 @@ final class NeutralKernelBoundaryTest extends TestCase {
 		$root     = dirname( __DIR__, 2 );
 		$provider = $root . '/src/Provider/GitHub';
 		self::assertFileExists( $provider . '/GitHubCredentialResolver.php' );
-		self::assertFileExists( $provider . '/GitHubReleaseService.php' );
-		self::assertFileExists( $provider . '/GitHubReleaseAdapter.php' );
+		self::assertFileExists( $provider . '/GitHubReleaseSource.php' );
+		self::assertFileDoesNotExist( $provider . '/GitHubReleaseService.php' );
+		self::assertFileDoesNotExist( $provider . '/GitHubReleaseAdapter.php' );
+		self::assertFileDoesNotExist( $provider . '/GitHubArtifactStore.php' );
+		self::assertFileDoesNotExist( $provider . '/GitHubArtifactCustodyFailure.php' );
 		self::assertFileDoesNotExist( $provider . '/ProspectiveReleaseInspection.php' );
 		self::assertFileExists( $root . '/src/Contract/ProspectiveReleaseInspection.php' );
 		self::assertFileDoesNotExist( $provider . '/GitHubTemporaryArtifact.php' );
@@ -162,7 +167,7 @@ final class NeutralKernelBoundaryTest extends TestCase {
 		$paths = array(
 			'src/Archive/PackageIdentityValidator.php',
 			'src/Archive/TemporaryArtifact.php',
-			'src/Provider/GitHub/GitHubArtifactStore.php',
+			'src/Provider/ReleaseDownloadTransport.php',
 			'src/WordPress/InstalledPackageResolver.php',
 			'src/WordPress/OwnedArchiveStore.php',
 			'src/WordPress/NativePackageUpdater.php',

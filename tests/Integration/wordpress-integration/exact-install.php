@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter;
+use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
 
 /** Exercise the selected runtime, its GitHub HTTP transport and stock WordPress upgraders. */
@@ -65,7 +65,7 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 		return;
 	}
 	$standalone_lock_fault = in_array( $mode, array( 'exact-lease-fail', 'exact-early-lease-fail' ), true );
-	$composition           = GitHubReleaseAdapter::compose_from_declaration(
+	$composition           = GitHubReleaseSource::compose_from_declaration(
 		array(
 			'installed_file'           => $header_file,
 			'target_type'              => $type,

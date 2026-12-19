@@ -1,0 +1,791 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\WPReleaseUpdater\V1\Provider;
+
+use Closure;
+use RAN\WPReleaseUpdater\V1\Archive\FileCustody;
+use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
+use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
+use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
+use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
+use RuntimeException;
+
+/**
+ * Updater-owned release download transport, redirect/origin custody, temp-file lifecycle,
+ * and HTTP status/rate-limit classification shared across built-in and custom sources.
+ *
+ * @internal
+ * @phpstan-type DownloadDescriptor array{
+ *   url:string,
+ *   allowed_origins:non-empty-list<string>,
+ *   redirect_origins:?non-empty-list<string>,
+ *   max_redirects:int,
+ *   headers:array<string,string>,
+ *   authorize:?Closure
+ * }
+ */
+final class ReleaseDownloadTransport {
+
+	private const DEFAULT_MAX_REDIRECTS = 5;
+	private const DOWNLOAD_HTTP_TIMEOUT = 120;
+
+	/**
+	 * Validates and normalizes a release download descriptor.
+	 *
+	 * @return DownloadDescriptor
+	 */
+	public static function validate_download_descriptor( #[\SensitiveParameter] mixed $value ): array {
+		if ( ! is_array( $value ) ) {
+			throw new ReleaseFailure( 'package_incompatible' );
+		}
+		$allowed_keys = array( 'url', 'allowed_origins', 'redirect_origins', 'max_redirects', 'headers', 'authorize' );
+		if ( array() !== array_diff( array_keys( $value ), $allowed_keys ) ) {
+			throw new ReleaseFailure( 'package_incompatible' );
+		}
+		$origins          = self::normalize_origins( $value['allowed_origins'] ?? null );
+		$redirect_origins = null;
+		if ( array_key_exists( 'redirect_origins', $value ) && null !== $value['redirect_origins'] ) {
+			$redirect_origins = self::normalize_origins( $value['redirect_origins'] );
+		}
+		$max_redirects = self::DEFAULT_MAX_REDIRECTS;
+		if ( array_key_exists( 'max_redirects', $value ) && null !== $value['max_redirects'] ) {
+			if ( ! is_int( $value['max_redirects'] ) || 0 > $value['max_redirects'] || self::DEFAULT_MAX_REDIRECTS < $value['max_redirects'] ) {
+				throw new ReleaseFailure( 'package_incompatible' );
+			}
+			$max_redirects = $value['max_redirects'];
+		}
+		$url        = $value['url'] ?? null;
+		$url_reason = null;
+		if ( ! is_string( $url ) || null === self::validated_https_url( $url, $origins, $url_reason, false ) ) {
+			if ( 'signed_url_expired' === $url_reason ) {
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'signed_url_expired' ) );
+			}
+			throw new ReleaseFailure( 'package_incompatible' );
+		}
+		$headers     = array();
+		$seen_lower  = array();
+		$raw_headers = $value['headers'] ?? array();
+		if ( ! is_array( $raw_headers ) ) {
+			throw new ReleaseFailure( 'package_incompatible' );
+		}
+		foreach ( $raw_headers as $name => $header_value ) {
+			if (
+				! is_string( $name )
+				|| ! is_string( $header_value )
+				|| '' === $header_value
+				|| 1024 < strlen( $header_value )
+				|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $header_value )
+			) {
+				throw new ReleaseFailure( 'package_incompatible' );
+			}
+			$lower = strtolower( $name );
+			if ( isset( $seen_lower[ $lower ] ) ) {
+				throw new ReleaseFailure( 'package_incompatible' );
+			}
+			if ( 'accept' === $lower && 1 === preg_match( '/\A[A-Za-z0-9!#$%&\'*+.^_`|~\/,;=\s-]+\z/D', $header_value ) ) {
+				$seen_lower[ $lower ] = true;
+				$headers['Accept']    = $header_value;
+				continue;
+			}
+			if ( 'x-github-api-version' === $lower && 1 === preg_match( '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/D', $header_value ) ) {
+				$seen_lower[ $lower ]            = true;
+				$headers['X-GitHub-Api-Version'] = $header_value;
+				continue;
+			}
+			throw new ReleaseFailure( 'package_incompatible' );
+		}
+		$authorize = $value['authorize'] ?? null;
+		if ( null !== $authorize && ! is_callable( $authorize ) ) {
+			throw new ReleaseFailure( 'package_incompatible' );
+		}
+		return array(
+			'url'              => $url,
+			'allowed_origins'  => $origins,
+			'redirect_origins' => $redirect_origins,
+			'max_redirects'    => $max_redirects,
+			'headers'          => $headers,
+			'authorize'        => null === $authorize ? null : Closure::fromCallable( $authorize ),
+		);
+	}
+
+	/**
+	 * Executes updater-owned Hop-1 download and redirect following with auth stripping,
+	 * byte ceiling, rate-limit classification, and on-disk SHA-256 verification.
+	 *
+	 * @param DownloadDescriptor   $download
+	 * @param callable():void      $assert_live
+	 * @param null|Closure():?string $liveness_guard
+	 */
+	public static function download_archive(
+		string $filename,
+		?int $expected_size,
+		?string $expected_sha256,
+		#[\SensitiveParameter] array $download,
+		int $maximum_artifact_bytes,
+		callable $assert_live,
+		?Closure $liveness_guard
+	): TemporaryArtifact {
+		list( $current_url, $current_origin, $headers, $credential_present ) = self::prepare_hop1_request( $download );
+
+		$path             = null;
+		$initial_identity = null;
+		try {
+			list( $path, $initial_identity ) = self::allocate_temp_file( $filename );
+			$response                        = self::stream_download(
+				$current_url,
+				$current_origin,
+				$download['allowed_origins'],
+				$download['redirect_origins'],
+				$download['max_redirects'],
+				$headers,
+				$maximum_artifact_bytes,
+				$path,
+				$assert_live
+			);
+			$status                          = self::response_code( $response );
+			$rate_limit                      = self::classify_rate_limit( $response );
+			if ( $rate_limit['limited'] ) {
+				$failure = self::rate_limit_failure( $status, $rate_limit, $credential_present );
+				throw $failure;
+			}
+			self::require_http_success( $status, false, $credential_present );
+			list( $identity, $sha256 ) = self::verify_downloaded_file(
+				$path,
+				$maximum_artifact_bytes,
+				$expected_size,
+				$expected_sha256
+			);
+			$assert_live();
+			return new TemporaryArtifact( $path, $sha256, $identity, $liveness_guard );
+		} catch ( \Throwable $exception ) {
+			if ( is_string( $path ) && is_array( $initial_identity ) ) {
+				$clean = self::remove_temp_file( $path, $initial_identity );
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+				throw self::post_allocation_failure( $exception, $clean );
+			}
+			if ( $exception instanceof ReleaseFailure ) {
+				throw $exception;
+			}
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
+		}
+	}
+
+	/**
+	 * Post-stream byte-ceiling, optional size parity, and on-disk SHA-256 verification.
+	 *
+	 * @return array{0:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int},1:string}
+	 */
+	public static function verify_downloaded_file(
+		string $path,
+		int $maximum_artifact_bytes,
+		?int $expected_size,
+		?string $expected_sha256
+	): array {
+		$identity = FileCustody::identity( $path );
+		if ( null === $identity || $identity['size'] < 1 ) {
+			throw new ReleaseFailure( 'package_incompatible' );
+		}
+		if ( $identity['size'] > $maximum_artifact_bytes ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			throw ReleaseFailure::rejected( 'asset_too_large', $identity['size'] . ' bytes, limit ' . $maximum_artifact_bytes );
+		}
+		if ( null !== $expected_size && $identity['size'] !== $expected_size ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			throw ReleaseFailure::rejected( 'download_size_mismatch', 'downloaded ' . $identity['size'] . ' bytes, expected ' . $expected_size );
+		}
+		$sha256 = hash_file( 'sha256', $path );
+		if ( ! is_string( $sha256 ) ) {
+			throw new ReleaseFailure( 'package_incompatible' );
+		}
+		if ( null !== $expected_sha256 && ! hash_equals( $expected_sha256, $sha256 ) ) {
+			throw ReleaseFailure::rejected( 'download_digest_mismatch' );
+		}
+		return array( $identity, $sha256 );
+	}
+
+	/**
+	 * Classifies primary (403 X-RateLimit-Remaining: 0) and secondary (403/429 Retry-After) rate-limit headers.
+	 *
+	 * @param array<string,mixed> $response
+	 * @return array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int}
+	 */
+	public static function classify_rate_limit( array $response ): array {
+		$now         = time();
+		$status      = self::response_code( $response );
+		$remaining   = self::non_negative_header( self::response_header( $response, 'x-ratelimit-remaining' ) );
+		$reset       = self::response_header( $response, 'x-ratelimit-reset' );
+		$reset_at    = self::non_negative_header( $reset );
+		$retry       = self::response_header( $response, 'retry-after' );
+		$retry_date  = in_array( $status, array( 403, 429 ), true ) ? self::retry_date_header( $retry ) : null;
+		$retry_after = in_array( $status, array( 403, 429 ), true ) ? self::positive_delay_header( $retry ) : null;
+		if ( null === $retry_after && null !== $retry_date && $retry_date > $now ) {
+			$retry_after = min( 86400, $retry_date - $now );
+		}
+		$limited  = 429 === $status
+			|| ( 403 === $status && ( null !== $retry_after || 0 === $remaining || ( '0' === $retry || null !== $retry_date ) ) );
+		$cooldown = 0;
+		if ( $limited ) {
+			$delays = array();
+			if ( null !== $retry_after ) {
+				$delays[] = $retry_after;
+			}
+			if ( 0 === $remaining && is_string( $reset ) && 1 === preg_match( '/\A\d+\z/D', $reset ) ) {
+				if ( null === $reset_at || $reset_at > $now + 86400 ) {
+					$delays[] = 86400;
+				} elseif ( $reset_at > $now ) {
+					$delays[] = $reset_at - $now;
+				}
+			}
+			$cooldown = array() === $delays ? null : max( $delays );
+		}
+
+		return array(
+			'limited'     => $limited,
+			'remaining'   => $remaining,
+			'reset_at'    => $reset_at,
+			'retry_after' => $cooldown,
+		);
+	}
+
+	/** @param array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int} $rate_limit */
+	public static function rate_limit_failure( int $status, array $rate_limit, ?bool $credential_present ): ReleaseFailure {
+		return new ReleaseFailure(
+			'rate_limited',
+			$rate_limit['retry_after'],
+			'not_applicable',
+			null,
+			null,
+			null,
+			array(),
+			array(
+				'reason'             => 403 === $status && 0 !== $rate_limit['remaining'] ? 'rate_limited_secondary' : 'rate_limited',
+				'http_status'        => $status,
+				'retry_after'        => $rate_limit['retry_after'],
+				'reset_at'           => $rate_limit['reset_at'],
+				'remaining'          => $rate_limit['remaining'],
+				'credential_present' => $credential_present,
+			)
+		);
+	}
+
+	/** Shared HTTP status-to-ReleaseFailure classifier for built-in and custom release sources. */
+	public static function require_http_success( int $status, bool $missing_is_read_unavailable, ?bool $credential_present ): void {
+		if ( 200 <= $status && 299 >= $status ) {
+			return;
+		}
+		list( $code, $reason ) = match ( true ) {
+			402 === $status => array( 'plan_feature_unavailable', 'plan_feature_unavailable' ),
+			429 === $status => array( 'rate_limited', 'rate_limited' ),
+			401 === $status => array( 'repository_access_unavailable', 'http_401' ),
+			403 === $status => array( 'repository_access_unavailable', 'http_403' ),
+			404 === $status => array( $missing_is_read_unavailable ? 'repository_access_unavailable' : 'release_unavailable', 'http_404' ),
+			422 === $status => array( 'operation_failed', 'http_422' ),
+			$status >= 500 && $status <= 599 => array( 'operation_failed', 'http_5xx' ),
+			default => array( 'operation_failed', 'response_invalid' ),
+		};
+		$failure = new ReleaseFailure(
+			$code,
+			null,
+			'not_applicable',
+			null,
+			null,
+			null,
+			array(),
+			array(
+				'reason'             => $reason,
+				'http_status'        => $status,
+				'credential_present' => $credential_present,
+			)
+		);
+		throw $failure;
+	}
+
+	/** Classifies a WordPress HTTP error into a closed transport fault reason. */
+	public static function classify_transport_error( mixed $response ): string {
+		if ( ! $response instanceof \WP_Error ) {
+			return 'transport_other';
+		}
+		$code    = strtolower( (string) $response->get_error_code() );
+		$message = is_callable( array( $response, 'get_error_message' ) ) ? strtolower( (string) $response->get_error_message() ) : '';
+		if (
+			str_contains( $code, 'timeout' )
+			|| str_contains( $code, 'timed_out' )
+			|| 1 === preg_match( '/\bcurl error 28\b|operation timed out|timed out|\btimeout\b/', $message )
+		) {
+			return 'http_timeout';
+		}
+		if (
+			str_contains( $code, 'dns' )
+			|| str_contains( $code, 'resolve' )
+			|| 1 === preg_match( '/\bcurl error 6\b|could(?: not|n\'t) resolve host|name or service not known|nodename nor servname|temporary failure in name resolution|getaddrinfo/', $message )
+		) {
+			return 'dns_failed';
+		}
+		if (
+			str_contains( $code, 'ssl' )
+			|| str_contains( $code, 'tls' )
+			|| str_contains( $code, 'cert' )
+			|| 1 === preg_match( '/\bcurl error (?:35|51|58|59|60|66|77|80|83|90|91)\b|\b(?:ssl|tls)\b|certificate/', $message )
+		) {
+			return 'tls_failed';
+		}
+		return 'transport_other';
+	}
+
+	/** Checks standard Azure/S3/generic signed download URL expiry parameters. */
+	public static function signed_url_expired( #[\SensitiveParameter] string $query ): bool {
+		if ( '' === $query ) {
+			return false;
+		}
+		$values = array();
+		foreach ( explode( '&', $query ) as $pair ) {
+			list( $raw_key, $raw_value ) = array_pad( explode( '=', $pair, 2 ), 2, '' );
+			$key                         = strtolower( rawurldecode( $raw_key ) );
+			if ( ! in_array( $key, array( 'se', 'expires', 'x-amz-date', 'x-amz-expires' ), true ) ) {
+				continue;
+			}
+			if ( array_key_exists( $key, $values ) ) {
+				return true;
+			}
+			$values[ $key ] = rawurldecode( $raw_value );
+		}
+		if ( array() === $values ) {
+			return false;
+		}
+		$families = ( array_key_exists( 'se', $values ) ? 1 : 0 )
+			+ ( array_key_exists( 'expires', $values ) ? 1 : 0 )
+			+ ( ( array_key_exists( 'x-amz-date', $values ) || array_key_exists( 'x-amz-expires', $values ) ) ? 1 : 0 );
+		if ( 1 !== $families ) {
+			return true;
+		}
+		if ( array_key_exists( 'se', $values ) ) {
+			if ( 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z\z/D', $values['se'] ) ) {
+				return true;
+			}
+			$expires_at = self::exact_utc_date( '!Y-m-d\TH:i:s\Z', substr( $values['se'], 0, 19 ) . 'Z' );
+			return null === $expires_at || $expires_at <= time();
+		}
+		if ( array_key_exists( 'expires', $values ) ) {
+			return 1 !== preg_match( '/\A\d{1,12}\z/D', $values['expires'] ) || (int) $values['expires'] <= time();
+		}
+		if (
+			! isset( $values['x-amz-date'], $values['x-amz-expires'] )
+			|| 1 !== preg_match( '/\A\d{8}T\d{6}Z\z/D', $values['x-amz-date'] )
+			|| 1 !== preg_match( '/\A\d{1,7}\z/D', $values['x-amz-expires'] )
+		) {
+			return true;
+		}
+		$issued_at = self::exact_utc_date( '!Ymd\THis\Z', $values['x-amz-date'] );
+		return null === $issued_at || $issued_at + (int) $values['x-amz-expires'] <= time();
+	}
+
+	/**
+	 * Shared private temporary-file allocation with `0600` tightening and identity verification.
+	 *
+	 * @return array{0:string,1:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}}
+	 */
+	public static function allocate_temp_file( string $filename ): array {
+		if ( ! function_exists( 'wp_tempnam' ) ) {
+			throw new RuntimeException( 'WordPress temporary-file custody is unavailable.' );
+		}
+		$path = wp_tempnam( $filename );
+		if ( ! is_string( $path ) || '' === $path ) {
+			throw new RuntimeException( 'A private temporary file could not be created.' );
+		}
+		$created = FileCustody::identity( $path );
+		if ( null === $created ) {
+			$clean = FileCustody::absent( $path );
+			throw new ReleaseFailure( 'operation_failed', null, $clean ? 'complete' : 'failed' );
+		}
+		try {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten temporary file permissions without rejecting Windows/ACL/setgid hosts.
+			@chmod( $path, 0600 );
+		} catch ( \Throwable ) {
+			clearstatcache( true, $path );
+		}
+		$identity = FileCustody::identity( $path );
+		if ( null === $identity ) {
+			$clean = self::remove_temp_file( $path, $created );
+			throw new ReleaseFailure( 'operation_failed', null, $clean ? 'complete' : 'failed' );
+		}
+		return array( $path, $identity );
+	}
+
+	/**
+	 * Shared identity-checked private temporary-file removal; never throws.
+	 *
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity
+	 */
+	public static function remove_temp_file( string $path, array $identity ): bool {
+		for ( $attempt = 0; $attempt < 2; ++$attempt ) {
+			$current = FileCustody::identity( $path );
+			if ( ! is_array( $current ) || $current['dev'] !== $identity['dev'] || $current['ino'] !== $identity['ino'] ) {
+				return FileCustody::absent( $path );
+			}
+			if ( FileCustody::delete( $path ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Clears any 3xx redirect response bytes written to the stream target before following Location. */
+	public static function reset_stream_target( string $filename ): void {
+		$stat = RegularFileStat::read( $filename );
+		if ( null === $stat ) {
+			throw new RuntimeException( 'The stream target cannot be reset.' );
+		}
+		if ( 0 === $stat['size'] ) {
+			return;
+		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Truncate the verified local stream target in place before following a redirect.
+		$handle = @fopen( $filename, 'r+b' );
+		if ( ! is_resource( $handle ) ) {
+			throw new RuntimeException( 'The stream target cannot be reset.' );
+		}
+		try {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Confirm the opened descriptor matches the verified regular file before truncating in place.
+			$open = @fstat( $handle );
+			if (
+				! is_array( $open )
+				|| 0100000 !== ( (int) $open['mode'] & 0170000 )
+				|| (int) $open['dev'] !== (int) $stat['dev']
+				|| (int) $open['ino'] !== (int) $stat['ino']
+				|| ! ftruncate( $handle, 0 )
+			) {
+				throw new RuntimeException( 'The stream target cannot be reset.' );
+			}
+			fflush( $handle );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native stream opened by this custody layer.
+			fclose( $handle );
+			clearstatcache( true, $filename );
+		}
+	}
+
+	/** Shared post-allocation ReleaseFailure normalizer preserving cleanup status. */
+	public static function post_allocation_failure( \Throwable $exception, bool $clean ): ReleaseFailure {
+		$cleanup = $clean ? 'complete' : 'failed';
+		if ( $exception instanceof ReleaseFailure ) {
+			return new ReleaseFailure( $exception->release_code, $exception->retry_after, $cleanup, $exception, null, null, $exception->rejections, $exception->fault );
+		}
+		if ( 1002 === $exception->getCode() ) {
+			return new ReleaseFailure( 'runtime_unavailable', null, $cleanup, $exception );
+		}
+		return new ReleaseFailure( 'operation_failed', null, $cleanup, $exception );
+	}
+
+	/** @param array<string,mixed> $response */
+	public static function response_code( array $response ): int {
+		if ( ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'transport_other' ) );
+		}
+		$status = wp_remote_retrieve_response_code( $response );
+		if ( is_string( $status ) && 1 === preg_match( '/\A[1-5]\d{2}\z/D', $status ) ) {
+			$status = (int) $status;
+		}
+		if ( ! is_int( $status ) || $status < 100 || $status > 599 ) {
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
+		}
+		return $status;
+	}
+
+	/** @param array<string,mixed> $response */
+	public static function response_header( array $response, string $name ): ?string {
+		if ( ! function_exists( 'wp_remote_retrieve_header' ) ) {
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'transport_other' ) );
+		}
+		$value = wp_remote_retrieve_header( $response, $name );
+		return is_string( $value ) || is_numeric( $value ) ? (string) $value : null;
+	}
+
+	/**
+	 * @return non-empty-list<string>
+	 */
+	private static function normalize_origins( mixed $raw_origins ): array {
+		if ( ! is_array( $raw_origins ) || ! array_is_list( $raw_origins ) || array() === $raw_origins || 8 < count( $raw_origins ) ) {
+			throw new ReleaseFailure( 'package_incompatible' );
+		}
+		$origins = array();
+		foreach ( $raw_origins as $origin ) {
+			$canonical = is_string( $origin ) ? CanonicalUpdateUri::canonicalize_origin( $origin ) : null;
+			if ( null === $canonical || ! hash_equals( $canonical, $origin ) ) {
+				throw new ReleaseFailure( 'package_incompatible' );
+			}
+			$origins[] = $canonical;
+		}
+		return $origins;
+	}
+
+	/**
+	 * Validates the Hop-1 URL and executes the optional Hop-1 authorizer before any temp-file allocation.
+	 *
+	 * @param DownloadDescriptor $download
+	 * @return array{0:string,1:string,2:array<string,string>,3:bool}
+	 */
+	private static function prepare_hop1_request( #[\SensitiveParameter] array $download ): array {
+		$hop1_reason = null;
+		$current_url = self::validated_https_url( $download['url'], $download['allowed_origins'], $hop1_reason );
+		if ( null === $current_url ) {
+			$failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => $hop1_reason ?? 'redirect_blocked' ) );
+			throw $failure;
+		}
+		$current_origin = self::url_origin( $current_url );
+		if ( null === $current_origin ) {
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'redirect_blocked' ) );
+		}
+		$headers = array( 'User-Agent' => 'ran-wp-release-updater' );
+		foreach ( $download['headers'] as $name => $value ) {
+			$headers[ $name ] = $value;
+		}
+		$credential_present = false;
+		if ( null !== $download['authorize'] ) {
+			list( $headers, $credential_present ) = self::apply_hop1_authorizer( $current_url, $headers, $download['authorize'] );
+		}
+		return array( $current_url, $current_origin, $headers, $credential_present );
+	}
+
+	/**
+	 * @param non-empty-list<string>      $allowed_origins
+	 * @param non-empty-list<string>|null $redirect_origins
+	 * @param array<string,string>        $headers
+	 * @param callable():void             $assert_live
+	 * @return array<string,mixed>
+	 */
+	private static function stream_download(
+		#[\SensitiveParameter] string $current_url,
+		string $current_origin,
+		array $allowed_origins,
+		?array $redirect_origins,
+		int $max_redirects,
+		#[\SensitiveParameter] array $headers,
+		int $limit,
+		string $filename,
+		callable $assert_live
+	): array {
+		$credentials_bound = true;
+		for ( $redirects = 0; ; ++$redirects ) {
+			$assert_live();
+			$response = self::send_stream_request( $current_url, $headers, $limit, $filename );
+			$assert_live();
+			$status = self::response_code( $response );
+			if ( ! in_array( $status, array( 301, 302, 303, 307, 308 ), true ) ) {
+				return $response;
+			}
+			if ( $redirects >= $max_redirects ) {
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'redirect_blocked' ) );
+			}
+			self::reset_stream_target( $filename );
+			$redirect_reason = null;
+			$next_url        = self::validated_https_url( self::response_header( $response, 'location' ), $redirect_origins, $redirect_reason );
+			if ( null === $next_url ) {
+				$failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => $redirect_reason ?? 'redirect_blocked' ) );
+				throw $failure;
+			}
+			$next_origin = self::url_origin( $next_url );
+			if ( null === $next_origin ) {
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'redirect_blocked' ) );
+			}
+			if ( ! hash_equals( $current_origin, $next_origin ) || ! in_array( $next_origin, $allowed_origins, true ) ) {
+				$credentials_bound = false;
+			}
+			if ( ! $credentials_bound ) {
+				$headers = self::strip_auth_headers( $headers );
+			}
+			$current_url    = $next_url;
+			$current_origin = $next_origin;
+		}
+	}
+
+	/**
+	 * Invokes the one-request Hop-1 authorizer and enforces the strict cross-host header allowlist.
+	 *
+	 * @param array<string,string> $headers
+	 * @return array{0:array<string,string>,1:bool}
+	 */
+	private static function apply_hop1_authorizer(
+		#[\SensitiveParameter] string $url,
+		#[\SensitiveParameter] array $headers,
+		#[\SensitiveParameter] Closure $authorize
+	): array {
+		try {
+			$auth = $authorize( $url );
+		} catch ( \Throwable $exception ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			throw new ReleaseFailure( 'credential_unavailable', null, 'not_applicable', $exception, fault: array( 'reason' => 'credential_resolver_failed' ) );
+		}
+		if ( null === $auth || array() === $auth ) {
+			return array( $headers, false );
+		}
+		if ( ! is_array( $auth ) || array_is_list( $auth ) ) {
+			throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
+		}
+		$seen_lower = array();
+		foreach ( $auth as $raw_name => $raw_value ) {
+			if ( ! is_string( $raw_name ) || ! is_string( $raw_value ) || '' === $raw_value || 4096 < strlen( $raw_value ) ) {
+				throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
+			}
+			$lower = strtolower( $raw_name );
+			if ( isset( $seen_lower[ $lower ] ) || 1 === preg_match( '/[\x00-\x1F\x7F]/', $raw_value ) ) {
+				throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
+			}
+			$seen_lower[ $lower ] = true;
+			if ( 'authorization' === $lower ) {
+				if ( 1 !== preg_match( '/\A(?:Bearer|Basic|token) [\x21-\x7E]+\z/Di', $raw_value ) ) {
+					throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
+				}
+				$headers['Authorization'] = $raw_value;
+				continue;
+			}
+			if ( 'private-token' === $lower ) {
+				if ( 1 !== preg_match( '/\A[\x21-\x7E]+\z/D', $raw_value ) ) {
+					throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
+				}
+				$headers['Private-Token'] = $raw_value;
+				continue;
+			}
+			throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
+		}
+		return array( $headers, true );
+	}
+
+	/**
+	 * Resets outbound headers to only the updater's own User-Agent permanently when leaving the Hop-1 origin.
+	 *
+	 * @param array<string,string> $headers
+	 * @return array<string,string>
+	 */
+	private static function strip_auth_headers( #[\SensitiveParameter] array $headers ): array {
+		unset( $headers );
+		return array( 'User-Agent' => 'ran-wp-release-updater' );
+	}
+
+	/**
+	 * @param array<string,string> $headers
+	 * @return array<string,mixed>
+	 */
+	private static function send_stream_request( #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $headers, int $limit, string $filename ): array {
+		if ( ! function_exists( 'wp_safe_remote_get' ) || ! function_exists( 'is_wp_error' ) ) {
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'transport_other' ) );
+		}
+		$response = wp_safe_remote_get(
+			$url,
+			array(
+				'filename'            => $filename,
+				'headers'             => $headers,
+				'limit_response_size' => PHP_INT_MAX === $limit ? PHP_INT_MAX : $limit + 1,
+				'redirection'         => 0,
+				'reject_unsafe_urls'  => true,
+				'stream'              => true,
+				'timeout'             => self::DOWNLOAD_HTTP_TIMEOUT,
+			)
+		);
+		if ( is_wp_error( $response ) || ! is_array( $response ) ) {
+			$failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => self::classify_transport_error( $response ) ) );
+			throw $failure;
+		}
+		self::response_code( $response );
+		return $response;
+	}
+
+	/**
+	 * @param list<string>|null $allowed_origins
+	 */
+	private static function validated_https_url( #[\SensitiveParameter] ?string $url, ?array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
+		$reason = null;
+		if (
+			null === $url
+			|| '' === $url
+			|| strlen( $url ) > 4096
+			|| 1 === preg_match( '/[\x00-\x1f\x7f]/', $url )
+			|| str_contains( $url, '\\' )
+		) {
+			$reason = 'redirect_blocked';
+			return null;
+		}
+		if ( $require_wp_safe_url && ( ! function_exists( 'wp_http_validate_url' ) || false === wp_http_validate_url( $url ) ) ) {
+			$reason = 'redirect_blocked';
+			return null;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+		$parts = parse_url( $url );
+		if (
+			! is_array( $parts )
+			|| 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
+			|| ! is_string( $parts['host'] ?? null )
+			|| isset( $parts['user'] )
+			|| isset( $parts['pass'] )
+			|| ( isset( $parts['port'] ) && 443 !== $parts['port'] )
+			|| isset( $parts['fragment'] )
+		) {
+			$reason = 'redirect_blocked';
+			return null;
+		}
+		$origin = CanonicalUpdateUri::canonicalize_origin( 'https://' . $parts['host'] );
+		if ( null === $origin ) {
+			$reason = 'redirect_blocked';
+			return null;
+		}
+		if ( null !== $allowed_origins && ! in_array( $origin, $allowed_origins, true ) ) {
+			$reason = 'redirect_blocked';
+			return null;
+		}
+		if ( self::signed_url_expired( (string) ( $parts['query'] ?? '' ) ) ) {
+			$reason = 'signed_url_expired';
+			return null;
+		}
+		return $url;
+	}
+
+	private static function url_origin( #[\SensitiveParameter] string $url ): ?string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+		$host = parse_url( $url, PHP_URL_HOST );
+		return is_string( $host ) ? CanonicalUpdateUri::canonicalize_origin( 'https://' . $host ) : null;
+	}
+
+	private static function exact_utc_date( string $format, string $value ): ?int {
+		$date   = \DateTimeImmutable::createFromFormat( $format, $value, new \DateTimeZone( 'UTC' ) );
+		$errors = \DateTimeImmutable::getLastErrors();
+		if (
+			false === $date
+			|| ( is_array( $errors ) && ( 0 !== $errors['warning_count'] || 0 !== $errors['error_count'] ) )
+			|| $date->format( substr( $format, 1 ) ) !== $value
+		) {
+			return null;
+		}
+		return $date->getTimestamp();
+	}
+
+	private static function non_negative_header( ?string $value ): ?int {
+		if ( null === $value || 1 !== preg_match( '/\A\d+\z/D', $value ) ) {
+			return null;
+		}
+		$integer = filter_var( $value, FILTER_VALIDATE_INT );
+		return false === $integer ? null : $integer;
+	}
+
+	private static function positive_delay_header( ?string $value ): ?int {
+		if ( null === $value || 1 !== preg_match( '/\A[1-9]\d*\z/D', $value ) ) {
+			return null;
+		}
+		if (
+			strlen( $value ) > strlen( '86400' )
+			|| ( strlen( $value ) === strlen( '86400' ) && strcmp( $value, '86400' ) > 0 )
+		) {
+			return 86400;
+		}
+		return (int) $value;
+	}
+
+	private static function retry_date_header( ?string $value ): ?int {
+		if ( null === $value || ! ReleaseCustodyService::valid_last_modified( $value ) ) {
+			return null;
+		}
+		$format = 'D, d M Y H:i:s \\G\\M\\T';
+		$date   = \DateTimeImmutable::createFromFormat( '!' . $format, $value, new \DateTimeZone( 'GMT' ) );
+		return false !== $date && $date->format( $format ) === $value ? $date->getTimestamp() : null;
+	}
+}

@@ -53,8 +53,47 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 				'code'   => 'repository_locator' === $uris['invalid_field'] ? 'repository_locator_invalid' : 'declaration_invalid',
 			);
 		}
-		$web_origin    = $uris['web_origin'];
-		$uri           = $uris['uri'];
+		$web_origin = $uris['web_origin'];
+		$uri        = $uris['uri'];
+		return self::compose_target(
+			$declaration,
+			$resolved,
+			$header_loader,
+			$identity,
+			$network_id,
+			$selected_runtime_state,
+			$uri,
+			$web_origin,
+			$declaration['provider_code'],
+			'custom:' . $source['identity'],
+			$source['list_releases'],
+			$source['resolve_release'],
+			false
+		);
+	}
+
+	/**
+	 * @internal Shared installed-target composition for built-in and custom ReleaseCustodyAdapter sources.
+	 * @param array<string,mixed>                                                            $declaration
+	 * @param array<string,mixed>                                                            $resolved
+	 * @param \Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
+	 * @return array{native:?NativePackageUpdater,code:string}
+	 */
+	public static function compose_target(
+		array $declaration,
+		array $resolved,
+		\Closure $header_loader,
+		string $identity,
+		int $network_id,
+		mixed $selected_runtime_state,
+		string $uri,
+		string $web_origin,
+		string $provider_code,
+		string $source_identity,
+		callable $list_releases,
+		callable $resolve_release,
+		bool $native_discovery_reuse
+	): array {
 		$locator       = $declaration['repository_locator'];
 		$repository_id = $declaration['repository_identity'];
 		if ( ! is_object( $GLOBALS['wpdb'] ?? null ) || ! function_exists( 'add_filter' ) ) {
@@ -80,9 +119,9 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			'maximum_artifact_bytes'          => $declaration['maximum_artifact_bytes'],
 			'network_id'                      => $network_id,
 			'php_runtime_version'             => $php_version,
-			'provider_code'                   => $declaration['provider_code'],
+			'provider_code'                   => $provider_code,
 			'release_channel'                 => $declaration['channel'],
-			'source_identity'                 => 'custom:' . $source['identity'],
+			'source_identity'                 => $source_identity,
 			'stable_repository_identity'      => $repository_id,
 			'target_type'                     => $declaration['target_type'],
 			'theme_template'                  => '',
@@ -106,7 +145,7 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			'metadata_name'              => '',
 			'offer_update_uri'           => $uri,
 			'php_runtime_version'        => $php_version,
-			'provider_code'              => $declaration['provider_code'],
+			'provider_code'              => $provider_code,
 			'repository_identity'        => $repository_id,
 			'repository_locator'         => $locator,
 			'staged_package_update_uri'  => $uri,
@@ -119,8 +158,8 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			$adapter = new self(
 				$target_binding,
 				$web_origin,
-				$source['list_releases'],
-				$source['resolve_release'],
+				$list_releases,
+				$resolve_release,
 				$declaration['operation_guard'],
 				null === $state ? null : static fn (): ?string => $state->liveness_code()
 			);
@@ -138,7 +177,7 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			archive_policy: $archive_policy,
 			validator: new PackageIdentityValidator(),
 			selected_runtime_state: $state,
-			native_discovery_reuse: false,
+			native_discovery_reuse: $native_discovery_reuse,
 			operation_guard: $declaration['operation_guard'],
 			native_mutation_begin: $declaration['native_mutation_begin'],
 			native_mutation_complete: $declaration['native_mutation_complete'],

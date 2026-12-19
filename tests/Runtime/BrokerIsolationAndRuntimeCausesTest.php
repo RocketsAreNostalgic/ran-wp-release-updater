@@ -384,7 +384,7 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local fixture runtime.php.
 		$rt     = (string) file_get_contents( $copy . '/runtime.php' );
-		$needle = 'return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter::compose_from_declaration(';
+		$needle = 'return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::compose_from_declaration(';
 		$rt     = str_replace( $needle, "if ( 'broken/main.php' === \$identity ) { throw new \\RuntimeException( 'ghp_1234567890abcdef' ); }\n\t\t\t" . $needle, $rt, $count );
 		self::assertSame( 1, $count );
 		$this->replace_runtime( $copy, $rt );

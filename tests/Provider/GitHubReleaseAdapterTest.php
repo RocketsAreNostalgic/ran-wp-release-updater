@@ -170,7 +170,7 @@ namespace {
 }
 
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- This fixture colocates foreign global stubs and namespaced test or injected provider seams. Keep global WordPress stubs and namespaced test code in the same isolated fixture.
-namespace RAN\WPReleaseUpdater\V1\Provider\GitHub {
+namespace RAN\WPReleaseUpdater\V1\Provider {
 	function chmod( string $path, int $permissions ): bool {
 		if ( ( $GLOBALS['ran_github_chmod_failures'] ?? 0 ) > 0 ) {
 			--$GLOBALS['ran_github_chmod_failures'];
@@ -224,11 +224,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 	use RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock;
 	use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 	use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
-	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubArtifactStore;
+	use RAN\WPReleaseUpdater\V1\Archive\FileCustody;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
-	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseAdapter;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseReadUnavailable;
-	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
+	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
+	use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
+	use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
+	use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
 	use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
 	use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 	use RuntimeException;
@@ -282,9 +284,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				}
 			);
 
-			$adapter = new GitHubReleaseAdapter( target_binding: $this->binding(), credentials: $resolver );
+			$adapter = GitHubReleaseSource::create_adapter( target_binding: $this->binding(), credentials: $resolver );
 
-			self::assertInstanceOf( GitHubReleaseAdapter::class, $adapter );
+			self::assertInstanceOf( ReleaseCustodyAdapter::class, $adapter );
 			self::assertInstanceOf( ReleaseAdapter::class, $adapter );
 			self::assertSame( 0, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
@@ -331,7 +333,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				'target_type'                => 'plugin',
 				'update_uri'                 => 'https://github.com/owner/repository',
 			);
-			$updater       = GitHubReleaseAdapter::register_from_configuration(
+			$updater       = GitHubReleaseSource::register_from_configuration(
 				$configuration,
 				$binding,
 				new GitHubCredentialResolver(
@@ -349,7 +351,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			self::assertNotNull( $updater );
-			foreach ( array( WordPressUpdaterLock::class, GitHubCredentialResolver::class, GitHubReleaseAdapter::class, '\\RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' ) as $class ) {
+			foreach ( array( WordPressUpdaterLock::class, GitHubCredentialResolver::class, GitHubReleaseSource::class, ReleaseCustodyAdapter::class, '\\RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' ) as $class ) {
 				$class_file = ( new \ReflectionClass( $class ) )->getFileName();
 				self::assertIsString( $class_file );
 				self::assertSame( $root, dirname( $class_file, str_contains( $class, 'Provider\\GitHub' ) ? 4 : 3 ), $class );
@@ -362,10 +364,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 			$invalid           = $configuration;
 			$invalid['policy'] = 'unsupported';
-			self::assertNull( GitHubReleaseAdapter::register_from_configuration( $invalid, $binding, null, new class() {}, array() ) );
+			self::assertNull( GitHubReleaseSource::register_from_configuration( $invalid, $binding, null, new class() {}, array() ) );
 			$facts                  = $binding;
 			$facts['provider_code'] = 'gitlab';
-			self::assertNull( GitHubReleaseAdapter::register_from_configuration( $configuration, $facts, null, new class() {}, array() ) );
+			self::assertNull( GitHubReleaseSource::register_from_configuration( $configuration, $facts, null, new class() {}, array() ) );
 			self::assertSame( 0, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
@@ -614,7 +616,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 									throw new \RuntimeException( 'Unavailable.' ); },
 			) as $guard ) {
 				$calls   = 0;
-				$service = new GitHubReleaseService(
+				$service = GitHubReleaseSource::create_service(
 					$this->service_configuration( $this->binding() ),
 					new GitHubCredentialResolver(
 						static function () use ( &$calls ): string {
@@ -637,7 +639,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_operation_guard_refuses_anonymous_response_after_http_callback(): void {
 			$available = true;
-			$service   = new GitHubReleaseService(
+			$service   = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				operation_guard: static function () use ( &$available ): bool {
 					return $available;
@@ -660,7 +662,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_native_adapter_guard_stops_next_provider_http_step(): void {
 			$available = true;
-			$adapter   = new GitHubReleaseAdapter(
+			$adapter   = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				null,
 				static function () use ( &$available ): bool {
@@ -700,7 +702,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_public_service_stops_after_liveness_changes_during_credential_resolution(): void {
 			$calls   = 0;
-			$service = new GitHubReleaseService(
+			$service = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				new GitHubCredentialResolver(
 					static function (): string {
@@ -722,7 +724,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$origin  = 17;
 			$current = $origin;
 			$calls   = 0;
-			$service = new GitHubReleaseService(
+			$service = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				new GitHubCredentialResolver(
 					static function () use ( &$current, &$calls ): string {
@@ -747,7 +749,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_public_service_stops_after_liveness_changes_during_http_callback(): void {
 			$revoked = false;
-			$service = new GitHubReleaseService(
+			$service = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
 				static function () use ( &$revoked ): ?string {
@@ -771,7 +773,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_native_adapter_stops_after_runtime_revocation_even_when_host_guard_allows(): void {
 			$revoked = false;
-			$service = new GitHubReleaseAdapter(
+			$service = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				null,
 				static fn(): bool => true,
@@ -870,7 +872,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_public_services_resolve_independent_credentials_per_operation(): void {
 			$first_calls  = 0;
 			$second_calls = 0;
-			$first        = new GitHubReleaseService(
+			$first        = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				new GitHubCredentialResolver(
 					static function () use ( &$first_calls ): string {
@@ -879,7 +881,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 				static fn (): ?string => null
 			);
-			$second       = new GitHubReleaseService(
+			$second       = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				new GitHubCredentialResolver(
 					static function () use ( &$second_calls ): string {
@@ -900,7 +902,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_public_service_maps_runtime_loss_during_package_inspection(): void {
 			$checks  = 0;
-			$service = new GitHubReleaseService(
+			$service = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
 				static function () use ( &$checks ): ?string {
@@ -927,7 +929,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					return 'private-token';
 				}
 			);
-			$adapter  = new GitHubReleaseAdapter( $this->binding(), $resolver );
+			$adapter  = GitHubReleaseSource::create_adapter( $this->binding(), $resolver );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $this->release( 1, 'v1.0.0' ) ) ),
@@ -941,7 +943,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$GLOBALS['ran_github_requests'][0][1]['headers']['Authorization']
 			);
 
-			$invalid = new GitHubReleaseAdapter(
+			$invalid = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver( static fn (): string => 'bad token' )
 			);
@@ -955,7 +957,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_null_credential_result_uses_anonymous_request(): void {
 			$calls   = 0;
-			$adapter = new GitHubReleaseAdapter(
+			$adapter = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): ?string {
@@ -976,7 +978,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_invalid_caller_input_does_not_resolve_credentials_or_call_git_hub(): void {
-			$valid = new GitHubReleaseAdapter( $this->binding() );
+			$valid = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $valid->inspect( '7' );
@@ -995,7 +997,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					}
 				)
 			);
-			$adapter = new GitHubReleaseAdapter(
+			$adapter = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): string {
@@ -1046,14 +1048,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 			foreach ( $invalid as $facts ) {
 				try {
-					new GitHubReleaseService( $facts, $resolver );
+					GitHubReleaseSource::create_service( $facts, $resolver );
 					self::fail( 'Invalid prospective configuration unexpectedly constructed.' );
 				} catch ( \InvalidArgumentException ) {
 					self::addToAssertionCount( 1 );
 				}
 			}
 
-			$service = new GitHubReleaseService( $configuration, $resolver );
+			$service = GitHubReleaseSource::create_service( $configuration, $resolver );
 			try {
 				$service->inspect_prospective( '0' );
 				self::fail( 'GitHub release zero unexpectedly reached provider work.' );
@@ -1125,7 +1127,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 			);
 
-			$result = ( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+			$result = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 
 			self::assertSame( array( '2.0.0', '1.2.0', '1.1.0', '1.1.0' ), array_column( $result['candidates'], 'version' ) );
 			self::assertSame( array( '6', '3', '10', '2' ), array_column( $result['candidates'], 'release_identity' ) );
@@ -1150,7 +1152,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 			);
 
-			$result = ( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+			$result = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 
 			self::assertSame( array( '1.3.0', '1.2.0', '1.2.0' ), array_column( $result['candidates'], 'version' ) );
 			self::assertSame( array( '3', '2', '1' ), array_column( $result['candidates'], 'release_identity' ) );
@@ -1175,13 +1177,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 			);
 
-			$result = ( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+			$result = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 
 			self::assertSame( array( '1', '4' ), array_column( $result['candidates'], 'release_identity' ) );
 
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( $this->release( 9, $too_big ) ) ) );
-			$single                          = ( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+			$single                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( array(), $single['candidates'] );
 			foreach ( $result['candidates'] as $candidate ) {
 				self::assertLessThanOrEqual( 100, strlen( $candidate['version'] ) );
@@ -1240,7 +1242,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$draft['published_at'] = null;
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( $draft, $this->release( 2, 'release-next' ), $this->release( 3, 'v1.2' ) ) ) );
-			$result                          = ( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+			$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( array( 'v1.2' ), array_column( $result['candidates'], 'tag' ) );
 			self::assertSame(
 				array(
@@ -1283,7 +1285,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			foreach ( $cases as $reason => $changes ) {
 				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 				$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( array_replace( $this->release( 1, 'v1.2.3' ), $changes ) ) ) );
-				$result                          = ( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+				$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 				self::assertSame( array(), $result['candidates'], $reason );
 				self::assertSame( $reason, $result['diagnostics']['drops'][0]['reason'] );
 			}
@@ -1293,7 +1295,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, $rows ), $this->response( 200, $rows ) );
-			$result                          = ( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+			$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( 40, $result['diagnostics']['scanned_count'] );
 			self::assertSame( 40, $result['diagnostics']['dropped_count'] );
 			self::assertCount( 8, $result['diagnostics']['drops'] );
@@ -1308,7 +1310,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$draft['draft'] = true;
 				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 				$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( $draft ) ) );
-				$result                          = ( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+				$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 				self::assertSame( $expected, $result['diagnostics']['drops'][0]['tag'], $tag );
 			}
 			$rows = array( $this->release( 1, 'v1.0.0' ) );
@@ -1317,7 +1319,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, $rows ) );
-			$result                          = ( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+			$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame(
 				array(
 					'scanned_count' => 10,
@@ -1331,7 +1333,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertTrue( $result['search_exhausted'] );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 304, array() ) );
-			self::assertNull( ( new GitHubReleaseAdapter( $this->binding() ) )->list_releases()['diagnostics'] );
+			self::assertNull( ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases()['diagnostics'] );
 		}
 
 		/** @return array<string,array{string,?string}> */
@@ -1606,8 +1608,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$path = $directory . '/artifact.zip';
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for the hidden archive fixture.
 			file_put_contents( $path, 'archive' );
-			$store    = new GitHubArtifactStore();
-			$identity = $store->identity( $path );
+			$identity = FileCustody::identity( $path );
 			self::assertIsArray( $identity );
 			try {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove every permission from the real parent directory to hide the still-present archive.
@@ -1624,7 +1625,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					}
 				);
 				try {
-					$hidden = $store->remove( $path, $identity );
+					$hidden = ReleaseDownloadTransport::remove_temp_file( $path, $identity );
 				} finally {
 					restore_error_handler();
 				}
@@ -1634,7 +1635,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				self::assertFalse( $hidden );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes to prove the hidden archive was kept intact.
 				self::assertSame( 'archive', file_get_contents( $path ) );
-				self::assertTrue( $store->remove( $path, $identity ) );
+				self::assertTrue( ReleaseDownloadTransport::remove_temp_file( $path, $identity ) );
 				self::assertFileDoesNotExist( $path );
 			} finally {
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort fixture teardown restores the parent before removing it.
@@ -1831,7 +1832,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_one_shot_acquisition_discards_the_artifact_when_the_final_liveness_check_fails(): void {
 			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
 			$checks  = 0;
-			$counted = new GitHubReleaseService(
+			$counted = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
 				static function () use ( &$checks ): ?string {
@@ -1847,7 +1848,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertGreaterThan( 1, $total );
 
 			$checks  = 0;
-			$service = new GitHubReleaseService(
+			$service = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
 				static function () use ( &$checks, $total ): ?string {
@@ -1957,7 +1958,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 			sort( $methods, SORT_STRING );
 			self::assertSame( array( 'acquire', 'inspect', 'list' ), $methods );
-			foreach ( array( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class, GitHubReleaseService::class ) as $class ) {
+			foreach ( array( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class, ReleaseCustodyService::class ) as $class ) {
 				$fingerprint = ( new \ReflectionMethod( $class, 'acquire' ) )->getParameters()[2];
 				self::assertTrue( $fingerprint->allowsNull() );
 				self::assertTrue( $fingerprint->isDefaultValueAvailable() );
@@ -1992,7 +1993,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 			);
 
-			$result = ( new GitHubReleaseAdapter( $this->binding( 'prerelease' ) ) )->list_releases();
+			$result = ( GitHubReleaseSource::create_adapter( $this->binding( 'prerelease' ) ) )->list_releases();
 
 			self::assertSame(
 				array( '2.0.0', '2.0.0-beta.2', '2.0.0-beta.1' ),
@@ -2007,7 +2008,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, array( $this->release( 1, 'v1.0.0' ), 'invalid-member' ) ),
 			);
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 				self::fail( 'A malformed release-list member must reject the complete response.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'operation_failed', $exception->release_code );
@@ -2019,7 +2020,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $oversized );
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 				self::fail( 'An oversized response must stop the operation.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'operation_failed', $exception->release_code );
@@ -2030,7 +2031,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, (object) array() ) );
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 				self::fail( 'A JSON object is not a release listing.' );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( 'operation_failed', $failure->release_code );
@@ -2042,7 +2043,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, (object) array() ),
 			);
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'An empty release object is not a usable candidate.' );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( 'package_incompatible', $failure->release_code );
@@ -2092,7 +2093,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_conditional_not_modified_and_rate_limit_remain_closed_provider_state(): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response(
@@ -2167,7 +2168,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				'target_type'                => 'plugin',
 				'update_uri'                 => 'https://github.com/owner/repository',
 			);
-			$updater       = GitHubReleaseAdapter::register_from_configuration(
+			$updater       = GitHubReleaseSource::register_from_configuration(
 				$configuration,
 				$binding,
 				null,
@@ -2239,7 +2240,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( $status, null ) );
 			$this->expectException( ReleaseFailure::class );
-			( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+			( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 		}
 
 		/** @return iterable<string,array{0:int}> */
@@ -2254,7 +2255,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_responses'] = array( new \WP_Error( 'transport', 'not connected' ) );
 			$this->expectException( ReleaseFailure::class );
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'operation_failed', $exception->release_code );
 				throw $exception;
@@ -2262,7 +2263,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_invalid_credential_signals_unavailable_read_before_http(): void {
-			$adapter = new GitHubReleaseAdapter(
+			$adapter = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver( static fn (): string => 'bad token' )
 			);
@@ -2276,7 +2277,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_non_string_credential_result_signals_unavailable_read_before_http(): void {
-			$adapter = new GitHubReleaseAdapter(
+			$adapter = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver( static fn (): int => 42 )
 			);
@@ -2290,7 +2291,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_unavailable_credential_signals_unavailable_read_before_http(): void {
-			$adapter = new GitHubReleaseAdapter(
+			$adapter = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function (): string {
@@ -2311,14 +2312,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_responses'] = array( $this->response( 500, null ) );
 			$this->expectException( ReleaseFailure::class );
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->list_releases();
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'operation_failed', $exception->release_code );
 				throw $exception; }
 		}
 
 		public function test_inspection_binds_exact_numeric_repository_release_commit_and_asset(): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses(
 				7,
@@ -2357,7 +2358,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						: '{"sha":"' . str_repeat( 'a', 40 ) . '","details":"' . str_repeat( 'x', 17000 ) . '"}';
 				}
 			};
-			$facts                                  = ( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7' )->to_array();
+			$facts                                  = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' )->to_array();
 			self::assertSame( str_repeat( 'a', 40 ), $facts['commit_identity'] );
 			self::assertCount( 3, $GLOBALS['ran_github_requests'] );
 		}
@@ -2369,7 +2370,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'][2] = $this->raw_response( 200, $body );
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7' );
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' );
 				self::fail( 'Invalid SHA response must fail.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'operation_failed', $exception->release_code );
@@ -2394,7 +2395,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'][2] = $this->response( $status, array( 'message' => str_repeat( 'Error details ', 10 ) ), $headers );
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7' );
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' );
 				self::fail( 'Failed commit response must fail inspection.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( $failure, $exception->release_code );
@@ -2432,7 +2433,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			};
 
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'Installed inspection failures must be neutral typed failures.' );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( $expected_code, $failure->release_code );
@@ -2494,7 +2495,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'Invalid ZIP metadata must reject the candidate before commit lookup.' );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( 'package_incompatible', $failure->release_code );
@@ -2525,7 +2526,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'A missing concrete release must fail without credential fallback.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'release_unavailable', $exception->release_code );
@@ -2549,7 +2550,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'A missing concrete commit must fail without credential fallback.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'release_unavailable', $exception->release_code );
@@ -2572,7 +2573,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7' );
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' );
 				self::fail( 'Expected repository identity mismatch failure.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'repository_identity_changed', $exception->release_code );
@@ -2588,7 +2589,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_acquisition_rejects_locator_that_does_not_match_stable_repository_identity(): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7', 'v1.2.3' );
@@ -2694,7 +2695,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				'target_type'                => 'plugin',
 				'update_uri'                 => 'https://github.com/owner/repository',
 			);
-			$updater       = GitHubReleaseAdapter::register_from_configuration(
+			$updater       = GitHubReleaseSource::register_from_configuration(
 				$configuration,
 				$binding,
 				null,
@@ -2758,7 +2759,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				'target_type'                => 'plugin',
 				'update_uri'                 => 'https://github.com/owner/repository',
 			);
-			$updater       = GitHubReleaseAdapter::register_from_configuration(
+			$updater       = GitHubReleaseSource::register_from_configuration(
 				$configuration,
 				$binding,
 				null,
@@ -2784,7 +2785,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$no_zip_release              = $this->release( 7, 'v2.0.0' );
 			$no_zip_release['assets']    = array();
 
-			// 1. Multi-rejection from real GitHubReleaseService captures only closed reason codes from the newest candidate.
+			// 1. Multi-rejection from real ReleaseCustodyService wrapping GitHubReleaseSource captures only closed reason codes from the newest candidate.
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array(
@@ -2895,7 +2896,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_mutable_release_remains_manual_only_and_prerelease_theme_is_bound(): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding( 'prerelease', 'theme' ) );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding( 'prerelease', 'theme' ) );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses(
 				7,
@@ -2923,7 +2924,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 			);
 
-			$facts = ( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7' )->to_array();
+			$facts = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' )->to_array();
 
 			self::assertSame( 'Repository.ZIP', $facts['artifact_filename'] );
 		}
@@ -2940,7 +2941,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 			);
 
-			$facts = ( new GitHubReleaseAdapter(
+			$facts = ( GitHubReleaseSource::create_adapter(
 				$this->binding( 'stable', 'plugin', (string) $identity )
 			) )->inspect( (string) $identity )->to_array();
 
@@ -2960,7 +2961,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, $release ),
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 			);
-			self::assertSame( $limit, ( new GitHubReleaseAdapter( $this->binding( maximum_artifact_bytes: $limit ) ) )->inspect( '7' )->to_array()['artifact_size'] );
+			self::assertSame( $limit, ( GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: $limit ) ) )->inspect( '7' )->to_array()['artifact_size'] );
 		}
 
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'invalid_inspection_provider' )]
@@ -2980,7 +2981,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			try {
-				( new GitHubReleaseAdapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'Invalid provider metadata must not produce a usable descriptor.' );
 			} catch ( ReleaseFailure $exception ) {
 				$expected_code = match ( true ) {
@@ -3143,7 +3144,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_private_credential_is_stripped_on_asset_redirect_and_custody_transfers_once(): void {
 			$calls   = 0;
-			$adapter = new GitHubReleaseAdapter(
+			$adapter = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): string {
@@ -3543,7 +3544,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'unsafe_redirect_provider' )]
 		public function test_unsafe_expired_and_excess_redirects_fail_closed( string $location ): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
@@ -3587,7 +3588,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_second_redirect_and_downloaded_digest_mismatch_clean_owned_file(): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
@@ -3627,7 +3628,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_stream_redirect_fails_closed_when_stream_target_cannot_be_reset(): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
@@ -3718,7 +3719,7 @@ namespace {
 	function wp_remote_retrieve_response_code( array $response ): int { return $response['response']['code']; }
 	function wp_remote_retrieve_header( array $response, string $name ): string { unset( $response, $name ); return ''; }
 	function wp_remote_retrieve_body( array $response ): string { return $response['body']; }
-	$service = new \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService( $data['binding'], null, static fn (): ?string => null );
+	$service = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::create_service( $data['binding'], null, static fn (): ?string => null );
 	try {
 		$service->inspect_prospective( '7', 'v1.2.3' );
 		echo json_encode( array( 'thrown' => false ) );
@@ -3746,7 +3747,7 @@ PHP;
 		}
 
 		public function test_acquisition_rate_limit_is_distinct_and_cleans_owned_file(): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
@@ -3765,7 +3766,7 @@ PHP;
 		}
 
 		public function test_acquisition_asset_not_found_is_generic_and_cleans_owned_file(): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
@@ -3793,7 +3794,7 @@ PHP;
 		}
 
 		public function test_oversized_stream_is_rejected_and_cleaned_before_digesting(): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
@@ -3815,7 +3816,7 @@ PHP;
 
 		public function test_custom_limit_bounds_the_download_and_rejects_an_over_custom_actual_size(): void {
 			$limit   = 83886080;
-			$adapter = new GitHubReleaseAdapter( $this->binding( maximum_artifact_bytes: $limit ) );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: $limit ) );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
@@ -3840,7 +3841,7 @@ PHP;
 			$service->list_releases();
 			self::assertSame( 262145, $GLOBALS['ran_github_requests'][0][1]['limit_response_size'] );
 			// The artifact request is the only request sized from the target limit; invoke its private boundary through acquisition setup below.
-			$adapter = new GitHubReleaseAdapter( $this->binding( maximum_artifact_bytes: PHP_INT_MAX ) );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: PHP_INT_MAX ) );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
@@ -3854,7 +3855,7 @@ PHP;
 		}
 
 		public function test_temporary_artifact_rejects_replacement_and_never_deletes_unowned_bytes(): void {
-			$adapter = new GitHubReleaseAdapter( $this->binding() );
+			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
@@ -4448,8 +4449,8 @@ PHP;
 		private function service(
 			array $binding,
 			?GitHubCredentialResolver $credentials = null
-		): GitHubReleaseService {
-			return new GitHubReleaseService( $this->service_configuration( $binding ), $credentials, liveness_guard: null );
+		): ReleaseCustodyService {
+			return GitHubReleaseSource::create_service( $this->service_configuration( $binding ), $credentials, liveness_guard: null );
 		}
 
 		private function prospective_source( ?callable $credentials = null, string $package_type = 'plugin' ): object {
@@ -4488,8 +4489,8 @@ PHP;
 			}
 			return $result;
 		}
-		private function public_service(): GitHubReleaseService {
-			return new GitHubReleaseService(
+		private function public_service(): ReleaseCustodyService {
+			return GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
 				static fn (): ?string => null

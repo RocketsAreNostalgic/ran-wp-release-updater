@@ -878,6 +878,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$result          = $updater->filter_plugin_information( false, 'plugin_information', (object) array( 'slug' => 'ran-wp-release-updater-' . substr( hash( 'sha256', "plugin\0package/package.php" ), 0, 24 ) ) );
 			self::assertInstanceOf( \stdClass::class, $result );
 			self::assertNotSame( '', $result->download_link ?? '' );
+			self::assertSame( '', $result->requires ?? null );
+			self::assertSame( '', $result->requires_php ?? null );
 		}
 
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'blocked_policies' )]
@@ -4520,6 +4522,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$authorized = $this->supplied( $updater );
 			self::assertSame( '6.7', $authorized['requires'] ?? null );
 			self::assertSame( '8.1', $authorized['requires_php'] ?? null );
+			self::assertSame( 1, $adapter->acquire_calls );
+
+			// Once the candidate archive has been verified, plugin information surfaces its validated requirements without another download.
+			$verified_info = $updater->filter_plugin_information( false, 'plugin_information', (object) array( 'slug' => $slug ) );
+			self::assertIsObject( $verified_info );
+			self::assertSame( 'Candidate Author', $verified_info->author ?? null );
+			self::assertSame( 'https://candidate.example.test/package', $verified_info->homepage ?? null );
+			self::assertSame( '6.7', $verified_info->requires ?? null );
+			self::assertSame( '8.1', $verified_info->requires_php ?? null );
+			self::assertSame( 'Candidate Description', $verified_info->sections['description'] ?? null );
 			self::assertSame( 1, $adapter->acquire_calls );
 		}
 
