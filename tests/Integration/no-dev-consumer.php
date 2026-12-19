@@ -86,7 +86,7 @@ if ( 0 !== proc_close( $process ) ) {
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $installed = $root . '/vendor/rocketsarenostalgic/wp-release-updater';
-if ( is_link( $installed ) || ! is_file( $installed . '/bootstrap.php' ) || is_dir( $root . '/vendor/ran/updater-support' ) ) {
+if ( is_link( $installed ) || ! is_file( $installed . '/bootstrap.php' ) || is_dir( $root . '/vendor/rocketsarenostalgic/updater-support' ) ) {
 	throw new RuntimeException( 'The no-dev consumer has an unexpected dependency layout.' );
 }
 

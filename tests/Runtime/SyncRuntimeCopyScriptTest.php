@@ -55,7 +55,7 @@ final class SyncRuntimeCopyScriptTest extends TestCase {
 		self::assertSame( '1.0.0-beta.99', $decoded['package_version'] );
 		self::assertSame( '8.2.0', $decoded['php_floor'] );
 		self::assertSame( 'runtime.php', $decoded['runtime_file'] );
-		self::assertSame( 13, $decoded['runtime_protocol'] );
+		self::assertSame( 14, $decoded['runtime_protocol'] );
 		self::assertSame( '6.5.0', $decoded['wordpress_floor'] );
 		self::assertStringEndsWith( "\n", $raw );
 	}
@@ -110,7 +110,7 @@ final class SyncRuntimeCopyScriptTest extends TestCase {
 					'package_version'  => '1.0.0-beta.99',
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 13,
+					'runtime_protocol' => 14,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR

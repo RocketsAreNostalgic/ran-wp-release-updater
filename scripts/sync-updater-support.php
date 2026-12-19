@@ -17,7 +17,7 @@ if ( ! $check && 0 !== count( array_slice( $argv ?? array(), 1 ) ) ) {
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 foreach ( $classes as $class_name ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$source = $root . '/vendor/ran/updater-support/src/' . $class_name . '.php';
+	$source = $root . '/vendor/rocketsarenostalgic/updater-support/src/' . $class_name . '.php';
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$target = $root . '/src/Dependency/' . $class_name . '.php';
 	if ( is_link( $source ) || ! is_file( $source ) || ! is_readable( $source ) ) {

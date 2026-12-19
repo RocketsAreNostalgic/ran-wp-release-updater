@@ -165,6 +165,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 			'value'          => null,
 			'retry_after'    => null,
 			'cleanup_status' => 'complete',
+			'rejections'     => null,
 		);
 		self::assertSame( 'runtime_unavailable', $this->projection( 'inspect', $invalid )['code'] );
 		$repository = array(
@@ -173,6 +174,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 			'value'          => null,
 			'retry_after'    => null,
 			'cleanup_status' => 'complete',
+			'rejections'     => null,
 		);
 		$result     = $this->projection( 'inspect', $repository );
 		self::assertSame( 'repository_access_unavailable', $result['code'] );
@@ -184,6 +186,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 			'value'          => null,
 			'retry_after'    => null,
 			'cleanup_status' => 'not_applicable',
+			'rejections'     => null,
 		);
 		$identity_result  = $this->projection( 'inspect', $identity_changed );
 		self::assertSame( 'repository_identity_changed', $identity_result['code'] );
@@ -203,7 +206,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 			$file   = $directory . '/proof.php';
 			$script = '<?php define("FS_METHOD","direct");$GLOBALS["wp_version"]="6.8.0";$GLOBALS["wpdb"]=new stdClass();function add_action(string $h,mixed $c,int $p=10,int $a=1):void{}function add_filter(string $h,mixed $c,int $p=10,int $a=1):void{}'
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-			. '$root=' . var_export( $root, true ) . ';$mutation=' . var_export( $mutation, true ) . ';$dir=' . var_export( $directory, true ) . ';$path=$dir."/owned.zip";file_put_contents($path,"owned");chmod($path,0600);$stat=lstat($path);$registrar=require $root."/bootstrap.php";$broker=$GLOBALS["ran_wp_release_updater_v1_broker"];$broker->activate(["php_version"=>PHP_VERSION,"runtime_protocol"=>13,"wordpress_version"=>"6.8.0"]);$state=(new ReflectionProperty($broker,"selected_runtime_state"))->getValue($broker);$artifact=new \\RAN\\WPReleaseUpdater\\V1\\Archive\\TemporaryArtifact($path,hash_file("sha256",$path),["dev"=>$stat["dev"],"ino"=>$stat["ino"],"mode"=>$stat["mode"],"nlink"=>$stat["nlink"],"uid"=>$stat["uid"],"gid"=>$stat["gid"],"size"=>$stat["size"],"mtime"=>$stat["mtime"],"ctime"=>$stat["ctime"]]);$facts=' . var_export( ProspectiveReleaseInspection::create( $this->facts() )->to_array(), true ) . ';$payload=["inspection"=>$facts,"artifact"=>$artifact];if("nested"===$mutation){$payload["inspection"]["extra"]=true;}else{$payload["extra"]=true;}$calls=0;$service=new class($payload,$calls){public function __construct(private array $payload,private int &$calls){}public function acquire(string $a,string $b,string $c):array{$this->calls++;return $this->payload;}};$real=new \\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseSource($service,$state);$public=$registrar->releases("github","plugin","acme/example","99");(new ReflectionProperty($public,"selected"))->setValue($public,$real);$result=$public->acquire("7","v1.2.3",$facts["fingerprint"]);echo json_encode(["result"=>$result,"calls"=>$calls,"exists"=>file_exists($path)]);';
+			. '$root=' . var_export( $root, true ) . ';$mutation=' . var_export( $mutation, true ) . ';$dir=' . var_export( $directory, true ) . ';$path=$dir."/owned.zip";file_put_contents($path,"owned");chmod($path,0600);$stat=lstat($path);$registrar=require $root."/bootstrap.php";$broker=$GLOBALS["ran_wp_release_updater_v1_broker"];$broker->activate(["php_version"=>PHP_VERSION,"runtime_protocol"=>14,"wordpress_version"=>"6.8.0"]);$state=(new ReflectionProperty($broker,"selected_runtime_state"))->getValue($broker);$artifact=new \\RAN\\WPReleaseUpdater\\V1\\Archive\\TemporaryArtifact($path,hash_file("sha256",$path),["dev"=>$stat["dev"],"ino"=>$stat["ino"],"mode"=>$stat["mode"],"nlink"=>$stat["nlink"],"uid"=>$stat["uid"],"gid"=>$stat["gid"],"size"=>$stat["size"],"mtime"=>$stat["mtime"],"ctime"=>$stat["ctime"]]);$facts=' . var_export( ProspectiveReleaseInspection::create( $this->facts() )->to_array(), true ) . ';$payload=["inspection"=>$facts,"artifact"=>$artifact];if("nested"===$mutation){$payload["inspection"]["extra"]=true;}else{$payload["extra"]=true;}$calls=0;$service=new class($payload,$calls){public function __construct(private array $payload,private int &$calls){}public function acquire(string $a,string $b,string $c):array{$this->calls++;return $this->payload;}};$real=new \\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseSource($service,$state);$public=$registrar->releases("github","plugin","acme/example","99");(new ReflectionProperty($public,"selected"))->setValue($public,$real);$result=$public->acquire("7","v1.2.3",$facts["fingerprint"]);echo json_encode(["result"=>$result,"calls"=>$calls,"exists"=>file_exists($path)]);';
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
 			file_put_contents( $file, $script );
 			$output = array();
@@ -285,7 +288,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 			. 'function add_action(string $h,mixed $c,int $p=10,int $a=1):void{} function add_filter(string $h,mixed $c,int $p=10,int $a=1):void{} '
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode a controlled fixture path as a PHP literal for the isolated child script; this is not debug output.
 			. '$registrar=require ' . var_export( $root . '/bootstrap.php', true ) . ';'
-			. '$activation=$GLOBALS["ran_wp_release_updater_v1_broker"]->activate(["php_version"=>PHP_VERSION,"runtime_protocol"=>13,"wordpress_version"=>"6.8.0"]);'
+			. '$activation=$GLOBALS["ran_wp_release_updater_v1_broker"]->activate(["php_version"=>PHP_VERSION,"runtime_protocol"=>14,"wordpress_version"=>"6.8.0"]);'
 			. '$failure=\\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure::rejected("header_invalid","Version");'
 			. 'echo json_encode([$activation["loaded"],$failure->rejection_reason,$failure->rejection_detail,$failure->rejections]);';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime fixtures; WordPress helpers would alter the boundary under test.
@@ -298,7 +301,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 		self::assertSame( '[true,"header_invalid","Version",[{"reason":"header_invalid","detail":"Version"}]]', implode( "\n", $output ) );
 	}
 
-	public function test_rejections_keep_their_contract_without_an_autoloader_whether_or_not_a_source_opts_in(): void {
+	public function test_rejections_are_always_present_without_an_autoloader(): void {
 		$root = dirname( __DIR__, 2 );
 		if ( ! is_dir( $root . '/.workspaces/p0.3/php-tmp' ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
@@ -309,12 +312,11 @@ final class ReleaseSourceSchemaTest extends TestCase {
 			. 'function add_action(string $h,mixed $c,int $p=10,int $a=1):void{} function add_filter(string $h,mixed $c,int $p=10,int $a=1):void{} '
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode a controlled fixture path as a PHP literal for the isolated child script; this is not debug output.
 			. '$registrar=require ' . var_export( $root . '/bootstrap.php', true ) . ';'
-			. '$GLOBALS["ran_wp_release_updater_v1_broker"]->activate(["php_version"=>PHP_VERSION,"runtime_protocol"=>13,"wordpress_version"=>"6.8.0"]);'
-			. '$out=[];foreach([false,true] as $opt){$source=$registrar->releases("github","plugin","acme/example","99","stable",null,52428800,$opt);$source->list();'
+			. '$GLOBALS["ran_wp_release_updater_v1_broker"]->activate(["php_version"=>PHP_VERSION,"runtime_protocol"=>14,"wordpress_version"=>"6.8.0"]);'
+			. '$source=$registrar->releases("github","plugin","acme/example","99");$source->list();'
 			. '$selected=(new ReflectionProperty($source,"selected"))->getValue($source);'
 			. '(new ReflectionProperty($selected,"service"))->setValue($selected,new class{public function inspect(string $i,string $t):array{throw \\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure::rejected_all([["reason"=>"header_update_uri_mismatch","detail"=>"https://github.com/acme/other"],["reason"=>"header_version_mismatch","detail"=>"found 1.2.0, expected 1.2.3"]]);}});'
-			. '$out[]=$source->inspect("7","v1.2.3");}'
-			. 'echo json_encode($out);';
+			. 'echo json_encode($source->inspect("7","v1.2.3"));';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents( $file, $script );
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the fixture in a separate PHP process with escaped arguments; assertions inspect its exit status and output.
@@ -322,10 +324,9 @@ final class ReleaseSourceSchemaTest extends TestCase {
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown tolerates paths already removed by the scenario. Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
 		@unlink( $file );
 		self::assertSame( 0, $status, implode( "\n", $output ) );
-		$results = json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
-		self::assertSame( 'package_incompatible', $results[0]['code'] );
-		self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status' ), array_keys( $results[0] ) );
-		self::assertSame( 'package_incompatible', $results[1]['code'] );
+		$result = json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
+		self::assertSame( 'package_incompatible', $result['code'] );
+		self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections' ), array_keys( $result ) );
 		self::assertSame(
 			array(
 				array(
@@ -337,7 +338,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 					'detail' => 'found 1.2.0, expected 1.2.3',
 				),
 			),
-			$results[1]['rejections']
+			$result['rejections']
 		);
 	}
 
@@ -352,9 +353,9 @@ final class ReleaseSourceSchemaTest extends TestCase {
 			. 'function add_action(string $h,mixed $c,int $p=10,int $a=1):void{} function add_filter(string $h,mixed $c,int $p=10,int $a=1):void{} '
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode a controlled fixture path as a PHP literal for the isolated child script; this is not debug output.
 			. '$registrar=require ' . var_export( $root . '/bootstrap.php', true ) . ';'
-			. '$GLOBALS["ran_wp_release_updater_v1_broker"]->activate(["php_version"=>PHP_VERSION,"runtime_protocol"=>13,"wordpress_version"=>"6.8.0"]);'
-			. '$source=$registrar->releases("github","plugin","acme/example","99","stable",null,52428800,true);'
-			. '$old=new class{public function release_source(array $d):array{return ["accepted"=>false,"code"=>9===count($d)?"invalid_configuration":"release_source_ready","source_handle"=>null];} public function diagnostics():array{return ["state"=>"active"];}};'
+			. '$GLOBALS["ran_wp_release_updater_v1_broker"]->activate(["php_version"=>PHP_VERSION,"runtime_protocol"=>14,"wordpress_version"=>"6.8.0"]);'
+			. '$source=$registrar->releases("github","plugin","acme/example","99");'
+			. '$old=new class{public function release_source(array $d):array{return ["accepted"=>false,"code"=>"invalid_configuration","source_handle"=>null];} public function diagnostics():array{return ["state"=>"active"];}};'
 			. '(new ReflectionProperty($source,"broker"))->setValue($source,$old);'
 			. '$first=$source->inspect("7","v1.2.3");$second=$source->inspect("7","v1.2.3");echo json_encode([$first,$second]);';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime fixtures; WordPress helpers would alter the boundary under test.
@@ -372,10 +373,12 @@ final class ReleaseSourceSchemaTest extends TestCase {
 		}
 	}
 
-	public function test_undeclared_source_treats_a_rejections_key_as_malformed(): void {
-		$result = $this->projection( 'inspect', $this->rejected( array( array( 'no_package_zip', null ) ) ) );
+	public function test_missing_rejections_key_is_treated_as_malformed(): void {
+		$five_key = array_diff_key( $this->rejected( array( array( 'no_package_zip', null ) ) ), array( 'rejections' => 1 ) );
+		$result   = $this->projection( 'inspect', $five_key );
 		self::assertSame( 'runtime_unavailable', $result['code'] );
-		self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status' ), array_keys( $result ) );
+		self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections' ), array_keys( $result ) );
+		self::assertNull( $result['rejections'] );
 	}
 
 	public function test_declared_source_passes_valid_rejections_through(): void {
@@ -393,7 +396,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 				array( 'header_requires_wp_unmet', '7.9' ),
 			),
 		) as $label => $pairs ) {
-			$result   = $this->projection( 'inspect', $this->rejected( $pairs ), true );
+			$result   = $this->projection( 'inspect', $this->rejected( $pairs ) );
 			$expected = array_map(
 				static fn ( array $pair ): array => array(
 					'reason' => $pair[0],
@@ -485,7 +488,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 				)
 			),
 		) as $name => $malformed ) {
-			self::assertSame( 'runtime_unavailable', $this->projection( 'inspect', $malformed, true )['code'], $name );
+			self::assertSame( 'runtime_unavailable', $this->projection( 'inspect', $malformed )['code'], $name );
 		}
 	}
 
@@ -499,12 +502,13 @@ final class ReleaseSourceSchemaTest extends TestCase {
 					'value'          => null,
 					'retry_after'    => $retry_after,
 					'cleanup_status' => 'not_applicable',
+					'rejections'     => null,
 				)
 			);
 			self::assertFalse( $result['ok'] );
 			self::assertSame( 'rate_limited', $result['code'] );
 			self::assertSame( $retry_after, $result['retry_after'] );
-			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status' ), array_keys( $result ) );
+			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections' ), array_keys( $result ) );
 		}
 
 		$too_high = $this->projection(
@@ -515,6 +519,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 				'value'          => null,
 				'retry_after'    => 86401,
 				'cleanup_status' => 'not_applicable',
+				'rejections'     => null,
 			)
 		);
 		self::assertSame( 'runtime_unavailable', $too_high['code'] );
@@ -609,6 +614,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 			'value'          => $value,
 			'retry_after'    => null,
 			'cleanup_status' => $cleanup,
+			'rejections'     => null,
 		);
 	}
 
@@ -616,7 +622,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 	 * @return array<string,mixed>
 	 * @param array<string,mixed> $result
 	 */
-	private function projection( string $operation, array $result, bool $rejection_reasons = false ): array {
+	private function projection( string $operation, array $result ): array {
 		$root = dirname( __DIR__, 2 );
 		if ( ! is_dir( $root . '/.workspaces/p0.3/php-tmp' ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
@@ -628,8 +634,8 @@ final class ReleaseSourceSchemaTest extends TestCase {
 			. 'function add_action(string $h,mixed $c,int $p=10,int $a=1):void{} function add_filter(string $h,mixed $c,int $p=10,int $a=1):void{} '
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
 			. '$operation=' . var_export( $operation, true ) . ';$result=' . var_export( $result, true ) . ';$registrar=require ' . var_export( $root . '/bootstrap.php', true ) . ';'
-			. '$broker=$GLOBALS["ran_wp_release_updater_v1_broker"];$activation=$broker->activate(["php_version"=>PHP_VERSION,"runtime_protocol"=>13,"wordpress_version"=>"6.8.0"]);'
-			. '$source=$registrar->releases("github","plugin","acme/example","99"' . ( $rejection_reasons ? ',"stable",null,52428800,true' : '' ) . ');$property=new ReflectionProperty($source,"selected");'
+			. '$broker=$GLOBALS["ran_wp_release_updater_v1_broker"];$activation=$broker->activate(["php_version"=>PHP_VERSION,"runtime_protocol"=>14,"wordpress_version"=>"6.8.0"]);'
+			. '$source=$registrar->releases("github","plugin","acme/example","99");$property=new ReflectionProperty($source,"selected");'
 			. '$property->setValue($source,new class($result){public function __construct(private array $result){} public function list(array $c=[]):array{return $this->result;} public function inspect(string $i,string $t):array{return $this->result;} public function acquire(string $i,string $t,string $f):array{return $this->result;}});'
 			. '$projected=match($operation){"list"=>$source->list(),"acquire"=>$source->acquire("7","v1.2.3","v2:".str_repeat("a",64)),default=>$source->inspect("7","v1.2.3")};echo json_encode(["activation"=>$activation,"projected"=>$projected]);';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.

@@ -8,13 +8,13 @@ use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 
-/** The shared `ran/updater-support` failure-text corpus, run through the updater's own entry point. */
+/** The shared `rocketsarenostalgic/updater-support` failure-text corpus, run through the updater's own entry point. */
 final class ReleaseRejectionSharedScreenerTest extends TestCase {
 
 	/** @return array<string,array<string,string>> */
 	public static function corpus(): array {
-		$path = dirname( __DIR__, 2 ) . '/vendor/ran/updater-support/tests/fixtures/failure-text-corpus.php';
-		self::assertFileExists( $path, 'The locked ran/updater-support dist must carry the shared failure-text corpus.' );
+		$path = dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/updater-support/tests/fixtures/failure-text-corpus.php';
+		self::assertFileExists( $path, 'The locked rocketsarenostalgic/updater-support dist must carry the shared failure-text corpus.' );
 		$corpus = require $path;
 		self::assertIsArray( $corpus );
 		/** @var array<string,array<string,string>> $corpus */
@@ -22,7 +22,7 @@ final class ReleaseRejectionSharedScreenerTest extends TestCase {
 	}
 
 	public function test_generated_runtime_copy_is_the_locked_shared_screener(): void {
-		$source = dirname( __DIR__, 2 ) . '/vendor/ran/updater-support/src/FailureText.php';
+		$source = dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/updater-support/src/FailureText.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes to compare the generated runtime copy with the locked source.
 		$canonical = (string) file_get_contents( $source );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes to compare the generated runtime copy with the locked source.

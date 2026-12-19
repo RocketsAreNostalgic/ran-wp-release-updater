@@ -63,7 +63,7 @@ An inactive theme doesn't run its own PHP, so register it from an active plugin 
 | `credentials` | `?callable` | `null` | Request-local callback returning `?string` token. Must be `null` with `with_release_source()`. |
 | `maximum_artifact_bytes` | `int` | `52428800` | Maximum compressed ZIP size in bytes (50 MiB). |
 
-Both methods also accept `allow_working_copy: bool = false` in their signature for compatibility; it's always ignored because version-control checkouts are never overwritten.
+Version-control checkouts (working copies) are always refused and never overwritten.
 
 For GitHub, get `repository_id` as a string:
 

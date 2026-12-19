@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Runtime;
 
 /**
- * Request-local ownership of the selected protocol-13 broker.
+ * Request-local ownership of the selected protocol-14 broker.
  */
 final class SelectedRuntimeState {
 
@@ -70,7 +70,7 @@ final class SelectedRuntimeState {
 
 		try {
 			$diagnostics = $this->broker->diagnostics();
-			if ( 13 !== $this->broker->protocol_version() ) {
+			if ( 14 !== $this->broker->protocol_version() ) {
 				return 'protocol_conflict_inactive';
 			}
 			return in_array( $diagnostics['state'] ?? null, array( 'activating', 'active' ), true )
@@ -105,13 +105,13 @@ final class SelectedRuntimeState {
 			);
 		}
 		try {
-			if ( 13 !== $this->broker->protocol_version() ) {
+			if ( 14 !== $this->broker->protocol_version() ) {
 				throw new \RuntimeException( 'Inactive broker.' );
 			}
 			return $this->broker->activate(
 				array(
 					'php_version'       => self::current_php_version(),
-					'runtime_protocol'  => 13,
+					'runtime_protocol'  => 14,
 					'wordpress_version' => self::normalize_word_press_version( $GLOBALS['wp_version'] ?? null ),
 				)
 			);

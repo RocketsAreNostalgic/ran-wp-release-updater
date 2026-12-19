@@ -202,16 +202,16 @@ Success codes: `releases_listed`, `releases_not_modified`, `release_inspected`, 
 | `repository_access_unavailable` | Release host returned HTTP `401`, `403`, or `404` on repository access. | Verify token scopes and repository access. |
 | `repository_identity_changed` | Live repository ID no longer matches `repository_id`. | Stop; verify repository wasn't renamed, moved, or swapped. |
 | `release_unavailable` | Release, commit, or asset wasn't found. | Refresh the listing or choose another release. |
-| `package_incompatible` | Release or ZIP violated the package contract. | Enable `rejection_reasons: true` to see exact reasons below. |
+| `package_incompatible` | Release or ZIP violated the package contract. | Inspect `$result['rejections']` to see exact reasons below. |
 | `rate_limited` | Release host rate-limited the request (`retry_after`: `1`–`86400` seconds or `null`). | Wait before retrying; pass conditional headers when listing. |
 | `plan_feature_unavailable` | Release host returned HTTP `402`. | Check your release host plan. |
 | `operation_failed` | Network, malformed response, server error, or unclassified failure. | Retry with backoff or inspect host response. |
 | `release_changed` | `acquire()` found the release no longer matches `$expected_fingerprint`. | Re-run `inspect()` and review the changed release. |
 | `cleanup_failed` | Primary work finished, but the updater couldn't remove its temporary file. | Check temp directory permissions. |
 
-### Opt-in rejection reasons
+### Rejection reasons
 
-Returned in `$result['rejections']` when `rejection_reasons: true` (and in `check_completed_v1`/`v2` without details).
+Always returned in `$result['rejections']` on `package_incompatible` (`null` otherwise), and in `check_completed_v1`/`v2` without details.
 
 | Reason | `detail` | What to do |
 | --- | --- | --- |

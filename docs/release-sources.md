@@ -54,7 +54,6 @@ To confirm it worked, check `$listing['ok'] === true`. Calling any operation bef
 | `channel` | `string` | `'stable'` | `'stable'` or `'prerelease'`. |
 | `credentials` | `?callable` | `null` | Request-local callback returning `?string` token. Must be `null` with `with_release_source()`. |
 | `maximum_artifact_bytes` | `int` | `52428800` | Maximum compressed ZIP size in bytes (50 MiB). |
-| `rejection_reasons` | `bool` | `false` | When `true`, adds a `rejections` key to every result envelope. |
 
 ## Operations and return values
 
@@ -85,7 +84,7 @@ Two-part stable tags such as `v1.3` are listed as version `1.3.0` (matching head
 
 ## Result envelope and rejection reasons
 
-Every operation returns these five keys (plus `rejections` when created with `rejection_reasons: true`):
+Every operation returns these six keys:
 
 | Key | Value |
 | --- | --- |
@@ -94,9 +93,9 @@ Every operation returns these five keys (plus `rejections` when created with `re
 | `value` | Result array on success, or `null` on failure. |
 | `retry_after` | Integer `1`–`86400` seconds or `null` on `rate_limited`; always `null` otherwise. |
 | `cleanup_status` | `not_applicable`, `complete`, `retained`, or `failed`. |
-| `rejections` | Opt-in only. `null` except on `package_incompatible` in `inspect()` or `acquire()`, where it holds up to 16 `['reason' => string, 'detail' => ?string]` items in check order. |
+| `rejections` | `null` except on `package_incompatible` in `inspect()` or `acquire()`, where it holds up to 16 `['reason' => string, 'detail' => ?string]` items in check order. |
 
-Asset problems found before the download are listed together, and so are header problems found in the ZIP. An error that stops the later checks, such as a draft release or an unreadable ZIP, is listed on its own. Each `detail` is screened printable ASCII (up to 120 bytes) or `null`—it comes from publisher tags or headers, so escape it on output. Treat any unknown `reason` as `package_incompatible`. See [Opt-in rejection reasons](failure-codes.md#opt-in-rejection-reasons) for all 31 reasons.
+Asset problems found before the download are listed together, and so are header problems found in the ZIP. An error that stops the later checks, such as a draft release or an unreadable ZIP, is listed on its own. Each `detail` is screened printable ASCII (up to 120 bytes) or `null`—it comes from publisher tags or headers, so escape it on output. Treat any unknown `reason` as `package_incompatible`. See [Rejection reasons](failure-codes.md#rejection-reasons) for all 31 reasons.
 
 ## Conditional listing and caching
 
