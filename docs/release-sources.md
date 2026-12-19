@@ -96,7 +96,7 @@ Every operation returns these five keys (plus `rejections` when created with `re
 | `cleanup_status` | `not_applicable`, `complete`, `retained`, or `failed`. |
 | `rejections` | Opt-in only. `null` except on `package_incompatible` in `inspect()` or `acquire()`, where it holds up to 16 `['reason' => string, 'detail' => ?string]` items in check order. |
 
-Independent asset checks (before download) and the four package header checks (after parsing) are reported together; blocking errors stop immediately. Each `detail` is screened printable ASCII (up to 120 bytes) or `null`—it comes from publisher tags or headers, so escape it on output. Treat any unknown `reason` as `package_incompatible`. See [Opt-in rejection reasons](failure-codes.md#opt-in-rejection-reasons) for all 31 reasons.
+Asset problems found before the download are listed together, and so are header problems found in the ZIP. An error that stops the later checks, such as a draft release or an unreadable ZIP, is listed on its own. Each `detail` is screened printable ASCII (up to 120 bytes) or `null`—it comes from publisher tags or headers, so escape it on output. Treat any unknown `reason` as `package_incompatible`. See [Opt-in rejection reasons](failure-codes.md#opt-in-rejection-reasons) for all 31 reasons.
 
 ## Conditional listing and caching
 

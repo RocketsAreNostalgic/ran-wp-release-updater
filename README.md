@@ -110,7 +110,7 @@ $release_updater->register();
 
 ## Before you rely on it
 
-- **Automatic updates need more than `update_policy: 'automatic'`.** By default, only immutable releases install automatically, because files in other releases can be replaced later. On GitHub, turn on immutable releases for the repository. People can still install the others by hand.
+- **Automatic updates work with any host, but you may need to opt in.** With `update_policy: 'automatic'`, only immutable releases install by themselves, because files in other releases can be replaced later. On GitHub, turn on immutable releases for the repository. If your host doesn't have them, call [`with_allow_mutable_automatic_updates(true)`](docs/other-hosts.md#automatic-updates).
 - **Custom hosts have transport and sign-in limits.** Origins and downloads must use HTTPS on the standard port with a full host name, the source and each release need stable IDs, and download sign-in supports only `Authorization` (`Bearer`, `Basic`, or `token`) and `Private-Token` headers.
 - **GitHub's Source code downloads don't work.** The updater accepts only a ZIP you attached yourself.
 - **FTP and SSH sites get no updates.** The updater stays passive and never asks for credentials.

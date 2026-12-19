@@ -39,10 +39,26 @@ Put this at top level in your plugin's main file (`wp-content/plugins/example-pl
 
 $registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
-$fetch_manifest = static function (array $headers = []): array {
+// Only needed if your releases are private.
+$get_token = static function (): ?string {
+    $token = getenv('EXAMPLE_RELEASE_TOKEN');
+    return is_string($token) && '' !== trim($token) ? trim($token) : null;
+};
+
+$fetch_manifest = static function (array $headers = []) use ($get_token): array {
+    $token = $get_token();
+    if (null !== $token) {
+        $headers['Authorization'] = 'Bearer ' . $token;
+    }
     $res = wp_safe_remote_get(
         'https://releases.example.com/acme/example-plugin/releases.json',
-        ['headers' => $headers, 'timeout' => 10]
+        [
+            'headers' => $headers,
+            'timeout' => 10,
+            // Keep this at 0. WordPress sends your token on to wherever a redirect points.
+            'redirection' => 0,
+            'limit_response_size' => 1048576,
+        ]
     );
     if (is_wp_error($res)) {
         return ['ok' => false, 'code' => 'operation_failed'];
@@ -58,7 +74,7 @@ $fetch_manifest = static function (array $headers = []): array {
         return ['ok' => false, 'code' => 'rate_limited', 'retry_after' => 60];
     }
     $data = 200 === $status ? json_decode((string) wp_remote_retrieve_body($res), true) : null;
-    if (!is_array($data)) {
+    if (!is_array($data) || !is_array($data['releases'] ?? null) || !is_string($data['package_id'] ?? null)) {
         return ['ok' => false, 'code' => 'operation_failed'];
     }
     return [
@@ -76,11 +92,14 @@ $list_releases = static function (array $conditional, bool $asset_binding) use (
         'If-None-Match' => $conditional['etag'],
         'If-Modified-Since' => $conditional['last_modified'],
     ]));
-    if (!$res['ok'] || !empty($res['not_modified'])) {
+    if (!$res['ok']) {
         return $res;
     }
+    if (!empty($res['not_modified'])) {
+        return $res + ['conditional' => $conditional];
+    }
     $candidates = [];
-    foreach ($res['data']['releases'] ?? [] as $item) {
+    foreach ($res['data']['releases'] as $item) {
         $entry = [
             'release_identity' => (string) $item['id'],
             'tag' => (string) $item['tag'],
@@ -99,12 +118,12 @@ $list_releases = static function (array $conditional, bool $asset_binding) use (
     return ['ok' => true, 'conditional' => $res['conditional'], 'candidates' => $candidates];
 };
 
-$resolve_release = static function (string $release_identity, ?string $expected_tag) use ($fetch_manifest): array {
+$resolve_release = static function (string $release_identity, ?string $expected_tag) use ($fetch_manifest, $get_token): array {
     $res = $fetch_manifest();
     if (!$res['ok']) {
         return $res;
     }
-    foreach ($res['data']['releases'] ?? [] as $item) {
+    foreach ($res['data']['releases'] as $item) {
         if ((string) $item['id'] !== $release_identity) {
             continue;
         }
@@ -135,9 +154,10 @@ $resolve_release = static function (string $release_identity, ?string $expected_
                 'url' => (string) $item['zip_url'],
                 'allowed_origins' => ['https://cdn.example.com'],
                 'headers' => ['Accept' => 'application/octet-stream'],
-                'authorize' => static fn (string $url): ?array => ($token = getenv('EXAMPLE_RELEASE_TOKEN'))
-                    ? ['Authorization' => 'Bearer ' . $token]
-                    : null,
+                'authorize' => static function (string $url) use ($get_token): ?array {
+                    $token = $get_token();
+                    return null === $token ? null : ['Authorization' => 'Bearer ' . $token];
+                },
             ],
         ];
     }
@@ -163,9 +183,37 @@ $release_updater = $registrar
 $release_updater->register();
 ```
 
+WordPress shares these variables with every other plugin, so give them names of your own.
+
+The example sends the same token to both hosts, for the list and for the ZIP. If only one of them should have it, remove it from the other.
+
 Confirm `$release_updater->status()['code'] === 'target_active'` after `after_setup_theme`, then call `refresh()` and `wp_update_plugins()`. The new version appears in **Plugins**. `with_release_source()` also works with `theme()` and `releases()`.
 
-People install these updates by hand, because the example doesn't claim that releases are immutable. Claim it only if your host really prevents a published file from being replaced. See [`assurance_facts`](#assurance_facts).
+### Automatic updates
+
+The example's updates are installed by hand. To let WordPress install them automatically, set `update_policy: 'automatic'` and opt in with `with_allow_mutable_automatic_updates(true)`:
+
+```php
+$release_updater = $registrar
+    ->with_release_source(
+        source_identity: 'acme-manifest',
+        web_origin: 'https://releases.example.com',
+        list_releases: $list_releases,
+        resolve_release: $resolve_release
+    )
+    ->with_allow_mutable_automatic_updates(true)
+    ->plugin(
+        provider: 'custom',
+        plugin_file: __FILE__,
+        repository: 'acme/example-plugin',
+        repository_id: 'pkg-example-plugin',
+        update_policy: 'automatic'
+    );
+```
+
+You need this on any host without immutable releases or SHA-256 digests. The risk is that someone could replace a ZIP after you publish it, and sites would install the new file without anyone checking. Limit who can change files on your host.
+
+If your host does prevent a published file from being replaced, you can report that in [`assurance_facts`](#assurance_facts) instead. Every fact in that table must then be `true`.
 
 ## Binding with `with_release_source()`
 
@@ -181,7 +229,7 @@ $registrar->with_release_source(
 
 Returns a cloned registrar; call `plugin()`, `theme()`, or `releases()` on that clone.
 
-Opaque IDs (`repository_id`, `release_identity`, `artifact_identity`, `commit_identity`) are 1–191 UTF-8 bytes without whitespace or control characters. Origins are `https://<host>` with a multi-label host name (no port, path, query, fragment, trailing slash, IP, `localhost`, or Punycode `xn--`).
+The IDs (`repository_id`, `release_identity`, `artifact_identity`, `commit_identity`) are your own. Each can be any text of 1–191 UTF-8 bytes without spaces or control characters. Origins are `https://<host>` with a multi-label host name (no port, path, query, fragment, trailing slash, IP, `localhost`, or Punycode `xn--`).
 
 | Argument | Rules |
 | --- | --- |
@@ -189,13 +237,13 @@ Opaque IDs (`repository_id`, `release_identity`, `artifact_identity`, `commit_id
 | `web_origin` | Canonical `https://<host>` (max 261 bytes). |
 | `list_releases` | Callable returning the list envelope. |
 | `resolve_release` | Callable returning one release and download descriptor. |
-| `canonical_update_uri` | Optional `https://<web_origin-host>/<path>` (max 2,048 bytes, no dot segments). Defaults to `$web_origin . '/' . $repository`. |
+| `canonical_update_uri` | Optional `https://<web_origin-host>/<path>` (no dot segments). Keep it to 500 bytes: a longer `Update URI` header is always refused. Defaults to `$web_origin . '/' . $repository`. |
 
 Paired declaration rules:
 
 - **Keep `credentials: null`.** Passing both fails registration; put auth in your callbacks and `download.authorize`.
 - **Lowercase `provider`:** starts with `a–z`, up to 32 letters, digits, `_`, or `-`.
-- **Stable `repository_id`:** `repository` allows 512 bytes; set `canonical_update_uri` if `$web_origin . '/' . $repository` isn't a valid or short `Update URI`.
+- **Long or unusual `repository` values:** set `canonical_update_uri` when `$web_origin . '/' . $repository` isn't a valid URL, or is longer than 500 bytes.
 - **Same closures (`===`)** and `Update URI` are required on duplicate registrations.
 
 ## `list_releases()` answers
@@ -212,7 +260,7 @@ list_releases( array $conditional, bool $asset_binding ): array
 | --- | --- |
 | `candidates` | Required unless `not_modified: true`. Up to 8 valid items kept, highest version first (three-part tag before two-part, then `release_identity`); over 8 sets `search_exhausted: true`. |
 | `not_modified`, `search_exhausted` | Optional booleans (default `false`). |
-| `conditional` | Optional `etag` (<= 512 bytes) and `last_modified` (IMF-fixdate <= 128 bytes). |
+| `conditional` | Optional `etag` in quotes, as HTTP sends it (`"abc"` or `W/"abc"`, <= 512 bytes), and `last_modified` (IMF-fixdate <= 128 bytes). |
 | `rate_limit` | Optional `limited`, `remaining`, `reset_at`, `retry_after`; `limited: true` reports `rate_limited`. |
 
 ### Candidate keys
@@ -235,7 +283,7 @@ list_releases( array $conditional, bool $asset_binding ): array
 | --- | --- |
 | `code` | Required: `credential_unavailable`, `repository_access_unavailable`, `repository_identity_changed`, `rate_limited`, `plan_feature_unavailable`, `release_unavailable`, `operation_failed`, or `runtime_unavailable` (others become `operation_failed`). |
 | `retry_after` | Optional `1`–`86400` seconds or `null` (with `rate_limited`). |
-| `rejections`, `fault` | Optional rejection list (`['reason', 'detail']`) or fault keys (`reason`, `detail`, `http_status`, `retry_after`, `reset_at`, `remaining`, `credential_present`). |
+| `fault` | Optional array of fault keys (`reason`, `detail`, `http_status`, `retry_after`, `reset_at`, `remaining`, `credential_present`). |
 
 ## `resolve_release()` answers
 
@@ -243,7 +291,7 @@ list_releases( array $conditional, bool $asset_binding ): array
 resolve_release( string $release_identity, ?string $expected_tag ): array
 ```
 
-Failure envelopes also allow `package_incompatible` and `invalid_release`. Success (`ok: true`):
+A failure can also use `package_incompatible` or `invalid_release`. With `package_incompatible`, you can add `rejections`, a list of `['reason' => ..., 'detail' => ...]`. Success (`ok: true`):
 
 | Key | Rules |
 | --- | --- |
@@ -258,21 +306,23 @@ Failure envelopes also allow `package_incompatible` and `invalid_release`. Succe
 
 ### `assurance_facts`
 
+Include all eight keys and no others, each `true` or `false`. A missing or extra key refuses the release.
+
 | Key | Requirement |
 | --- | --- |
 | `repository_identity_stable`, `exact_release_identity`, `exact_artifact_identity`, `exact_reacquisition_supported` | All four must be `true` to allow installs. |
-| `exact_commit_identity` | `true` (with `commit_identity`) required for default automatic updates. |
+| `exact_commit_identity` | `true` (with `commit_identity`) required for automatic updates, unless you [opt in](#automatic-updates). |
 | `trusted_digest_source` | **Must equal `null !== $artifact_sha256`** (else `package_incompatible`). |
-| `publication_immutable`, `provenance_verified` | Forced `false` when `artifact_sha256` is `null`; required `true` for default automatic updates. |
+| `publication_immutable`, `provenance_verified` | Forced `false` when `artifact_sha256` is `null`; must be `true` for automatic updates, unless you [opt in](#automatic-updates). |
 
 ### `download` and redirects
 
 | Key | Rules |
 | --- | --- |
-| `url` | Required HTTPS URL on port 443 (max 4,096 bytes), no userinfo, fragment, control chars, or `\`; origin in `allowed_origins`. Expired signed URLs (`se`, `expires`, `x-amz-date`/`x-amz-expires`) fail with `signed_url_expired`. |
+| `url` | Required HTTPS URL on port 443 (max 4,096 bytes), no userinfo, fragment, control chars, or `\`; origin in `allowed_origins`. Expired signed URLs (`se`, `expires`, `x-amz-date`/`x-amz-expires`) fail with `operation_failed`, and the fault reason is `signed_url_expired`. |
 | `allowed_origins` | Required list of 1–8 canonical `https://<host>` origins. |
 | `headers` | Optional. **Only** `Accept` (safe MIME value, max 1,024 bytes, no control chars or duplicates). |
-| `authorize` | Optional callable receiving `$url` once before temp-file allocation. Returns `null`, `[]`, or **only** `Authorization` (`Bearer`, `Basic`, or `token`) and/or `Private-Token` (max 4,096 printable ASCII bytes each). Any other header or exception fails with `credential_unavailable`. |
+| `authorize` | Optional callable receiving `$url` once before temp-file allocation. Returns `null`, `[]`, or **only** `Authorization` (`Bearer`, `Basic`, or `token`) and/or `Private-Token` (max 4,096 bytes each, printable ASCII, with no spaces in the token). Any other header or exception fails with `credential_unavailable`. |
 
 Downloads time out at 120 seconds and follow `301`/`302`/`303`/`307`/`308` redirects up to 5 hops over public HTTPS. A redirect to a different host is followed, but your token isn't sent there: `Authorization`, `Private-Token`, and `Accept` are dropped for the rest of the download.
 

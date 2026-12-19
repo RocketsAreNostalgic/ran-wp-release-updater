@@ -12,7 +12,7 @@ Five WordPress filters let your plugin drive an already registered target. Follo
 
 - **You check permissions.** None of these filters verify WordPress user capabilities or nonces. Authorize the current user and verify nonces before calling `apply_filters()`.
 - **Pass `null` as the first argument, and check for `null` back.** Only the matching live target answers. A `null` return means nothing answered (unregistered target, inactive handle, or runtime unavailable)—treat it as unavailable, never as up to date or succeeded.
-- **Check whether a target is registered** after `after_setup_theme` (priority `PHP_INT_MAX`) with `$registrar->has_registered_target(string $target_type, string $installed_package_identity): bool`. It returns `false` before activation or if the target isn't active.
+- **Check whether a target is registered** after `after_setup_theme` (priority `PHP_INT_MAX`) with `$registrar->has_registered_target(string $target_type, string $installed_package_identity): bool`. It returns `false` before activation, and for a target that was never accepted. `true` doesn't prove that the target works: a target that was deferred, or failed later, still counts. For that, check that `$handle->status()['code']` is `target_active`.
 
 ## Check without offering
 
@@ -39,9 +39,9 @@ For a theme, pass `'theme'` and its stylesheet directory slug. To verify it work
 | `candidate_validation_code` | Validation code or `null`. |
 | `offered` | Always `false`. |
 
-- **What it changes:** Discovers afresh using provider metadata only (zero ZIP downloads), emits `check_started_v1` and `check_completed_v1`/`v2` (except on `runtime_busy` or `null`), and marks the target type as operation-started after identity and `forced-off` checks. Run it only after targets are registered.
+- **What it changes:** Reads fresh release metadata without downloading a ZIP. Emits `check_started_v1` and `check_completed_v1`/`v2`, except on `runtime_busy` or `null`. Register all your targets first: another package of the same type that registers after this call waits until the next request.
 - **What it never changes:** Never writes or deletes `update_plugins`/`update_themes`, never creates an offer or download token, takes no database lock, and leaves `$handle->status()['native']` untouched.
-- **Policy behavior:** Runs for `disabled`, `manual`, and `automatic`. `forced-off` stays blocked (`status: 'skipped'`, `reason: 'policy_forced_off'`, zero network or filesystem work).
+- **Policy behavior:** Runs for `disabled`, `manual`, and `automatic`. `forced-off` stays blocked (`status: 'skipped'`, `reason: 'policy_forced_off'`, and the release host isn't contacted). If the installed headers can't be read, you get that failure instead.
 - **Not an offer:** `status: 'succeeded'` with `reason: 'newer_release_observed'` means a newer manually eligible release exists, not that WordPress can install it. Don't expose this filter to unauthenticated or high-frequency paths.
 
 ## Refresh one target's cached offer
@@ -90,10 +90,10 @@ $report = apply_filters(
 
 `disabled` and `forced-off` targets always refuse; enforce any extra downgrade policy yourself.
 
-An answering target returns `status` (`'authorized'` or `'refused'`), `code` (`'release_authorized'` or a [refusal code](failure-codes.md#exact-offer-and-exact-install-codes)), `version`, and `relationship` (`'newer'`, `'same'`, `'older'`, or `null`). Confirm `$report['status'] === 'authorized'` and `$report['code'] === 'release_authorized'` before calling `Plugin_Upgrader` or `Theme_Upgrader` in the same request.
+An answering target returns `status` (`'authorized'` or `'refused'`), `code` (`'release_authorized'` or a [refusal code](failure-codes.md#exact-offer-and-exact-install-codes)), `version`, and `relationship` (`'newer'`, `'same'`, `'older'`, `'invalid'`, or `null`). Confirm `$report['status'] === 'authorized'` and `$report['code'] === 'release_authorized'` before calling `Plugin_Upgrader` or `Theme_Upgrader` in the same request.
 
 - **What it changes:** Freshly inspects the release, downloads, validates, and discards the ZIP once, then injects the offer when the `update_plugins` or `update_themes` site transient is read in this request.
-- **What it never changes:** The offer lasts for this request and is never stored. It's never installed automatically. The call takes no database lock and leaves `$handle->status()['native']` unchanged. If other code saves the update transient during this request, WordPress's ordinary offer for this target can disappear until the next check.
+- **What it never changes:** The offer lasts for this request and is never stored. It's never installed automatically. The call takes no database lock and leaves `$handle->status()['native']` unchanged. While it's active, it replaces this target's ordinary offer. If other code saves the update transient during the same request, the ordinary offer is lost until the next check.
 - **Single use:** Every download attempt for the target consumes the authorization (even if refused), a new call replaces it, and `refresh()` clears it.
 
 ## Install one exact release synchronously
@@ -137,7 +137,7 @@ $report = apply_filters(
 );
 ```
 
-Bind all three values to your authorized request. If any value differs before or during install (including verifying `artifact_sha256` against downloaded bytes for digestless custom sources), the call fails with `confirmation_changed` so the operator must review current values.
+Take `artifact_identity` and `artifact_sha256` from the listing. If either is missing or `null` there, get them from [`inspect()`](release-sources.md#what-inspect-returns-in-value) first. `artifact_sha256` is 64 lowercase hex characters. `installed_version` must be exactly what the installed `Version` header says: `1.3` and `1.3.0` don't match. Bind all three values to your authorized request. If any value differs before or during install (including verifying `artifact_sha256` against downloaded bytes for digestless custom sources), the call fails with `confirmation_changed` so the operator must review current values.
 
 ### Reading the exact-install report
 
@@ -161,10 +161,12 @@ Bind all three values to your authorized request. If any value differs before or
 **Only `status === 'installed'` with `code === 'update_completed'` is success.** Everything else is not success:
 
 - `refused` stopped before WordPress touched files (missing upgrader classes return `wordpress_unavailable`; policy, working copy, or busy checks refuse early).
-- `failed` ran after WordPress started, or hit a post-commit error (`archive_cleanup_failed`, `host_completion_failed`, `lease_release_failed`, `install_commit_failed`). A completed `commit` can accompany a later cleanup or lease failure—verify your own host state before claiming clean completion.
+- `failed` ran after WordPress started, or hit a post-commit error (`archive_cleanup_failed`, `host_completion_failed`, `lease_release_failed`, `install_commit_failed`). When `finalization['commit']` is `'completed'`, the update itself succeeded and only the cleanup or the lock release failed. Check your own plugin's state before you report a clean update.
 - `pending` (`backup_restore_pending` or an interrupted invocation) means WordPress Core's backup restoration or the updater's finalization still runs at shutdown.
 
 What it changes: acquires and verifies the ZIP into private custody, runs WordPress's `Plugin_Upgrader::bulk_upgrade()` or `Theme_Upgrader::upgrade()` with output buffered (no response flushing) and async translation updates deferred, verifies the installed destination and headers, and cleans up custody. WordPress Core owns temporary backup, rollback, and `.maintenance` mode.
+
+**An unexpected PHP error in the middle of an install can leave the package half replaced, without WordPress restoring its backup.** An active plugin's site can also stay in maintenance mode for up to 10 minutes. Tell the operator to check the installed package before they try again.
 
 ## Guarding operations, custom locks, and candidate admission
 
@@ -190,8 +192,8 @@ $locked = $registrar
 
 Both callbacks must be supplied as a pair and require `with_operation_guard()`. When set, your plugin owns installation-wide locking instead of the updater's standalone `auto_updater.lock`:
 
-- **`$begin(string $target_type, string $installed_identity): string`** runs after staged-package verification, right before WordPress changes installed files. Atomically acquire your lock, recheck authority, durably record uncertainty, and return an opaque owner tag (1–191 non-whitespace, non-control bytes). Returning anything else or throwing refuses mutation (retain any written marker for recovery).
-- **`$complete(string $owner_tag, string $target_type, string $installed_identity, string $outcome): void`** runs at most once after verification and archive cleanup, using the original `$owner_tag` even if the operation guard later fails. `$outcome` is `'verified_success'` only when Core's install result, lock, installed headers/destination, and archive cleanup all passed; otherwise `'uncertain'`. Clear your recovery marker only on `'verified_success'` or protected recovery—process termination can prevent `$complete` from running, so elapsed time alone can't clear it.
+- **`$begin(string $target_type, string $installed_identity): string`** runs after staged-package verification, right before WordPress changes installed files. Take your lock atomically and check again that the operation is allowed. Save a marker that an update is in progress, in case PHP stops partway. Then return an owner tag of 1–191 bytes, without spaces or control characters. If you return anything else or throw, the update is refused. Keep any marker you saved.
+- **`$complete(string $owner_tag, string $target_type, string $installed_identity, string $outcome): void`** runs at most once after verification and archive cleanup, using the original `$owner_tag` even if the operation guard later fails. `$outcome` is `'verified_success'` only when Core's install result, lock, installed headers/destination, and archive cleanup all passed; otherwise `'uncertain'`. Clear your marker only on `'verified_success'`, or after someone has checked the package. PHP can stop before `$complete` runs, so never clear it just because time has passed.
 
 ### Allow or refuse candidates with `with_descriptor_admission()`
 
@@ -244,7 +246,7 @@ Register listeners with `add_action()` during normal plugin bootstrap:
 | Hook | When it fires | Payload keys | Listener exceptions |
 | --- | --- | --- | --- |
 | `ran_wp_release_updater_check_started_v1` | Before discovery on native checks, `check_releases_v1`, and `refresh_target_v1` (not on `refresh()`, plugin info, or reused snapshots). | `check_id` (32-char hex), `network_id`, `blog_id`, `target_type`, `installed_identity`, `provider_code`, `repository_identity`, `channel`, `binding_hash` (correlation only, not authority). | Propagate and abort execution. |
-| `ran_wp_release_updater_check_completed_v1` | After a started check finishes. | 1st arg: `check_id`, `status`, `reason`, `relationship`, `installed_version`, `candidate_version`, `offered_version`, `candidate_validation_code`. Optional 2nd arg: `bool $rate_limited`. Optional 3rd arg: `list<string> $rejections` (up to 16 codes when `status === 'rejected'`). | Propagate and abort execution. |
+| `ran_wp_release_updater_check_completed_v1` | After a started check finishes. | 1st arg: `check_id`, `status`, `reason`, `relationship`, `installed_version`, `candidate_version`, `offered_version`, `candidate_validation_code`. 2nd arg: `bool $rate_limited`. 3rd arg: `list<string> $rejections` (up to 16 codes when `status === 'rejected'`). **Most checks pass only the 1st, so give the others defaults** (`= false`, `= array()`), or your listener stops the update check with a fatal error. | Propagate and abort execution. |
 | `ran_wp_release_updater_check_completed_v2` | Alongside `check_completed_v1`. | All 8 `v1` keys + `rejections` (`list<string>`) + `fault` (`null` or `['code', 'reason', 'detail', 'http_status', 'retry_after', 'reset_at', 'remaining', 'credential_present']`). Preserves underlying failure causes, `search_exhausted`, and `not_modified` (`status: 'skipped'`). | Propagate and abort execution. |
 | `ran_wp_release_updater_operation_failed_v1` | On native install hook failures (`upgrader_pre_download` through `upgrader_install_package_result`) and archive/lease cleanup failures (`stage: 'cleanup'`). Pre-WordPress exact-install refusals return in the exact-install report instead. | `target_type`, `installed_identity`, `stage` (`admission`, `acquire`, `verify`, `install`, `cleanup`), `failure_code`, `reason`, `detail`, `wordpress_code`, `fault`. | Caught and suppressed. |
 | `ran_wp_release_updater_runtime_failed_v1` | On bootstrap, candidate registration, runtime selection, load, handoff, target fault, or release-source creation failure. | `stage`, `code`, `reason`, `detail`, `target_type`, `submission_id`. | Caught and suppressed. |

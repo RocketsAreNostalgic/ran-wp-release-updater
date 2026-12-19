@@ -4,7 +4,7 @@
 
 ---
 
-This document explains the durable architectural boundaries that matter when embedding, maintaining, or extending `rocketsarenostalgic/wp-release-updater`. It deliberately omits the chronology of how the current design was reached.
+This document explains the durable architectural boundaries that matter when embedding, maintaining, or extending `rocketsarenostalgic/wp-release-updater`.
 
 ## Conceptual lifecycle
 

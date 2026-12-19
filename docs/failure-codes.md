@@ -6,7 +6,7 @@
 
 Use this page to look up any public code or reason returned by `status()`, `diagnostics()`, `WP_Error`, `releases()`, control filters, or observation hooks, and see what to do next.
 
-Tokens, credentials, signed or full URLs, filesystem paths, digests, raw exception messages, and markup never appear in codes, reasons, or `detail` strings. Any non-closed `detail` is screened whole (dropped to `null`, never partially redacted) and capped at 120 printable ASCII bytes; still escape it on output.
+Tokens, credentials, signed or full URLs, filesystem paths, digests, raw exception messages, and markup never appear in codes, reasons, or `detail` strings. Free text in `detail` is at most 120 printable ASCII bytes. If any of it looks unsafe, the whole text becomes `null`. Still escape it on output.
 
 Native WordPress install failures return a `WP_Error` with code `ran_wp_release_updater_<failure_code>`, a fixed English fallback message, and data keys `reason`, `detail` (`?string`), and optional `wordpress_code`. Map the code or `reason` to localized text in your own plugin rather than parsing the fallback message.
 
@@ -70,6 +70,7 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `activation_boundary_missed` | First bootstrap loaded after `after_setup_theme` already ran. | Require `bootstrap.php` before `plugins_loaded`. |
+| `candidate_invalid` | A bundled copy of the library is damaged or incomplete (in `$registrar->diagnostics()`). | Reinstall the plugin that bundles it. Listen to `ran_wp_release_updater_runtime_failed_v1` for the reason. |
 | `late_candidate_rejected` | Another copy registered after runtime selection finished. | Load all bundled copies before `after_setup_theme`. |
 | `runtime_environment_invalid` | Current PHP or WordPress version or network ID couldn't be validated. | Check `$wp_version` and PHP runtime configuration. |
 | `runtime_selection_inactive` | No bundled copy matched this site's PHP/WordPress floor, or same-version copies had different revisions. | Update bundled copies so compatible, matching versions ship together. |
@@ -109,7 +110,7 @@ Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`,
 | `runtime_busy` | Native install is already running for this target. | Retry after the install completes. |
 | `unexpected_failure` | Unclassified error during check or install. | Check error logs and retry. |
 
-`check_completed_v2` also passes underlying causes directly in `reason` and `fault['code']`: `rate_limited`, `repository_access_unavailable`, `credential_unavailable`, `repository_identity_changed`, `plan_feature_unavailable`, `runtime_unavailable`, `operation_failed`, `search_exhausted`, and `not_modified` (with `status: 'skipped'`).
+`check_completed_v2` also passes underlying causes directly in `reason` and `fault['code']`: `rate_limited`, `repository_access_unavailable`, `credential_unavailable`, `repository_identity_changed`, `plan_feature_unavailable`, `runtime_unavailable`, `operation_failed`, `search_exhausted`, and `not_modified` (with `status: 'skipped'`). Of these, `repository_identity_changed` and `plan_feature_unavailable` also appear as the `reason` in `check_completed_v1` and in the two check reports.
 
 ## Native install and `WP_Error` codes
 
@@ -265,7 +266,7 @@ Found in `fault['reason']` on `check_completed_v2` and `operation_failed_v1`:
 
 ### Artifact exception codes
 
-Thrown as `RuntimeException` by `TemporaryArtifact::inspect()` or `discard()`: `1001` (file changed or unavailable), `1002` (selected runtime unavailable), `1003` (artifact already busy inside `inspect()`).
+`TemporaryArtifact::inspect()` throws a `RuntimeException` with code `1001` (file changed or unavailable), `1002` (selected runtime unavailable), or `1003` (artifact already busy inside `inspect()`). `discard()` throws only `1003`. Otherwise it returns `true` or `false`.
 
 ## Runtime failure hook reasons
 

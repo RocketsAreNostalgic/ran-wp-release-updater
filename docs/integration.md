@@ -46,7 +46,7 @@ An inactive theme doesn't run its own PHP, so register it from an active plugin 
 
 **Don't defer registration to `plugins_loaded` or later.** When several plugins bundle different versions of this library, the updater waits until `after_setup_theme` (priority `PHP_INT_MAX`) to select the highest compatible copy for the site's PHP and WordPress versions. Registering too late misses selection or defers your target until the next request. See [Architecture and package relationships](architecture.md#physical-runtime-selection) for how runtime selection and the full update lifecycle work.
 
-`register()` is passive: it resolves no credentials, contacts no host, and reads no archives. It returns `true` when your declaration is accepted (`target_queued` before activation, `target_active` after). After `after_setup_theme` runs, check `$release_updater->status()['code'] === 'target_active'` to confirm your target is live.
+`register()` is passive: it resolves no credentials, contacts no host, and reads no archives. It returns `true` when your target is accepted. `status()['code']` is then `target_queued` until `after_setup_theme`, and `target_active` after it. After `after_setup_theme` runs, check `$release_updater->status()['code'] === 'target_active'` to confirm your target is live.
 
 ## Configuration options
 
@@ -95,9 +95,9 @@ $release_updater->register();
 
 The callback runs only when a provider request starts, never during `register()`. Returning `null` uses anonymous GitHub access.
 
-**Keep tokens out of source control and out of your release ZIP.** Tokens aren't stored in target state, diagnostics, URLs, or errors. If the callback throws or returns invalid material, the operation fails with `credential_unavailable`; if GitHub denies a valid token, it fails with `repository_access_unavailable`. Neither falls back to anonymous access.
+**Keep tokens out of source control and out of your release ZIP.** Tokens aren't stored in target state, diagnostics, URLs, or errors. If the callback fails or returns something that isn't a token, the reason is `credential_unavailable`. If GitHub refuses the token, it's `repository_access_unavailable`. Neither falls back to anonymous access. `status()` doesn't show these two reasons: listen to [`check_completed_v2`](controlling-updates.md#observation-hooks) to see them.
 
-To verify your token works, call `$release_updater->refresh()` followed by `wp_update_plugins()`, then confirm `$release_updater->status()['native']['failure_code']` is `null` and `candidate_validation_code` is not `'release_list_failed'`.
+To check that your token works, use the `manual` or `automatic` policy on a site with direct filesystem access. Call `$release_updater->refresh()`, then `wp_update_plugins()`. In `$release_updater->status()['native']`, `failure_code` should be `null`, and `candidate_validation_code` shouldn't be `'release_list_failed'` or `'candidate_inspection_failed'`.
 
 ## Package headers and release ZIPs
 
@@ -182,7 +182,7 @@ jobs:
 
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with:
-          php-version: '8.4'
+          php-version: '8.2' # The lowest PHP your plugin supports.
           extensions: zip
           tools: composer:v2
 
@@ -190,15 +190,21 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
-          grep -qE "^[[:space:]*]*Version:[[:space:]]*${VERSION}[[:space:]]*$" "$MAIN_FILE" || {
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "$TAG isn't a supported version tag." >&2
+            exit 1
+          fi
+          HEADER="$(sed -nE 's/^[[:space:]*]*Version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' "$MAIN_FILE")"
+          if [ "$HEADER" != "$VERSION" ]; then
             echo "The Version header in $MAIN_FILE doesn't match $TAG." >&2
             exit 1
-          }
-          composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+          fi
+          composer install --no-dev --no-scripts --prefer-dist --no-interaction --no-progress --optimize-autoloader
+          rm -rf vendor/bin
           STAGE="$(mktemp -d)"
           mkdir -p "$STAGE/$PLUGIN_SLUG" build
           cp -R "$MAIN_FILE" LICENSE vendor "$STAGE/$PLUGIN_SLUG/"
-          if find "$STAGE/$PLUGIN_SLUG" -type l | grep -q .; then
+          if [ -n "$(find "$STAGE/$PLUGIN_SLUG" -type l -print -quit)" ]; then
             echo "Symlinks are not allowed in release ZIPs." >&2
             exit 1
           fi
@@ -214,8 +220,10 @@ jobs:
           PRERELEASE=false
           case "$VERSION" in *-*) PRERELEASE=true ;; esac
           gh release create "$TAG" "build/${PLUGIN_SLUG}-${VERSION}.zip" \
-            --title "$TAG" --generate-notes --prerelease="$PRERELEASE"
+            --verify-tag --title "$TAG" --generate-notes --prerelease="$PRERELEASE"
 ```
+
+Set `php-version` to the version in your `Requires PHP` header. A ZIP built on a newer PHP can include code that breaks sites on an older one.
 
 Copy any extra plugin directories (such as `includes/` or `assets/`) into `$STAGE/$PLUGIN_SLUG/` in the `cp` line, and make sure the ZIP contains no symlinks.
 
@@ -241,7 +249,7 @@ $release_updater->refresh();
 
 - **Direct filesystem required:** Only WordPress's `direct` filesystem method is supported. Sites using FTP or SSH stay passive without prompting for credentials.
 - **Version-control working copies:** Any target folder containing `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, or symlink) is always refused (`target_is_working_copy`). Parent folders and Composer metadata don't trigger this.
-- **Multisite:** Multisite isn't supported at this time.
+- **Multisite:** Multisite isn't supported at this time. The updater doesn't turn itself off there, and nothing ties your token to one site of the network, so don't call `register()` when `is_multisite()` is `true`.
 - **Security boundary:** The updater verifies packages before and after WordPress installs them, but can't isolate other PHP running as the same system user. See [Architecture and package relationships](architecture.md#security-boundary-and-non-goals) and [Security](../SECURITY.md).
 
 Look up any `code`, `candidate_validation_code`, `failure_code`, or `WP_Error` code in [Failure codes](failure-codes.md).
