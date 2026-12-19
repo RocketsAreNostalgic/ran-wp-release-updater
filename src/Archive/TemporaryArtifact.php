@@ -9,6 +9,10 @@ use RuntimeException;
 /** A verified temporary archive whose cleanup remains with this object. */
 final class TemporaryArtifact {
 
+	public const ERROR_UNAVAILABLE         = 1001;
+	public const ERROR_RUNTIME_UNAVAILABLE = 1002;
+	public const ERROR_BUSY                = 1003;
+
 	private bool $constructed = false;
 
 	private bool $discard_attempted = false;
@@ -89,6 +93,63 @@ final class TemporaryArtifact {
 	}
 
 	/**
+	 * Copy the verified bytes to a new caller-owned destination path and verify the written SHA-256 digest.
+	 *
+	 * Refuses to overwrite an existing file or symlink (`xb`), verifies exact size and digest,
+	 * and removes the created destination if any step or custody guard fails.
+	 *
+	 * @throws \InvalidArgumentException When the destination path is empty or contains a NUL byte.
+	 * @throws RuntimeException          When the copy, digest check, or an artifact custody guard fails.
+	 */
+	public function copy_to( string $destination ): void {
+		if ( '' === trim( $destination ) || str_contains( $destination, "\0" ) ) {
+			throw new \InvalidArgumentException( 'The copy destination path is invalid.' );
+		}
+		$created = false;
+		try {
+			$this->inspect(
+				function ( string $path ) use ( $destination, &$created ): void {
+					$expected_size = $this->identity['size'];
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the verified owned artifact read-only without requiring WordPress filesystem globals.
+					$input = @fopen( $path, 'rb' );
+					if ( false === $input ) {
+						throw new RuntimeException( 'Unable to open verified artifact.' );
+					}
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Create the caller destination exclusively with xb so an existing file or symlink is never overwritten.
+					$output = @fopen( $destination, 'xb' );
+					if ( false === $output ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the opened input stream before failing closed.
+						fclose( $input );
+						throw new RuntimeException( 'Unable to create artifact copy.' );
+					}
+					$created = true;
+					try {
+						$copied = stream_copy_to_stream( $input, $output, $expected_size + 1 );
+						if ( $expected_size !== $copied || ! fflush( $output ) ) {
+							throw new RuntimeException( 'Artifact copy size did not match verified size.' );
+						}
+					} finally {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release both native file streams deterministically.
+						fclose( $input );
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release both native file streams deterministically.
+						fclose( $output );
+					}
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Suppress native warning if the created copy vanished or became unreadable; failure throws below.
+					$actual_sha256 = @hash_file( 'sha256', $destination );
+					if ( ! is_string( $actual_sha256 ) || ! hash_equals( $this->sha256, $actual_sha256 ) ) {
+						throw new RuntimeException( 'Artifact copy did not preserve the verified digest.' );
+					}
+				}
+			);
+		} catch ( \Throwable $failure ) {
+			if ( $created ) {
+				FileCustody::delete( $destination );
+			}
+			throw $failure;
+		}
+	}
+
+	/**
 	 * Delete only the exact unchanged file while this object owns it.
 	 *
 	 * A retry can observe changed filesystem state and return a different result.
@@ -111,7 +172,8 @@ final class TemporaryArtifact {
 
 	private function assert_available(): void {
 		if ( $this->discard_attempted || ! $this->is_unchanged() ) {
-			throw new RuntimeException( 'The temporary archive is unavailable.', 1001 );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Named integer guard code constant is internal failure data, not HTML output.
+			throw new RuntimeException( 'The temporary archive is unavailable.', self::ERROR_UNAVAILABLE );
 		}
 	}
 
@@ -126,12 +188,13 @@ final class TemporaryArtifact {
 			$revocation = true;
 		}
 		if ( null !== $revocation ) {
-			throw new RuntimeException( 'The selected runtime is unavailable.', 1002 );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Named integer guard code constant is internal failure data, not HTML output.
+			throw new RuntimeException( 'The selected runtime is unavailable.', self::ERROR_RUNTIME_UNAVAILABLE );
 		}
 	}
 
 	private static function busy_exception(): RuntimeException {
-		return new RuntimeException( 'The temporary archive is busy.', 1003 );
+		return new RuntimeException( 'The temporary archive is busy.', self::ERROR_BUSY );
 	}
 
 	private function is_unchanged(): bool {

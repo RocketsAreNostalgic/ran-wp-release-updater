@@ -101,7 +101,7 @@ final class ReleaseSourceSchemaTest extends TestCase {
 		);
 		$invalid = array(
 			$report + array( 'message' => 'withheld' ),
-			array_replace( $report, array( 'scanned_count' => 41 ) ),
+			array_replace( $report, array( 'scanned_count' => -1 ) ),
 			array_replace( $report, array( 'dropped_count' => 2 ) ),
 			array_replace( $report, array( 'truncated' => true ) ),
 			array_replace( $report, array( 'drops' => array_fill( 0, 9, $sample ) ) ),
@@ -129,6 +129,33 @@ final class ReleaseSourceSchemaTest extends TestCase {
 			ksort( $value );
 			self::assertSame( 'runtime_unavailable', $this->projection( 'list', $this->envelope( 'releases_listed', $value, 'not_applicable' ) )['code'] );
 		}
+
+		$large_value = array(
+			'candidates'       => array(),
+			'conditional'      => array(
+				'etag'          => null,
+				'last_modified' => null,
+			),
+			'diagnostics'      => array(
+				'scanned_count' => 45,
+				'dropped_count' => 10,
+				'drops'         => array_fill( 0, 8, $sample ),
+				'truncated'     => true,
+			),
+			'not_modified'     => false,
+			'rate_limit'       => array(
+				'limited'     => false,
+				'remaining'   => null,
+				'reset_at'    => null,
+				'retry_after' => 0,
+			),
+			'search_exhausted' => false,
+		);
+		$large       = $this->projection( 'list', $this->envelope( 'releases_listed', $large_value, 'not_applicable' ) );
+		self::assertSame( 'releases_listed', $large['code'] );
+		self::assertTrue( $large['ok'] );
+		self::assertSame( 45, $large['value']['diagnostics']['scanned_count'] );
+		self::assertTrue( $large['value']['diagnostics']['truncated'] );
 	}
 
 	public function test_failure_cleanup_combinations_are_operation_scoped(): void {

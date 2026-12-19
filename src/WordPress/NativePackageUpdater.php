@@ -119,6 +119,8 @@ final class NativePackageUpdater {
 	private ?string $authorized_fingerprint = null;
 	/** @var array<string,true> Every fingerprint authorised since refresh(); entries carrying one are stripped whenever WordPress saves the update check. */
 	private array $authorized_fingerprints = array();
+	/** @var array{entry:mixed,checked:?string}|null Ordinary cached entry displaced in memory by an authorised offer. */
+	private ?array $displaced_ordinary_offer = null;
 	/** @var array<string,array{Author:string,Description:string,Name:string,PluginURI:string,RequiresPHP:string,RequiresWP:string}> Validated candidate headers keyed by descriptor fingerprint. */
 	private array $candidate_headers               = array();
 	private const EXACT_TOKEN_PREFIX               = 'ran-wp-release-updater:exact:v1:';
@@ -407,13 +409,30 @@ final class NativePackageUpdater {
 		if ( null !== $this->authorized_offer && $this->live() ) {
 			// Supply the authorised release so WordPress's native upgrader finds it in this request.
 			if ( ! is_object( $transient ) ) {
-				$transient = (object) array( 'response' => array() );
-			} elseif ( ! isset( $transient->response ) && ( $transient instanceof \stdClass || property_exists( $transient, 'response' ) ) ) {
-				$transient->response = array();
+				$view = (object) array( 'response' => array() );
+			} else {
+				$view = self::is_cloneable_object( $transient ) ? clone $transient : $transient;
+				if ( ! isset( $view->response ) && ( $view instanceof \stdClass || property_exists( $view, 'response' ) ) ) {
+					$view->response = array();
+				}
 			}
-			if ( is_array( $transient->response ?? null ) ) {
-				$transient->response[ $this->installed_identity ] = 'plugin' === $this->target_type ? (object) $this->authorized_offer : $this->authorized_offer;
-				return $transient;
+			if ( is_array( $view->response ?? null ) ) {
+				$existing         = $view->response[ $this->installed_identity ] ?? null;
+				$existing_package = $this->entry_package( $existing );
+				if (
+					null !== $existing
+					&& ! $this->is_authorized_package( $existing_package )
+					&& ! ( is_string( $existing_package ) && str_starts_with( $existing_package, self::EXACT_TOKEN_PREFIX ) )
+				) {
+					$this->displaced_ordinary_offer = array(
+						'entry'   => is_object( $existing ) && self::is_cloneable_object( $existing ) ? clone $existing : $existing,
+						'checked' => is_array( $view->checked ?? null ) && is_string( $view->checked[ $this->installed_identity ] ?? null ) ? $view->checked[ $this->installed_identity ] : null,
+					);
+				}
+				$response_map                              = $view->response;
+				$response_map[ $this->installed_identity ] = 'plugin' === $this->target_type ? (object) $this->authorized_offer : $this->authorized_offer;
+				self::set_transient_property( $view, 'response', $response_map );
+				return $view;
 			}
 		}
 		if ( ! is_object( $transient ) || ! is_array( $transient->response ?? null ) || ! array_key_exists( $this->installed_identity, $transient->response ) ) {
@@ -452,11 +471,13 @@ final class NativePackageUpdater {
 				unset( $no_update_map[ $this->installed_identity ] );
 				self::set_transient_property( $transient, 'no_update', $no_update_map );
 				if ( null === $entry ) {
+					$this->displaced_ordinary_offer = null;
 					return $this->store_metadata_offer( $transient, $no_update, $no_update_token );
 				}
 			}
 		}
 		if ( ! is_array( $transient->response ?? null ) ) {
+			$this->displaced_ordinary_offer = null;
 			$this->prune_stale_metadata_offer( $transient );
 			return $transient;
 		}
@@ -465,13 +486,12 @@ final class NativePackageUpdater {
 			$response_map = $transient->response;
 			unset( $response_map[ $this->installed_identity ] );
 			self::set_transient_property( $transient, 'response', $response_map );
+			$this->displaced_ordinary_offer = null;
 			return $this->store_metadata_offer( $transient, $entry, $package );
 		}
-		$descriptor = array() !== $this->authorized_fingerprints && is_string( $package ) ? $this->parse_token( $package ) : null;
-		if (
-			( is_string( $package ) && str_starts_with( $package, self::EXACT_TOKEN_PREFIX ) )
-			|| ( null !== $descriptor && isset( $this->authorized_fingerprints[ $descriptor->fingerprint_value() ] ) )
-		) {
+		$is_exact      = is_string( $package ) && str_starts_with( $package, self::EXACT_TOKEN_PREFIX );
+		$is_authorized = ! $is_exact && $this->is_authorized_package( $package );
+		if ( $is_exact || $is_authorized ) {
 			$response_map = $transient->response;
 			unset( $response_map[ $this->installed_identity ] );
 			self::set_transient_property( $transient, 'response', $response_map );
@@ -480,13 +500,42 @@ final class NativePackageUpdater {
 				unset( $checked_map[ $this->installed_identity ] );
 				self::set_transient_property( $transient, 'checked', $checked_map );
 			}
+			if ( $is_authorized ) {
+				if ( null !== $this->displaced_ordinary_offer ) {
+					$restored_entry   = $this->displaced_ordinary_offer['entry'];
+					$restored_entry   = is_object( $restored_entry ) && self::is_cloneable_object( $restored_entry ) ? clone $restored_entry : $restored_entry;
+					$restored_checked = $this->displaced_ordinary_offer['checked'];
+					$restored_package = $this->entry_package( $restored_entry );
+					if ( null !== $restored_checked ) {
+						$checked_map                              = is_array( $transient->checked ?? null ) ? $transient->checked : array();
+						$checked_map[ $this->installed_identity ] = $restored_checked;
+						self::set_transient_property( $transient, 'checked', $checked_map );
+					}
+					if ( is_string( $restored_package ) && str_starts_with( $restored_package, self::METADATA_TOKEN_PREFIX ) ) {
+						return $this->store_metadata_offer( $transient, $restored_entry, $restored_package, true );
+					}
+					$response_map[ $this->installed_identity ] = $restored_entry;
+					self::set_transient_property( $transient, 'response', $response_map );
+				}
+				$this->prune_stale_metadata_offer( $transient );
+				return $transient;
+			}
 		}
+		$this->displaced_ordinary_offer = null;
 		if ( null !== $entry ) {
 			$this->forget_metadata_offer( $transient );
 		} else {
 			$this->prune_stale_metadata_offer( $transient );
 		}
 		return $transient;
+	}
+
+	private function is_authorized_package( mixed $package ): bool {
+		if ( ! is_string( $package ) || ! str_starts_with( $package, self::LEGACY_TOKEN_PREFIX ) || array() === $this->authorized_fingerprints ) {
+			return false;
+		}
+		$descriptor = $this->parse_token( $package );
+		return null !== $descriptor && isset( $this->authorized_fingerprints[ $descriptor->fingerprint_value() ] );
 	}
 
 	/** Drop an unprojected metadata advisory when it is no longer valid for this target. */
@@ -558,7 +607,7 @@ final class NativePackageUpdater {
 		return is_object( $entry ) ? ( $entry->package ?? null ) : ( is_array( $entry ) ? ( $entry['package'] ?? null ) : null );
 	}
 
-	private function store_metadata_offer( object $transient, mixed $entry, string $package ): object {
+	private function store_metadata_offer( object $transient, mixed $entry, string $package, bool $allow_authorized = false ): object {
 		$checked = is_array( $transient->checked ?? null ) ? ( $transient->checked[ $this->installed_identity ] ?? null ) : null;
 		if ( is_array( $transient->checked ?? null ) ) {
 			$checked_map = $transient->checked;
@@ -576,7 +625,7 @@ final class NativePackageUpdater {
 			&& null !== $descriptor
 			&& $this->live()
 			&& ! $this->policy_blocked()
-			&& ! isset( $this->authorized_fingerprints[ $descriptor->fingerprint_value() ] )
+			&& ( $allow_authorized || ! isset( $this->authorized_fingerprints[ $descriptor->fingerprint_value() ] ) )
 		) {
 			$advisories                              = $transient->$property ?? null;
 			$advisories                              = is_array( $advisories ) ? $advisories : array();
@@ -1221,6 +1270,7 @@ final class NativePackageUpdater {
 		$this->authorized_offer         = null;
 		$this->authorized_fingerprint   = null;
 		$this->authorized_fingerprints  = array();
+		$this->displaced_ordinary_offer = null;
 		$this->candidate_headers        = array();
 		$this->preserved_incoming_error = null;
 		$this->diagnostics              = array();
@@ -1684,7 +1734,7 @@ final class NativePackageUpdater {
 			return $reply instanceof \WP_Error ? $reply : $this->failure( $working_copy ? 'target_is_working_copy' : 'unverified_pre_download', false, $working_copy ? 'target_is_working_copy' : $pre_reason );
 		}
 		if ( ! $this->acquire_mutation_lock( $queued_multi_run ) ) {
-			return $this->failure( 'binding_fence_lost', false );
+			return $reply instanceof \WP_Error ? $reply : $this->failure( 'binding_fence_lost', false );
 		}
 		$this->start_native_attempt( $token );
 		if ( $reply instanceof \WP_Error ) {
@@ -2267,7 +2317,8 @@ final class NativePackageUpdater {
 			}
 			// phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- Preserve the exact lowercase source wire value.
 			if ( 'wordpress' !== ( $this->attempt_outcome['source'] ?? null ) ) {
-				$this->native_outcome = 'verified_success';
+				$this->native_outcome           = 'verified_success';
+				$this->displaced_ordinary_offer = null;
 				$this->sync_installed_headers( $descriptor );
 			}
 		} catch ( \Throwable $error ) {
@@ -2342,6 +2393,7 @@ final class NativePackageUpdater {
 		$this->authorized_offer         = null;
 		$this->authorized_fingerprint   = null;
 		$this->authorized_fingerprints  = array();
+		$this->displaced_ordinary_offer = null;
 		$this->candidate_headers        = array();
 		$this->preserved_incoming_error = null;
 		if ( ! $this->live() ) {
