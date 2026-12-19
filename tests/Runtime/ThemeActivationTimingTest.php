@@ -45,7 +45,8 @@ PHP
 		self::assertSame( 'target_active', $result['before']['code'] );
 		self::assertTrue( $result['before']['hooks_registered'] );
 		self::assertFalse( $result['answer'] );
-		self::assertIsInt( $result['after']['native']['last_check'] );
+		self::assertSame( '1.0.0', $result['after']['native']['installed_version'] );
+		self::assertNull( $result['after']['native']['last_check'] );
 		self::assertSame( 20, $result['hooks'] );
 	}
 

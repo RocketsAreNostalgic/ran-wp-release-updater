@@ -103,6 +103,9 @@ namespace {
 		function do_action( string $hook, mixed ...$arguments ): void {
 			if ( 'ran_wp_release_updater_check_completed_v2' === $hook ) {
 				$GLOBALS['ran_wp_release_updater_test_observations_v2'][] = array( $hook, ...$arguments );
+				if ( true === ( $GLOBALS['ran_wp_release_updater_test_observer_v2_throws'] ?? false ) ) {
+					throw new \RuntimeException( 'Observer v2 failed.' );
+				}
 				return;
 			}
 			if ( 'ran_wp_release_updater_operation_failed_v1' === $hook ) {
@@ -691,7 +694,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for installed-package lifecycle fixtures with the specified permissions.
 			mkdir( $this->temporary_directory, 0700, true );
 			$GLOBALS['ran_wp_release_updater_test_observations']             = array();
+			$GLOBALS['ran_wp_release_updater_test_observations_v2']          = array();
 			$GLOBALS['ran_wp_release_updater_test_observer_throws']          = false;
+			$GLOBALS['ran_wp_release_updater_test_observer_v2_throws']       = false;
 			$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] = false;
 			$GLOBALS['ran_wp_release_updater_test_hooks']                    = array();
 			$GLOBALS['ran_wp_release_updater_test_removed_hooks']            = array();
@@ -744,17 +749,21 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_observations'] );
 		}
 
-		public function test_throwing_start_listener_aborts_before_provider_work(): void {
-			list( $updater, $adapter )                              = $this->subject();
-			$GLOBALS['ran_wp_release_updater_test_observer_throws'] = true;
-			try {
-				$this->offer( $updater );
-				self::fail( 'Listener exception must escape the native check.' );
-			} catch ( \RuntimeException $failure ) {
-				self::assertSame( 'Observer failed.', $failure->getMessage() );
-			}
-			self::assertSame( 0, $adapter->list_calls );
-			self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_observations'] );
+		public function test_throwing_check_observation_listeners_do_not_abort_native_check(): void {
+			list( $updater, $adapter )                                 = $this->subject();
+			$GLOBALS['ran_wp_release_updater_test_observer_throws']    = true;
+			$GLOBALS['ran_wp_release_updater_test_observer_v2_throws'] = true;
+
+			$offer = $this->offer( $updater );
+
+			self::assertSame( '2.0.0', $offer['version'] );
+			self::assertSame( 1, $adapter->list_calls );
+			self::assertCount( 2, $GLOBALS['ran_wp_release_updater_test_observations'] );
+			self::assertSame( 'ran_wp_release_updater_check_started_v1', $GLOBALS['ran_wp_release_updater_test_observations'][0][0] );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $GLOBALS['ran_wp_release_updater_test_observations'][1][0] );
+			self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_observations_v2'] );
+			self::assertSame( 'ran_wp_release_updater_check_completed_v2', $GLOBALS['ran_wp_release_updater_test_observations_v2'][0][0] );
+			self::assertSame( 'update_available', $GLOBALS['ran_wp_release_updater_test_observations_v2'][0][1]['reason'] );
 		}
 
 		public function test_provider_failure_after_start_dispatches_failed_completion_without_db_lock(): void {
@@ -1343,6 +1352,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			self::assertSame( 'runtime_package_identity_invalid', $updater->status()['failure_code'] );
 			self::assertNull( $updater->status()['offered_release_identity'] );
+			self::assertNull( $updater->status()['last_check'] );
 			$updater->refresh();
 			self::assertSame(
 				array(
@@ -1360,6 +1370,59 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				),
 				$updater->status()
 			);
+		}
+		public function test_skipped_checks_do_not_stamp_last_check(): void {
+			foreach ( array( 'disabled', 'forced-off' ) as $blocked_policy ) {
+				list( $blocked_updater, $blocked_adapter ) = $this->subject( $blocked_policy );
+				self::assertFalse(
+					$blocked_updater->filter_update(
+						false,
+						array(
+							'Version'   => '1.0.0',
+							'UpdateURI' => $this->uri(),
+						),
+						'package/package.php',
+						array()
+					)
+				);
+				self::assertNull( $blocked_updater->status()['last_check'], $blocked_policy );
+				self::assertSame( 0, $blocked_adapter->list_calls, $blocked_policy );
+			}
+
+			list( $fs_updater, $fs_adapter )                          = $this->subject( 'manual' );
+			$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'ssh2';
+			try {
+				self::assertFalse(
+					$fs_updater->filter_update(
+						false,
+						array(
+							'Version'   => '1.0.0',
+							'UpdateURI' => $this->uri(),
+						),
+						'package/package.php',
+						array()
+					)
+				);
+				self::assertNull( $fs_updater->status()['last_check'] );
+				self::assertSame( 0, $fs_adapter->list_calls );
+			} finally {
+				$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'direct';
+			}
+
+			list( $uri_updater, $uri_adapter ) = $this->subject( 'manual' );
+			self::assertFalse(
+				$uri_updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => 'https://other.example.test/owner/package',
+					),
+					'package/package.php',
+					array()
+				)
+			);
+			self::assertNull( $uri_updater->status()['last_check'] );
+			self::assertSame( 0, $uri_adapter->list_calls );
 		}
 		public function test_refresh_drops_the_update_check_cache_so_wordpress_asks_the_provider_again(): void {
 			$GLOBALS['ran_wp_release_updater_test_deleted_transients'] = array();
@@ -2832,13 +2895,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			list( $updater ) = $this->subject( 'manual', native_discovery_reuse: true );
 			$this->offer( $updater );
 			$status = $updater->status();
-			$GLOBALS['ran_wp_release_updater_test_observer_throws'] = true;
-			try {
-				$this->manual_check( $updater );
-				self::fail( 'Listener exception must escape the check.' );
-			} catch ( \RuntimeException $failure ) {
-				self::assertSame( 'Observer failed.', $failure->getMessage() );
-			}
+			$GLOBALS['ran_wp_release_updater_test_observer_throws']    = true;
+			$GLOBALS['ran_wp_release_updater_test_observer_v2_throws'] = true;
+
+			$report = $this->manual_check( $updater );
+
+			self::assertSame( 'newer_release_observed', $report['reason'] );
 			self::assertSame( $status, $updater->status() );
 		}
 		public function test_manual_check_reports_liveness_lost_without_facts(): void {
