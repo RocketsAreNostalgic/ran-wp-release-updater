@@ -285,7 +285,7 @@ Found in `fault['reason']` on `check_completed_v1` and `operation_failed_v1`:
 
 ## Runtime failure hook reasons
 
-Emitted on `ran_wp_release_updater_runtime_failed_v1` (`stage`, `code`, `reason`, `detail`, `target_type`, `submission_id`):
+Emitted on `ran_wp_release_updater_runtime_failed_v1` (`stage`, `code`, `reason`, `detail`, `target_type`, `submission_id`, `copy_slug`, `copy_version`):
 
 | Stage | Closed reasons | Bounded `detail` |
 | --- | --- | --- |

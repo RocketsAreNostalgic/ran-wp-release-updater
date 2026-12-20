@@ -236,7 +236,7 @@ Register listeners with `add_action()` during normal plugin bootstrap:
 | `ran_wp_release_updater_check_started_v1` | Before discovery on native checks, `check_releases_v1`, and `refresh_target_v1` (not on `refresh()`, plugin info, or reused snapshots). | `check_id` (32-char hex), `network_id`, `blog_id`, `target_type`, `installed_identity`, `provider_code`, `repository_identity`, `channel`, `binding_hash` (correlation only, not authority). |
 | `ran_wp_release_updater_check_completed_v1` | After a started check finishes. | `check_id`, `status`, `reason`, `relationship`, `installed_version`, `candidate_version`, `offered_version`, `candidate_validation_code`, `rejections`, `fault`. |
 | `ran_wp_release_updater_operation_failed_v1` | On native install hook failures (`upgrader_pre_download` through `upgrader_install_package_result`) and archive/lease cleanup failures (`stage: 'cleanup'`). Pre-WordPress exact-install refusals return in the exact-install report instead. | `target_type`, `installed_identity`, `stage` (`admission`, `acquire`, `verify`, `install`, `cleanup`), `failure_code`, `reason`, `detail`, `wordpress_code`, `fault`. |
-| `ran_wp_release_updater_runtime_failed_v1` | On bootstrap, candidate registration, runtime selection, load, handoff, target fault, or release-source creation failure. | `stage`, `code`, `reason`, `detail`, `target_type`, `submission_id`. |
+| `ran_wp_release_updater_runtime_failed_v1` | On bootstrap, candidate registration, runtime selection, load, handoff, target fault, or release-source creation failure. | `stage`, `code`, `reason`, `detail`, `target_type`, `submission_id`, `copy_slug`, `copy_version`. |
 
 Each hook passes one array, and every key is always there. In `check_completed_v1`:
 

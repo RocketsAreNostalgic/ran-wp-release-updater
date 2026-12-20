@@ -166,13 +166,13 @@ The choice is made again on every request, so there's nothing to clear. Any one 
 - **Deactivate that plugin.** The next-highest copy is used.
 - **Bring a higher working version** in any other active plugin.
 
-To find the plugin, run this from the site's root folder. It lists the version in each plugin's or theme's copy:
+To find the plugin or theme that brought the broken copy, check `copy_slug` and `copy_version` on the `ran_wp_release_updater_runtime_failed_v1` hook, or `failing_copy_slug` and `failing_copy_version` on `$registrar->diagnostics()`. Both report the sanitized top-level plugin, mu-plugin, or theme directory name (never an absolute server path) when the failing copy lives under a standard WordPress package root. For custom paths or `revision_conflict` (where two equal-version copies disagree), you can also run this from the site's root folder to list each copy's version:
 
 ```sh
 grep -r --include=runtime-copy.json '"package_version"' wp-content/plugins wp-content/themes
 ```
 
-The broken copy is usually the highest version that suits the site's PHP and WordPress. The `ran_wp_release_updater_runtime_failed_v1` hook says why the copy failed, but not which plugin it came from. See [Runtime failure hook reasons](failure-codes.md#runtime-failure-hook-reasons).
+See [Runtime failure hook reasons](failure-codes.md#runtime-failure-hook-reasons).
 
 ### When a release host is compromised
 

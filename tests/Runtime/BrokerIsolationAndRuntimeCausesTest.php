@@ -493,6 +493,115 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		self::assertSame( 'RuntimeException', $older_validator_result['caught_class'] );
 	}
 
+	public function test_broken_copy_exposes_sanitized_package_slug_and_version_without_path_leakage(): void {
+		// 1. Direct slug & version screener invariants.
+		foreach ( array( 'ran-booster', 'My_Theme', 'acme.plugin-2', 'a' ) as $valid_slug ) {
+			self::assertSame( $valid_slug, RequestProtocolValidator::screen_copy_slug( $valid_slug ) );
+		}
+		foreach ( array( null, '', '.', '..', 'a..b', 'a/b', 'a\\b', 'C:/plugins', '/var/www/plugin', 'dir with space', 'ghp_secretplugin', 'github_pat_abc', 'eyJtoken', 'AKIAEXAMPLE', str_repeat( 'a', 129 ) ) as $bad_slug ) {
+			self::assertNull( RequestProtocolValidator::screen_copy_slug( $bad_slug ) );
+		}
+		foreach ( array( '1.0.0', '1.0.0-beta.35', 'v2.3.4-rc.1+build.7' ) as $valid_ver ) {
+			self::assertSame( $valid_ver, RequestProtocolValidator::screen_copy_version( $valid_ver ) );
+		}
+		foreach ( array( null, '', 'not-semver', '1.0.0-01', '/var/www/1.0.0', str_repeat( '1', 65 ) ) as $bad_ver ) {
+			self::assertNull( RequestProtocolValidator::screen_copy_version( $bad_ver ) );
+		}
+
+		// 2. Build a realistic WordPress root tree with plugins, mu-plugins, themes, custom theme dir, sibling-prefix trap, and outside copy.
+		$wp_content    = $this->parent . '/wp-content';
+		$plugins_dir   = $wp_content . '/plugins';
+		$mu_dir        = $wp_content . '/mu-plugins';
+		$themes_dir    = $wp_content . '/themes';
+		$custom_themes = $this->parent . '/extra-themes';
+		$evil_sibling  = $wp_content . '/plugins-evil';
+		foreach ( array( $plugins_dir, $mu_dir, $themes_dir, $custom_themes, $evil_sibling ) as $dir ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated WordPress root directories.
+			mkdir( $dir, 0700, true );
+		}
+
+		$make_bundled = function ( string $base_dir, string $version, string $revision, ?string $broken_runtime = null ): string {
+			$root = $base_dir . '/vendor/rocketsarenostalgic/wp-release-updater';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create bundled runtime copy fixture.
+			mkdir( $root . '/src/Runtime', 0700, true );
+			foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/RuntimeCopySelector.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
+				copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
+			}
+			$runtime_code = $broken_runtime ?? ( "<?php\n// " . $revision . "\nreturn new class { public function boot(array \$e, array \$s): array { unset(\$e,\$s); return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$s): array { return array('submission_id'=>\$s['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$d): array { unset(\$d); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n" );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write synthetic runtime.php fixture.
+			file_put_contents( $root . '/runtime.php', $runtime_code );
+			$this->write_manifest( $root, $version );
+			return $root;
+		};
+
+		$healthy_plugin = $make_bundled( $plugins_dir . '/healthy-plugin', '1.0.0', 'healthy' );
+		$parse_broken   = $make_bundled( $plugins_dir . '/my-broken-plugin', '2.0.0-beta.3', 'broken-parse', "<?php\nclass Broken { function ( }\n" );
+		$boot_broken    = $make_bundled( $plugins_dir . '/boot-crash-plugin', '2.1.0', 'broken-boot', "<?php\nreturn new class { public function boot(array \$e, array \$s): array { unset(\$e,\$s); throw new RuntimeException('/secret/path/leak'); } public function register_target(array \$s): array { return array(); } public function release_source(array \$d): array { return array(); } };\n" );
+		$mu_broken      = $make_bundled( $mu_dir . '/my-mu-plugin', '2.2.0', 'mu-broken', "<?php\nclass Broken { function ( }\n" );
+		$theme_broken   = $make_bundled( $themes_dir . '/my-broken-theme', '2.3.0', 'theme-broken', "<?php\nclass Broken { function ( }\n" );
+		$custom_theme   = $make_bundled( $custom_themes . '/custom-theme-dir', '2.4.0', 'custom-theme', "<?php\nclass Broken { function ( }\n" );
+		$outside_broken = $make_bundled( $this->parent . '/outside-site/hidden-dir', '2.5.0', 'outside', "<?php\nclass Broken { function ( }\n" );
+		$sibling_trap   = $make_bundled( $evil_sibling . '/sneaky-plugin', '2.6.0', 'sibling-trap', "<?php\nclass Broken { function ( }\n" );
+		$hostile_name   = $make_bundled( $plugins_dir . '/ghp_secretplugin', '2.7.0', 'hostile-name', "<?php\nclass Broken { function ( }\n" );
+		$rev_conflict_a = $make_bundled( $plugins_dir . '/conflict-plugin-a', '3.0.0', 'rev-a' );
+		$rev_conflict_b = $make_bundled( $plugins_dir . '/conflict-plugin-b', '3.0.0', 'rev-b' );
+		$bad_candidate  = $make_bundled( $plugins_dir . '/bad-candidate-plugin', '1.5.0', 'bad-cand' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove runtime.php to force candidate_files_missing.
+		unlink( $bad_candidate . '/runtime.php' );
+
+		$run_case = function ( array $copies ) use ( $wp_content, $plugins_dir, $mu_dir, $custom_themes ): array {
+			return $this->probe(
+				'define("WP_CONTENT_DIR", $data["wp_content"]); define("WP_PLUGIN_DIR", $data["plugins"]); define("WPMU_PLUGIN_DIR", $data["mu"]); $GLOBALS["wp_theme_directories"] = array($data["custom_themes"]); $GLOBALS["ev"] = array(); function do_action(string $h, mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1" === $h) { $GLOBALS["ev"][] = $a[0]; } } $reg = null; foreach ($data["copies"] as $c) { $reg = require $c . "/bootstrap.php"; } $act = $GLOBALS["ran_wp_release_updater_v1_broker"]->activate(array("php_version" => PHP_VERSION, "runtime_protocol" => 15, "wordpress_version" => "6.8.0")); echo json_encode(array("act" => $act, "diag" => $reg->diagnostics(), "events" => $GLOBALS["ev"]));',
+				array(
+					'wp_content'    => $wp_content,
+					'plugins'       => $plugins_dir,
+					'mu'            => $mu_dir,
+					'custom_themes' => $custom_themes,
+					'copies'        => $copies,
+				)
+			);
+		};
+
+		// Broken newest plugin copy (ParseError during require) exposes slug + version on hook and diagnostics.
+		$cases = array(
+			'plugin parse error'  => array( array( $healthy_plugin, $parse_broken ), 'runtime_load_failed', 'my-broken-plugin', '2.0.0-beta.3' ),
+			'plugin boot threw'   => array( array( $healthy_plugin, $boot_broken ), 'runtime_handoff_invalid', 'boot-crash-plugin', '2.1.0' ),
+			'mu-plugin parse'     => array( array( $healthy_plugin, $mu_broken ), 'runtime_load_failed', 'my-mu-plugin', '2.2.0' ),
+			'theme parse error'   => array( array( $healthy_plugin, $theme_broken ), 'runtime_load_failed', 'my-broken-theme', '2.3.0' ),
+			'custom theme dir'    => array( array( $healthy_plugin, $custom_theme ), 'runtime_load_failed', 'custom-theme-dir', '2.4.0' ),
+			'outside WP roots'    => array( array( $healthy_plugin, $outside_broken ), 'runtime_load_failed', null, '2.5.0' ),
+			'sibling prefix trap' => array( array( $healthy_plugin, $sibling_trap ), 'runtime_load_failed', null, '2.6.0' ),
+			'hostile folder slug' => array( array( $healthy_plugin, $hostile_name ), 'runtime_load_failed', null, '2.7.0' ),
+			'revision conflict'   => array( array( $rev_conflict_a, $rev_conflict_b ), 'runtime_selection_inactive', null, '3.0.0' ),
+		);
+		foreach ( $cases as $label => [$copies, $expected_code, $expected_slug, $expected_version] ) {
+			$res = $run_case( $copies );
+			self::assertSame( $expected_code, $res['act']['code'], $label );
+			self::assertSame( $expected_slug, $res['diag']['failing_copy_slug'], $label );
+			self::assertSame( $expected_version, $res['diag']['failing_copy_version'], $label );
+			self::assertNotEmpty( $res['events'], $label );
+			$last_event = $res['events'][ count( $res['events'] ) - 1 ];
+			self::assertSame( $expected_slug, $last_event['copy_slug'], $label );
+			self::assertSame( $expected_version, $last_event['copy_version'], $label );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Verify zero absolute filesystem path leakage across diagnostics and failure events.
+			$serialized = json_encode( array( $res['diag'], $res['events'] ), JSON_THROW_ON_ERROR );
+			self::assertStringNotContainsString( $this->parent, $serialized, $label );
+			self::assertStringNotContainsString( '/secret/path/leak', $serialized, $label );
+			self::assertStringNotContainsString( 'ghp_secretplugin', $serialized, $label );
+		}
+
+		// Invalid candidate emits its sanitized slug on candidate_registration while healthy sibling still activates cleanly.
+		$cand_res = $run_case( array( $healthy_plugin, $bad_candidate ) );
+		self::assertTrue( $cand_res['act']['loaded'] );
+		self::assertSame( 'active', $cand_res['diag']['state'] );
+		self::assertNull( $cand_res['diag']['failing_copy_slug'] );
+		self::assertNull( $cand_res['diag']['failing_copy_version'] );
+		self::assertCount( 1, $cand_res['events'] );
+		self::assertSame( 'candidate_registration', $cand_res['events'][0]['stage'] );
+		self::assertSame( 'bad-candidate-plugin', $cand_res['events'][0]['copy_slug'] );
+		self::assertNull( $cand_res['events'][0]['copy_version'] );
+	}
+
 	private function mutate_candidate( string $target, string $scenario ): ?string {
 		$outside = $this->parent . '/out-' . $scenario;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create external symlink target for candidate validation tests.

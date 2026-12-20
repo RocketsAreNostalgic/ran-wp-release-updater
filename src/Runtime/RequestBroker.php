@@ -30,16 +30,20 @@ final class RequestBroker {
 	private string $state              = 'collecting';
 	private int $next_submission_id    = 1;
 	/** @var array<int,array{declaration:array<string,mixed>,accepted?:bool,key?:string,handle?:object,last_status?:array<string,mixed>,terminal_code?:string,fault_code?:string,fault_reason?:string}> */
-	private array $submissions     = array();
-	private ?object $handoff       = null;
-	private ?string $selected_root = null;
+	private array $submissions          = array();
+	private ?object $handoff            = null;
+	private ?string $selected_root      = null;
+	private ?string $selected_copy_slug = null;
+	private ?string $selected_copy_ver  = null;
+	private ?string $failing_copy_slug  = null;
+	private ?string $failing_copy_ver   = null;
 	/** @var array<string, object> */
 	private array $target_handles = array();
 	/** @var array<string, object> */
 	private array $faulted_target_handles = array();
 	private ?string $terminal_code        = null;
 	private RuntimeCopySelector $runtime_copy_selector;
-	/** @var (\Closure(string,string,string,?string,?string,?int):void)|null */
+	/** @var (\Closure(string,string,string,?string,?string,?int,?string,?string):void)|null */
 	private ?\Closure $failure_observer = null;
 	private ?string $broker_source      = null;
 	private ?string $broker_root        = null;
@@ -90,7 +94,7 @@ final class RequestBroker {
 		}
 		if ( 'collecting' !== $this->state ) {
 			$this->diagnose_once( 'late_candidate_rejected' );
-			$this->emit_failure( 'candidate_registration', 'late_candidate_rejected', 'late_candidate_rejected' );
+			$this->emit_failure( 'candidate_registration', 'late_candidate_rejected', 'late_candidate_rejected', null, null, null, RequestProtocolValidator::copy_slug_from_path( dirname( $copy_file ) ) );
 			return false;
 		}
 
@@ -99,7 +103,7 @@ final class RequestBroker {
 		} catch ( Throwable ) {
 			$failure = $this->runtime_copy_selector->last_failure();
 			$this->diagnose( 'runtime_candidate_invalid' );
-			$this->emit_failure( 'candidate_registration', 'runtime_candidate_invalid', $failure['reason'] ?? 'runtime_candidate_invalid', $failure['detail'] ?? null );
+			$this->emit_failure( 'candidate_registration', 'runtime_candidate_invalid', $failure['reason'] ?? 'runtime_candidate_invalid', $failure['detail'] ?? null, null, null, RequestProtocolValidator::copy_slug_from_path( dirname( $copy_file ) ) );
 			return false;
 		}
 		if ( isset( $this->candidate_roots[ $candidate['source_root'] ] ) ) {
@@ -110,7 +114,14 @@ final class RequestBroker {
 		$this->candidates[]                                 = $candidate;
 		if ( $this->activation_boundary_missed ) {
 			$this->activation_attempted = true;
-			$this->disable( 'activation_boundary_missed', 'candidate_registration', 'activation_boundary_missed' );
+			$this->disable(
+				'activation_boundary_missed',
+				'candidate_registration',
+				'activation_boundary_missed',
+				null,
+				RequestProtocolValidator::copy_slug_from_path( $candidate['source_root'] ),
+				RequestProtocolValidator::screen_copy_version( $candidate['package_version'] )
+			);
 		}
 		return true;
 	}
@@ -142,8 +153,10 @@ final class RequestBroker {
 		} finally {
 			if ( 'activating' === $this->state ) {
 				$this->diagnose( 'runtime_handoff_invalid' );
-				$this->terminal_code = 'runtime_handoff_invalid';
-				$this->state         = 'inactive';
+				$this->terminal_code       = 'runtime_handoff_invalid';
+				$this->state               = 'inactive';
+				$this->failing_copy_slug ??= $this->selected_copy_slug;
+				$this->failing_copy_ver  ??= $this->selected_copy_ver;
 			}
 		}
 	}
@@ -162,9 +175,16 @@ final class RequestBroker {
 		try {
 			$selected = $this->runtime_copy_selector->select( $this->candidates, $environment );
 		} catch ( Throwable ) {
-			$failure = $this->runtime_copy_selector->last_failure();
-			return $this->disable( 'runtime_selection_inactive', 'runtime_selection', $failure['reason'] ?? 'runtime_selection_inactive', $failure['detail'] ?? null );
+			$failure          = $this->runtime_copy_selector->last_failure();
+			$conflict_version = null;
+			if ( 'revision_conflict' === ( $failure['reason'] ?? null ) && is_string( $failure['detail'] ?? null ) && str_starts_with( $failure['detail'], 'version ' ) ) {
+				$conflict_version = RequestProtocolValidator::screen_copy_version( substr( $failure['detail'], 8 ) );
+			}
+			return $this->disable( 'runtime_selection_inactive', 'runtime_selection', $failure['reason'] ?? 'runtime_selection_inactive', $failure['detail'] ?? null, null, $conflict_version );
 		}
+
+		$this->selected_copy_slug = RequestProtocolValidator::copy_slug_from_path( $selected['source_root'] );
+		$this->selected_copy_ver  = RequestProtocolValidator::screen_copy_version( $selected['package_version'] );
 
 		$entrypoint = null;
 		try {
@@ -172,8 +192,8 @@ final class RequestBroker {
 			$ran_wp_release_updater_selected_state = $this->selected_runtime_state;
 			$ran_wp_release_updater_emit_failure   = null === $this->failure_observer
 				? null
-				: function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ): void {
-					$this->emit_failure( $stage, $code, $reason, $detail, $target_type, $submission_id );
+				: function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null, ?string $copy_slug = null, ?string $copy_version = null ): void {
+					$this->emit_failure( $stage, $code, $reason, $detail, $target_type, $submission_id, $copy_slug, $copy_version );
 				};
 			$handoff = require $entrypoint;
 		} catch ( Throwable $error ) {
@@ -472,6 +492,8 @@ final class RequestBroker {
 			'submission_count'     => count( $this->submissions ),
 			'logical_target_count' => count( $this->target_handles ),
 			'diagnostics'          => $this->diagnostics,
+			'failing_copy_slug'    => $this->failing_copy_slug,
+			'failing_copy_version' => $this->failing_copy_ver,
 		);
 	}
 
@@ -802,11 +824,13 @@ final class RequestBroker {
 	}
 
 	/** @return array{loaded:bool,state:string,code:string,diagnostics:list<array{code:string}>} */
-	private function disable( string $code, string $stage = 'runtime_handoff', ?string $reason = null, ?string $detail = null ): array {
+	private function disable( string $code, string $stage = 'runtime_handoff', ?string $reason = null, ?string $detail = null, ?string $copy_slug = null, ?string $copy_version = null ): array {
 		$this->diagnose( $code );
-		$this->terminal_code = $code;
-		$this->state         = 'protocol_conflict_inactive' === $code ? 'conflict' : 'inactive';
-		$this->emit_failure( $stage, $code, $reason ?? $code, $detail );
+		$this->terminal_code     = $code;
+		$this->state             = 'protocol_conflict_inactive' === $code ? 'conflict' : 'inactive';
+		$this->failing_copy_slug = RequestProtocolValidator::screen_copy_slug( $copy_slug ?? $this->selected_copy_slug );
+		$this->failing_copy_ver  = RequestProtocolValidator::screen_copy_version( $copy_version ?? $this->selected_copy_ver );
+		$this->emit_failure( $stage, $code, $reason ?? $code, $detail, null, null, $this->failing_copy_slug, $this->failing_copy_ver );
 		return $this->result( false, $code );
 	}
 
@@ -835,13 +859,15 @@ final class RequestBroker {
 		$this->emit_failure( $stage, 'runtime_handoff_invalid', $reason, $detail, $target_type, $submission_id );
 	}
 
-	private function emit_failure( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ): void {
+	private function emit_failure( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null, ?string $copy_slug = null, ?string $copy_version = null ): void {
 		if ( null === $this->failure_observer ) {
 			return;
 		}
-		$screened = null !== $detail ? RequestProtocolValidator::screen_runtime_detail( $detail ) : null;
+		$screened         = null !== $detail ? RequestProtocolValidator::screen_runtime_detail( $detail ) : null;
+		$screened_slug    = RequestProtocolValidator::screen_copy_slug( $copy_slug );
+		$screened_version = RequestProtocolValidator::screen_copy_version( $copy_version );
 		try {
-			( $this->failure_observer )( $stage, $code, $reason, $screened, $target_type, $submission_id );
+			( $this->failure_observer )( $stage, $code, $reason, $screened, $target_type, $submission_id, $screened_slug, $screened_version );
 		} catch ( Throwable $error ) {
 			RequestProtocolValidator::mark_observer_error( $error );
 			throw $error;
