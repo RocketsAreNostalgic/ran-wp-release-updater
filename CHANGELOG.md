@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.0.0-beta.35](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.34...v1.0.0-beta.35) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** unify hooks, failure codes, and observer handling ([#300](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/300))
+* **api:** simplify assurance facts, always return rejections ([#299](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/299))
+
+### Features
+
+* **api:** simplify assurance facts, always return rejections ([#299](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/299)) ([5a251f6](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/5a251f6e201b5b1a57c4b8471d48ba745f2db666))
+* **api:** unify hooks, failure codes, and observer handling ([#300](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/300)) ([f8610fa](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/f8610fa39cfa26059b24fe4f29f443903cca08b8))
+* **runtime:** expose failing copy slug and version ([#310](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/310)) ([6d32e55](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/6d32e55a3adf4ce0cc0259a176aad4d3f182cb37))
+* **runtime:** freeze protocol 15, json_manifest, and stubs ([#307](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/307)) ([00e2d4f](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/00e2d4f5ed53eb66bfcd9cbd86c9700a1b45cf5f))
+* **runtime:** preserve offers, lift scan cap, add copy_to ([#296](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/296)) ([2844247](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/28442477dea37d898824e2034fbd06c62984c3e4))
+
+
+### Bug Fixes
+
+* **runtime:** defer last_check and bound Update URI length ([#292](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/292)) ([6c55e9d](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/6c55e9de563d266783d03c747d891af092c3f8fb))
+
 ## [1.0.0-beta.34](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.33...v1.0.0-beta.34) (2026-12-18)
 
 
