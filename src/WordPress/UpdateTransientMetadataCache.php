@@ -30,12 +30,12 @@ final class UpdateTransientMetadataCache {
 			'schema'       => 1,
 		);
 		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Canonical JSON without WordPress filters.
 			$json = json_encode( $value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES );
 		} catch ( \JsonException ) {
 			return null;
 		}
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- URL-safe base64 represents the bounded opaque operation token or its fixture; it does not encode executable code.
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- URL-safe base64 opaque operation token.
 		$token = $prefix . rtrim( strtr( base64_encode( $json ), '+/', '-_' ), '=' );
 		return strlen( $token ) <= 8192 ? $token : null;
 	}
@@ -56,15 +56,15 @@ final class UpdateTransientMetadataCache {
 		if ( '' === $encoded || 1 === preg_match( '/[^A-Za-z0-9_-]/', $encoded ) ) {
 			return null;
 		}
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decode the bounded opaque operation token for structural validation; never execute decoded bytes.
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decode bounded opaque operation token.
 		$raw = base64_decode( strtr( $encoded, '-_', '+/' ) . str_repeat( '=', ( 4 - strlen( $encoded ) % 4 ) % 4 ), true );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- URL-safe base64 represents the bounded opaque operation token or its fixture; it does not encode executable code.
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- URL-safe base64 opaque operation token.
 		if ( ! is_string( $raw ) || strlen( $raw ) > 6144 || ! hash_equals( $encoded, rtrim( strtr( base64_encode( $raw ), '+/', '-_' ), '=' ) ) ) {
 			return null;
 		}
 		try {
 			$value = json_decode( $raw, true, 32, JSON_THROW_ON_ERROR );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Canonical JSON without WordPress filters.
 			$canonical = json_encode( $value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES );
 			if ( ! is_string( $canonical ) || ! hash_equals( $raw, $canonical ) ) {
 				return null;
@@ -146,11 +146,11 @@ final class UpdateTransientMetadataCache {
 	}
 
 	/**
-	 * Stores a validated metadata offer in the sidecar cache property while clearing checked for cold-check parity.
+	 * Stores a validated metadata offer in the sidecar cache property.
 	 *
-	 * @param callable():string                     $installed_version
-	 * @param callable():bool                       $can_store
-	 * @param callable(string):?IdentityDescriptor  $parse_token
+	 * @param callable():string                    $installed_version
+	 * @param callable():bool                      $can_store
+	 * @param callable(string):?IdentityDescriptor $parse_token
 	 */
 	public static function store(
 		object $transient,
@@ -192,7 +192,7 @@ final class UpdateTransientMetadataCache {
 	}
 
 	/**
-	 * Projects a valid cached metadata offer onto a cloned view of the update transient without mutating the raw cache.
+	 * Projects a valid cached metadata offer onto a cloned update transient view.
 	 *
 	 * @param callable(mixed):(?array{offer:object|array<string,mixed>,checked:string}) $validate_offer
 	 */

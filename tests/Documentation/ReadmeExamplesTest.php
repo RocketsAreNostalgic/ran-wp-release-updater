@@ -47,7 +47,7 @@ final class ReadmeExamplesTest extends TestCase {
 		self::assertCount( 3, $examples, 'Update this proof when materially changing the README public examples.' );
 		self::assertStringContainsString( 'Plugin Name: Example Plugin', $examples[0] );
 		self::assertStringContainsString( '$registrar->plugin(', $examples[1] );
-		self::assertStringContainsString( 'with_release_source(', $examples[2] );
+		self::assertStringContainsString( 'json_manifest(', $examples[2] );
 
 		$this->assert_script( 'header.php', $examples[0], 'echo json_encode(["header" => true]);', array( 'header' => true ) );
 		$this->assert_plugin( $examples[1], false );
@@ -65,14 +65,14 @@ final class ReadmeExamplesTest extends TestCase {
 		$this->assert_status_methods( $integration[0], $integration[3] );
 
 		$other_hosts = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/other-hosts.md' );
-		self::assertCount( 2, $other_hosts, 'Other-hosts guide examples changed without updating their executable proof.' );
-		self::assertStringContainsString( 'with_release_source(', $other_hosts[0] );
-		$this->assert_custom_plugin( $other_hosts[0], 'https://releases.example.com/acme/example-plugin', true );
-		self::assertStringContainsString( 'with_allow_mutable_automatic_updates(true)', $other_hosts[1] );
+		self::assertCount( 3, $other_hosts, 'Other-hosts guide examples changed without updating their executable proof.' );
+		self::assertStringContainsString( 'json_manifest(', $other_hosts[0] );
+		$this->assert_custom_plugin( $other_hosts[0], 'https://releases.example.com/acme/example-plugin', true, false, 'manifest' );
+		self::assertStringContainsString( 'with_allow_mutable_automatic_updates( true )', $other_hosts[1] );
 		self::assertStringContainsString( "update_policy: 'automatic'", $other_hosts[1] );
-		$functions = strstr( $other_hosts[0], '$release_updater = $registrar', true );
-		self::assertIsString( $functions );
-		$this->assert_custom_plugin( $functions . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true );
+		$this->assert_custom_plugin( "\$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';\n" . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true, 'manifest' );
+		self::assertStringContainsString( 'with_source(', $other_hosts[2] );
+		$this->assert_custom_plugin( $other_hosts[2], 'https://releases.example.com/acme/example-plugin', true, false, 'object' );
 
 		$controlling = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/controlling-updates.md' );
 		self::assertCount( 7, $controlling, 'Controlling-updates guide examples changed without updating their executable proof.' );
@@ -166,7 +166,7 @@ final class ReadmeExamplesTest extends TestCase {
 		return $match[1];
 	}
 
-	private function assert_custom_plugin( string $example, string $update_uri, bool $run_full_flow, bool $automatic = false ): void {
+	private function assert_custom_plugin( string $example, string $update_uri, bool $run_full_flow, bool $automatic = false, string $kind = 'manifest' ): void {
 		$header = '/* Plugin Name: Example Plugin' . "\n" . 'Version: 1.2.3' . "\n" . 'Update URI: ' . $update_uri . "\n" . '*/';
 		$stubs  = 'final class WP_Error {}'
 			. 'function is_wp_error(mixed $v): bool { return $v instanceof WP_Error; }'
@@ -190,7 +190,10 @@ final class ReadmeExamplesTest extends TestCase {
 			. '}';
 		$tail   = '$before = readmeSnapshot($registrar); runAfterSetupTheme();';
 		if ( $run_full_flow ) {
-			$tail .= '$zip_path = sys_get_temp_dir() . "/custom-release.zip";'
+			$release_source_expr = 'object' === $kind
+				? '$registrar->with_source($source)->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "pkg-example-plugin")'
+				: '$registrar->json_manifest(manifest_url: "https://releases.example.com/acme/example-plugin/releases.json", allowed_download_origins: ["https://cdn.example.com"])->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "pkg-example-plugin")';
+			$tail               .= '$zip_path = sys_get_temp_dir() . "/custom-release.zip";'
 				. '$zip = new ZipArchive(); $zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE);'
 				. '$zip->addFromString("example-plugin/example-plugin.php", "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 2.0.0\nUpdate URI: https://releases.example.com/acme/example-plugin\nRequires at least: 6.5\nRequires PHP: 8.2\n*/");'
 				. '$zip->close(); $GLOBALS["oh_zip_bytes"] = file_get_contents($zip_path); unlink($zip_path);'
@@ -205,15 +208,16 @@ final class ReadmeExamplesTest extends TestCase {
 				. '    $update_offer = ($h["callback"])(false, ["Version" => "1.2.3", "UpdateURI" => "https://releases.example.com/acme/example-plugin"], "example-plugin/example-plugin.php", []);'
 				. '  }'
 				. '}'
-				. '$source = $registrar->with_release_source(source_identity: "acme-manifest", web_origin: "https://releases.example.com", list_releases: $list_releases, resolve_release: $resolve_release)'
-				. '  ->releases(provider: "custom", package_type: "plugin", repository: "acme/example-plugin", repository_id: "pkg-example-plugin");'
-				. '$listed = $source->list();'
-				. '$inspected = $source->inspect("rel-200", "v2.0.0");'
-				. '$acquired = $source->acquire("rel-200", "v2.0.0", $inspected["value"]["fingerprint"] ?? null);'
+				. '$rel_source = ' . $release_source_expr . ';'
+				. '$listed = $rel_source->list();'
+				. '$inspected = $rel_source->inspect("rel-200", "v2.0.0");'
+				. '$acquired = $rel_source->acquire("rel-200", "v2.0.0", $inspected["value"]["fingerprint"] ?? null);'
 				. '$discarded = $acquired["ok"] ? $acquired["value"]["artifact"]->discard() : false;'
+				. '$manifest_auth = array_values(array_unique(array_map(static fn(array $r): ?string => $r["headers"]["Authorization"] ?? null, array_filter($GLOBALS["oh_requests"] ?? [], static fn(array $r): bool => str_contains($r["url"], "releases.json")))));'
+				. '$cdn_auth = array_values(array_unique(array_map(static fn(array $r): ?string => $r["headers"]["Authorization"] ?? null, array_filter($GLOBALS["oh_requests"] ?? [], static fn(array $r): bool => str_contains($r["url"], "cdn.example.com")))));'
 				. 'echo json_encode(["before" => $before, "registered" => $release_updater->register(), "status" => $release_updater->status(), "diagnostics" => $release_updater->diagnostics(),'
 				. '  "offer_version" => $update_offer["version"] ?? null, "offer_automatic" => $update_offer["autoupdate"] ?? null, "listed_ok" => $listed["ok"], "inspected_ok" => $inspected["ok"], "acquired_ok" => $acquired["ok"], "discarded" => $discarded,'
-				. '  "auth_seen" => array_values(array_unique(array_map(static fn(array $r): ?string => $r["headers"]["Authorization"] ?? null, $GLOBALS["oh_requests"] ?? []))),'
+				. '  "manifest_auth" => $manifest_auth, "cdn_auth" => $cdn_auth,'
 				. '  "redirections" => array_values(array_unique(array_column($GLOBALS["oh_requests"] ?? [], "redirection")))]);';
 		} else {
 			$tail .= 'echo json_encode(["before" => $before, "registered" => $release_updater->register(), "status" => $release_updater->status(), "diagnostics" => $release_updater->diagnostics()]);';
@@ -230,7 +234,10 @@ final class ReadmeExamplesTest extends TestCase {
 			self::assertTrue( $result['inspected_ok'] );
 			self::assertTrue( $result['acquired_ok'] );
 			self::assertTrue( $result['discarded'] );
-			self::assertSame( array( 'Bearer test-bearer-token' ), $result['auth_seen'] );
+			if ( 'manifest' === $kind ) {
+				self::assertContains( 'Bearer test-bearer-token', $result['manifest_auth'], 'Private json_manifest() example must send Bearer auth to manifest origin.' );
+				self::assertSame( array( null ), $result['cdn_auth'], 'Cross-origin CDN downloads must never receive Bearer auth.' );
+			}
 			self::assertSame( array( 0 ), $result['redirections'] );
 		}
 	}

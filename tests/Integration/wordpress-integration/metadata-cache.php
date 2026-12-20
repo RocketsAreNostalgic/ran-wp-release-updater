@@ -215,7 +215,7 @@ Requires PHP: 8.2
 			&& array_key_exists( 'candidate_validation_code', $candidate ) && null === $candidate['candidate_validation_code'];
 		if ( 'install' === $phase ) {
 			$registrar                    = require dirname( $path ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
-			$source                       = $registrar->releases( 'github', 'plugin', 'fixture/neutral-plugin', '123456789' );
+			$source                       = $registrar->releases( 'plugin', 'fixture/neutral-plugin', '123456789', 'github' );
 			$inspection                   = $source->inspect( '7', 'v2.0.0' );
 			$proof['explicit_inspection'] = 'release_inspected' === ( $inspection['code'] ?? null ) && 1 === $zip_calls;
 		}

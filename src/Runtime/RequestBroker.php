@@ -65,8 +65,15 @@ final class RequestBroker {
 		}
 	}
 
+	/** Prefix-safe global key isolating Strauss/PHP-Scoper copies from unprefixed V1 copies. */
+	private static function global_key(): string {
+		return implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === self::class
+			? 'ran_wp_release_updater_v1_broker'
+			: 'ran_wp_release_updater_v1_broker_' . hash( 'sha256', self::class );
+	}
+
 	public function protocol_version(): int {
-		return 14;
+		return 15;
 	}
 
 	/** Register a physical runtime-copy.json without loading its runtime. */
@@ -458,7 +465,7 @@ final class RequestBroker {
 	public function diagnostics(): array {
 		$this->protocol_live();
 		return array(
-			'protocol_version'     => 14,
+			'protocol_version'     => 15,
 			'state'                => $this->state,
 			'activation_attempted' => $this->activation_attempted,
 			'candidate_count'      => count( $this->candidates ),
@@ -477,7 +484,7 @@ final class RequestBroker {
 			return true;
 		}
 		$conflict = null !== $this->selected_runtime_state
-			&& ( ( $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null ) !== $this
+			&& ( ( $GLOBALS[ self::global_key() ] ?? null ) !== $this
 				|| ( $this->requires_bootstrap_provenance && ! $this->provenance_valid() ) );
 		if ( $conflict && 'protocol_conflict_inactive' !== $this->terminal_code ) {
 			$this->disable( 'protocol_conflict_inactive', 'runtime_handoff', 'broker_replaced' );
@@ -486,7 +493,7 @@ final class RequestBroker {
 	}
 
 	private function provenance_valid(): bool {
-		$provenance = $GLOBALS['ran_wp_release_updater_v1_broker_provenance'] ?? null;
+		$provenance = $GLOBALS[ self::global_key() . '_provenance' ] ?? null;
 		return is_array( $provenance )
 			&& ( $provenance['broker'] ?? null ) === $this
 			&& is_string( $this->broker_source )

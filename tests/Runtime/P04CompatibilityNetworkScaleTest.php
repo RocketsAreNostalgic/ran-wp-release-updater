@@ -33,12 +33,12 @@ $registrars = array();
 foreach ( $data['copies'] as $copy ) {
 	$registrars[] = require $copy . '/bootstrap.php';
 }
-$first = $registrars[0]->plugin('github', $data['plugin'], 'acme/compatible', '123456789');
-$second = $registrars[1]->plugin('github', $data['plugin'], 'acme/compatible', '123456789');
+$first = $registrars[0]->plugin($data['plugin'], 'acme/compatible', '123456789', 'github');
+$second = $registrars[1]->plugin($data['plugin'], 'acme/compatible', '123456789', 'github');
 $first->register();
 $second->register();
 $broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '7.0.4'));
+$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '7.0.4'));
 $selected = (new ReflectionProperty($broker, 'selected_root'))->getValue($broker);
 foreach ($GLOBALS['p04_hooks'] as $entry) {
 	if ('update_plugins_github.com' === $entry['hook']) {
@@ -80,13 +80,13 @@ function get_current_network_id(): int { return 17; }
 function get_current_blog_id(): int { return $GLOBALS['p04_blog']; }
 $GLOBALS['p04_blog'] = 1;
 $registrar = require $data['bootstrap'];
-$main = $registrar->plugin('github', $data['plugin'], 'acme/network', '123456789');
+$main = $registrar->plugin($data['plugin'], 'acme/network', '123456789', 'github');
 $main->register();
 $GLOBALS['p04_blog'] = 23;
-$subsite = $registrar->plugin('github', $data['plugin'], 'acme/network', '123456789');
+$subsite = $registrar->plugin($data['plugin'], 'acme/network', '123456789', 'github');
 $subsite->register();
 $broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '7.0.4'));
+$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '7.0.4'));
 $mainStatus = $main->status();
 $subsiteStatus = $subsite->status();
 echo json_encode(array(
@@ -132,13 +132,13 @@ $memory = memory_get_usage(true);
 $started = hrtime(true);
 foreach ($data['targets'] as $target) {
 	$handles[] = ('plugin' === $target['type'] ? $registrar->plugin(...) : $registrar->theme(...))(
-		'github', $target['file'], $target['repository'], $target['id'], 'stable', 'manual',
+		$target['file'], $target['repository'], $target['id'], 'github', 'stable', 'manual',
 		static function () use (&$calls): string { ++$calls; return 'credential'; }
 	);
 }
 foreach ($handles as $handle) { $handle->register(); }
 $activation = $GLOBALS['ran_wp_release_updater_v1_broker']->activate(array(
-	'php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '7.0.4',
+	'php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '7.0.4',
 ));
 $statuses = array_map(static fn(object $handle): array => $handle->status(), $handles);
 echo json_encode(array(
@@ -218,7 +218,7 @@ PHP,
 		$copy   = $this->root . '/' . $name;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
 		mkdir( $copy . '/src', 0700, true );
-		foreach ( array( 'bootstrap.php', 'runtime.php' ) as $file ) {
+		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' ) as $file ) {
 			copy( $source . '/' . $file, $copy . '/' . $file );
 		}
 		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $source . '/src', FilesystemIterator::SKIP_DOTS ) ) as $file ) {
@@ -242,7 +242,7 @@ PHP,
 					'package_version'  => '0.1.0-beta.99',
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 14,
+					'runtime_protocol' => 15,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR
@@ -273,7 +273,7 @@ PHP,
 	}
 
 	private function identity( string $root ): string {
-		$files = array( 'bootstrap.php', 'runtime.php' );
+		$files = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
 		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root . '/src', FilesystemIterator::SKIP_DOTS ) ) as $file ) {
 			if ( $file->isFile() && 'php' === $file->getExtension() ) {
 				$files[] = str_replace( '\\', '/', substr( $file->getPathname(), strlen( $root ) + 1 ) );

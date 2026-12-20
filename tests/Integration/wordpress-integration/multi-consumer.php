@@ -292,7 +292,7 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 			}
 		}
 		$checks = array(
-			'protocol_14'          => 14 === ( $diagnostics['protocol_version'] ?? null ),
+			'protocol_15'          => 15 === ( $diagnostics['protocol_version'] ?? null ),
 			'boot_active'          => 'active' === ( $diagnostics['state'] ?? null ),
 			'candidate_count'      => isset( $diagnostics['candidate_count'] ) && $expected_candidates === $diagnostics['candidate_count'],
 			'origins_match'        => $origins_ok,
@@ -349,7 +349,7 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		: in_array( $expected_failure_code, $event_codes_after, true );
 
 	$checks = array(
-		'protocol_14'          => 14 === ( $diagnostics['protocol_version'] ?? null ),
+		'protocol_15'          => 15 === ( $diagnostics['protocol_version'] ?? null ),
 		'boot_active'          => 'active' === ( $diagnostics['state'] ?? null ),
 		'after_active'         => is_array( $after_diagnostics ) && 'active' === ( $after_diagnostics['state'] ?? null ),
 		'candidate_count'      => isset( $diagnostics['candidate_count'] ) && $expected_candidates === $diagnostics['candidate_count'],

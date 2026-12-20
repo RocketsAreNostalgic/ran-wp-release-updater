@@ -21,74 +21,18 @@ use RuntimeException;
 /**
  * Host-agnostic release validation, custody orchestration, and v2 fingerprinting.
  *
- * Wraps built-in or caller-supplied array/scalar/closure host protocol callbacks inside
- * the selected runtime root while delegating download custody to ReleaseDownloadTransport.
- *
  * @internal
- * @phpstan-type ListedRelease array{
- *   artifact_identity?:string,
- *   artifact_sha256?:?string,
- *   details_url:string,
- *   expected_asset_names:list<string>,
- *   prerelease:bool,
- *   publication_immutable:bool,
- *   published_at:string,
- *   release_identity:string,
- *   tag:string,
- *   version:string
- * }
- * @phpstan-type ReleaseListing array{
- *   candidates:list<ListedRelease>,
- *   conditional:array{etag:?string,last_modified:?string},
- *   diagnostics:array{scanned_count:int,dropped_count:int,drops:list<array{release_identity:?string,tag:?string,reason:string}>,truncated:bool}|null,
- *   not_modified:bool,
- *   rate_limit:array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int},
- *   search_exhausted:bool
- * }
+ * @phpstan-type ListedRelease array{artifact_identity?:string,artifact_sha256?:?string,details_url:string,expected_asset_names:list<string>,prerelease:bool,publication_immutable:bool,published_at:string,release_identity:string,tag:string,version:string}
+ * @phpstan-type ReleaseListing array{candidates:list<ListedRelease>,conditional:array{etag:?string,last_modified:?string},diagnostics:array{scanned_count:int,dropped_count:int,drops:list<array{release_identity:?string,tag:?string,reason:string}>,truncated:bool}|null,not_modified:bool,rate_limit:array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int},search_exhausted:bool}
  * @phpstan-import-type DownloadDescriptor from ReleaseDownloadTransport
  */
 final class ReleaseCustodyService {
 
 	private const MAX_CANDIDATES           = 8;
-	private const CONFIGURATION_KEYS       = array(
-		'canonical_repository_locator',
-		'canonical_update_uri',
-		'maximum_artifact_bytes',
-		'php_runtime_version',
-		'provider_code',
-		'release_channel',
-		'source_identity',
-		'stable_repository_identity',
-		'target_type',
-		'web_origin',
-		'wordpress_runtime_version',
-	);
-	private const HOST_ASSURANCE_FACT_KEYS = array(
-		'provenance_verified',
-		'publication_immutable',
-	);
-	private const LIST_FAILURE_CODES       = array(
-		'credential_unavailable',
-		'repository_access_unavailable',
-		'repository_identity_changed',
-		'rate_limited',
-		'plan_feature_unavailable',
-		'release_unavailable',
-		'operation_failed',
-		'runtime_unavailable',
-	);
-	private const RESOLVE_FAILURE_CODES    = array(
-		'credential_unavailable',
-		'repository_access_unavailable',
-		'repository_identity_changed',
-		'rate_limited',
-		'plan_feature_unavailable',
-		'release_unavailable',
-		'operation_failed',
-		'runtime_unavailable',
-		'package_incompatible',
-		'invalid_release',
-	);
+	private const CONFIGURATION_KEYS       = array( 'canonical_repository_locator', 'canonical_update_uri', 'maximum_artifact_bytes', 'php_runtime_version', 'provider_code', 'release_channel', 'source_identity', 'stable_repository_identity', 'target_type', 'web_origin', 'wordpress_runtime_version' );
+	private const HOST_ASSURANCE_FACT_KEYS = array( 'provenance_verified', 'publication_immutable' );
+	private const LIST_FAILURE_CODES       = array( 'credential_unavailable', 'repository_access_unavailable', 'repository_identity_changed', 'rate_limited', 'plan_feature_unavailable', 'release_unavailable', 'operation_failed', 'runtime_unavailable' );
+	private const RESOLVE_FAILURE_CODES    = array( 'credential_unavailable', 'repository_access_unavailable', 'repository_identity_changed', 'rate_limited', 'plan_feature_unavailable', 'release_unavailable', 'operation_failed', 'runtime_unavailable', 'package_incompatible', 'invalid_release' );
 
 	/** @var array<string, mixed> */
 	private array $binding;
@@ -197,35 +141,24 @@ final class ReleaseCustodyService {
 	 * @return array{web_origin:?string,uri:?string,invalid_field:?string}
 	 */
 	public static function resolve_declaration_uris( array $declaration ): array {
+		$fail       = static fn ( string $field, ?string $origin = null ): array => array(
+			'web_origin'    => $origin,
+			'uri'           => null,
+			'invalid_field' => $field,
+		);
 		$source     = $declaration['source'] ?? null;
-		$web_origin = is_array( $source ) && is_string( $source['web_origin'] ?? null )
-			? CanonicalUpdateUri::canonicalize_origin( $source['web_origin'] )
-			: null;
+		$web_origin = is_array( $source ) && is_string( $source['web_origin'] ?? null ) ? CanonicalUpdateUri::canonicalize_origin( $source['web_origin'] ) : null;
 		if ( null === $web_origin ) {
-			return array(
-				'web_origin'    => null,
-				'uri'           => null,
-				'invalid_field' => 'source',
-			);
+			return $fail( 'source' );
 		}
 		$locator = $declaration['repository_locator'] ?? null;
 		if ( ! IdentityDescriptor::is_bounded_opaque_identity( $locator, 512 ) ) {
-			return array(
-				'web_origin'    => $web_origin,
-				'uri'           => null,
-				'invalid_field' => 'repository_locator',
-			);
+			return $fail( 'repository_locator', $web_origin );
 		}
 		if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
-			$declared = is_string( $declaration['canonical_update_uri'] )
-				? CanonicalUpdateUri::canonicalize( $declaration['canonical_update_uri'] )
-				: null;
+			$declared = is_string( $declaration['canonical_update_uri'] ) ? CanonicalUpdateUri::canonicalize( $declaration['canonical_update_uri'] ) : null;
 			if ( null === $declared || ! str_starts_with( $declared, $web_origin . '/' ) || strlen( $declared ) <= strlen( $web_origin ) + 1 ) {
-				return array(
-					'web_origin'    => $web_origin,
-					'uri'           => null,
-					'invalid_field' => 'canonical_update_uri',
-				);
+				return $fail( 'canonical_update_uri', $web_origin );
 			}
 			return array(
 				'web_origin'    => $web_origin,
@@ -234,14 +167,7 @@ final class ReleaseCustodyService {
 			);
 		}
 		$derived = CanonicalUpdateUri::canonicalize( $web_origin . '/' . $locator );
-		if ( null === $derived ) {
-			return array(
-				'web_origin'    => $web_origin,
-				'uri'           => null,
-				'invalid_field' => 'repository_locator',
-			);
-		}
-		return array(
+		return null === $derived ? $fail( 'repository_locator', $web_origin ) : array(
 			'web_origin'    => $web_origin,
 			'uri'           => $derived,
 			'invalid_field' => null,
@@ -254,20 +180,14 @@ final class ReleaseCustodyService {
 	 * @return ReleaseListing
 	 */
 	public function list( array $conditional = array(), bool $asset_binding = false ): array {
-		try {
-			$this->assert_live();
-			$result = $this->list_releases( $conditional, $asset_binding );
-			$this->assert_live();
-			return $result;
-		} catch ( ReleaseFailure $failure ) {
-			throw $failure;
-		} catch ( InvalidArgumentException $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new ReleaseFailure( 'invalid_configuration', null, 'not_applicable', $exception );
-		} catch ( \Throwable $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
-		}
+		return $this->run_release_op(
+			'invalid_configuration',
+			function () use ( $conditional, $asset_binding ): array {
+				$result = $this->list_releases( $conditional, $asset_binding );
+				$this->assert_live();
+				return $result;
+			}
+		);
 	}
 
 	/**
@@ -275,22 +195,16 @@ final class ReleaseCustodyService {
 	 * @return array<string, mixed>
 	 */
 	public function inspect( string $release_identity, string $expected_tag ): array {
-		try {
-			$this->assert_live();
-			list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
-			list( $result, $artifact )               = $this->prospective_proof( $release_identity, $expected_tag, false );
-			unset( $artifact );
-			$this->assert_live();
-			return $result->to_array();
-		} catch ( ReleaseFailure $failure ) {
-			throw $failure;
-		} catch ( InvalidArgumentException $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new ReleaseFailure( 'invalid_release', null, 'not_applicable', $exception );
-		} catch ( \Throwable $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
-		}
+		return $this->run_release_op(
+			'invalid_release',
+			function () use ( $release_identity, $expected_tag ): array {
+				list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
+				list( $result, $artifact )               = $this->prospective_proof( $release_identity, $expected_tag, false );
+				unset( $artifact );
+				$this->assert_live();
+				return $result->to_array();
+			}
+		);
 	}
 
 	/**
@@ -301,25 +215,32 @@ final class ReleaseCustodyService {
 		if ( null !== $expected_fingerprint && 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) ) {
 			throw new ReleaseFailure( 'invalid_release' );
 		}
+		return $this->run_release_op(
+			'invalid_release',
+			function () use ( $release_identity, $expected_tag, $expected_fingerprint ): array {
+				list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
+				list( $fresh, $artifact )                = $this->prospective_proof( $release_identity, $expected_tag, true );
+				return self::finalize_acquire( $fresh, $artifact, $expected_fingerprint, fn () => $this->assert_live() );
+			}
+		);
+	}
+
+	/**
+	 * @template T of array<string, mixed>
+	 * @param Closure():T $operation
+	 * @return T
+	 */
+	private function run_release_op( string $invalid_code, Closure $operation ): array {
 		try {
 			$this->assert_live();
-			list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
-			list( $fresh, $artifact )                = $this->prospective_proof( $release_identity, $expected_tag, true );
-			return self::finalize_acquire(
-				$fresh,
-				$artifact,
-				$expected_fingerprint,
-				function (): void {
-					$this->assert_live();
-				}
-			);
+			return $operation();
 		} catch ( ReleaseFailure $failure ) {
 			throw $failure;
 		} catch ( InvalidArgumentException $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
-			throw new ReleaseFailure( 'invalid_release', null, 'not_applicable', $exception );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
+			throw new ReleaseFailure( $invalid_code, null, 'not_applicable', $exception );
 		} catch ( \Throwable $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
 		}
 	}
@@ -362,7 +283,7 @@ final class ReleaseCustodyService {
 		try {
 			$raw = ( $this->list_releases_callback )( $conditional, $asset_binding );
 		} catch ( \Throwable $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
 		}
 		$this->assert_live();
@@ -662,7 +583,7 @@ final class ReleaseCustodyService {
 		try {
 			$raw = ( $this->resolve_release_callback )( $expected_release, $expected_tag, $locked_descriptor_facts );
 		} catch ( \Throwable $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
 		}
 		$this->assert_live();
@@ -674,7 +595,7 @@ final class ReleaseCustodyService {
 				&& 'invalid_release' === $failure->release_code
 				&& str_starts_with( $this->binding['source_identity'], 'builtin:' )
 			) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Chains the internal ReleaseFailure object as $previous, not HTML output.
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Chains internal ReleaseFailure.
 				throw new InvalidArgumentException( 'The release input is invalid.', 0, $failure );
 			}
 			throw $failure;
@@ -706,16 +627,16 @@ final class ReleaseCustodyService {
 		}
 		$version = self::version_from_tag( $tag );
 		if ( null === $version ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw ReleaseFailure::rejected( 'tag_not_version', $tag );
 		}
 		if ( null !== $expected_tag && ! hash_equals( $expected_tag, $tag ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw ReleaseFailure::rejected( 'tag_mismatch', 'found ' . $tag . ', expected ' . $expected_tag );
 		}
 		$is_prerelease = $prerelease || ReleaseVersion::is_prerelease( $version );
 		if ( 'stable' === $this->binding['release_channel'] && $is_prerelease ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw ReleaseFailure::rejected( 'prerelease_not_allowed', $tag );
 		}
 		$details_url = array_key_exists( 'details_url', $data ) ? $data['details_url'] : $this->binding['canonical_update_uri'];
@@ -737,7 +658,7 @@ final class ReleaseCustodyService {
 			throw ReleaseFailure::rejected( 'asset_metadata_invalid' );
 		}
 		if ( null !== $artifact_size && $artifact_size > $this->binding['maximum_artifact_bytes'] ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw ReleaseFailure::rejected( 'asset_too_large', $artifact_size . ' bytes, limit ' . $this->binding['maximum_artifact_bytes'] );
 		}
 
@@ -789,11 +710,7 @@ final class ReleaseCustodyService {
 		);
 	}
 
-	/**
-	 * Normalizes an ISO-8601 UTC or offset timestamp (e.g. `+00:00`, `-00:00`, `+02:00`) to canonical UTC `Z`.
-	 *
-	 * @internal Shared between built-in and custom release sources.
-	 */
+	/** Normalizes ISO-8601 UTC/offset timestamps to canonical UTC Z. */
 	public static function normalize_utc_timestamp( mixed $value ): ?string {
 		if ( ! is_string( $value ) || 64 < strlen( $value ) ) {
 			return null;
@@ -986,20 +903,11 @@ final class ReleaseCustodyService {
 		if ( ! IdentityDescriptor::is_bounded_opaque_identity( $url, 2048 ) || str_contains( $url, '\\' ) ) {
 			return false;
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
 		$parts = parse_url( $url );
-		if (
-			! is_array( $parts )
-			|| 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
-			|| ! is_string( $parts['host'] ?? null )
-			|| isset( $parts['user'] )
-			|| isset( $parts['pass'] )
-			|| isset( $parts['port'] )
-			|| isset( $parts['query'] )
-			|| isset( $parts['fragment'] )
-			|| ! is_string( $parts['path'] ?? null )
-			|| '' === $parts['path']
-		) {
+		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || ! is_string( $parts['host'] ?? null )
+			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) || isset( $parts['query'] ) || isset( $parts['fragment'] )
+			|| ! is_string( $parts['path'] ?? null ) || '' === $parts['path'] ) {
 			return false;
 		}
 		$origin = CanonicalUpdateUri::canonicalize_origin( 'https://' . $parts['host'] );
@@ -1029,7 +937,7 @@ final class ReleaseCustodyService {
 		try {
 			$code = $liveness_guard();
 		} catch ( \Throwable $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new ReleaseFailure( 'runtime_unavailable', null, 'not_applicable', $exception );
 		}
 		if ( null !== $code ) {

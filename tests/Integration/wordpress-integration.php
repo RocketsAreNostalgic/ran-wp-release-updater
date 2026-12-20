@@ -614,8 +614,10 @@ function ran_wp_release_updater_test_attest_database( int $server, string $socke
 /**
  * @return list<string>
  */
-function ran_wp_release_updater_test_runtime_files( string $source ): array {
-	$files    = array( 'bootstrap.php', 'runtime.php' );
+function ran_wp_release_updater_test_runtime_files( string $source, int $expected_protocol = 15 ): array {
+	$files    = 15 <= $expected_protocol
+		? array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' )
+		: array( 'bootstrap.php', 'runtime.php' );
 	$iterator = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $source . '/src', FilesystemIterator::SKIP_DOTS ) );
 	foreach ( $iterator as $file ) {
 		ran_wp_release_updater_test_require_fact( ! $file->isLink(), 'Runtime source must not contain symlinks.' );
@@ -630,10 +632,10 @@ function ran_wp_release_updater_test_runtime_files( string $source ): array {
 /**
  * @return array<array-key,mixed>
  */
-function ran_wp_release_updater_test_verify_runtime( string $source, int $expected_protocol = 14 ): array {
+function ran_wp_release_updater_test_verify_runtime( string $source, int $expected_protocol = 15 ): array {
 	$runtime = ran_wp_release_updater_test_read_json( $source . '/runtime-copy.json' );
 	$payload = '';
-	foreach ( ran_wp_release_updater_test_runtime_files( $source ) as $file ) {
+	foreach ( ran_wp_release_updater_test_runtime_files( $source, $expected_protocol ) as $file ) {
 		$payload .= $file . "\0" . hash_file( 'sha256', $source . '/' . $file ) . "\n";
 	}
 	$protocol = $runtime['runtime_protocol'] ?? null;
@@ -788,8 +790,9 @@ function ran_wp_release_updater_test_consumer_archives( string $source, string $
 			. "\$credentials = static function (): ?string { ++\$GLOBALS['ran_updater_credential_calls']['" . $type . "']; return null; };\n"
 			. "\$phase = 'plugin' === '" . $type . "' ? getenv('RAN_UPDATER_METADATA_CACHE_PHASE') : false;\n"
 			. "\$policy = in_array(\$phase, array('write', 'warm', 'historical', 'incompatible', 'install'), true) ? 'automatic' : 'manual';\n"
-			. "\$GLOBALS['ran_updater_" . $type . "_handle'] = \$registrar->" . $type . "('github', " . $entry
-			. ", 'fixture/neutral-" . $type . "', '" . ( 'plugin' === $type ? '123456789' : '123456790' ) . "', 'stable', \$policy, \$credentials);\n"
+			. "\$GLOBALS['ran_updater_" . $type . "_handle'] = is_string(\$legacy)\n"
+			. '    ? $registrar->' . $type . "('github', " . $entry . ", 'fixture/neutral-" . $type . "', '" . ( 'plugin' === $type ? '123456789' : '123456790' ) . "', 'stable', \$policy, \$credentials)\n"
+			. '    : $registrar->' . $type . '(' . $entry . ", 'fixture/neutral-" . $type . "', '" . ( 'plugin' === $type ? '123456789' : '123456790' ) . "', 'github', 'stable', \$policy, \$credentials);\n"
 			. "\$GLOBALS['ran_updater_" . $type . "_handle']->register();\n";
 		if ( 'plugin' === $type ) {
 			ran_wp_release_updater_test_write_file( $root . '/' . $slug . '.php', $php );
@@ -824,8 +827,8 @@ Version: 1.0.0
 Update URI: https://github.com/fixture/network-target
 */
 $registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
-$GLOBALS['ran_network_handle'] = $registrar->plugin('github', __FILE__, 'fixture/network-target', '123456791');
-$GLOBALS['ran_network_duplicate_handle'] = $registrar->plugin('github', __FILE__, 'fixture/network-target', '123456791');
+$GLOBALS['ran_network_handle'] = $registrar->plugin(__FILE__, 'fixture/network-target', '123456791', 'github');
+$GLOBALS['ran_network_duplicate_handle'] = $registrar->plugin(__FILE__, 'fixture/network-target', '123456791', 'github');
 $GLOBALS['ran_network_handle']->register();
 $GLOBALS['ran_network_duplicate_handle']->register();
 PHP
@@ -1366,13 +1369,13 @@ function ran_wp_release_updater_test_install_multi_plugin( string $source, strin
 		. "*/\n"
 		. "\$ran_multi_registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';\n"
 		. "\$GLOBALS['ran_multi_handles']['" . $slug . "'] = \$ran_multi_registrar->plugin(\n"
-		. "\t'github',\n"
-		. "\t__FILE__,\n"
-		. "\t'fixture/" . $slug . "',\n"
-		. "\t'" . $repo_id . "',\n"
-		. "\t'stable',\n"
-		. "\t'manual',\n"
-		. "\tstatic function (): ?string {\n"
+		. "\tplugin_file: __FILE__,\n"
+		. "\trepository: 'fixture/" . $slug . "',\n"
+		. "\trepository_id: '" . $repo_id . "',\n"
+		. "\tprovider: 'github',\n"
+		. "\tchannel: 'stable',\n"
+		. "\tupdate_policy: 'manual',\n"
+		. "\tcredentials: static function (): ?string {\n"
 		. "\t\t\$GLOBALS['ran_multi_credential_calls']['" . $slug . "'] = ( \$GLOBALS['ran_multi_credential_calls']['" . $slug . "'] ?? 0 ) + 1;\n"
 		. "\t\treturn null;\n"
 		. "\t}\n"
@@ -1490,13 +1493,13 @@ function ran_wp_release_updater_test_installed_multi_consumer( string $source, s
 	$run_case( 'mid_request_missing_broker_fails_closed', 'mid_request_missing_broker', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.35' );
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-alpha', '200000001', '1.0.0-beta.35' );
 
-	// 8. Protocol disagreement (14 vs verified historical 11) in both active_plugins load orders: fail closed.
+	// 8. Protocol disagreement (15 vs verified historical 11) in both active_plugins load orders: fail closed.
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-legacy', '200000004', '1.0.0-beta.23', $historical );
-	// Order A: ran-multi-alpha (protocol 14) loads before ran-multi-legacy (protocol 11).
+	// Order A: ran-multi-alpha (protocol 15) loads before ran-multi-legacy (protocol 11).
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-zeta' ) ), $site, 'multi-deactivate-zeta-for-conflict-a' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-legacy' ) ), $site, 'multi-activate-legacy-for-conflict-a' );
 	$run_case( 'protocol_conflict_current_first', 'conflict', '', array( 'ran-multi-alpha', 'ran-multi-legacy' ), 0, '', 'protocol_conflict_inactive' );
-	// Order B: ran-multi-legacy (protocol 11) loads before ran-multi-zeta (protocol 14).
+	// Order B: ran-multi-legacy (protocol 11) loads before ran-multi-zeta (protocol 15).
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-alpha' ) ), $site, 'multi-deactivate-alpha-for-conflict-b' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-zeta' ) ), $site, 'multi-activate-zeta-for-conflict-b' );
 	$run_case( 'protocol_conflict_legacy_first', 'conflict', '', array( 'ran-multi-legacy', 'ran-multi-zeta' ), 0, '', 'protocol_conflict_inactive' );

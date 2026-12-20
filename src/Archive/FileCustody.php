@@ -31,7 +31,7 @@ final class FileCustody {
 	 * @phpstan-impure
 	 */
 	public static function delete( string $path ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete the caller-verified owned file; the scoped probe contains its warnings.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete verified owned file under scoped handler.
 		$observed = self::probe( static fn (): bool => unlink( $path ) );
 		return ( true === $observed['value'] && ! $observed['restricted'] ) || self::absent( $path );
 	}
@@ -88,7 +88,7 @@ final class FileCustody {
 	 */
 	private static function probe( \Closure $operation ): array {
 		$restricted = false;
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- A scoped handler, restored in finally, keeps probe warnings from host handlers and detects open_basedir restrictions.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped probe handler restored in finally.
 		set_error_handler(
 			static function ( int $severity, string $message ) use ( &$restricted ): bool {
 				if ( 0 !== ( $severity & ( E_WARNING | E_NOTICE ) ) && str_contains( $message, 'open_basedir' ) ) {

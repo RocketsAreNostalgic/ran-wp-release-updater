@@ -1,0 +1,3 @@
+parameters:
+	scanFiles:
+		- ide-stubs.php

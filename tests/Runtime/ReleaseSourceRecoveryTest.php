@@ -20,8 +20,8 @@ final class ReleaseSourceRecoveryTest extends TestCase {
 		$result = $this->probe(
 			<<<'PHP'
 $registrar = require $data['bootstrap'];
-$source = $registrar->releases('github', 'plugin', 'acme/example', '123456789');
-$GLOBALS['ran_wp_release_updater_v1_broker']->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0'));
+$source = $registrar->releases('plugin', 'acme/example', '123456789', 'github');
+$GLOBALS['ran_wp_release_updater_v1_broker']->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
 $valid = $data['valid_list'];
 $step = 0;
 (new ReflectionProperty($source, 'selected'))->setValue($source, new class($step, $valid) {
@@ -56,9 +56,9 @@ PHP
 		$result = $this->probe(
 			<<<'PHP'
 $registrar = require $data['bootstrap'];
-$source = $registrar->releases('github', 'plugin', 'acme/example', '123456789');
+$source = $registrar->releases('plugin', 'acme/example', '123456789', 'github');
 $real = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$real->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0'));
+$real->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
 $valid = $data['valid_list'];
 $stub_handle = new class($valid) {
 	public function __construct(private array $valid) {}
@@ -99,11 +99,11 @@ PHP
 			<<<'PHP'
 $registrar = require $data['bootstrap'];
 $real = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$real->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0'));
+$real->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
 $valid = $data['valid_list'];
 
 // Case 1: throw while broker is displaced latches permanently even if original broker returns.
-$s1 = $registrar->releases('github', 'plugin', 'acme/one', '111');
+$s1 = $registrar->releases('plugin', 'acme/one', '111', 'github');
 $c1 = 0;
 (new ReflectionProperty($s1, 'selected'))->setValue($s1, new class($c1, $valid) {
 	public function __construct(private int &$calls, private array $valid) {}
@@ -122,7 +122,7 @@ $GLOBALS['ran_wp_release_updater_v1_broker'] = $real;
 $displaced_second = $s1->list();
 
 // Case 2: malformed envelope while broker reports conflict latches permanently even if state returns active.
-$s2 = $registrar->releases('github', 'plugin', 'acme/two', '222');
+$s2 = $registrar->releases('plugin', 'acme/two', '222', 'github');
 $state_ref = 'active';
 $c2 = 0;
 $conflict_broker = new class($state_ref) {
@@ -171,9 +171,9 @@ PHP
 		$result = $this->probe(
 			<<<'PHP'
 $registrar = require $data['bootstrap'];
-$source = $registrar->releases('github', 'plugin', 'acme/example', '123456789');
+$source = $registrar->releases('plugin', 'acme/example', '123456789', 'github');
 $broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 14, 'wordpress_version' => '6.8.0'));
+$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
 $declaration = (new ReflectionProperty($source, 'declaration'))->getValue($source);
 $resolved = $broker->release_source($declaration);
 $selected = $resolved['source_handle'];

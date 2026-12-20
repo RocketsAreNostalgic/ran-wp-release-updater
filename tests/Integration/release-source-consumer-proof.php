@@ -253,10 +253,10 @@ $credentials = 0;
 $registrar = require dirname( __DIR__, 2 ) . '/bootstrap.php';
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $source = $registrar->releases(
-	'github',
 	$type,
 	'acme/consumer',
 	'99',
+	'github',
 	'stable',
 	static function () use ( &$credentials ): string {
 		++$credentials;

@@ -88,7 +88,7 @@ YAML;
 		foreach ( array( '/.github export-ignore', '/scripts export-ignore', '/tests export-ignore', '/release-please-config.json export-ignore' ) as $rule ) {
 			self::assertStringContainsString( $rule, $attributes );
 		}
-		foreach ( array( '/composer.json export-ignore', '/bootstrap.php export-ignore', '/runtime.php export-ignore', '/src export-ignore' ) as $rule ) {
+		foreach ( array( '/composer.json export-ignore', '/bootstrap.php export-ignore', '/json-manifest.php export-ignore', '/runtime.php export-ignore', '/src export-ignore', '/stubs export-ignore' ) as $rule ) {
 			self::assertStringNotContainsString( $rule, $attributes );
 		}
 	}

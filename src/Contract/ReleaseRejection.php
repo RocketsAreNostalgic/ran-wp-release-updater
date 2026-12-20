@@ -97,11 +97,7 @@ final class ReleaseRejection {
 	}
 
 	/**
-	 * Normalizes, deduplicates, and screens an ordered list of rejections, preserving first-seen order.
-	 *
-	 * Malformed entries and unknown reasons are dropped; each valid reason has its detail screened
-	 * through detail() (non-string details become null), identical screened (reason, detail) pairs
-	 * are deduplicated before enforcing MAX_REJECTIONS.
+	 * Normalizes, deduplicates, and screens ordered rejections within MAX_REJECTIONS.
 	 *
 	 * @param array<array-key,mixed> $rejections
 	 * @return list<array{reason:string,detail:?string}>
@@ -135,22 +131,7 @@ final class ReleaseRejection {
 		return $normalized;
 	}
 
-	/**
-	 * Returns a bounded printable-ASCII detail, or null when the reason takes none or the text is not safe.
-	 *
-	 * Screening is the shared `FailureText::strict()` of `ran/updater-support`: the whole text is
-	 * screened first and then bounded to MAX_DETAIL bytes, and a text that matches any rule is
-	 * dropped whole, never redacted or rewritten. Text that is not printable ASCII is dropped, not
-	 * repaired. The screen is by shape, deliberately broad and a safety net rather than a proof, so it
-	 * also drops some benign text. The result is still publisher-controlled text; consumers must escape it
-	 * on output.
-	 *
-	 * The one exception is the `Update URI` echo of `header_update_uri_mismatch`. A producer has
-	 * already validated it as a canonical `https` URI on the expected host, with no userinfo, port,
-	 * query or fragment, and the strict screen would drop its `:` and `/`. Exactly that canonical form
-	 * is kept when it fits the bound and the host and path segments, read together as words, pass the strict screen; any other text
-	 * for that reason takes the ordinary strict path.
-	 */
+	/** Screens detail via FailureText::strict() (allowing canonical Update URI echo on header_update_uri_mismatch). */
 	public static function detail( string $reason, ?string $detail ): ?string {
 		if ( null === $detail || true !== ( self::REASONS[ $reason ] ?? false ) ) {
 			return null;

@@ -334,7 +334,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 				return null;
 			}
 			: null;
-			$handle   = 'plugin' === $target_type ? $api->plugin( 'github', $file, 'owner/' . $fixture ['repository'], (string) ( 99 + $index ), 'stable', 'manual', $resolver ) : $api->theme( 'github', $file, 'owner/' . $fixture ['repository'], (string) ( 99 + $index ), 'stable', 'manual', $resolver );
+			$handle   = 'plugin' === $target_type ? $api->plugin( $file, 'owner/' . $fixture ['repository'], (string) ( 99 + $index ), 'github', 'stable', 'manual', $resolver ) : $api->theme( $file, 'owner/' . $fixture ['repository'], (string) ( 99 + $index ), 'github', 'stable', 'manual', $resolver );
 			native_measure_assert( $handle->register(), 'Queued registrar target was rejected.' );
 		}
 		$after_declaration = array(
@@ -579,7 +579,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 	function native_measure_copy( string $from, string $to ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for native discovery measurement fixtures with the specified permissions.
 		mkdir( $to, 0700, true );
-		foreach ( array( 'bootstrap.php', 'runtime.php', 'runtime-copy.json' ) as $file ) {
+		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php', 'runtime-copy.json' ) as $file ) {
 			copy( $from . '/' . $file, $to . '/' . $file );
 		}
 		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $from . '/src', \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::SELF_FIRST );

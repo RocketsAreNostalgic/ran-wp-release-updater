@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Runtime;
 
 /**
- * Request-local ownership of the selected protocol-14 broker.
+ * Request-local ownership of the selected protocol-15 broker.
  */
 final class SelectedRuntimeState {
 
@@ -61,16 +61,19 @@ final class SelectedRuntimeState {
 			return $this->parent->liveness_code()
 				?? ( null !== $this->target_key && isset( $this->parent->contained_targets[ $this->target_key ] ) ? 'runtime_handoff_invalid' : null );
 		}
+		$broker_key = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === RequestBroker::class
+			? 'ran_wp_release_updater_v1_broker'
+			: 'ran_wp_release_updater_v1_broker_' . hash( 'sha256', RequestBroker::class );
 		if (
 			! $this->broker instanceof RequestBroker
-			|| ( $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null ) !== $this->broker
+			|| ( $GLOBALS[ $broker_key ] ?? null ) !== $this->broker
 		) {
 			return 'protocol_conflict_inactive';
 		}
 
 		try {
 			$diagnostics = $this->broker->diagnostics();
-			if ( 14 !== $this->broker->protocol_version() ) {
+			if ( 15 !== $this->broker->protocol_version() ) {
 				return 'protocol_conflict_inactive';
 			}
 			return in_array( $diagnostics['state'] ?? null, array( 'activating', 'active' ), true )
@@ -105,13 +108,13 @@ final class SelectedRuntimeState {
 			);
 		}
 		try {
-			if ( 14 !== $this->broker->protocol_version() ) {
+			if ( 15 !== $this->broker->protocol_version() ) {
 				throw new \RuntimeException( 'Inactive broker.' );
 			}
 			return $this->broker->activate(
 				array(
 					'php_version'       => self::current_php_version(),
-					'runtime_protocol'  => 14,
+					'runtime_protocol'  => 15,
 					'wordpress_version' => self::normalize_word_press_version( $GLOBALS['wp_version'] ?? null ),
 				)
 			);

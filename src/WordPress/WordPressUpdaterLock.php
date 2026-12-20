@@ -4,14 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\WordPress;
 
-/**
- * Coordinates release-update mutations on WordPress Core's auto_updater.lock contract.
- *
- * Uses fractional tokens compatible with WordPress Core's integer timestamps,
- * non-autoloaded option rows ('off'), INSERT IGNORE contention handling, and
- * CAST(option_value AS BINARY) exact-token deletion without deprecated BINARY
- * operator syntax.
- */
+/** Coordinates release-update mutations on WordPress Core's auto_updater.lock contract. */
 final class WordPressUpdaterLock {
 
 	public const OPTION_NAME       = 'auto_updater.lock';
@@ -20,12 +13,7 @@ final class WordPressUpdaterLock {
 
 	private ?\Closure $clock;
 
-	/**
-	 * Process-local refcounted lock state for standalone multi-item bulk upgrades
-	 * sharing a single wpdb handle sequentially within one request.
-	 *
-	 * @var \WeakMap<object, array{token:string,owners:int,settled:bool}>|null
-	 */
+	/** @var \WeakMap<object, array{token:string,owners:int,settled:bool}>|null */
 	private static ?\WeakMap $multi_run_locks = null;
 
 	public function __construct(
@@ -51,10 +39,7 @@ final class WordPressUpdaterLock {
 		return is_int( $parsed ) && $parsed >= 0 ? $parsed : null;
 	}
 
-	/**
-	 * Atomically acquires auto_updater.lock, reclaiming only strictly expired
-	 * valid lock rows and failing closed on active, corrupt, or error states.
-	 */
+	/** Atomically acquires auto_updater.lock, reclaiming only strictly expired valid rows. */
 	public function acquire(): ?string {
 		$table = $this->options_table();
 		if ( null === $table ) {
@@ -103,11 +88,7 @@ final class WordPressUpdaterLock {
 		return null;
 	}
 
-	/**
-	 * Acquires auto_updater.lock for a standalone multi-item bulk upgrade,
-	 * reusing the process-local multi-run lock only after the previous item
-	 * settled and the database row still matches its exact token.
-	 */
+	/** Acquires or reuses the verified process-local lock for standalone multi-item bulk upgrades. */
 	public function acquire_multi_run(): ?string {
 		$locks = self::multi_run_map();
 		if ( isset( $locks[ $this->wpdb ] ) ) {
@@ -139,10 +120,7 @@ final class WordPressUpdaterLock {
 		return $token;
 	}
 
-	/**
-	 * Marks the current standalone multi-item bulk entry settled so the next
-	 * sequential item in the same bulk upgrade may reuse the verified lock.
-	 */
+	/** Marks the current standalone bulk entry settled so the next sequential item may reuse it. */
 	public function mark_multi_run_settled( string $token ): void {
 		$locks = self::multi_run_map();
 		if ( ! isset( $locks[ $this->wpdb ] ) ) {
@@ -158,11 +136,7 @@ final class WordPressUpdaterLock {
 		}
 	}
 
-	/**
-	 * Reads the current active, non-expired auto_updater.lock token (for example,
-	 * WordPress Core's lock during wp_maybe_auto_update). Returns null if absent,
-	 * expired, corrupt, or unreadable.
-	 */
+	/** Reads the current active non-expired auto_updater.lock token, or null if absent/invalid. */
 	public function current_token(): ?string {
 		$table = $this->options_table();
 		if ( null === $table ) {

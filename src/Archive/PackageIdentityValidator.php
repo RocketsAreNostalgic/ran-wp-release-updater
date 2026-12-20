@@ -554,7 +554,7 @@ final class PackageIdentityValidator {
 	 * @param array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int} $identity
 	 */
 	private function matches_archive_identity( string $path, array $facts, array $identity ): bool {
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Hash the local bytes and recheck native identity; unreadable or changed content is rejected quietly.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Hash local bytes; failure rejects quietly.
 		$digest = @hash_file( 'sha256', $path );
 		return is_string( $digest )
 			&& hash_equals( $facts['artifact_sha256'], $digest )
@@ -589,7 +589,7 @@ final class PackageIdentityValidator {
 		$prefix = '';
 		$valid  = true;
 		while ( ! feof( $stream ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Read bounded bytes from the already opened native stream; existing type, length and identity checks govern acceptance.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Bounded read from opened native stream.
 			$chunk = fread( $stream, 65536 );
 			if ( ! is_string( $chunk ) || ( '' === $chunk && ! feof( $stream ) ) || strlen( $chunk ) > $expected_size - $size ) {
 				$valid = false;
@@ -600,7 +600,7 @@ final class PackageIdentityValidator {
 			}
 			$size += strlen( $chunk );
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exact native stream owned by this operation; no WordPress filesystem abstraction applies.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close owned native stream.
 		fclose( $stream );
 		return $valid && $size === $expected_size ? array(
 			'size'   => $size,
