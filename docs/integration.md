@@ -53,7 +53,7 @@ An inactive theme doesn't run its own PHP, so register it from an active plugin 
 | `plugin_file` / `stylesheet_file` | `string` | required | Absolute path to your plugin's main `.php` file or theme's `style.css`. |
 | `repository` | `string` | required | Repository locator (`owner/repo` on GitHub; up to 512 bytes for custom sources). |
 | `repository_id` | `string` | required | Stable repository ID as a string (GitHub's numeric ID, not `owner/repo`). |
-| `provider` | `?string` | `null` | Defaults to `'github'` when unbound, `'json_manifest'` for `json_manifest()`, or the bound source's identity for `with_source()` / `with_release_source()`. |
+| `provider` | `?string` | `null` | Optional. Defaults to `'github'`, or `'json_manifest'` with `json_manifest()`, or your source's identity with `with_source()` or `with_release_source()`. |
 | `channel` | `string` | `'stable'` | `'stable'` or `'prerelease'`. |
 | `update_policy` | `string` | `'manual'` | `'manual'`, `'automatic'`, `'forced-off'`, or `'disabled'`. |
 | `credentials` | `?callable` | `null` | Request-local callback returning `?string` token. Must be `null` with `json_manifest()`, `with_source()`, or `with_release_source()`. |
@@ -227,10 +227,17 @@ To check that it worked, open the release on GitHub and confirm that one `exampl
 
 ## IDE and PHPStan support
 
-Because `bootstrap.php` returns an anonymous registrar object without loading runtime classes before election, the package ships dev-only type stubs under `stubs/`:
+`bootstrap.php` returns an anonymous object so it doesn't load library classes before WordPress finishes loading plugins. To give editors and PHPStan the method signatures, the package includes type stubs in `stubs/`.
 
-- `stubs/ide-stubs.php` declares `RAN\WPReleaseUpdater\V1\Stub\Registrar`, `TargetHandle`, `ReleaseSourceHandle`, and `ReleaseSourceObject`. IDEs pick up `@var \RAN\WPReleaseUpdater\V1\Stub\Registrar` directly from `bootstrap.php`.
-- Include `vendor/rocketsarenostalgic/wp-release-updater/stubs/phpstan-extension.neon` in your `phpstan.neon` so PHPStan Level 8 types `$registrar = require '.../bootstrap.php';` and every chained handle method with zero runtime cost (`stubs/` is never loaded at runtime and doesn't need to be shipped in your release ZIP).
+- **Editor autocomplete:** Most PHP editors read the `@var` annotation in `bootstrap.php` and offer autocomplete for `$registrar` and the handles it returns.
+- **PHPStan:** Add this line to `includes:` in your `phpstan.neon` so PHPStan knows the return type of `require '.../bootstrap.php'` and every method you chain on it:
+
+  ```neon
+  includes:
+      - vendor/rocketsarenostalgic/wp-release-updater/stubs/phpstan-extension.neon
+  ```
+
+- **Release ZIP:** `stubs/` is only for development and is never loaded at runtime. You can leave it out of your release ZIP.
 
 ## Why isn't an update offered?
 
@@ -253,7 +260,7 @@ $release_updater->refresh();
 - **Direct filesystem required:** Only WordPress's `direct` filesystem method is supported. Sites using FTP or SSH stay passive without prompting for credentials.
 - **Version-control working copies:** Any target folder containing `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, or symlink) is always refused (`target_is_working_copy`). Parent folders and Composer metadata don't trigger this.
 - **Multisite:** Multisite isn't supported at this time. The updater doesn't turn itself off there, and nothing ties your token to one site of the network, so don't call `register()` when `is_multisite()` is `true`.
-- **Security boundary:** The updater verifies packages before and after WordPress installs them, but can't isolate other PHP running as the same system user. See [Architecture and package relationships](architecture.md#security-boundary-and-non-goals) and [Security](../SECURITY.md).
+- **Security boundary:** The updater verifies packages before and after WordPress installs them, but can't isolate other PHP running as the same system user. See [Security when plugins share a copy](architecture.md#security-when-plugins-share-a-copy), [Security boundary and non-goals](architecture.md#security-boundary-and-non-goals), and [Security](../SECURITY.md).
 
 Look up any `code`, `candidate_validation_code`, `failure_code`, or `WP_Error` code in [Failure codes](failure-codes.md).
 

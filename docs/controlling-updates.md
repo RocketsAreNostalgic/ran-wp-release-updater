@@ -251,5 +251,5 @@ A check can start without ever completing if PHP stops partway. Escape any `deta
 
 - [Failure codes](failure-codes.md): every status, check, install, exact-install, and runtime failure code.
 - [Integrating the release updater](integration.md): registration, settings, headers, and release ZIPs.
-- [Using another release host](other-hosts.md): connect a custom host with `with_release_source()`.
+- [Using another release host](other-hosts.md): publish releases from a static JSON manifest (`json_manifest()`), a custom PHP class (`with_source()`), or two functions (`with_release_source()`).
 - [Release-source API](release-sources.md): list, inspect, and download releases without installing them.

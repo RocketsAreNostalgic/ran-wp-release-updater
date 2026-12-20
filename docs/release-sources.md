@@ -6,7 +6,7 @@
 
 This page is for developers who want to list, inspect, or download verified release ZIPs without registering a plugin or theme with WordPress's native updater.
 
-A release source is request-local, registers no update hooks, never installs a package, and leaves scheduling and caching to your application. It works with GitHub out of the box or with any custom host bound via [Using another release host](other-hosts.md).
+A release source is request-local, registers no update hooks, never installs a package, and leaves scheduling and caching to your application. It works with GitHub Releases and static JSON manifests (`json_manifest()`) out of the box, or with a custom host via `with_source()` or `with_release_source()`. See [Using another release host](other-hosts.md).
 
 ## List releases
 
@@ -16,7 +16,6 @@ Create the source at top level in your plugin's main file before `plugins_loaded
 $registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 $source = $registrar->releases(
-    provider: 'github',
     package_type: 'plugin',
     repository: 'acme/example-plugin',
     repository_id: '123456789'
@@ -47,12 +46,12 @@ To confirm it worked, check `$listing['ok'] === true`. Calling any operation bef
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `provider` | `string` | required | `'github'`, or your custom code with `with_release_source()`. |
 | `package_type` | `string` | required | `'plugin'` or `'theme'`. |
 | `repository` | `string` | required | Repository locator (`owner/repo` on GitHub; up to 512 bytes for custom sources). |
-| `repository_id` | `string` | required | Stable repository ID string (GitHub's numeric ID). |
+| `repository_id` | `string` | required | Stable repository ID string (GitHub's numeric ID, or `package_id` for a JSON manifest). |
+| `provider` | `?string` | `null` | Optional. Defaults to `'github'`, or `'json_manifest'` with `json_manifest()`, or your source's identity with `with_source()` or `with_release_source()`. |
 | `channel` | `string` | `'stable'` | `'stable'` or `'prerelease'`. |
-| `credentials` | `?callable` | `null` | Request-local callback returning `?string` token. Must be `null` with `with_release_source()`. |
+| `credentials` | `?callable` | `null` | Request-local callback returning `?string` token. Must be `null` with `json_manifest()`, `with_source()`, or `with_release_source()`. |
 | `maximum_artifact_bytes` | `int` | `52428800` | Maximum compressed ZIP size in bytes (50 MiB). |
 
 ## Operations and return values

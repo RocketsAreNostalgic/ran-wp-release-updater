@@ -15,3 +15,7 @@ assets, temporary paths, site data, or log extracts in a public issue.
 Include the package, WordPress, and PHP versions in a private report. State the
 provider and affected update operation, but redact repository and site
 identities when they are not needed to reproduce the problem.
+
+Several plugins on one site can share one copy of this library.
+[Security when plugins share a copy](docs/architecture.md#security-when-plugins-share-a-copy)
+explains what that protects and what it doesn't.

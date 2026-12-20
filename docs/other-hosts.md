@@ -6,10 +6,13 @@
 
 Use this page when your plugin or theme releases aren't on GitHub: they're in S3 or R2, on a CDN or your own server, on another Git host (GitLab, Bitbucket, Gitea), or in a private package registry.
 
-Pick the tier that fits your host:
+Choose the option that fits your host:
 
-1. **Static JSON manifest (`json_manifest()`)** — built in, zero custom HTTP code. Publish one `releases.json` alongside your ZIPs on HTTPS.
-2. **Custom API provider (`with_source()` or `with_release_source()`)** — pass a reusable plain PHP class (zero library imports) or two inline closures when you talk to another host's API. The updater handles downloading, redirect auth stripping, SHA-256 verification, ZIP safety, header matching, and temp-file cleanup.
+1. **Publish a JSON file next to your ZIPs (`json_manifest()`):** No custom HTTP code to write. Put one `releases.json` file on HTTPS alongside your ZIPs, and the updater fetches it for you.
+2. **Write a small PHP class (`with_source()`):** For another host's API (such as GitLab, Bitbucket, Gitea, or a private registry) when you want a reusable provider class. It's a plain PHP class with four public methods and no imports from this library.
+3. **Pass two functions (`with_release_source()`):** The same as a class, without writing one. One function lists your releases, and one describes a single release.
+
+With all three, the updater handles downloading, stripping credentials on redirects to another host, SHA-256 verification, ZIP safety checks, header matching, and temporary-file cleanup.
 
 ## Static JSON manifest (`json_manifest()`)
 
@@ -72,14 +75,46 @@ $registrar->json_manifest(
 ): object
 ```
 
-Built-in rules and defaults:
+### Manifest rules and defaults
 
-- **`Update URI` origin:** Your plugin or theme header's `Update URI` must share the manifest URL's HTTPS origin (defaults to `<manifest-origin>/<repository>`). Put S3/R2 buckets behind your own custom domain rather than shared `*.r2.dev` or `s3.amazonaws.com` hosts so `Update URI` stays under an origin you control.
-- **Manifest fields:** `id`, `tag`, `published_at`, `filename`, and `zip_url` are required per release; `prerelease` (default `false`), `details_url` (defaults to the effective `Update URI`), `asset_id` (defaults to `'manifest:' . hash('sha256', "$id\0$filename")`), `size`, `sha256`, `commit_identity`, and `draft` are optional. `package_id` must match `repository_id` on both listing and resolution (`repository_identity_changed` otherwise).
-- **Download origins:** The manifest's origin is automatically unioned with `allowed_download_origins` (up to 8 unique HTTPS origins total), so same-origin ZIPs need no extra `allowed_download_origins`.
-- **Transport and caching:** Manifest fetches enforce `redirection => 0`, a 1 MiB response cap (`response_too_large`), `If-None-Match` / `If-Modified-Since` `304` handling with per-request conditional caching between list and resolve, and accurate `401`/`403`/`429` (`Retry-After`) classification.
-- **Same-origin-only Hop-1 `Bearer` auth:** When `credentials` returns a token, `Authorization: Bearer <token>` is sent on the manifest request and on Hop-1 ZIP downloads **only** when the ZIP URL has the exact same HTTPS origin as `$manifest_url` and carries no presigned query parameters (`X-Amz-*`, `X-Goog-*`, `se`, `Expires`, `Signature`, `sig`, `AWSAccessKeyId`). Cross-origin CDNs and presigned bucket URLs never receive your token.
-- **Provider default & assurance:** `provider` defaults to `'json_manifest'`. Static manifests never assert `provenance_verified` or `publication_immutable`; see [Automatic updates](#automatic-updates) below to opt into automatic updates.
+#### Manifest fields
+
+At the top level, `package_id` (string) and `releases` (JSON array) are required. `package_id` must match the `repository_id` you pass to `plugin()`, `theme()`, or `releases()`, or every check fails with `repository_identity_changed`.
+
+Each object in `releases` uses these fields:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `id` | Yes | Stable release ID (1–191 UTF-8 bytes, no spaces or control characters). |
+| `tag` | Yes | SemVer tag (`1.2.3`, `v1.2.3`, two-part stable `v1.2`, optional `-prerelease`, no `+build`). |
+| `published_at` | Yes | ISO-8601 timestamp with `Z` or `±HH:MM` offset (max 64 bytes). |
+| `filename` | Yes | Safe `.zip` filename (starts with a letter or digit, max 220 bytes). |
+| `zip_url` | Yes | HTTPS URL on port 443 to download the ZIP, on an allowed download host. |
+| `prerelease` | No | Boolean. Defaults to `false` when omitted. |
+| `details_url` | No | HTTPS page on the manifest's host. Defaults to the target's `Update URI` when omitted. |
+| `asset_id` | No | Stable asset ID. Defaults to `'manifest:' . hash('sha256', "$id\0$filename")` when omitted. |
+| `size` | No | Expected ZIP size in bytes, or `null`. A whole number above 0, up to `maximum_artifact_bytes`. |
+| `sha256` | No | 64 lowercase hex characters, or `null`. |
+| `commit_identity` | No | Optional commit ID string, or `null`. |
+| `draft` | No | Boolean. Defaults to `false`; `true` skips the release. |
+
+To get a default, leave the field out. Don't set it to `null`: a release with `null` for `prerelease`, `details_url`, or `draft` is skipped, and one with `null` for `asset_id` is listed but can't be installed.
+
+#### `Update URI`, download hosts, and tokens
+
+- **`Update URI` and custom domains:** Your plugin or theme header's `Update URI` must use the same HTTPS host as `$manifest_url`. By default it is `<manifest-origin>/<repository>`; pass `$canonical_update_uri` if you use another path on that host. Put S3 or R2 buckets behind your own custom domain rather than shared `s3.amazonaws.com` or `*.r2.dev` hosts, so `Update URI` stays on a host you control.
+- **Allowed download hosts:** The manifest's own host is always allowed for ZIP downloads. List any extra download hosts (such as a CDN) in `allowed_download_origins`, up to 8 unique HTTPS origins in total.
+- **Where your token goes:** If you pass `credentials`, the updater sends `Authorization: Bearer <token>` when fetching `$manifest_url`. For a ZIP, it sends the token **only** when `zip_url` is on the same host as `$manifest_url`, has no port, and isn't a presigned link (one with `X-Amz-*`, `X-Goog-*`, `se`, `Expires`, `Signature`, `sig`, or `AWSAccessKeyId` in its query). The token stays with a redirect to the same host. It's dropped when a redirect goes anywhere else, so it's never sent to a CDN or another host.
+- **Default `provider` and automatic updates:** `provider` defaults to `'json_manifest'`. Static manifests never claim immutable releases or verified build provenance, so automatic updates require the opt-in below.
+
+#### Manifest fetches, limits, and `304` caching
+
+| Behavior | Rule |
+| --- | --- |
+| Timeout and size limit | 10-second timeout and 1 MiB (1,048,576 bytes) cap. A response over 1 MiB (by `Content-Length` or body size) fails with `operation_failed` (`response_too_large`). |
+| Redirects and blocked URLs | Manifest fetches don't follow redirects (`redirection => 0`); any `301`, `302`, `303`, `307`, or `308` fails with `operation_failed` (`redirect_blocked`). A `$manifest_url` rejected by WordPress's `wp_http_validate_url()` also fails with `redirect_blocked`. |
+| HTTP error codes | `401`, `403`, and `404` return `repository_access_unavailable`. `429` returns `rate_limited` (reading `Retry-After` if present). `5xx` returns `operation_failed` (`http_5xx`). Anything else that isn't `200` or an expected `304` returns `operation_failed` (`response_invalid`). |
+| Conditional requests (`304`) | Listing sends `If-None-Match` and `If-Modified-Since` when you pass saved conditional headers, and treats `304` as unchanged only when at least one of those headers was sent. Within one PHP request, after a `200` fetch, resolving a release sends the saved `ETag` or `Last-Modified` back to the manifest host and reuses the parsed manifest from memory if the server replies `304`. |
 
 ### Automatic updates
 
@@ -112,7 +147,7 @@ If your custom host does prevent a published file from being replaced, report th
 
 ## Custom API provider object (`with_source()`)
 
-When you integrate another host's API (GitLab, Bitbucket, Gitea, or a private registry), put your host logic in a plain PHP class with four public methods — **no `RAN\WPReleaseUpdater\*` imports or base class required** — and pass an instance to `with_source()`:
+When you connect another host's API (such as GitLab, Bitbucket, Gitea, or a private registry), put your host logic in a plain PHP class with four public methods, and pass an instance to `with_source()`. The class needs no imports or base class from this library:
 
 ```php
 <?php
@@ -234,7 +269,7 @@ $release_updater = $registrar
 $release_updater->register();
 ```
 
-`src/Provider/GitHub/GitHubReleaseSource.php` in this repository follows the same host-protocol pattern for a full REST API (including `X-GitHub-Api-Version` headers, locked-descriptor fast-path resolution, and 1-hop CDN redirect allowlisting).
+`src/Provider/GitHub/GitHubReleaseSource.php` in this repository follows the same pattern for a full REST API, including `X-GitHub-Api-Version` headers, reusing already-checked release facts during download, and allowing one redirect to GitHub's download CDN.
 
 Signature:
 
@@ -245,16 +280,19 @@ $registrar->with_source(
 ): object
 ```
 
-Rules for `with_source()`:
+### Rules for `with_source()`
 
-- **Required methods:** `$source` must expose public `source_identity(): string`, `web_origin(): string`, `list_releases(array $conditional [, bool $asset_binding]): array`, and `resolve_release(string $release_identity [, ?string $expected_tag [, ?array $locked_descriptor_facts]]): array`. Missing methods or throwing/invalid identity/origin fail closed at registration (`declaration_invalid` / `invalid_configuration`).
-- **Default `provider`:** Omitting `provider` defaults to `$source->source_identity()`.
-- **Omitted field defaults:** Omitting `publication_immutable`, `prerelease`, or `details_url` from candidate or resolve arrays automatically defaults them to `false`, `false`, and the effective `Update URI`. Passing explicit `null` is not overwritten and fails closed.
-- **Duplicate registration:** Pass the same `$source` instance so `WeakMap` memoization preserves duplicate-registration identity.
+| Rule | What it means for your class |
+| --- | --- |
+| Required public methods | Expose `source_identity(): string`, `web_origin(): string`, `list_releases(array $conditional [, bool $asset_binding]): array`, and `resolve_release(string $release_identity [, ?string $expected_tag [, ?array $locked_descriptor_facts]]): array`. If a method is missing, or `source_identity()` or `web_origin()` throws or returns an invalid value, registration is refused (`declaration_invalid` for targets, `invalid_configuration` for `releases()`). |
+| `source_identity()` format | Lowercase identifier starting with `a–z`, using only `a–z`, `0–9`, `_`, or `-`, up to 32 characters. |
+| Default `provider` | Leaving `provider` out of `plugin()`, `theme()`, or `releases()` defaults it to `$source->source_identity()`. |
+| Omitted fields vs. `null` | Leave out `prerelease` to get `false`, or `details_url` to get the target's `Update URI`. In a candidate, you can also leave out `publication_immutable` to get `false`. Don't set them to `null`, or the release is dropped or refused. |
+| Duplicate registrations | If you register the same target more than once, pass the same `$source` object instance so both registrations match. |
 
 ## Inline closures (`with_release_source()`)
 
-For quick one-off adapters without defining a class, bind two closures directly:
+To connect a host without writing a class, pass two functions directly:
 
 ```text
 $registrar->with_release_source(
@@ -268,11 +306,11 @@ $registrar->with_release_source(
 
 Returns a cloned registrar; call `plugin()`, `theme()`, or `releases()` on that clone.
 
-The IDs (`repository_id`, `release_identity`, `artifact_identity`, `commit_identity`) are your own. Each can be any text of 1–191 UTF-8 bytes without spaces or control characters. Origins are `https://<host>` with a multi-label host name (no port, path, query, fragment, trailing slash, IP, `localhost`, or Punycode `xn--`).
+The IDs (`repository_id`, `release_identity`, `artifact_identity`, `commit_identity`) are your own. Each can be any text of 1–191 UTF-8 bytes without spaces or control characters. An origin looks like `https://releases.example.com`: a domain name with at least one dot, and no port, path, query, or trailing slash. IP addresses, `localhost`, and `xn--` names aren't accepted.
 
 | Argument | Rules |
 | --- | --- |
-| `source_identity` | Lowercase identifier (`a–z`, up to 32 chars when used as default `provider`; 1–184 opaque bytes with an explicit `provider`). |
+| `source_identity` | Without `provider`: starts with `a–z`, then `a–z`, `0–9`, `_`, or `-`, up to 32 characters. With an explicit `provider`: 1–184 UTF-8 bytes without spaces or control characters. |
 | `web_origin` | Canonical `https://<host>` (max 261 bytes). |
 | `list_releases` | Callable returning the list envelope. |
 | `resolve_release` | Callable returning one release and download descriptor. |
@@ -298,9 +336,9 @@ list_releases( array $conditional, bool $asset_binding = false ): array
 | --- | --- |
 | `candidates` | Required unless `not_modified: true`. Up to 8 valid items kept, highest version first (three-part tag before two-part, then `release_identity`); over 8 sets `search_exhausted: true`. |
 | `not_modified`, `search_exhausted` | Optional booleans (default `false`). |
-| `conditional` | Optional `etag` in quotes, as HTTP sends it (`"abc"` or `W/"abc"`, <= 512 bytes), and `last_modified` (IMF-fixdate <= 128 bytes). |
+| `conditional` | Optional `etag` in quotes, as HTTP sends it (`"abc"` or `W/"abc"`, <= 512 bytes), and `last_modified` (an HTTP date such as `Wed, 21 Oct 2026 07:28:00 GMT`, <= 128 bytes). |
 | `rate_limit` | Optional `limited`, `remaining`, `reset_at`, `retry_after`; `limited: true` reports `rate_limited`. |
-| `diagnostics` | Optional bounded listing report (`scanned_count`, `dropped_count`, `drops`, `truncated`) matching `ReleaseRejection::valid_diagnostics()`. |
+| `diagnostics` | Optional report of skipped releases (`scanned_count`, `dropped_count`, `drops`, `truncated`), in the form [`list()` returns](release-sources.md#what-list-returns-in-value). |
 
 ### Candidate keys
 
@@ -309,8 +347,8 @@ list_releases( array $conditional, bool $asset_binding = false ): array
 | `release_identity` | Required stable opaque ID. |
 | `tag` | Required SemVer tag (`1.2.3`, `v1.2.3`, two-part stable `v1.2`, optional `-prerelease`, no `+build`). |
 | `published_at` | Required ISO-8601 `Z` or `±HH:MM` timestamp (max 64 bytes). |
-| `prerelease`, `publication_immutable` | Booleans; default to `false` when omitted through `with_source()` / `with_release_source()` (explicit `null` fails closed). Prerelease tags also count as prerelease. |
-| `details_url` | `https://<web_origin-host>/<path>` (non-empty path, max 2,048 bytes, no port/userinfo/query/fragment). Defaults to the effective `Update URI` when omitted (explicit `null` fails closed). |
+| `prerelease`, `publication_immutable` | Booleans; default to `false` when omitted through `with_source()` or `with_release_source()` (explicit `null` drops the candidate). Prerelease tags also count as prerelease. |
+| `details_url` | `https://<web_origin-host>/<path>` (non-empty path, max 2,048 bytes, no port/userinfo/query/fragment). Defaults to the target's `Update URI` when omitted (explicit `null` drops the candidate). |
 | `draft` | Optional `bool` (default `false`; `true` drops the row). |
 | `version` | Optional `?string`; must equal the tag's version if set. |
 | `expected_asset_names` | Optional list of safe `.zip` names (up to 2 kept). |
@@ -330,7 +368,7 @@ list_releases( array $conditional, bool $asset_binding = false ): array
 resolve_release( string $release_identity, ?string $expected_tag = null, ?array $locked_descriptor_facts = null ): array
 ```
 
-`$locked_descriptor_facts` is passed when the updater already holds a verified descriptor for the release (allowing providers that already locked `artifact_identity` and `artifact_sha256` to skip redundant API lookups).
+When the updater already checked a release and is about to download it, it passes those verified facts in `$locked_descriptor_facts`. Your code can ignore this parameter, or use it to skip extra API lookups when `artifact_identity` and `artifact_sha256` are already known.
 
 A failure can also use `package_incompatible` or `invalid_release`. With `package_incompatible`, you can add `rejections`, a list of `['reason' => ..., 'detail' => ...]`. Success (`ok: true`):
 
@@ -338,8 +376,8 @@ A failure can also use `package_incompatible` or `invalid_release`. With `packag
 | --- | --- |
 | `repository_identity` | Required; must match `repository_id` (else `repository_identity_changed`). |
 | `release_identity`, `tag` | Required; must match `$release_identity` and non-null `$expected_tag` (valid SemVer). |
-| `prerelease`, `draft` | `prerelease` defaults to `false` when omitted through `with_source()` / `with_release_source()` (explicit `null` fails closed); `draft` optional `bool` (default `false`; `true` rejects as `release_draft`). |
-| `details_url` | Same origin and URL rules as `list_releases()`; defaults to effective `Update URI` when omitted (explicit `null` fails closed). |
+| `prerelease`, `draft` | `prerelease` defaults to `false` when omitted through `with_source()` or `with_release_source()` (explicit `null` refuses the release); `draft` optional `bool` (default `false`; `true` rejects as `release_draft`). |
+| `details_url` | Same origin and URL rules as `list_releases()`; defaults to the target's `Update URI` when omitted (explicit `null` refuses the release). |
 | `commit_identity` | Optional `?string` opaque ID. |
 | `artifact_filename`, `artifact_identity` | Required safe `.zip` name (letter/digit start, max 220 bytes) and opaque ID. |
 | `artifact_size`, `artifact_sha256` | Optional positive `int` (<= `maximum_artifact_bytes`) and 64-char lowercase hex, or `null`. |
@@ -362,13 +400,13 @@ Automatic updates need both, plus `commit_identity` and `artifact_sha256`, unles
 | Key | Rules |
 | --- | --- |
 | `url` | Required HTTPS URL on port 443 (max 4,096 bytes), no userinfo, fragment, control chars, or `\`; origin in `allowed_origins`. Expired signed URLs (`se`, `expires`, `x-amz-date`/`x-amz-expires`) fail with `operation_failed`, and the fault reason is `signed_url_expired`. |
-| `allowed_origins` | Required list of 1–8 canonical `https://<host>` origins for the initial hop. |
-| `redirect_origins` | Optional list of canonical `https://<host>` origins permitted on redirect hops (omit to allow any public HTTPS redirect target). |
+| `allowed_origins` | Required list of 1–8 canonical `https://<host>` origins for the first request. |
+| `redirect_origins` | Optional list of 1–8 `https://<host>` origins that redirects may go to. Include the first host if it redirects to itself. Leave it out to allow any public HTTPS host. |
 | `max_redirects` | Optional integer `0`–`5` (default `5`) capping redirect hops (for example `1` when an API redirects once to a signed object URL). |
-| `headers` | Optional. **Only** `Accept` (safe MIME value, max 1,024 bytes, no control chars or duplicates). |
+| `headers` | Optional. Only `Accept` (safe MIME value, max 1,024 bytes) and `X-GitHub-Api-Version` (`YYYY-MM-DD`). No control characters or duplicate header names. |
 | `authorize` | Optional callable receiving `$url` once before temp-file allocation. Returns `null`, `[]`, or **only** `Authorization` (`Bearer`, `Basic`, or `token`) and/or `Private-Token` (max 4,096 bytes each, printable ASCII, with no spaces in the token). Any other header or exception fails with `credential_unavailable`. |
 
-Downloads time out at 120 seconds and follow `301`/`302`/`303`/`307`/`308` redirects up to `max_redirects` (default 5) hops over public HTTPS. A redirect to a different host is followed (within `redirect_origins` if set), and your token is never sent there: `Authorization`, `Private-Token`, and `Accept` are dropped for the rest of the download. Download-phase `429` responses (with optional `Retry-After`) are classified as `rate_limited`.
+Downloads time out at 120 seconds and follow `301`/`302`/`303`/`307`/`308` redirects up to `max_redirects` (default 5) times over public HTTPS. Redirects on the same host keep your headers. When one goes to a different host, `Authorization`, `Private-Token`, `Accept`, and `X-GitHub-Api-Version` are dropped for the rest of the download, so your token is never sent there. Rate-limited downloads (`429`, or `403` with rate-limit headers) are reported as `rate_limited`.
 
 ## Failure text rules
 
