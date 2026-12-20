@@ -127,7 +127,9 @@ If one plugin on a site has a bad copy of this library, or its release host is c
 
 - **Only local files count.** Each active plugin or theme that loads `bootstrap.php` offers the `runtime-copy.json` in its own folder, before `after_setup_theme` finishes. Nothing from a release host takes part.
 - **The highest version that suits the site wins.** The choice depends on the site's PHP and WordPress versions. An inactive plugin's copy takes no part.
-- **A copy that fails the first checks is skipped.** That includes an unreadable `runtime-copy.json`, a missing main file, or a symlink inside the library's folder. The highest copy that passes is used. If the library's folder itself is a symlink, or is inside one, its real location is used.
+- **A copy that fails the first checks is skipped.** The highest copy that passes is used. The checks need a readable `runtime-copy.json`, `bootstrap.php`, `runtime.php`, and the four files in `src/Runtime/` listed in the next table. None of these, nor `json-manifest.php`, can be a symlink. If the library's folder itself is a symlink, or is inside one, its real location is used.
+- **The first checks don't cover every file.** A copy with another file missing from `src/`, for example after an incomplete upload, can still be chosen. It then [fails to start](#when-the-newest-copy-has-a-bug).
+- **A skipped copy can still affect its own plugin.** If it's the first copy to load, its plugin gets no updates through this library for that request. The other plugins still use the highest copy that passed.
 
 ### What a newer copy fixes
 
