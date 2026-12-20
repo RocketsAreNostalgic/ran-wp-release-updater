@@ -95,10 +95,11 @@ final class RequestProtocolValidator {
 	 * Derives a sanitized top-level plugin, mu-plugin, or theme folder slug from a local copy path.
 	 *
 	 * Only paths strictly inside recognized WordPress package roots resolve to a slug; anything
-	 * outside those roots or failing strict slug screening returns null so absolute paths never leak.
+	 * outside those roots, at filesystem root `/`, or failing strict slug screening returns null
+	 * so absolute paths never leak.
 	 */
 	public static function copy_slug_from_path( ?string $path ): ?string {
-		if ( null === $path || '' === $path ) {
+		if ( null === $path || '' === $path || str_contains( $path, "\0" ) ) {
 			return null;
 		}
 		$real_path = realpath( $path );
@@ -106,7 +107,10 @@ final class RequestProtocolValidator {
 			return null;
 		}
 		$norm_path = rtrim( str_replace( '\\', '/', $real_path ), '/' );
-		$roots     = array();
+		if ( '' === $norm_path ) {
+			return null;
+		}
+		$roots = array();
 		if ( defined( 'WP_PLUGIN_DIR' ) && '' !== WP_PLUGIN_DIR ) {
 			$roots[] = WP_PLUGIN_DIR;
 		}
@@ -134,10 +138,15 @@ final class RequestProtocolValidator {
 		}
 		$normalized_roots = array();
 		foreach ( $roots as $root ) {
+			if ( str_contains( $root, "\0" ) ) {
+				continue;
+			}
 			$real_root = realpath( $root );
 			if ( is_string( $real_root ) ) {
-				$norm                      = rtrim( str_replace( '\\', '/', $real_root ), '/' );
-				$normalized_roots[ $norm ] = true;
+				$norm = rtrim( str_replace( '\\', '/', $real_root ), '/' );
+				if ( '' !== $norm ) {
+					$normalized_roots[ $norm ] = true;
+				}
 			}
 		}
 		$ordered = array_keys( $normalized_roots );
@@ -158,13 +167,13 @@ final class RequestProtocolValidator {
 	public static function screen_copy_slug( ?string $slug ): ?string {
 		if ( null === $slug || '' === $slug || str_contains( $slug, '..' )
 			|| 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $slug )
-			|| 1 === preg_match( '/(?:gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|AKIA|ASIA|eyJ|AT(?:BB|CTT3|ATT3)|AIza)/i', $slug ) ) {
+			|| self::has_credential_prefix( $slug ) ) {
 			return null;
 		}
 		return $slug;
 	}
 
-	/** Screens a runtime copy's semantic version string before exposing it in diagnostics or failure events. */
+	/** Screens a runtime copy's semantic version string, dropping overlong or credential-bearing metadata. */
 	public static function screen_copy_version( ?string $version ): ?string {
 		if ( null === $version || '' === $version || 64 < strlen( $version )
 			|| 1 !== preg_match( '/\Av?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $version, $m ) ) {
@@ -175,7 +184,20 @@ final class RequestProtocolValidator {
 				return null;
 			}
 		}
+		if ( self::has_credential_prefix( $version )
+			|| 1 === preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|privatekey/i', $version ) ) {
+			return null;
+		}
+		if ( class_exists( FailureText::class, false ) && FailureText::strict( $version, 64 ) !== $version ) {
+			return null;
+		}
 		return $version;
+	}
+
+	/** Matches FailureText vendor token prefixes with exact case-sensitivity so benign lowercase words like `asia` survive. */
+	private static function has_credential_prefix( string $value ): bool {
+		return 1 === preg_match( '/gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|(?<![a-z0-9])sk-|shp(?:at|ca|pa|ss)_|dop_v1_/i', $value )
+			|| 1 === preg_match( '/AKIA|ASIA|AROA|AIDA|ABIA|ACCA|AGPA|ANPA|ANVA|APKA|eyJ|AT(?:BB|CTT3|ATT3)|AIza|ya29\./', $value );
 	}
 
 	public static function is_native_failure_code( string $code ): bool {

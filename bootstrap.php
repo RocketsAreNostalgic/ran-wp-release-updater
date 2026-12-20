@@ -21,15 +21,15 @@ use RAN\WPReleaseUpdater\V1\Runtime\RuntimeCopySelector;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
 $ran_wp_release_updater_bootstrap = static function (): object {
-	$rethrow_observer = static function ( Throwable $error ): void {
+	$rethrow_observer    = static function ( Throwable $error ): void {
 		if ( class_exists( RequestProtocolValidator::class, false )
 			&& in_array( 'is_observer_error', get_class_methods( RequestProtocolValidator::class ), true )
 			&& RequestProtocolValidator::is_observer_error( $error ) ) {
 			throw $error;
 		}
 	};
-	$valid_version    = static function ( string $value ): bool {
-		if ( 64 < strlen( $value ) || ! preg_match( '/\Av?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $value, $m ) ) {
+	$valid_version       = static function ( string $value ): bool {
+		if ( ! preg_match( '/\Av?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $value, $m ) ) {
 			return false;
 		}
 		foreach ( isset( $m[4] ) ? explode( '.', $m[4] ) : array() as $id ) {
@@ -39,12 +39,31 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		}
 		return true;
 	};
-	$screen_copy_slug = static fn ( ?string $slug ): ?string => null !== $slug && '' !== $slug && ! str_contains( $slug, '..' )
+	$has_cred_prefix     = static fn ( string $value ): bool => 1 === preg_match( '/gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|(?<![a-z0-9])sk-|shp(?:at|ca|pa|ss)_|dop_v1_/i', $value )
+		|| 1 === preg_match( '/AKIA|ASIA|AROA|AIDA|ABIA|ACCA|AGPA|ANPA|ANVA|APKA|eyJ|AT(?:BB|CTT3|ATT3)|AIza|ya29\./', $value );
+	$screen_copy_slug    = static fn ( ?string $slug ): ?string => null !== $slug && '' !== $slug && ! str_contains( $slug, '..' )
 		&& 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $slug )
-		&& 0 === preg_match( '/(?:gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|AKIA|ASIA|eyJ|AT(?:BB|CTT3|ATT3)|AIza)/i', $slug )
+		&& ! $has_cred_prefix( $slug )
 		? $slug
 		: null;
-	$copy_slug_of     = static function ( string $path ) use ( $screen_copy_slug ): ?string {
+	$screen_copy_version = static function ( ?string $version ) use ( $valid_version, $has_cred_prefix ): ?string {
+		if ( null === $version || '' === $version || 64 < strlen( $version ) || ! $valid_version( $version ) ) {
+			return null;
+		}
+		if ( class_exists( RequestProtocolValidator::class, false )
+			&& in_array( 'screen_copy_version', get_class_methods( RequestProtocolValidator::class ), true ) ) {
+			return RequestProtocolValidator::screen_copy_version( $version );
+		}
+		if ( $has_cred_prefix( $version )
+			|| 1 === preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|privatekey/i', $version ) ) {
+			return null;
+		}
+		return $version;
+	};
+	$copy_slug_of        = static function ( string $path ) use ( $screen_copy_slug ): ?string {
+		if ( '' === $path || str_contains( $path, "\0" ) ) {
+			return null;
+		}
 		if ( class_exists( RequestProtocolValidator::class, false )
 			&& in_array( 'copy_slug_from_path', get_class_methods( RequestProtocolValidator::class ), true ) ) {
 			return RequestProtocolValidator::copy_slug_from_path( $path );
@@ -53,7 +72,10 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		if ( ! is_string( $real ) ) {
 			return null;
 		}
-		$norm  = rtrim( str_replace( '\\', '/', $real ), '/' );
+		$norm = rtrim( str_replace( '\\', '/', $real ), '/' );
+		if ( '' === $norm ) {
+			return null;
+		}
 		$roots = array();
 		foreach ( array( 'WP_PLUGIN_DIR', 'WPMU_PLUGIN_DIR' ) as $const ) {
 			if ( defined( $const ) && is_string( constant( $const ) ) && '' !== constant( $const ) ) {
@@ -81,9 +103,15 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		}
 		$norm_roots = array();
 		foreach ( $roots as $r ) {
+			if ( str_contains( $r, "\0" ) ) {
+				continue;
+			}
 			$rr = realpath( $r );
 			if ( is_string( $rr ) ) {
-				$norm_roots[ rtrim( str_replace( '\\', '/', $rr ), '/' ) ] = true;
+				$nr = rtrim( str_replace( '\\', '/', $rr ), '/' );
+				if ( '' !== $nr ) {
+					$norm_roots[ $nr ] = true;
+				}
 			}
 		}
 		$ordered = array_keys( $norm_roots );
@@ -97,7 +125,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		}
 		return null;
 	};
-	$emit_failure     = static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null, ?string $copy_slug = null, ?string $copy_version = null ) use ( $valid_version, $screen_copy_slug ): void {
+	$emit_failure        = static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null, ?string $copy_slug = null, ?string $copy_version = null ) use ( $screen_copy_slug, $screen_copy_version ): void {
 		if ( ! function_exists( 'do_action' ) ) {
 			return;
 		}
@@ -112,7 +140,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			}
 		}
 		$safe_slug    = $screen_copy_slug( $copy_slug );
-		$safe_version = null !== $copy_version && $valid_version( $copy_version ) ? $copy_version : null;
+		$safe_version = $screen_copy_version( $copy_version );
 		try {
 			do_action(
 				'ran_wp_release_updater_runtime_failed_v1',
@@ -245,17 +273,21 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		);
 	};
 
-	$broker_unloaded = ! class_exists( RequestBroker::class, false );
-	$current_origin  = $broker_unloaded ? $package_origin( __DIR__, null, $bootstrap_failure ) : null;
-	$current_version = is_array( $current_origin ) && $valid_version( $current_origin['version'] )
-		? $current_origin['version']
-		: null;
+	$broker_unloaded           = ! class_exists( RequestBroker::class, false );
+	$bootstrap_culprit_root    = null;
+	$bootstrap_culprit_version = null;
+	$current_origin            = $broker_unloaded ? $package_origin( __DIR__, null, $bootstrap_failure ) : null;
+	if ( $broker_unloaded && null === $current_origin ) {
+		$bootstrap_culprit_root = __DIR__;
+	}
 	if ( is_array( $current_origin ) && 15 !== $current_origin['protocol'] ) {
-		$bootstrap_failure = $fail( 'runtime_protocol_mismatch', 'protocol ' . $current_origin['protocol'] . ', expected 15' );
-		$current_origin    = null;
+		$bootstrap_failure         = $fail( 'runtime_protocol_mismatch', 'protocol ' . $current_origin['protocol'] . ', expected 15' );
+		$bootstrap_culprit_root    = $current_origin['root'];
+		$bootstrap_culprit_version = $current_origin['version'];
+		$current_origin            = null;
 	}
 	if ( $broker_unloaded && is_array( $current_origin ) ) {
-		$preload_conflict = false;
+		$conflict_class = null;
 		foreach (
 			array(
 				SelectedRuntimeState::class     => 'src/Runtime/SelectedRuntimeState.php',
@@ -264,13 +296,19 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			) as $cls => $rel
 		) {
 			if ( false === $symbol_from_root( $cls, $current_origin['root'], $rel ) ) {
-				$preload_conflict = true;
+				$conflict_class = $cls;
 				break;
 			}
 		}
-		if ( $preload_conflict ) {
+		if ( null !== $conflict_class ) {
 			$bootstrap_failure = $fail( 'symbol_conflict' );
-			$current_origin    = null;
+			try {
+				$foreign_file           = ( new ReflectionClass( $conflict_class ) )->getFileName();
+				$bootstrap_culprit_root = is_string( $foreign_file ) ? dirname( $foreign_file ) : null;
+			} catch ( Throwable ) {
+				$bootstrap_culprit_root = null;
+			}
+			$current_origin = null;
 		} else {
 			require_once $current_origin['source'];
 		}
@@ -321,8 +359,10 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		$state_source   = $origin_root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'SelectedRuntimeState.php';
 		$state_expected = realpath( $state_source );
 		if ( is_link( $state_source ) || ! is_file( $state_source ) || ! is_string( $state_expected ) || $state_expected !== $state_source ) {
-			$bootstrap_failure = $fail( is_link( $state_source ) || ( is_string( $state_expected ) && $state_expected !== $state_source ) ? 'symlink_in_runtime' : 'candidate_files_missing' );
-			$can_create_broker = false;
+			$bootstrap_failure         = $fail( is_link( $state_source ) || ( is_string( $state_expected ) && $state_expected !== $state_source ) ? 'symlink_in_runtime' : 'candidate_files_missing' );
+			$bootstrap_culprit_root    = $origin_root;
+			$bootstrap_culprit_version = is_string( $class_origin['version'] ?? null ) ? $class_origin['version'] : null;
+			$can_create_broker         = false;
 		} else {
 			if ( ! class_exists( SelectedRuntimeState::class, false ) ) {
 				require_once $state_expected;
@@ -437,8 +477,22 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			unset( $GLOBALS[ $broker_key ] );
 		}
 		unset( $GLOBALS[ $provenance_key ] );
-		$conflict_slug    = $copy_slug_of( __DIR__ );
-		$conflict_version = $current_version;
+		if ( null === $bootstrap_culprit_root ) {
+			$foreign_origin = is_array( $broker_provenance ) ? $broker_provenance : ( is_array( $class_origin ) ? $class_origin : null );
+			if ( is_array( $foreign_origin ) && is_string( $foreign_origin['root'] ?? null ) ) {
+				$bootstrap_culprit_root    = $foreign_origin['root'];
+				$bootstrap_culprit_version = is_string( $foreign_origin['version'] ?? null ) ? $foreign_origin['version'] : null;
+			} elseif ( is_object( $broker ) ) {
+				try {
+					$broker_file            = ( new ReflectionClass( $broker ) )->getFileName();
+					$bootstrap_culprit_root = is_string( $broker_file ) ? dirname( $broker_file ) : null;
+				} catch ( Throwable ) {
+					$bootstrap_culprit_root = null;
+				}
+			}
+		}
+		$conflict_slug    = is_string( $bootstrap_culprit_root ) ? $copy_slug_of( $bootstrap_culprit_root ) : null;
+		$conflict_version = $screen_copy_version( $bootstrap_culprit_version );
 		$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $bootstrap_failure['reason'], $bootstrap_failure['detail'], null, null, $conflict_slug, $conflict_version );
 		$broker = new class( $conflict_slug, $conflict_version ) {
 			/** @var list<array{code:string}> */

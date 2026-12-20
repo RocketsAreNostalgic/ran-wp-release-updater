@@ -494,17 +494,17 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 	}
 
 	public function test_broken_copy_exposes_sanitized_package_slug_and_version_without_path_leakage(): void {
-		// 1. Direct slug & version screener invariants.
-		foreach ( array( 'ran-booster', 'My_Theme', 'acme.plugin-2', 'a' ) as $valid_slug ) {
+		// 1. Direct slug & version screener invariants (including case-sensitive L1 words and M3/P1 credential versions).
+		foreach ( array( 'ran-booster', 'My_Theme', 'acme.plugin-2', 'a', 'asia-travel', 'woocommerce-asiapay', 'honeyjar', 'faiza' ) as $valid_slug ) {
 			self::assertSame( $valid_slug, RequestProtocolValidator::screen_copy_slug( $valid_slug ) );
 		}
-		foreach ( array( null, '', '.', '..', 'a..b', 'a/b', 'a\\b', 'C:/plugins', '/var/www/plugin', 'dir with space', 'ghp_secretplugin', 'github_pat_abc', 'eyJtoken', 'AKIAEXAMPLE', str_repeat( 'a', 129 ) ) as $bad_slug ) {
+		foreach ( array( null, '', '.', '..', 'a..b', 'a/b', 'a\\b', 'C:/plugins', '/var/www/plugin', 'dir with space', 'ghp_secretplugin', 'github_pat_abc', 'eyJtoken', 'AKIAEXAMPLE', 'AROAEXAMPLE', 'ya29.token', 'shpat_secret', str_repeat( 'a', 129 ) ) as $bad_slug ) {
 			self::assertNull( RequestProtocolValidator::screen_copy_slug( $bad_slug ) );
 		}
 		foreach ( array( '1.0.0', '1.0.0-beta.35', 'v2.3.4-rc.1+build.7' ) as $valid_ver ) {
 			self::assertSame( $valid_ver, RequestProtocolValidator::screen_copy_version( $valid_ver ) );
 		}
-		foreach ( array( null, '', 'not-semver', '1.0.0-01', '/var/www/1.0.0', str_repeat( '1', 65 ) ) as $bad_ver ) {
+		foreach ( array( null, '', 'not-semver', '1.0.0-01', '/var/www/1.0.0', str_repeat( '1', 65 ), '1.0.0+glpat-EXAMPLE', '1.0.0+AKIAEXAMPLE', '3.0.0-glpat-abcdefghijklmnopqrst', '1.0.0+secret' ) as $bad_ver ) {
 			self::assertNull( RequestProtocolValidator::screen_copy_version( $bad_ver ) );
 		}
 
@@ -600,6 +600,93 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		self::assertSame( 'candidate_registration', $cand_res['events'][0]['stage'] );
 		self::assertSame( 'bad-candidate-plugin', $cand_res['events'][0]['copy_slug'] );
 		self::assertNull( $cand_res['events'][0]['copy_version'] );
+
+		// M1: Over-64-byte valid SemVer manifests still activate normally (cap only screens emitted diagnostics/events).
+		$long_ver_copy = $make_bundled( $plugins_dir . '/long-ver-plugin', '1.0.0-beta.35+build.' . str_repeat( 'a', 44 ) . '.20261220', 'long-ver' );
+		$long_ver_res  = $run_case( array( $long_ver_copy ) );
+		self::assertTrue( $long_ver_res['act']['loaded'] );
+		self::assertSame( 'active', $long_ver_res['diag']['state'] );
+
+		// M3 / P1: Credential-like build/prerelease metadata in copy_version is screened to null on failure.
+		$cred_ver_copy = $make_bundled( $plugins_dir . '/cred-ver-plugin', '3.0.0-glpat-abcdefghijklmnopqrst', 'cred-ver', "<?php\nclass Broken { function ( }\n" );
+		$cred_ver_res  = $run_case( array( $healthy_plugin, $cred_ver_copy ) );
+		self::assertSame( 'cred-ver-plugin', $cred_ver_res['diag']['failing_copy_slug'] );
+		self::assertNull( $cred_ver_res['diag']['failing_copy_version'] );
+		self::assertNull( $cred_ver_res['events'][0]['copy_version'] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Verify credential version metadata never leaks.
+		self::assertStringNotContainsString( 'glpat-', json_encode( array( $cred_ver_res['diag'], $cred_ver_res['events'] ), JSON_THROW_ON_ERROR ) );
+
+		// M2a: External broker_replaced conflict does not blame the healthy active copy.
+		$replaced_res = $this->probe(
+			'define("WP_PLUGIN_DIR", $data["plugins"]); $GLOBALS["ev"] = array(); function do_action(string $h, mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1" === $h) { $GLOBALS["ev"][] = $a[0]; } } $reg = require $data["healthy"] . "/bootstrap.php"; $b = $GLOBALS["ran_wp_release_updater_v1_broker"]; $b->activate(array("php_version" => PHP_VERSION, "runtime_protocol" => 15, "wordpress_version" => "6.8.0")); $GLOBALS["ran_wp_release_updater_v1_broker"] = new stdClass(); $diag = $b->diagnostics(); echo json_encode(array("diag" => $diag, "events" => $GLOBALS["ev"]));',
+			array(
+				'plugins' => $plugins_dir,
+				'healthy' => $healthy_plugin,
+			)
+		);
+		self::assertSame( 'conflict', $replaced_res['diag']['state'] );
+		self::assertNull( $replaced_res['diag']['failing_copy_slug'] );
+		self::assertNull( $replaced_res['diag']['failing_copy_version'] );
+		self::assertSame( 'broker_replaced', $replaced_res['events'][0]['reason'] );
+		self::assertNull( $replaced_res['events'][0]['copy_slug'] );
+		self::assertNull( $replaced_res['events'][0]['copy_version'] );
+
+		// M2b: Foreign older-protocol broker loaded first blames the foreign plugin, never the later healthy plugin.
+		$old14_copy = $make_bundled( $plugins_dir . '/old14-plugin', '1.0.0-beta.14', 'old14' );
+		$this->patch_manifest( $old14_copy . '/runtime-copy.json', array( 'runtime_protocol' => 14 ) );
+		$old14_res = $this->probe(
+			'define("WP_PLUGIN_DIR", $data["plugins"]); $GLOBALS["ev"] = array(); function do_action(string $h, mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1" === $h) { $GLOBALS["ev"][] = $a[0]; } } require_once $data["old14"] . "/src/Runtime/RequestBroker.php"; $reg = require $data["healthy"] . "/bootstrap.php"; echo json_encode(array("diag" => $reg->diagnostics(), "events" => $GLOBALS["ev"]));',
+			array(
+				'plugins' => $plugins_dir,
+				'old14'   => $old14_copy,
+				'healthy' => $healthy_plugin,
+			)
+		);
+		self::assertSame( 'conflict', $old14_res['diag']['state'] );
+		self::assertSame( 'old14-plugin', $old14_res['diag']['failing_copy_slug'] );
+		self::assertSame( '1.0.0-beta.14', $old14_res['diag']['failing_copy_version'] );
+		self::assertSame( 'old14-plugin', $old14_res['events'][0]['copy_slug'] );
+		self::assertSame( '1.0.0-beta.14', $old14_res['events'][0]['copy_version'] );
+
+		// M2c: Preloaded symbol_conflict blames the preloaded foreign plugin, never the healthy copy.
+		$symbol_res = $this->probe(
+			'define("WP_PLUGIN_DIR", $data["plugins"]); $GLOBALS["ev"] = array(); function do_action(string $h, mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1" === $h) { $GLOBALS["ev"][] = $a[0]; } } require_once $data["old14"] . "/src/Runtime/RuntimeCopySelector.php"; $reg = require $data["healthy"] . "/bootstrap.php"; echo json_encode(array("diag" => $reg->diagnostics(), "events" => $GLOBALS["ev"]));',
+			array(
+				'plugins' => $plugins_dir,
+				'old14'   => $old14_copy,
+				'healthy' => $healthy_plugin,
+			)
+		);
+		self::assertSame( 'conflict', $symbol_res['diag']['state'] );
+		self::assertSame( 'symbol_conflict', $symbol_res['events'][0]['reason'] );
+		self::assertSame( 'old14-plugin', $symbol_res['diag']['failing_copy_slug'] );
+		self::assertSame( 'old14-plugin', $symbol_res['events'][0]['copy_slug'] );
+
+		// P2: Contained target faults preserve the selected copy's slug and version on runtime_failed_v1 while diagnostics stays active/null.
+		$contained_copy = $make_bundled( $plugins_dir . '/contained-fault-plugin', '1.9.0', 'contained', $this->dual_target_runtime() );
+		$contained_res  = $this->probe(
+			'define("WP_PLUGIN_DIR", $data["plugins"]); $GLOBALS["ev"] = array(); $GLOBALS["fault_mode"] = "status_throws"; $GLOBALS["trigger_fault"] = false; function do_action(string $h, mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1" === $h) { $GLOBALS["ev"][] = $a[0]; } } $reg = require $data["copy"] . "/bootstrap.php"; $b = $GLOBALS["ran_wp_release_updater_v1_broker"]; $h = $reg->plugin("/broken.php", "acme/broken", "200", "github"); $h->register(); $b->activate(array("php_version" => PHP_VERSION, "runtime_protocol" => 15, "wordpress_version" => "6.8.0")); $GLOBALS["trigger_fault"] = true; $h->status(); echo json_encode(array("diag" => $b->diagnostics(), "events" => $GLOBALS["ev"]));',
+			array(
+				'plugins' => $plugins_dir,
+				'copy'    => $contained_copy,
+			)
+		);
+		self::assertSame( 'active', $contained_res['diag']['state'] );
+		self::assertNull( $contained_res['diag']['failing_copy_slug'] );
+		self::assertNull( $contained_res['diag']['failing_copy_version'] );
+		self::assertSame( 'target_status', $contained_res['events'][0]['stage'] );
+		self::assertSame( 'contained-fault-plugin', $contained_res['events'][0]['copy_slug'] );
+		self::assertSame( '1.9.0', $contained_res['events'][0]['copy_version'] );
+
+		// L3: Filesystem root '/' as WP_PLUGIN_DIR never leaks a top-level OS directory segment.
+		$root_slash_res = $this->probe(
+			'define("WP_PLUGIN_DIR", "/"); require_once $data["v"]; echo json_encode(array("slug" => \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::copy_slug_from_path($data["copy"])));',
+			array(
+				'v'    => dirname( __DIR__, 2 ) . '/src/Runtime/RequestProtocolValidator.php',
+				'copy' => $healthy_plugin,
+			)
+		);
+		self::assertNull( $root_slash_res['slug'] );
 	}
 
 	private function mutate_candidate( string $target, string $scenario ): ?string {

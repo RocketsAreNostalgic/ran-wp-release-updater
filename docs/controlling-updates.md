@@ -238,7 +238,7 @@ Register listeners with `add_action()` during normal plugin bootstrap:
 | `ran_wp_release_updater_operation_failed_v1` | On native install hook failures (`upgrader_pre_download` through `upgrader_install_package_result`) and archive/lease cleanup failures (`stage: 'cleanup'`). Pre-WordPress exact-install refusals return in the exact-install report instead. | `target_type`, `installed_identity`, `stage` (`admission`, `acquire`, `verify`, `install`, `cleanup`), `failure_code`, `reason`, `detail`, `wordpress_code`, `fault`. |
 | `ran_wp_release_updater_runtime_failed_v1` | On bootstrap, candidate registration, runtime selection, load, handoff, target fault, or release-source creation failure. | `stage`, `code`, `reason`, `detail`, `target_type`, `submission_id`, `copy_slug`, `copy_version`. |
 
-Each hook passes one array, and every key is always there. In `check_completed_v1`:
+Each hook passes one array, and every key is always there (`copy_slug` and `copy_version` on `runtime_failed_v1` may be `null` when no copy inside a standard WordPress root can be safely identified, and are omitted if an older `1.x` copy loaded first). In `check_completed_v1`:
 
 - `rejections` lists up to 16 [rejection reasons](failure-codes.md#rejection-reasons) when `status` is `'rejected'`. Otherwise it's empty.
 - `fault` gives the cause when the release host or the search was the problem, and also for `not_modified`. Otherwise it's `null`, even for some failures, so read `status` to tell whether a check failed. Its keys are `code`, `reason`, `detail`, `http_status`, `retry_after`, `reset_at`, `remaining`, and `credential_present`.
