@@ -48,23 +48,10 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	}
 
 	$api     = 'https://api.github.com/repos/tbd-fixture/' . $slug;
-	$release = array(
-		'id'           => 501,
-		'tag_name'     => 'v2.0.0',
-		'draft'        => false,
-		'prerelease'   => false,
-		'immutable'    => true,
-		'published_at' => '2026-10-25T00:00:00Z',
-		'html_url'     => 'https://github.com/tbd-fixture/' . $slug . '/releases/tag/v2.0.0',
-		'assets'       => array(
-			array(
-				'id'     => 601,
-				'name'   => basename( $archive ),
-				'size'   => filesize( $archive ),
-				'state'  => 'uploaded',
-				'digest' => 'sha256:' . hash_file( 'sha256', $archive ),
-			),
-		),
+	$asset   = array_combine( array( 'id', 'name', 'size', 'state', 'digest' ), array( 601, basename( $archive ), filesize( $archive ), 'uploaded', 'sha256:' . hash_file( 'sha256', $archive ) ) );
+	$release = array_combine(
+		array( 'id', 'tag_name', 'draft', 'prerelease', 'immutable', 'published_at', 'html_url', 'assets' ),
+		array( 501, 'v2.0.0', false, false, true, '2026-10-25T00:00:00Z', 'https://github.com/tbd-fixture/' . $slug . '/releases/tag/v2.0.0', array( $asset ) )
 	);
 	add_filter(
 		'pre_http_request',
@@ -100,18 +87,12 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	);
 
 	$header      = PackageIdentityValidator::parse_header( $live_before, $type );
+	$declaration = array_combine(
+		array( 'installed_file', 'target_type', 'repository_locator', 'repository_identity', 'channel', 'update_policy', 'maximum_artifact_bytes', 'credential_resolver', 'descriptor_admission' ),
+		array( $live, $type, 'tbd-fixture/' . $slug, '701', 'stable', 'automatic-plugin' === $mode ? 'automatic' : 'manual', 52_428_800, null, null )
+	);
 	$composition = GitHubReleaseSource::compose_from_declaration(
-		array(
-			'installed_file'         => $live,
-			'target_type'            => $type,
-			'repository_locator'     => 'tbd-fixture/' . $slug,
-			'repository_identity'    => '701',
-			'channel'                => 'stable',
-			'update_policy'          => 'automatic-plugin' === $mode ? 'automatic' : 'manual',
-			'maximum_artifact_bytes' => 52_428_800,
-			'credential_resolver'    => null,
-			'descriptor_admission'   => null,
-		),
+		$declaration,
 		array(
 			'archive_root' => $slug,
 			'header_file'  => basename( $live ),
@@ -197,7 +178,23 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		2
 	);
 
-	if ( in_array( $mode, array( 'single-plugin', 'single-theme', 'bulk-shared-upgrader', 'automatic-plugin' ), true ) ) {
+	if ( 'single-plugin' === $mode ) {
+		// Tamper the staged header before NativePackageUpdater::filter_source_selection() runs so Booster's own native refusal triggers.
+		add_filter(
+			'upgrader_source_selection',
+			static function ( mixed $source, string $remote_source, mixed $upgrader, array $extra ) use ( $identity ): mixed {
+				unset( $remote_source, $upgrader );
+				if ( is_string( $source ) && ( $extra['plugin'] ?? null ) === $identity ) {
+					$staged = rtrim( $source, '/\\' ) . '/tbd-plugin.php';
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Tamper staged disposable header to trigger staged_package_identity_invalid.
+					file_put_contents( $staged, "<?php\n/*\nPlugin Name: Tampered\nVersion: 9.9.9\n*/\n" );
+				}
+				return $source;
+			},
+			0,
+			4
+		);
+	} elseif ( in_array( $mode, array( 'single-theme', 'bulk-shared-upgrader', 'automatic-plugin' ), true ) ) {
 		add_filter(
 			'upgrader_pre_install',
 			static function ( mixed $response, array $extra ) use ( $type, $identity ): mixed {
@@ -211,12 +208,13 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		);
 	}
 
-	if ( 'bulk-shared-upgrader' === $mode ) {
+	if ( in_array( $mode, array( 'bulk-shared-upgrader', 'post-move-managed-restore' ), true ) ) {
+		$post_fail_target = 'post-move-managed-restore' === $mode ? $identity : 'tbd-sibling/tbd-sibling.php';
 		add_filter(
 			'upgrader_post_install',
-			static function ( mixed $response, array $extra ): mixed {
-				if ( 'tbd-sibling/tbd-sibling.php' === ( $extra['plugin'] ?? null ) ) {
-					return new WP_Error( 'tbd_sibling_post_move_failure', 'Injected post-move failure on sibling.' );
+			static function ( mixed $response, array $extra ) use ( $post_fail_target ): mixed {
+				if ( ( $extra['plugin'] ?? null ) === $post_fail_target ) {
+					return new WP_Error( 'tbd_post_move_failure', 'Injected post-move failure after Core moved backup.' );
 				}
 				return $response;
 			},
@@ -324,9 +322,10 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 				'live_intact'             => $live_after === $live_before,
 				'stale_not_restored'      => ! str_contains( $live_after, 'STALE_BACKUP_SENTINEL' ),
 				'sibling_bulk_restored'   => 'bulk-shared-upgrader' !== $mode || $sibling_after === $sibling_before,
-				'restore_hook_as_expect'  => 'bulk-shared-upgrader' === $mode
+				'restore_hook_as_expect'  => in_array( $mode, array( 'bulk-shared-upgrader', 'post-move-managed-restore' ), true )
 					? 10 === $state->restore_hook_after_run
 					: false === $state->restore_hook_after_run,
+				'native_refusal_observed' => 'single-plugin' !== $mode || 'ran_wp_release_updater_staged_package_identity_invalid' === $state->observed_raw_error_code,
 				'raw_move_error_observed' => 'fs-temp-backup-move' !== $mode || 'fs_temp_backup_move' === $state->observed_raw_error_code,
 			);
 			$proof         = array(

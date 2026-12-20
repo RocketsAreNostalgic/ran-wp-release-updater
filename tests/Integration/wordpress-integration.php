@@ -1607,7 +1607,7 @@ function ran_wp_release_updater_test_installed_temp_backup_disarm( string $sourc
 
 	$arguments = array_merge( $wp_command, array( '--path=' . $site ) );
 	$observer  = __DIR__ . '/wordpress-integration/temp-backup-disarm.php';
-	foreach ( array( 'single-plugin', 'single-theme', 'fs-temp-backup-move', 'bulk-shared-upgrader', 'automatic-plugin' ) as $mode ) {
+	foreach ( array( 'single-plugin', 'single-theme', 'fs-temp-backup-move', 'bulk-shared-upgrader', 'post-move-managed-restore', 'automatic-plugin' ) as $mode ) {
 		ran_wp_release_updater_test_write_file( $site . '/wp-content/plugins/tbd-plugin/tbd-plugin.php', $plugin_v1 );
 		ran_wp_release_updater_test_write_file( $site . '/wp-content/plugins/tbd-sibling/tbd-sibling.php', $sibling_v1 );
 		ran_wp_release_updater_test_write_file( $site . '/wp-content/themes/tbd-theme/style.css', $theme_v1 );

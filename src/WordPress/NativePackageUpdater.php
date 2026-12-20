@@ -71,11 +71,6 @@ final class NativePackageUpdater {
 		'repository_identity_changed',
 		'plan_feature_unavailable',
 	);
-	private const TEMP_BACKUP_PRE_MOVE_ERRORS       = array(
-		'fs_no_content_dir',
-		'fs_temp_backup_mkdir',
-		'fs_temp_backup_move',
-	);
 
 	private bool $registered = false;
 	/** @var array<string,bool> */
@@ -123,9 +118,6 @@ final class NativePackageUpdater {
 	private ?\WP_Error $theme_error_original       = null;
 	private ?\WP_Error $theme_error_outgoing       = null;
 	private ?\WP_Upgrader $temp_backup_upgrader    = null;
-	private bool $temp_backup_source_admitted      = false;
-	private ?string $raw_install_package_error     = null;
-	private bool $raw_install_result_hooked        = false;
 	/** @var list<array{upgrader:?\WP_Upgrader,backup:array<string,mixed>}> */
 	private array $disarmed_temp_restores           = array();
 	private bool $temp_backup_disarm_scheduled      = false;
@@ -1541,14 +1533,15 @@ final class NativePackageUpdater {
 	}
 
 	public function capture_package_options( mixed $options ): mixed {
+		if ( null === $this->exact_install && array() !== $this->disarmed_temp_restores ) {
+			// Prune any prior pre-move entry before a subsequent item on the same upgrader can move the same slug into $temp_backups.
+			$this->prune_disarmed_temp_restores();
+		}
 		$extra = is_array( $options ) && is_array( $options['hook_extra'] ?? null )
 			? $options['hook_extra']
 			: null;
 		if ( null === $this->exact_install && is_array( $extra ) && $this->matches_operation( $extra ) ) {
-			$this->temp_backup_upgrader        = null;
-			$this->temp_backup_source_admitted = false;
-			$this->raw_install_package_error   = null;
-			$this->unhook_raw_install_result_observer();
+			$this->temp_backup_upgrader = null;
 		}
 		if ( ! $this->live() ) {
 			return $options;
@@ -1572,10 +1565,7 @@ final class NativePackageUpdater {
 		if ( null !== $this->exact_install ) {
 			return $this->exact_pre_download( $this->exact_install, $reply, $package, $upgrader, $hook_extra );
 		}
-		$this->temp_backup_upgrader        = $upgrader instanceof \WP_Upgrader ? $upgrader : null;
-		$this->temp_backup_source_admitted = false;
-		$this->raw_install_package_error   = null;
-		$this->unhook_raw_install_result_observer();
+		$this->temp_backup_upgrader = $upgrader instanceof \WP_Upgrader ? $upgrader : null;
 		if ( str_starts_with( $package, self::EXACT_TOKEN_PREFIX ) ) {
 			return $this->failure( 'unverified_pre_download', false, 'exact_token_unexpected' );
 		}
@@ -1991,14 +1981,6 @@ final class NativePackageUpdater {
 			return $this->failure( 'target_is_working_copy' );
 		}
 		$this->admit_theme_error_bridge( $upgrader, $hook_extra );
-		if ( null === $this->exact_install ) {
-			$this->temp_backup_source_admitted = true;
-			$has_temp_backup                   = is_array( $hook_extra['temp_backup'] ?? null ) && array() !== $hook_extra['temp_backup'];
-			if ( $has_temp_backup && ! $this->raw_install_result_hooked && function_exists( 'add_filter' ) ) {
-				add_filter( 'upgrader_install_package_result', array( $this, 'observe_raw_install_package_result' ), PHP_INT_MIN, 2 );
-				$this->raw_install_result_hooked = true;
-			}
-		}
 		return $source;
 	}
 	/** @param array<string,mixed> $hook_extra */
@@ -2043,94 +2025,77 @@ final class NativePackageUpdater {
 		}
 		return $response;
 	}
-	/**
-	 * Captures raw WP_Upgrader::install_package() error codes before PHP_INT_MAX rewrites them.
-	 *
-	 * @param array<string,mixed> $hook_extra
-	 */
-	public function observe_raw_install_package_result( mixed $result, array $hook_extra ): mixed {
-		if ( ! $this->matches_operation( $hook_extra ) || null !== $this->exact_install ) {
-			return $result;
-		}
-		$this->raw_install_package_error = $result instanceof \WP_Error ? (string) $result->get_error_code() : null;
-		return $result;
-	}
 	/** @param array<string,mixed> $hook_extra */
 	public function capture_install_package_result( mixed $result, array $hook_extra ): mixed {
 		if ( ! $this->matches_operation( $hook_extra ) || null !== $this->exact_install?->finalization ) {
 			return $result;
 		}
-		try {
-			if ( $result instanceof \WP_Error ) {
-				$this->maybe_disarm_pre_move_temp_backup( $result, $hook_extra );
-			}
-			if ( null !== $this->preserved_incoming_error ) {
-				$preserved                      = $this->preserved_incoming_error;
-				$this->preserved_incoming_error = null;
-				if ( $result === $preserved ) {
-					$this->clear_pending();
-					return $result;
-				}
-			}
-			$this->observe_wordpress_error( $result );
-			if ( $result instanceof \WP_Error && self::is_owned_wp_error( $result ) ) {
+		if ( $result instanceof \WP_Error ) {
+			$this->maybe_disarm_pre_move_temp_backup( $result, $hook_extra );
+		}
+		if ( null !== $this->preserved_incoming_error ) {
+			$preserved                      = $this->preserved_incoming_error;
+			$this->preserved_incoming_error = null;
+			if ( $result === $preserved ) {
 				$this->clear_pending();
 				return $result;
 			}
-			if ( null === $this->native_owner && ! $this->live() ) {
-				if ( ! $this->pending_install->active() ) {
-					return $result;
+		}
+		$this->observe_wordpress_error( $result );
+		if ( $result instanceof \WP_Error && self::is_owned_wp_error( $result ) ) {
+			$this->clear_pending();
+			return $result;
+		}
+		if ( null === $this->native_owner && ! $this->live() ) {
+			if ( ! $this->pending_install->active() ) {
+				return $result;
+			}
+			$outgoing = $this->fail_pending( 'runtime_liveness_lost' );
+			$this->maybe_disarm_pre_move_temp_backup( $outgoing, $hook_extra );
+			return $outgoing;
+		}
+		if ( null !== $this->native_owner && ( $result instanceof \WP_Error || false === $result ) ) {
+			$this->pending_install->capture_install_result( $result );
+		}
+		if ( ! $this->pending_install->active() || $result instanceof \WP_Error || false === $result ) {
+			if ( $result instanceof \WP_Error ) {
+				$wordpress_code = RequestProtocolValidator::screen_wordpress_code( (string) $result->get_error_code() );
+				try {
+					$outgoing = $this->failure(
+						'unverified_install_result',
+						true,
+						null !== $wordpress_code ? 'core_install_error' : 'unverified_install_result',
+						$wordpress_code,
+						wordpress_code: $wordpress_code
+					);
+				} catch ( \Throwable $error ) {
+					$this->clear_pending( true, true, self::is_observer_error( $error ) );
+					throw $error;
 				}
-				$outgoing = $this->fail_pending( 'runtime_liveness_lost' );
-				$this->maybe_disarm_pre_move_temp_backup( $outgoing, $hook_extra );
-				return $outgoing;
-			}
-			if ( null !== $this->native_owner && ( $result instanceof \WP_Error || false === $result ) ) {
-				$this->pending_install->capture_install_result( $result );
-			}
-			if ( ! $this->pending_install->active() || $result instanceof \WP_Error || false === $result ) {
-				if ( $result instanceof \WP_Error ) {
-					$wordpress_code = RequestProtocolValidator::screen_wordpress_code( (string) $result->get_error_code() );
-					try {
-						$outgoing = $this->failure(
-							'unverified_install_result',
-							true,
-							null !== $wordpress_code ? 'core_install_error' : 'unverified_install_result',
-							$wordpress_code,
-							wordpress_code: $wordpress_code
-						);
-					} catch ( \Throwable $error ) {
-						$this->clear_pending( true, true, self::is_observer_error( $error ) );
-						throw $error;
-					}
-					$upgrader = $this->theme_error_upgrader;
-					if ( $outgoing instanceof \WP_Error && $upgrader instanceof \Theme_Upgrader && $this->can_bridge_theme_error( $result ) ) {
-						$this->theme_error_original = $result;
-						$this->theme_error_outgoing = $outgoing;
-						add_action( 'upgrader_process_complete', array( $this, 'restore_theme_error_result' ), PHP_INT_MIN, 2 );
-						$upgrader->result = array();
-						return $outgoing;
-					}
-					$this->clear_pending();
+				$upgrader = $this->theme_error_upgrader;
+				if ( $outgoing instanceof \WP_Error && $upgrader instanceof \Theme_Upgrader && $this->can_bridge_theme_error( $result ) ) {
+					$this->theme_error_original = $result;
+					$this->theme_error_outgoing = $outgoing;
+					add_action( 'upgrader_process_complete', array( $this, 'restore_theme_error_result' ), PHP_INT_MIN, 2 );
+					$upgrader->result = array();
 					return $outgoing;
 				}
-				$outgoing = $this->fail_pending( 'unverified_install_result', false, 'install_result_missing' );
-				$this->maybe_disarm_pre_move_temp_backup( $outgoing, $hook_extra );
+				$this->clear_pending();
 				return $outgoing;
 			}
-			if ( ! $this->pending_install->capture_install_result( $result ) ) {
-				$outgoing = $this->fail_pending( 'unverified_install_result' );
-				$this->maybe_disarm_pre_move_temp_backup( $outgoing, $hook_extra );
-				return $outgoing;
-			}
-			if ( $this->pending_install->multi_run() && $this->lock_owned && $this->lock_multi_run && null !== $this->lock_token ) {
-				$this->updater_lock->mark_multi_run_settled( $this->lock_token );
-			}
-			return $result;
-		} finally {
-			$this->raw_install_package_error = null;
-			$this->unhook_raw_install_result_observer();
+			$outgoing = $this->fail_pending( 'unverified_install_result', false, 'install_result_missing' );
+			$this->maybe_disarm_pre_move_temp_backup( $outgoing, $hook_extra );
+			return $outgoing;
 		}
+		if ( ! $this->pending_install->capture_install_result( $result ) ) {
+			$outgoing = $this->fail_pending( 'unverified_install_result' );
+			$this->maybe_disarm_pre_move_temp_backup( $outgoing, $hook_extra );
+			return $outgoing;
+		}
+		if ( $this->pending_install->multi_run() && $this->lock_owned && $this->lock_multi_run && null !== $this->lock_token ) {
+			$this->updater_lock->mark_multi_run_settled( $this->lock_token );
+		}
+		return $result;
 	}
 
 	/** @param array<string,mixed> $hook_extra */
@@ -3148,7 +3113,8 @@ final class NativePackageUpdater {
 			|| ( $this->exact_install?->upgrader === $upgrader && $this->exact_install->uses_original_skin() ) );
 	}
 	/**
-	 * Records a pre-move refusal so WP_Upgrader::restore_temp_backup() cannot restore a stale backup directory on shutdown.
+	 * Records a failed native upgrade with a temp_backup spec so any unmoved entry in
+	 * WP_Upgrader::$temp_restores is pruned before shutdown (genuine moves in $temp_backups are preserved).
 	 *
 	 * @param array<string,mixed> $hook_extra
 	 */
@@ -3158,12 +3124,6 @@ final class NativePackageUpdater {
 		}
 		$backup = $hook_extra['temp_backup'] ?? null;
 		if ( ! is_array( $backup ) || array() === $backup ) {
-			return;
-		}
-		$raw_code = $this->raw_install_package_error ?? (string) $result->get_error_code();
-		$pre_move = ! $this->temp_backup_source_admitted
-			|| in_array( $raw_code, self::TEMP_BACKUP_PRE_MOVE_ERRORS, true );
-		if ( ! $pre_move ) {
 			return;
 		}
 		$this->disarmed_temp_restores[] = array(
@@ -3289,15 +3249,6 @@ final class NativePackageUpdater {
 		}
 		return $upgraders;
 	}
-	private function unhook_raw_install_result_observer(): void {
-		if ( ! $this->raw_install_result_hooked ) {
-			return;
-		}
-		if ( function_exists( 'remove_filter' ) ) {
-			remove_filter( 'upgrader_install_package_result', array( $this, 'observe_raw_install_package_result' ), PHP_INT_MIN );
-		}
-		$this->raw_install_result_hooked = false;
-	}
 	private function disarm_theme_error_bridge(): void {
 		$this->theme_error_upgrader = null;
 		$this->theme_error_original = null;
@@ -3331,7 +3282,6 @@ final class NativePackageUpdater {
 		$lock_multi = $this->lock_multi_run;
 		$this->clear_discovery_snapshot();
 		$this->disarm_theme_error_bridge();
-		$this->unhook_raw_install_result_observer();
 		$removed = $this->archive_store->remove( $archive, $directory );
 		clearstatcache();
 		$clean            = $removed

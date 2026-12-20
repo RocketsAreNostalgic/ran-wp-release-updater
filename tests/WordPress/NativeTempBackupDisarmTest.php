@@ -44,7 +44,7 @@ final class NativeTempBackupDisarmTest extends TestCase {
 			$source_error = $updater->filter_source_selection( '/tmp/staged/target-slug', '/tmp/staged', $upgrader, $extra );
 			self::assertInstanceOf( \WP_Error::class, $source_error );
 
-			$filtered = $updater->capture_install_package_result( $updater->observe_raw_install_package_result( $source_error, $extra ), $extra );
+			$filtered = $updater->capture_install_package_result( $source_error, $extra );
 			self::assertInstanceOf( \WP_Error::class, $filtered );
 
 			$this->queue_failed_restore( $upgrader, $backup );
@@ -77,7 +77,7 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$pre_install_error = $updater->filter_pre_install( true, $extra_b );
 		self::assertInstanceOf( \WP_Error::class, $pre_install_error );
 
-		$updater->capture_install_package_result( $updater->observe_raw_install_package_result( $pre_install_error, $extra_b ), $extra_b );
+		$updater->capture_install_package_result( $pre_install_error, $extra_b );
 		$this->queue_failed_restore( $upgrader, $backup_b );
 		$updater->observe_completion(
 			$upgrader,
@@ -97,39 +97,62 @@ final class NativeTempBackupDisarmTest extends TestCase {
 	}
 
 	/** @return array<string, array{0:string,1:bool}> */
-	public static function raw_install_error_cases(): array {
+	public static function install_error_cases(): array {
 		return array(
-			'fs_no_content_dir disarms'     => array( 'fs_no_content_dir', true ),
-			'fs_temp_backup_mkdir disarms'  => array( 'fs_temp_backup_mkdir', true ),
-			'fs_temp_backup_move disarms'   => array( 'fs_temp_backup_move', true ),
-			'post-move copy_failed retains' => array( 'copy_failed', false ),
+			'fs_no_content_dir unmoved disarms'           => array( 'fs_no_content_dir', false ),
+			'fs_temp_backup_mkdir unmoved disarms'        => array( 'fs_temp_backup_mkdir', false ),
+			'fs_temp_backup_move unmoved disarms'         => array( 'fs_temp_backup_move', false ),
+			'late third-party source error unmoved disarms' => array( 'third_party_source_reject', false ),
+			'post-move copy_failed moved retains restore' => array( 'copy_failed', true ),
 		);
 	}
 
-	#[DataProvider( 'raw_install_error_cases' )]
-	public function test_raw_install_package_error_codes_distinguish_pre_move_from_post_move( string $code, bool $should_disarm ): void {
+	#[DataProvider( 'install_error_cases' )]
+	public function test_temp_backups_membership_distinguishes_unmoved_pre_move_failures_from_genuine_post_move_restores( string $code, bool $moved_by_core ): void {
 		$updater                          = $this->make_updater( 'plugin' );
 		$upgrader                         = new \Plugin_Upgrader();
 		list( $backup, $extra, $options ) = $this->scenario_context( 'plugin', false );
 
 		$updater->capture_package_options( $options );
 		$updater->filter_pre_download( false, 'ran-wp-release-updater:invalid', $upgrader, $extra );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'temp_backup_source_admitted' ) )->setValue( $updater, true );
-		if ( ! $should_disarm ) {
+		if ( $moved_by_core ) {
 			$this->record_moved_backup( $upgrader, $backup );
 		}
 
-		$rewritten = $updater->capture_install_package_result(
-			$updater->observe_raw_install_package_result( new \WP_Error( $code, 'Core install_package failure.' ), $extra ),
-			$extra
-		);
+		$rewritten = $updater->capture_install_package_result( new \WP_Error( $code, 'Core install_package failure.' ), $extra );
 		self::assertInstanceOf( \WP_Error::class, $rewritten );
 		self::assertSame( 'ran_wp_release_updater_unverified_install_result', $rewritten->get_error_code() );
 
 		$this->queue_failed_restore( $upgrader, $backup );
+		// Exercise the shutdown priority 9 backstop without calling observe_completion().
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise WordPress Core shutdown hook dispatch.
 		do_action( 'shutdown' );
-		self::assertSame( $should_disarm ? array() : array( $backup ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
+		self::assertSame( $moved_by_core ? array( $backup ) : array(), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
+	}
+
+	public function test_same_upgrader_retry_prunes_prior_pre_move_entry_before_subsequent_item_moves_backup(): void {
+		$updater                          = $this->make_updater( 'plugin' );
+		$upgrader                         = new \Plugin_Upgrader();
+		list( $backup, $extra, $options ) = $this->scenario_context( 'plugin', true );
+
+		// Attempt 1 fails pre-move without firing observe_completion() (shared bulk upgrader).
+		$updater->capture_package_options( $options );
+		$updater->filter_pre_download( false, 'ran-wp-release-updater:invalid', $upgrader, $extra );
+		$error = $updater->filter_pre_install( true, $extra );
+		self::assertInstanceOf( \WP_Error::class, $error );
+		$updater->capture_install_package_result( $error, $extra );
+		$this->queue_failed_restore( $upgrader, $backup );
+
+		// Attempt 2 starts on the same upgrader, moves backup, and succeeds (Core hooks delete_temp_backup at shutdown:100).
+		$updater->capture_package_options( $options );
+		$this->record_moved_backup( $upgrader, $backup );
+		add_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ), 100, 0 ); // @phpstan-ignore return.void (Mirror WordPress Core WP_Upgrader::run() shutdown hook registration.)
+
+		self::assertSame( array(), $this->read_temp_restores( $upgrader ) );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise WordPress Core shutdown hook dispatch.
+		do_action( 'shutdown' );
+		self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
+		self::assertSame( array( $backup ), $GLOBALS['ran_wp_release_updater_test_tbd_deleted'] );
 	}
 
 	public function test_automatic_update_pre_move_refusal_prunes_on_automatic_updates_complete(): void {
@@ -142,7 +165,7 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$updater->filter_pre_download( false, 'ran-wp-release-updater:invalid', $upgrader, $extra );
 		$error = $updater->filter_source_selection( '/tmp/staged/target-slug', '/tmp/staged', $upgrader, $extra );
 		self::assertInstanceOf( \WP_Error::class, $error );
-		$updater->capture_install_package_result( $updater->observe_raw_install_package_result( $error, $extra ), $extra );
+		$updater->capture_install_package_result( $error, $extra );
 		$this->queue_failed_restore( $upgrader, $backup );
 
 		$updater->observe_automatic_results( array() );
