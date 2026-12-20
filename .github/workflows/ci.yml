@@ -186,6 +186,12 @@ jobs:
           export RAN_UPDATER_MYSQLD_BIN="$mysqld_binary"
           export RAN_UPDATER_INTEGRATION_ROOT="$integration_root"
           export RAN_UPDATER_SOCKET_ROOT="$socket_root"
+          # Eliminate transient runner DNS timeouts in wp_http_validate_url() during pre_http_request-mocked runs.
+          hosts_backup="$(mktemp)"
+          cp /etc/hosts "$hosts_backup"
+          trap 'sudo cp "$hosts_backup" /etc/hosts && rm -f "$hosts_backup"' EXIT
+          printf '\n# Deterministic CI-only DNS for pre_http_request-mocked WordPress integration tests\n140.82.121.6 api.github.com github.com objects.githubusercontent.com release-assets.githubusercontent.com api.wordpress.org downloads.wordpress.org\n' | sudo tee -a /etc/hosts >/dev/null
+          php -r 'exit("140.82.121.6" === gethostbyname("api.github.com") ? 0 : 1);'
           composer test:wordpress-integration
 
       - name: Upload redacted integration result
@@ -265,6 +271,12 @@ jobs:
           export RAN_UPDATER_INTEGRATION_ROOT="$integration_root"
           export RAN_UPDATER_SOCKET_ROOT="$socket_root"
           export RAN_UPDATER_EXAMPLE_ROOT="$GITHUB_WORKSPACE/.workspaces/ran-wp-release-updater-example"
+          # Eliminate transient runner DNS timeouts in wp_http_validate_url() during pre_http_request-mocked runs.
+          hosts_backup="$(mktemp)"
+          cp /etc/hosts "$hosts_backup"
+          trap 'sudo cp "$hosts_backup" /etc/hosts && rm -f "$hosts_backup"' EXIT
+          printf '\n# Deterministic CI-only DNS for pre_http_request-mocked WordPress integration tests\n140.82.121.6 api.github.com github.com objects.githubusercontent.com release-assets.githubusercontent.com api.wordpress.org downloads.wordpress.org\n' | sudo tee -a /etc/hosts >/dev/null
+          php -r 'exit("140.82.121.6" === gethostbyname("api.github.com") ? 0 : 1);'
           composer test:wordpress-automatic-example
 
       - name: Upload redacted automatic-example result

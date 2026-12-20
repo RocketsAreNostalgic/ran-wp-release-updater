@@ -25,12 +25,12 @@ try {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$scenario = 'all';
 	if ( ! isset( $argv ) ) {
-		throw new RuntimeException( 'Use --scenario=all|automatic-example|distribution|multi-consumer|multisite.' );
+		throw new RuntimeException( 'Use --scenario=all|automatic-example|distribution|multi-consumer|multisite|temp-backup-disarm.' );
 	}
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	foreach ( array_slice( $argv, 1 ) as $argument ) {
-		if ( ! preg_match( '/\A--scenario=(all|automatic-example|distribution|multi-consumer|multisite)\z/', $argument, $match ) ) {
-			throw new RuntimeException( 'Use --scenario=all|automatic-example|distribution|multi-consumer|multisite.' );
+		if ( ! preg_match( '/\A--scenario=(all|automatic-example|distribution|multi-consumer|multisite|temp-backup-disarm)\z/', $argument, $match ) ) {
+			throw new RuntimeException( 'Use --scenario=all|automatic-example|distribution|multi-consumer|multisite|temp-backup-disarm.' );
 		}
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$scenario = $match[1];
@@ -49,7 +49,7 @@ try {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$suite_bytes = '';
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	foreach ( array( __FILE__, __DIR__ . '/wordpress-integration/automatic-example.php', __DIR__ . '/wordpress-integration/automatic-example-http.php', __DIR__ . '/wordpress-integration/distribution.php', __DIR__ . '/wordpress-integration/metadata-cache.php', __DIR__ . '/wordpress-integration/multi-consumer.php', __DIR__ . '/wordpress-integration/multisite.php', __DIR__ . '/wordpress-integration/offer-release.php', __DIR__ . '/wordpress-integration/exact-install.php', __DIR__ . '/wordpress-native-mixed-bulk-proof-harness.php', __DIR__ . '/wordpress-native-mixed-bulk-fixtures.php' ) as $file ) {
+	foreach ( array( __FILE__, __DIR__ . '/wordpress-integration/automatic-example.php', __DIR__ . '/wordpress-integration/automatic-example-http.php', __DIR__ . '/wordpress-integration/distribution.php', __DIR__ . '/wordpress-integration/metadata-cache.php', __DIR__ . '/wordpress-integration/multi-consumer.php', __DIR__ . '/wordpress-integration/multisite.php', __DIR__ . '/wordpress-integration/multisite-nonstandard.php', __DIR__ . '/wordpress-integration/offer-release.php', __DIR__ . '/wordpress-integration/exact-install.php', __DIR__ . '/wordpress-integration/temp-backup-disarm.php', __DIR__ . '/wordpress-native-mixed-bulk-proof-harness.php', __DIR__ . '/wordpress-native-mixed-bulk-fixtures.php' ) as $file ) {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$suite_bytes .= basename( $file ) . "\0" . hash_file( 'sha256', $file ) . "\n";
 	}
@@ -214,6 +214,11 @@ try {
 		$result['scenarios']['multi_consumer'] = array();
 		ran_wp_release_updater_test_installed_multi_consumer( $source, $wordpress, $run, $database, $socket, $wp_command, $password, $result['scenarios']['multi_consumer'] );
 	}
+	if ( 'all' === $scenario || 'temp-backup-disarm' === $scenario ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Preserve the existing integration report identity for this additional tested scenario.
+		$result['scenarios']['temp_backup_disarm'] = array();
+		ran_wp_release_updater_test_installed_temp_backup_disarm( $source, $wordpress, $run, $database, $socket, $wp_command, $password, $result['scenarios']['temp_backup_disarm'] );
+	}
 	if ( 'all' === $scenario || 'multisite' === $scenario ) {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$started = hrtime( true );
@@ -320,6 +325,52 @@ try {
 			&& is_string( $after['lock']['token_sha256'] ?? null )
 			&& $after['lock']['token_sha256'] !== $main['lock']['token_sha256'],
 			'Follow-up subsite process did not acquire and release shared auto_updater.lock after release.'
+		);
+		$ran_wp_release_updater_test_child_subsite = ran_wp_release_updater_test_command(
+			array_merge(
+				$arguments,
+				array(
+					'site',
+					'create',
+					'--slug=subsite-child',
+					'--title=Subsite Child',
+					'--porcelain',
+				)
+			),
+			$site,
+			'create-subsite-child'
+		);
+		ran_wp_release_updater_test_require_fact( ctype_digit( $ran_wp_release_updater_test_child_subsite ), 'WordPress did not return a second subsite ID.' );
+		// Reconfigure disposable wp-config.php so WordPress Core boots with a real non-1 BLOG_ID_CURRENT_SITE (#223).
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Update the disposable multisite wp-config.php after standard multisite checks finish.
+		$ran_wp_release_updater_test_wp_config = file_get_contents( $site . '/wp-config.php' );
+		ran_wp_release_updater_test_require_fact( is_string( $ran_wp_release_updater_test_wp_config ), 'Could not read disposable multisite wp-config.php.' );
+		$ran_wp_release_updater_test_updated_config = preg_replace(
+			"/define\(\s*'BLOG_ID_CURRENT_SITE'\s*,\s*1\s*\)/",
+			"define( 'BLOG_ID_CURRENT_SITE', " . $subsite . ' )',
+			$ran_wp_release_updater_test_wp_config,
+			1,
+			$ran_wp_release_updater_test_replaced
+		);
+		ran_wp_release_updater_test_require_fact( is_string( $ran_wp_release_updater_test_updated_config ) && 1 === $ran_wp_release_updater_test_replaced, 'Could not update BLOG_ID_CURRENT_SITE in disposable wp-config.php.' );
+		ran_wp_release_updater_test_write_file( $site . '/wp-config.php', $ran_wp_release_updater_test_updated_config );
+		$ran_wp_release_updater_test_nonstandard_output = $run . '/multisite-nonstandard.json';
+		ran_wp_release_updater_test_command(
+			array_merge( $arguments, array( '--url=http://example.test/subsite/', 'eval-file', __DIR__ . '/wordpress-integration/multisite-nonstandard.php' ) ),
+			$site,
+			'multisite-nonstandard',
+			array(
+				'RAN_UPDATER_NETWORK_NONSTANDARD_OUTPUT' => $ran_wp_release_updater_test_nonstandard_output,
+				'RAN_UPDATER_NONSTANDARD_MAIN_SITE_ID'   => $subsite,
+				'RAN_UPDATER_NONSTANDARD_CHILD_SITE_ID'  => $ran_wp_release_updater_test_child_subsite,
+			)
+		);
+		$ran_wp_release_updater_test_nonstandard = ran_wp_release_updater_test_read_json( $ran_wp_release_updater_test_nonstandard_output );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+		$result['scenarios']['multisite']['nonstandard_and_multinetwork'] = $ran_wp_release_updater_test_nonstandard;
+		ran_wp_release_updater_test_require_fact(
+			true === ( $ran_wp_release_updater_test_nonstandard['pass'] ?? null ),
+			'Non-standard BLOG_ID_CURRENT_SITE / multi-network lock alignment proof failed.'
 		);
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$result['scenarios']['multisite']['pass'] = true;
@@ -1503,4 +1554,78 @@ function ran_wp_release_updater_test_installed_multi_consumer( string $source, s
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-alpha' ) ), $site, 'multi-deactivate-alpha-for-conflict-b' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-zeta' ) ), $site, 'multi-activate-zeta-for-conflict-b' );
 	$run_case( 'protocol_conflict_legacy_first', 'conflict', '', array( 'ran-multi-legacy', 'ran-multi-zeta' ), 0, '', 'protocol_conflict_inactive' );
+}
+
+/**
+ * Installed WordPress proof that pre-move refusals across single, bulk, automatic, and
+ * fs_temp_backup_move paths never trigger stale restore_temp_backup() while preserving
+ * genuine post-move bulk restores (#226).
+ *
+ * @param list<string> $wp_command
+ * @param array<string,array<array-key,mixed>> $proofs
+ */
+function ran_wp_release_updater_test_installed_temp_backup_disarm( string $source, string $wordpress, string $run, mysqli $database, string $socket, array $wp_command, string $password, array &$proofs ): void {
+	$base = ran_wp_release_updater_test_make_directory( $run . '/temp-backup-disarm' );
+	$site = ran_wp_release_updater_test_create_site( $wordpress, $base . '/site', $database, $socket );
+	ran_wp_release_updater_test_install_wordpress( $wp_command, $site, $password, false );
+	$copied_root = $site . '/wp-content/plugins/ran-wp-release-updater';
+	ran_wp_release_updater_test_copy_runtime( $source, $copied_root );
+	ran_wp_release_updater_test_write_file( $site . '/wp-content/mu-plugins/tbd-runtime.php', "<?php\nrequire_once WP_PLUGIN_DIR . '/ran-wp-release-updater/bootstrap.php';\n" );
+
+	$plugin_v1  = "<?php\n/*\nPlugin Name: TBD Plugin\nVersion: 1.0.0\nUpdate URI: https://github.com/tbd-fixture/tbd-plugin\nRequires PHP: 8.2\nRequires at least: 6.5\n*/\n// LIVE_PLUGIN_V1\n";
+	$plugin_v2  = str_replace( array( '1.0.0', 'LIVE_PLUGIN_V1' ), array( '2.0.0', 'LIVE_PLUGIN_V2' ), $plugin_v1 );
+	$sibling_v1 = "<?php\n/*\nPlugin Name: TBD Sibling\nVersion: 1.0.0\nRequires PHP: 8.2\nRequires at least: 6.5\n*/\n// LIVE_SIBLING_V1\n";
+	$sibling_v2 = str_replace( array( '1.0.0', 'LIVE_SIBLING_V1' ), array( '2.0.0', 'LIVE_SIBLING_V2' ), $sibling_v1 );
+	$theme_v1   = "/*\nTheme Name: TBD Theme\nVersion: 1.0.0\nUpdate URI: https://github.com/tbd-fixture/tbd-theme\nRequires PHP: 8.2\nRequires at least: 6.5\n*/\n/* LIVE_THEME_V1 */\n";
+	$theme_v2   = str_replace( array( '1.0.0', 'LIVE_THEME_V1' ), array( '2.0.0', 'LIVE_THEME_V2' ), $theme_v1 );
+
+	$plugin_zip  = $base . '/tbd-plugin-2.0.0.zip';
+	$sibling_zip = $base . '/tbd-sibling-2.0.0.zip';
+	$theme_zip   = $base . '/tbd-theme-2.0.0.zip';
+	$make_zip    = static function ( string $path, array $files ): void {
+		$zip = new ZipArchive();
+		ran_wp_release_updater_test_require_fact( true === $zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'Could not create temp-backup disarm fixture ZIP.' );
+		foreach ( $files as $name => $bytes ) {
+			$zip->addFromString( $name, $bytes );
+		}
+		$zip->close();
+	};
+	$make_zip( $plugin_zip, array( 'tbd-plugin/tbd-plugin.php' => $plugin_v2 ) );
+	$make_zip( $sibling_zip, array( 'tbd-sibling/tbd-sibling.php' => $sibling_v2 ) );
+	$make_zip(
+		$theme_zip,
+		array(
+			'tbd-theme/style.css' => $theme_v2,
+			'tbd-theme/index.php' => "<?php\n",
+		)
+	);
+
+	ran_wp_release_updater_test_make_directory( $site . '/wp-content/plugins/tbd-plugin' );
+	ran_wp_release_updater_test_make_directory( $site . '/wp-content/plugins/tbd-sibling' );
+	ran_wp_release_updater_test_make_directory( $site . '/wp-content/themes/tbd-theme' );
+	ran_wp_release_updater_test_write_file( $site . '/wp-content/themes/tbd-theme/index.php', "<?php\n" );
+
+	$arguments = array_merge( $wp_command, array( '--path=' . $site ) );
+	$observer  = __DIR__ . '/wordpress-integration/temp-backup-disarm.php';
+	foreach ( array( 'single-plugin', 'single-theme', 'fs-temp-backup-move', 'bulk-shared-upgrader', 'post-move-managed-restore', 'automatic-plugin' ) as $mode ) {
+		ran_wp_release_updater_test_write_file( $site . '/wp-content/plugins/tbd-plugin/tbd-plugin.php', $plugin_v1 );
+		ran_wp_release_updater_test_write_file( $site . '/wp-content/plugins/tbd-sibling/tbd-sibling.php', $sibling_v1 );
+		ran_wp_release_updater_test_write_file( $site . '/wp-content/themes/tbd-theme/style.css', $theme_v1 );
+		$output = $base . '/' . $mode . '.json';
+		ran_wp_release_updater_test_command(
+			array_merge( $arguments, array( 'eval-file', $observer ) ),
+			$site,
+			'temp-backup-disarm-' . $mode,
+			array(
+				'RAN_UPDATER_TBD_MODE'        => $mode,
+				'RAN_UPDATER_TBD_OUTPUT'      => $output,
+				'RAN_UPDATER_TBD_PLUGIN_ZIP'  => $plugin_zip,
+				'RAN_UPDATER_TBD_SIBLING_ZIP' => $sibling_zip,
+				'RAN_UPDATER_TBD_THEME_ZIP'   => $theme_zip,
+			)
+		);
+		$evidence        = ran_wp_release_updater_test_read_json( $output );
+		$proofs[ $mode ] = $evidence;
+		ran_wp_release_updater_test_require_fact( true === ( $evidence['pass'] ?? null ), 'Temp-backup disarm integration case failed: ' . $mode );
+	}
 }
