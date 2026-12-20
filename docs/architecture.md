@@ -121,13 +121,13 @@ A future major version with breaking changes is meant to use its own namespace, 
 
 ## Security when plugins share a copy
 
-If one plugin on a site has a bad copy of this library, or its release host is compromised, what happens to the other plugins? This section answers that, including what the library doesn't protect against.
+If one plugin on a site has a bad copy of this library, or its release host is compromised, what happens to the other plugins? This section answers that, including what the library doesn't protect against. It covers copies from the 1.x line.
 
 ### How a copy is chosen
 
 - **Only local files count.** Each active plugin or theme that loads `bootstrap.php` offers the `runtime-copy.json` in its own folder, before `after_setup_theme` finishes. Nothing from a release host takes part.
 - **The highest version that suits the site wins.** The choice depends on the site's PHP and WordPress versions. An inactive plugin's copy takes no part.
-- **Symlinks are refused.** So is anything else that isn't a regular file, for each file the choice depends on.
+- **A copy that fails the first checks is skipped.** That includes an unreadable `runtime-copy.json`, a missing main file, or a symlink inside the library's folder. The highest copy that passes is used. If the library's folder itself is a symlink, or is inside one, its real location is used.
 
 ### What a newer copy fixes
 
@@ -137,34 +137,56 @@ These files aren't replaced by another plugin's newer copy:
 
 | File | Whose copy runs | What it does |
 | --- | --- | --- |
-| `bootstrap.php` | Each plugin's own | Takes your settings and passes them to the chosen copy. |
+| `bootstrap.php` | Each plugin's own | Takes your settings, fills in defaults for your own release source, and checks the answers from `releases()`. |
 | `json-manifest.php` | Each plugin's own, if it calls `json_manifest()` | Fetches and reads the manifest, and sends your token. |
-| `RequestBroker`, `RuntimeCopySelector`, `RequestProtocolValidator`, and `SelectedRuntimeState` in `src/Runtime/` | The first valid copy to load | Choose which copy runs. They make no network requests, open no ZIPs, and write nothing to the database. |
+| `RequestBroker`, `RuntimeCopySelector`, `RequestProtocolValidator`, and `SelectedRuntimeState` in `src/Runtime/` | The first valid copy to load | Choose which copy runs, then pass calls to it and check its answers for the rest of the request. They make no network requests, open no ZIPs, and write nothing to the database. |
 
-A fix to `bootstrap.php` or `json-manifest.php` reaches a plugin only when that plugin updates its own copy.
+A fix to `bootstrap.php` or `json-manifest.php` reaches a plugin only when that plugin updates its own copy. A fix to the four `src/Runtime/` files takes effect when the plugin that loads first has it.
 
 ### When the newest copy has a bug
 
 Sharing works both ways. A bug in the newest copy affects every plugin that shares it, until an active plugin brings a higher version with the fix.
 
-**If the newest copy can't load, no plugin that shares it gets updates through this library.** The same happens when two copies claim the same highest version but have a different `package_revision`. An older copy isn't used instead, so a broken copy can't quietly move the site back to an older version.
+**If the chosen copy can't start, no plugin that shares it gets updates through this library.** The same happens when two copies claim the same highest version but have a different `package_revision`, the hash that identifies a copy's contents. The updater doesn't try an older copy instead, so a copy that breaks while starting can't quietly move the site back to an older version.
 
-The plugins themselves keep running, because the updater catches the error. The exceptions are a PHP error that can't be caught, and a `ran_wp_release_updater_runtime_failed_v1` listener that throws. The fix has to be installed another way, such as uploading the fixed plugin's ZIP.
+The updater catches errors while it loads and starts the chosen copy, so the plugins keep running. It can't catch:
+
+- a PHP error that always ends the request, such as running out of memory
+- an error in a plugin's own `bootstrap.php` or `json-manifest.php`, or in the first copy's `src/Runtime/` files
+- an error in the chosen copy after it has started, while WordPress checks for or installs updates
+- an error thrown by your own listener on one of the updater's hooks
+
+### Getting updates working again
+
+The choice is made again on every request, so there's nothing to clear. Any one of these fixes it on the next request:
+
+- **Update or reinstall the plugin that brings the broken copy.** Upload its ZIP in WordPress, because it can't update through this library until a working copy is chosen.
+- **Deactivate that plugin.** The next-highest copy is used.
+- **Bring a higher working version** in any other active plugin.
+
+To find the plugin, run this from the site's root folder. It lists the version in each plugin's or theme's copy:
+
+```sh
+grep -r --include=runtime-copy.json '"package_version"' wp-content/plugins wp-content/themes
+```
+
+The broken copy is usually the highest version that suits the site's PHP and WordPress. The `ran_wp_release_updater_runtime_failed_v1` hook says why the copy failed, but not which plugin it came from. See [Runtime failure hook reasons](failure-codes.md#runtime-failure-hook-reasons).
 
 ### When a release host is compromised
 
-The damage is limited to the packages that use that host. Each registered plugin or theme accepts updates only for itself, and every release is checked against its `repository_id`, `Update URI`, installed folder, main file or `style.css`, name, and, for a child theme, `Template`.
+A compromised host can offer updates only for the packages that use it. Each registered plugin or theme accepts updates only for itself, and every release is checked against its `repository_id`, `Update URI`, installed folder, main file or `style.css`, name, and, for a theme, `Template`.
 
-Those checks confirm that a release belongs to the package. They don't show that its code is safe. Once installed, a malicious update can do anything other PHP on the site can do, including to other plugins. That's true of any WordPress update.
+**Those checks confirm that a release belongs to the package. They don't show that its code is safe.** Releases aren't signed. The SHA-256 digest comes from the host, so a compromised host can supply one that matches a malicious ZIP. Once installed, a malicious update can do anything other PHP on the site can do, including to other plugins. That's true of any WordPress update.
 
 ### What isn't checked
 
 - **The version is a claim.** `package_version` and `package_revision` come from each copy's own `runtime-copy.json`. They aren't compared with the PHP files on each request, so an altered copy that claims the highest version is used.
+- **The chosen copy handles every plugin's tokens.** It runs the `credentials` and `authorize` callbacks of each plugin that shares it, and sends those tokens to the release hosts.
 - **Active plugins are trusted.** A plugin that's already running can change files, the database, or this choice. No PHP library can prevent that.
 
 ### Prefixed copies
 
-A prefixed copy is chosen and run separately. A bug in another plugin's copy doesn't affect it, and neither does a fix.
+A prefixed copy is chosen and run separately. A bug in another plugin's copy doesn't affect it, and neither does a fix. Prefixed and unprefixed copies still use the same WordPress hook names and the same update lock. Don't register one plugin or theme through both, because neither copy can see the other's registration.
 
 ### Keep your own copy up to date
 
