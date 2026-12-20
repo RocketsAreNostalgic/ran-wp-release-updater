@@ -248,6 +248,26 @@ final class WordPressUpdaterLock {
 		}
 	}
 
+	/**
+	 * Resolves the canonical installation-wide main site ID on multisite so SQL table
+	 * selection and object-cache invalidation always target the same site.
+	 */
+	private function canonical_main_site_id(): ?int {
+		if ( ! function_exists( 'is_multisite' ) || ! is_multisite() || ! function_exists( 'get_main_site_id' ) ) {
+			return null;
+		}
+		if ( function_exists( 'get_main_network_id' ) ) {
+			$main_network_id = (int) get_main_network_id();
+			if ( $main_network_id <= 0 ) {
+				return null;
+			}
+			$main_site_id = (int) get_main_site_id( $main_network_id );
+		} else {
+			$main_site_id = (int) get_main_site_id();
+		}
+		return $main_site_id > 0 ? $main_site_id : null;
+	}
+
 	private function options_table(): ?string {
 		if (
 			! method_exists( $this->wpdb, 'prepare' )
@@ -256,7 +276,27 @@ final class WordPressUpdaterLock {
 		) {
 			return null;
 		}
-		if ( property_exists( $this->wpdb, 'base_prefix' ) ) {
+		if ( function_exists( 'is_multisite' ) && is_multisite() ) {
+			$main_site_id = $this->canonical_main_site_id();
+			if ( null === $main_site_id && function_exists( 'get_main_site_id' ) ) {
+				return null;
+			}
+			if ( null !== $main_site_id && method_exists( $this->wpdb, 'get_blog_prefix' ) ) {
+				$prefix = $this->wpdb->get_blog_prefix( $main_site_id );
+				if ( ! is_string( $prefix ) || 1 !== preg_match( '/\A[A-Za-z0-9_]*\z/D', $prefix ) ) {
+					return null;
+				}
+				return $prefix . 'options';
+			}
+			if ( property_exists( $this->wpdb, 'base_prefix' ) ) {
+				if ( ! is_string( $this->wpdb->base_prefix ) || 1 !== preg_match( '/\A[A-Za-z0-9_]*\z/D', $this->wpdb->base_prefix ) ) {
+					return null;
+				}
+				return null === $main_site_id || 1 === $main_site_id
+					? $this->wpdb->base_prefix . 'options'
+					: $this->wpdb->base_prefix . $main_site_id . '_options';
+			}
+		} elseif ( property_exists( $this->wpdb, 'base_prefix' ) ) {
 			if ( ! is_string( $this->wpdb->base_prefix ) || 1 !== preg_match( '/\A[A-Za-z0-9_]*\z/D', $this->wpdb->base_prefix ) ) {
 				return null;
 			}
@@ -423,15 +463,10 @@ final class WordPressUpdaterLock {
 		if ( ! function_exists( 'wp_cache_delete' ) ) {
 			return;
 		}
-		if (
-			function_exists( 'is_multisite' )
-			&& is_multisite()
-			&& function_exists( 'get_current_blog_id' )
-			&& function_exists( 'get_main_site_id' )
-		) {
+		$main_site = $this->canonical_main_site_id();
+		if ( null !== $main_site && function_exists( 'get_current_blog_id' ) ) {
 			$current_blog = get_current_blog_id();
-			$main_site    = get_main_site_id();
-			if ( $main_site > 0 && $current_blog !== $main_site ) {
+			if ( $current_blog !== $main_site ) {
 				if ( function_exists( 'wp_cache_switch_to_blog' ) ) {
 					wp_cache_switch_to_blog( $main_site );
 					try {
