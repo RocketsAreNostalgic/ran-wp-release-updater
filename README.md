@@ -4,7 +4,7 @@
 
 ---
 
-`rocketsarenostalgic/wp-release-updater` gives your WordPress plugin or theme updates through WordPress's own updater, wherever you publish your releases: GitHub Releases, a static JSON manifest on your server or S3/R2 bucket, another Git host, or a custom PHP provider object. GitHub Releases and static JSON manifests work out of the box.
+`rocketsarenostalgic/wp-release-updater` gives your WordPress plugin or theme updates through WordPress's own updater, wherever you publish your releases: GitHub, another Git host, a storage bucket such as S3 or R2, a private package registry, or your own server. GitHub Releases works out of the box, and so does a JSON file you publish with your ZIPs. For any other host, you write a small PHP class or two functions.
 
 It's a Composer library that you bundle in your plugin or theme. [Booster](https://github.com/RocketsAreNostalgic/ran-booster) uses it too, but you don't need Booster.
 
@@ -12,10 +12,10 @@ It's in beta. Use a tagged version, and test a full update of your own plugin or
 
 ## What it does
 
-- **Updates from any HTTPS release host.** GitHub Releases and static JSON manifests (`json_manifest()`) work out of the box; for custom APIs, pass a plain PHP object to `with_source()` or two functions to `with_release_source()`. The updater does the downloading and the checks, and WordPress installs it.
+- **Updates from any HTTPS release host.** Use GitHub Releases, or publish a JSON file that lists your releases. For a host with its own API, you write one function that lists your releases and one that describes a single release. The updater does the downloading and the checks, and WordPress installs it.
 - **Shows updates in the usual places:** **Plugins**, **Themes**, and **Dashboard → Updates**.
 - **Checks each release before and after install:** right repository, safe ZIP, matching version and headers, and a verified installed package.
-- **Coexists across plugins.** When several plugins bundle different versions, the newest copy that suits the site's PHP and WordPress handles them all.
+- **Coexists across plugins.** When several plugins bundle different versions, the newest copy that suits the site's PHP and WordPress handles them all. See [Security when plugins share a copy](docs/architecture.md#security-when-plugins-share-a-copy).
 - **Supports private repositories** and reading releases without installing them.
 
 ## Requirements and install
@@ -69,9 +69,9 @@ $release_updater->register();
 
 `repository_id` is GitHub's numeric repository ID as a string. `provider` defaults to `'github'`, `channel` to `'stable'`, and `update_policy` to `'manual'`. `register()` doesn't contact GitHub; WordPress checks on its normal schedule. For a theme, use `$registrar->theme(...)`.
 
-### Releases from a static JSON manifest (S3, R2, CDN, or your own server)
+### Releases from a JSON file (S3, R2, CDN, or your own server)
 
-Set `Update URI` in your plugin's header to a canonical URL on the manifest's origin (for example `https://releases.example.com/acme/example-plugin`), then pass your manifest URL to `json_manifest()`:
+Publish a `releases.json` file that lists your releases. Set `Update URI` in your plugin's header to a URL on the same host, such as `https://releases.example.com/acme/example-plugin`. Then pass the file's URL to `json_manifest()`:
 
 ```php
 <?php
@@ -92,7 +92,9 @@ $release_updater = $registrar
 $release_updater->register();
 ```
 
-Need a custom API (GitLab, Bitbucket, Gitea, or a private registry)? [Using another release host](docs/other-hosts.md) covers `json_manifest()`, reusable plain-PHP provider objects via `with_source()`, and inline closures via `with_release_source()`. For any host, [Integrating the release updater](docs/integration.md) covers the release ZIP, settings, IDE/PHPStan stubs, and troubleshooting. Manager plugins integrating the control filters and prospective API start at [Controlling updates from a manager plugin](docs/controlling-updates.md).
+[Using another release host](docs/other-hosts.md) shows what goes in `releases.json`, how to keep it private, and how to connect a host with its own API, such as GitLab, Bitbucket, Gitea, or a private registry.
+
+For any host, [Integrating the release updater](docs/integration.md) covers the release ZIP, the settings, and what to check when no update appears. If your plugin manages updates for other plugins or themes, start at [Controlling updates from a manager plugin](docs/controlling-updates.md).
 
 ## Before you rely on it
 

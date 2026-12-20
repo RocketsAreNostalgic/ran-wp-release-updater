@@ -72,9 +72,9 @@ Keeping those lifetimes separate is more important than giving the release updat
 
 ## Provider authority
 
-The release updater ships a sealed catalogue of built-in providers alongside lazy and host-supplied release sources. Consumers choose `'github'` (the default) through `plugin()`, `theme()`, or `releases()`, bind the built-in lazy-loaded static JSON manifest source through `json_manifest()`, or bind a custom host through `with_source()` / `with_release_source()` for one target; they can't add adapter classes or provider loaders to the sealed catalogue. See [Using another release host](other-hosts.md).
+The release updater has a fixed list of built-in providers alongside its static JSON manifest loader and caller-supplied release sources. A consumer chooses `'github'` (the default) through `plugin()`, `theme()`, or `releases()`, uses the built-in static JSON manifest source through `json_manifest()`, or connects another host through `with_source()` or `with_release_source()` for one target. Consumers can't register custom adapter classes or provider loaders into the built-in list. See [Using another release host](other-hosts.md).
 
-`json-manifest.php` is a symbol-free root factory (declaring zero classes, interfaces, traits, enums, constants, or named functions) that is loaded only when a consumer calls `json_manifest()`. IDE/PHPStan type stubs live in `stubs/` and are never loaded at runtime.
+`json-manifest.php` declares no classes, interfaces, traits, enums, constants, or named functions, and is loaded only when a consumer calls `json_manifest()`. That keeps it out of memory on sites that don't use it and avoids name collisions across bundled copies. Editor and PHPStan stubs live in `stubs/` and are never loaded at runtime.
 
 GitHub Releases is currently the only built-in provider. Provider-specific code owns GitHub repository identity, credentials, HTTP classification, release/asset identity, redirect rules and acquisition behaviour. The rest of the lifecycle consumes the provider-neutral `ReleaseAdapter` contract.
 
@@ -102,18 +102,73 @@ Different package versions are therefore expected to coexist. A newer copy can b
 
 This mechanism lets downstream plugins/themes update the dependency independently while preventing separate bundled versions from competing for WordPress lifecycle authority.
 
-### 1.x frozen ABI boundaries and prefix-safe coexistence
+### What stays fixed across 1.x and how prefixed copies stay separate
 
-The `1.x` line freezes six wire and runtime boundaries at `runtime_protocol` `15` so independent `1.x` copies coexist safely across upgrades and downgrades:
+Because different plugins on one site can bundle different `1.x` versions of this library, an older plugin's copy has to work with a newer selected copy, and a newer plugin's copy has to work with an older selected copy. For all of `1.x`, `runtime_protocol` stays at `15` and these six contracts stay backwards-compatible:
 
-1. **Bootstrap & manifest:** `bootstrap.php` entrypoint and `runtime-copy.json` (`package_revision`, `package_version`, `php_floor`, `runtime_file`, `runtime_protocol: 15`, `wordpress_floor`). When present in a bundled copy, `json-manifest.php` must be a non-symlink regular file; calling `json_manifest()` fails closed if `json-manifest.php` is absent or symlinked.
-2. **Broker global & ABI:** The request-local broker global and `RequestBroker`'s frozen 10-method public ABI (`protocol_version`, `register_candidate`, `activate`, `register_target`, `release_source`, `has_registered_target`, `target_status`, `target_diagnostics`, `refresh_target`, `diagnostics`). Unprefixed copies share `$GLOBALS['ran_wp_release_updater_v1_broker']`; Strauss/PHP-Scoper namespace-prefixed copies automatically bind a prefix-scoped key `$GLOBALS['ran_wp_release_updater_v1_broker_' . hash('sha256', RequestBroker::class)]` and never unset another class family's broker.
-3. **Selected-root handoff:** `runtime.php` receiving the broker's selected state and failure observer and returning the `boot` / `register_target` / `release_source` handoff object.
-4. **Registrar & handles:** Unified `plugin()`, `theme()`, and `releases()` signatures (required target arguments first, trailing optional `?string $provider = null`), `with_source()`, `json_manifest()`, `with_release_source()`, `with_allow_mutable_automatic_updates()`, `with_operation_guard()`, `with_native_mutation_callbacks()`, `with_descriptor_admission()`, `has_registered_target()`, and `diagnostics()`, plus the `TargetHandle` and `ReleaseSourceHandle` methods.
-5. **WordPress hooks & control filters:** `update_plugins_<host>`, `update_themes_<host>`, and the `ran_wp_release_updater_*_v1` control and observation hooks.
-6. **Sealed value & cross-copy `src/` entrypoints:** `IdentityDescriptor`, `ProspectiveReleaseInspection`, `TemporaryArtifact` (`discard()`), `ReleaseRejection` (`valid_diagnostics()`), `ReleaseVersion` (`normalize()`, `normalize_header()`, `normalize_php_version()`), `CanonicalUpdateUri::canonicalize()`, `PackageDirectory::is_valid_name()`, `PluginFileIdentifier::is_valid()`, `ReleaseCustodyService` (`valid_etag()`, `valid_last_modified()`), `ReleaseDownloadTransport` (`classify_transport_error()`, `classify_rate_limit()` returning `'retry_after'`), and the closed `ReleaseFailure` code and fault-reason sets. Older `1.x` `bootstrap.php` and `json-manifest.php` copies invoke these static methods directly against a newer elected `1.x` copy, so their names, parameter lists, and return shapes remain backwards-compatible across `1.x`.
+| Boundary | What stays backwards-compatible across `1.x` |
+| --- | --- |
+| Bootstrap and manifest | `bootstrap.php`, `runtime-copy.json` (`package_revision`, `package_version`, `php_floor`, `runtime_file`, `runtime_protocol: 15`, `wordpress_floor`), and optional `json-manifest.php`. When `json-manifest.php` is present in a copy, it must be a regular file and not a symlink; calling `json_manifest()` refuses the declaration if `json-manifest.php` is missing or symlinked. |
+| Request broker | `RequestBroker`'s 10 public methods (`protocol_version`, `register_candidate`, `activate`, `register_target`, `release_source`, `has_registered_target`, `target_status`, `target_diagnostics`, `refresh_target`, `diagnostics`) and the broker global `$GLOBALS['ran_wp_release_updater_v1_broker']`. |
+| Selected-copy handoff | `runtime.php` receives the broker's selected state and failure observer and returns a handoff object with `boot`, `register_target`, and `release_source`. |
+| Registrar and handles | `plugin()`, `theme()`, and `releases()` keep their required target arguments first and optional `?string $provider = null` after them. The registrar keeps `with_source()`, `json_manifest()`, `with_release_source()`, `with_allow_mutable_automatic_updates()`, `with_operation_guard()`, `with_native_mutation_callbacks()`, `with_descriptor_admission()`, `has_registered_target()`, and `diagnostics()`, plus the `TargetHandle` (`register()`, `status()`, `diagnostics()`, `refresh()`) and `ReleaseSourceHandle` (`list()`, `inspect()`, `acquire()`) methods. |
+| WordPress hooks and control filters | `update_plugins_<host>`, `update_themes_<host>`, and the `ran_wp_release_updater_*_v1` control and observation hooks. |
+| Cross-copy `src/` classes and helpers | Older `1.x` `bootstrap.php` and `json-manifest.php` files call these symbols directly against whichever `1.x` copy was selected, so their names, parameter lists, and return shapes stay backwards-compatible: `IdentityDescriptor`, `ProspectiveReleaseInspection`, `TemporaryArtifact::discard()`, `ReleaseRejection::valid_diagnostics()`, `ReleaseVersion` (`normalize()`, `normalize_header()`, `normalize_php_version()`), `CanonicalUpdateUri::canonicalize()`, `PackageDirectory::is_valid_name()`, `PluginFileIdentifier::is_valid()`, `ReleaseCustodyService` (`valid_etag()`, `valid_last_modified()`), `ReleaseDownloadTransport` (`classify_transport_error()`, `classify_rate_limit()` returning `'retry_after'`), and the closed `ReleaseFailure` code and fault-reason sets. |
 
-Any future breaking major line (`2.x`) will live in an isolated `RAN\WPReleaseUpdater\V2\*` namespace with its own `$GLOBALS['ran_wp_release_updater_v2_broker']` global so `1.x` and `2.x` bundled copies coexist in the same WordPress request without conflict.
+Some plugins are built with a tool such as Strauss or PHP-Scoper, which renames a library's PHP namespace so it can't clash with another plugin's copy. A copy renamed this way is called *prefixed*. It keeps its broker under its own global, `$GLOBALS['ran_wp_release_updater_v1_broker_' . hash('sha256', RequestBroker::class)]`, and never removes another copy's.
+
+A future major version with breaking changes is meant to use its own namespace, such as `RAN\WPReleaseUpdater\V2\*`, and its own broker global, so both major versions can run on one site.
+
+## Security when plugins share a copy
+
+If one plugin on a site has a bad copy of this library, or its release host is compromised, what happens to the other plugins? This section answers that, including what the library doesn't protect against.
+
+### How a copy is chosen
+
+- **Only local files count.** Each active plugin or theme that loads `bootstrap.php` offers the `runtime-copy.json` in its own folder, before `after_setup_theme` finishes. Nothing from a release host takes part.
+- **The highest version that suits the site wins.** The choice depends on the site's PHP and WordPress versions. An inactive plugin's copy takes no part.
+- **Symlinks are refused.** So is anything else that isn't a regular file, for each file the choice depends on.
+
+### What a newer copy fixes
+
+When one active plugin brings a newer copy with a fix, every plugin with an unprefixed copy uses it from the next request. That covers downloading the ZIP, checking it, and everything else that `runtime.php` loads.
+
+These files aren't replaced by another plugin's newer copy:
+
+| File | Whose copy runs | What it does |
+| --- | --- | --- |
+| `bootstrap.php` | Each plugin's own | Takes your settings and passes them to the chosen copy. |
+| `json-manifest.php` | Each plugin's own, if it calls `json_manifest()` | Fetches and reads the manifest, and sends your token. |
+| `RequestBroker`, `RuntimeCopySelector`, `RequestProtocolValidator`, and `SelectedRuntimeState` in `src/Runtime/` | The first valid copy to load | Choose which copy runs. They make no network requests, open no ZIPs, and write nothing to the database. |
+
+A fix to `bootstrap.php` or `json-manifest.php` reaches a plugin only when that plugin updates its own copy.
+
+### When the newest copy has a bug
+
+Sharing works both ways. A bug in the newest copy affects every plugin that shares it, until an active plugin brings a higher version with the fix.
+
+**If the newest copy can't load, no plugin that shares it gets updates through this library.** The same happens when two copies claim the same highest version but have a different `package_revision`. An older copy isn't used instead, so a broken copy can't quietly move the site back to an older version.
+
+The plugins themselves keep running, because the updater catches the error. The exceptions are a PHP error that can't be caught, and a `ran_wp_release_updater_runtime_failed_v1` listener that throws. The fix has to be installed another way, such as uploading the fixed plugin's ZIP.
+
+### When a release host is compromised
+
+The damage is limited to the packages that use that host. Each registered plugin or theme accepts updates only for itself, and every release is checked against its `repository_id`, `Update URI`, installed folder, main file or `style.css`, name, and, for a child theme, `Template`.
+
+Those checks confirm that a release belongs to the package. They don't show that its code is safe. Once installed, a malicious update can do anything other PHP on the site can do, including to other plugins. That's true of any WordPress update.
+
+### What isn't checked
+
+- **The version is a claim.** `package_version` and `package_revision` come from each copy's own `runtime-copy.json`. They aren't compared with the PHP files on each request, so an altered copy that claims the highest version is used.
+- **Active plugins are trusted.** A plugin that's already running can change files, the database, or this choice. No PHP library can prevent that.
+
+### Prefixed copies
+
+A prefixed copy is chosen and run separately. A bug in another plugin's copy doesn't affect it, and neither does a fix.
+
+### Keep your own copy up to date
+
+Don't rely on another plugin to bring a newer one. Yours may be the only active plugin that bundles the library, and your `bootstrap.php` and `json-manifest.php` are never replaced.
 
 ## `rocketsarenostalgic/updater-support`
 

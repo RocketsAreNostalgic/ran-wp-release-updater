@@ -31,16 +31,16 @@ Found in `$handle->status()['code']`, `$handle->diagnostics()`, and `$registrar-
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `declaration_invalid` | Invalid target arguments, guards, mutation callback pair, `canonical_update_uri`, or custom `source`. | Check argument types, pair `begin`/`complete` with `with_operation_guard()`, and verify `with_release_source()` inputs. |
+| `declaration_invalid` | Invalid target arguments, guards, mutation callback pair, `canonical_update_uri`, or custom `source`. | Check argument types, pair `begin`/`complete` with `with_operation_guard()`, and verify `json_manifest()`, `with_source()`, or `with_release_source()` inputs. |
 | `provider_code_invalid` | `provider` isn't a valid lowercase identifier (`a–z`, `0–9`, `_`, `-`, max 32 chars). | Pass `'github'` or a valid lowercase code. |
 | `repository_locator_invalid` | `repository` is empty, over 512 bytes, has whitespace/control chars, or invalid format. | Fix `repository` (and `canonical_update_uri` if using a custom host). |
 | `repository_identity_invalid` | `repository_id` is empty, over 191 bytes, or has whitespace/control chars. | Pass a valid stable ID string. |
 | `release_channel_invalid` | `channel` isn't `'stable'` or `'prerelease'`. | Pass `'stable'` or `'prerelease'`. |
 | `update_policy_invalid` | `update_policy` isn't `'manual'`, `'automatic'`, `'forced-off'`, or `'disabled'`. | Pass one of the four policy names. |
-| `credential_resolver_invalid` | `credentials` isn't callable, or was passed alongside `with_release_source()`. | Pass a callable or `null` (must be `null` with a custom source). |
+| `credential_resolver_invalid` | `credentials` isn't callable, or was passed alongside `json_manifest()`, `with_source()`, or `with_release_source()`. | Pass a callable or `null` (must be `null` with `json_manifest()`, `with_source()`, or `with_release_source()`). |
 | `maximum_artifact_bytes_invalid` | `maximum_artifact_bytes` isn't a positive integer. | Pass a positive byte integer. |
-| `unsupported_provider` | Unknown `provider` without `with_release_source()`. | Use `'github'` or bind a source with `with_release_source()`. |
-| `target_declaration_conflict` | Same package registered twice with different settings, `Update URI`, or closures. | Align both registrations and reuse identical closure references. |
+| `unsupported_provider` | Unknown `provider` without `json_manifest()`, `with_source()`, or `with_release_source()`. | Use `'github'`, or bind a source with `json_manifest()`, `with_source()`, or `with_release_source()`. |
+| `target_declaration_conflict` | Same package registered twice with different settings, `Update URI`, source object, or closures. | Align both registrations and reuse the same source object or closure references. |
 
 ### Installed package location and header failures
 
@@ -203,7 +203,7 @@ Success codes: `releases_listed`, `releases_not_modified`, `release_inspected`, 
 | `invalid_release` | Invalid `release_id`, `expected_tag`, or malformed non-null `expected_fingerprint`. | Pass valid values from `list()` / `inspect()`, or `null` for one-shot acquire. |
 | `runtime_not_ready` | Called before `after_setup_theme` finished. | Call operations on `init` or later. |
 | `runtime_unavailable` | Runtime is inactive, displaced, or hit an unexpected error, or `operation_guard` refused. | Try once more. If it fails again, stop for this request. |
-| `unsupported_provider` | Unknown `provider` without `with_release_source()`. | Use `'github'` or bind a custom source. |
+| `unsupported_provider` | Unknown `provider` without `json_manifest()`, `with_source()`, or `with_release_source()`. | Use `'github'`, or bind a source with `json_manifest()`, `with_source()`, or `with_release_source()`. |
 | `filesystem_unsupported` | `inspect()` or `acquire()` called without `direct` filesystem access. | Requires `direct` filesystem method. |
 | `credential_unavailable` | `credentials` callback or `download.authorize` threw or returned invalid headers/token. | Fix credential callback or token format. |
 | `repository_access_unavailable` | Release host returned HTTP `401`, `403`, or `404` on repository access. | Verify token scopes and repository access. |
@@ -266,9 +266,9 @@ Found in `fault['reason']` on `check_completed_v1` and `operation_failed_v1`:
 
 | Category | Reasons | What to do |
 | --- | --- | --- |
-| Transport & redirects | `http_timeout`, `dns_failed`, `tls_failed`, `transport_other`, `redirect_blocked`, `signed_url_expired` | Check connectivity, TLS certs, allowed origins, redirect count (<=5), and signed URL TTL. |
+| Transport & redirects | `http_timeout`, `dns_failed`, `tls_failed`, `transport_other`, `redirect_blocked`, `signed_url_expired` | Check connectivity, TLS certs, allowed origins, redirect count (<=5 for downloads; JSON manifests don't follow redirects and block URLs rejected by `wp_http_validate_url()`), and signed URL TTL. |
 | HTTP & rate limits | `http_401`, `http_403`, `http_404`, `http_422`, `http_5xx`, `plan_feature_unavailable`, `rate_limited`, `rate_limited_secondary` | Check credentials, repository access, host plan, and `retry_after` / `reset_at`. |
-| Credentials & responses | `credential_resolver_failed`, `credential_format_invalid`, `response_invalid`, `repository_identity_changed` | Fix credential callback, host JSON response, or repository ID binding. |
+| Credentials & responses | `credential_resolver_failed`, `credential_format_invalid`, `response_invalid`, `response_too_large`, `repository_identity_changed` | Fix credential callback, host JSON response (JSON manifests are capped at 1 MiB), or repository ID binding. |
 | Runtime & listing states | `runtime_unavailable`, `operation_failed`, `search_exhausted`, `not_modified` | Inspect runtime state, pagination limits, or conditional cache hit. |
 
 ### Artifact exception codes
