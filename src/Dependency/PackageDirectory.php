@@ -12,14 +12,8 @@ final class PackageDirectory {
 
 	/** Folder admission only: preserve case and compare admitted names exactly. */
 	public static function is_valid_name( string $value ): bool {
-		if ( 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,190}\z/D', $value ) ) {
-			return false;
-		}
-		if ( str_ends_with( $value, '.' ) ) {
-			return false;
-		}
-
-		return 0 === preg_match( '/\A(?:con|prn|aux|nul|(?:com|lpt)[1-9])(?:\.|\z)/iD', $value );
+		return 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,190}\z/D', $value )
+			&& null === ArchiveSafety::component_failure( $value );
 	}
 
 	/** Derive from a consumer-validated WordPress identifier, retaining installed case. */
@@ -111,7 +105,7 @@ final class PackageDirectory {
 
 	/**
 	 * Case-insensitive filesystem key: ASCII A-Z folded to a-z, every other byte unchanged.
-	 * Bind it against LOWER(column) in SQL; see the README for that form's collation precondition.
+	 * Bind it against LOWER(column) in SQL; see docs/package-folders.md for the collation it needs.
 	 */
 	public static function collision_key( string $name ): string {
 		return strtolower( $name );

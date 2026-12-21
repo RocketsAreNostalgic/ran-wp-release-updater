@@ -60,9 +60,6 @@ final class WordPressHeaders {
 	 */
 	public static function parse( string $contents, array $labels ): array {
 		$contents = substr( $contents, 0, self::MAX_BYTES );
-		if ( "\xef\xbb\xbf" === substr( $contents, 0, 3 ) ) {
-			$contents = substr( $contents, 3 );
-		}
 		$contents = str_replace( array( "\r\n", "\r" ), "\n", $contents );
 
 		$headers = array();

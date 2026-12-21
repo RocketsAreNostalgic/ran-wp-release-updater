@@ -31,6 +31,13 @@ final class RepositoryRelativePath {
 		if ( 0 !== preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
 			throw self::invalid( 'path_control_character' );
 		}
+		$unicode_control = preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $value );
+		if ( 1 === $unicode_control ) {
+			throw self::invalid( 'path_control_character' );
+		}
+		if ( false === $unicode_control ) {
+			throw self::invalid( 'path_unsafe_character' );
+		}
 
 		$value = trim( $value );
 
@@ -53,17 +60,16 @@ final class RepositoryRelativePath {
 
 		$segments = explode( '/', $value );
 		foreach ( $segments as $index => $segment ) {
-			if ( '' === $segment ) {
-				throw self::invalid( 'path_empty_component' );
-			}
-			if ( '.' === $segment || '..' === $segment ) {
-				throw self::invalid( 'path_dot_segment' );
-			}
-			if ( strlen( $segment ) > self::MAX_COMPONENT_BYTES ) {
-				throw self::invalid( 'component_too_long' );
+			$component_failure = ArchiveSafety::component_failure( $segment );
+			if ( null !== $component_failure ) {
+				throw self::invalid( $component_failure );
 			}
 
 			self::assert_decoded_segment_is_safe( $segment, 0 === $index );
+
+			if ( 0 !== preg_match( '/[:<>"|?*]/', $segment ) ) {
+				throw self::invalid( 'path_unsafe_character' );
+			}
 		}
 
 		return implode( '/', $segments );
@@ -92,6 +98,13 @@ final class RepositoryRelativePath {
 			}
 			if ( 0 !== preg_match( '/[\x00-\x1F\x7F]/', $decoded ) ) {
 				throw self::invalid( 'path_encoded_control_character' );
+			}
+			$decoded_unicode = preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $decoded );
+			if ( 1 === $decoded_unicode ) {
+				throw self::invalid( 'path_encoded_control_character' );
+			}
+			if ( false === $decoded_unicode ) {
+				throw self::invalid( 'path_unsafe_character' );
 			}
 		}
 

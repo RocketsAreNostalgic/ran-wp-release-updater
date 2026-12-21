@@ -101,7 +101,8 @@ final class NeutralKernelBoundaryTest extends TestCase {
 			'RAN\\WPReleaseUpdater\\V1\\Archive\\PackageIdentityValidator',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\WordPressUpdaterLock',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeFailureCatalog',
-			'RAN\\WPReleaseUpdater\\V1\\WordPress\\UpdateTransientMetadataCache',
+			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeTargetValidator',
+			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeOfferProjection',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyService',
@@ -116,11 +117,11 @@ final class NeutralKernelBoundaryTest extends TestCase {
 		}
 		$native_reflection = new \ReflectionClass( 'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' );
 		self::assertSame(
-			\RAN\WPReleaseUpdater\V1\WordPress\UpdateTransientMetadataCache::LEGACY_TOKEN_PREFIX,
+			\RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::LEGACY_TOKEN_PREFIX,
 			$native_reflection->getConstant( 'LEGACY_TOKEN_PREFIX' )
 		);
 		self::assertSame(
-			\RAN\WPReleaseUpdater\V1\WordPress\UpdateTransientMetadataCache::METADATA_TOKEN_PREFIX,
+			\RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::METADATA_TOKEN_PREFIX,
 			$native_reflection->getConstant( 'METADATA_TOKEN_PREFIX' )
 		);
 	}

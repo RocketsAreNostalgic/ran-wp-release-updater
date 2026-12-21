@@ -20,6 +20,7 @@ final class InvalidRepositoryPathException extends InvalidArgumentException {
 	public const REASONS = array(
 		'path_too_long',
 		'path_control_character',
+		'path_unsafe_character',
 		'path_empty',
 		'path_absolute',
 		'path_backslash',
@@ -27,6 +28,8 @@ final class InvalidRepositoryPathException extends InvalidArgumentException {
 		'path_empty_component',
 		'path_dot_segment',
 		'component_too_long',
+		'component_trailing_dot_or_space',
+		'component_reserved_name',
 		'path_encoded_traversal',
 		'path_encoded_drive_letter',
 		'path_encoded_control_character',
