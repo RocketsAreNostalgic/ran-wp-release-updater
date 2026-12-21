@@ -186,8 +186,8 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			self::assertIsString( $mutation );
 			self::assertTrue( $this->has_weakened_standard( $mutation ), $ref );
 		}
-		$source   = '<?php function ran_wp_release_updater_probe( string $message ): void { json_encode( array() ); parse_url( "https://example.test/" ); echo $message; }';
-		$expected = array( 'WordPress.WP.AlternativeFunctions.json_encode_json_encode', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', 'WordPress.Security.EscapeOutput.OutputNotEscaped' );
+		$source   = '<?php function ran_wp_release_updater_probe( string $message ): void { json_encode( array() ); parse_url( "https://example.test/" ); throw new RuntimeException( $message ); }';
+		$expected = array( 'WordPress.WP.AlternativeFunctions.json_encode_json_encode', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', 'WordPress.Security.EscapeOutput.ExceptionNotEscaped' );
 		$actual   = $this->inspect_standard( $source );
 		foreach ( array( 'phpcs:disable', 'PHPCS:DISABLE', 'phpcs:ignore WordPress', 'phpcs:ignoreFileSuffix', '@codingStandardsIgnoreStart' ) as $directive ) {
 			$annotated = str_replace( '<?php', "<?php\n// " . $directive . "\n", $source );
@@ -206,7 +206,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		$this->write_fixture( 'standards/exit.xml', $exit_mutation );
 		$exit_result = $this->run_command( array( PHP_BINARY, $root . '/vendor/bin/phpcs', '--standard=' . $this->fixture . '/standards/exit.xml', '--report=json', '--no-colors', '--parallel=1', '-q', $this->fixture . '/standards/exit.php' ), $root );
 		self::assertSame( 0, $exit_result['exit'], 'Rejected exit configuration really makes diagnostic-bearing source green.' );
-		self::assertStringContainsString( 'WordPress.Security.EscapeOutput.OutputNotEscaped', $exit_result['output'] );
+		self::assertStringContainsString( 'WordPress.Security.EscapeOutput.ExceptionNotEscaped', $exit_result['output'] );
 		foreach ( $expected as $diagnostic ) {
 			self::assertContains( $diagnostic, $actual );
 			foreach ( array( 0, 1, 4 ) as $severity ) {
@@ -232,14 +232,14 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		$root  = dirname( __DIR__, 2 );
 		$paths = array( 'src/Dependency/ArchiveSafety.php', 'new-root/src/Dependency/ArchiveSafety.php', 'src/Dependency/ArchiveSafety.php-extra.php', 'src/Dependency/ArchiveSafetyXphp.php' );
 		foreach ( $paths as $path ) {
-			$this->write_fixture( $path, '<?php echo $message;' );
+			$this->write_fixture( $path, '<?php throw new \RuntimeException( $message );' );
 		}
 		$result = $this->run_command( array( PHP_BINARY, $root . '/vendor/bin/phpcs', '--standard=' . $root . '/.phpcs.xml', '--report=json', '--no-colors', '--parallel=1', '-q', $this->fixture ), $root );
 		$report = json_decode( $result['output'], true, 512, JSON_THROW_ON_ERROR );
 		self::assertArrayNotHasKey( ltrim( $this->fixture . '/' . $paths[0], '/' ), $report['files'] );
 		foreach ( array_slice( $paths, 1 ) as $path ) {
 			self::assertArrayHasKey( ltrim( $this->fixture . '/' . $path, '/' ), $report['files'] );
-			self::assertContains( 'WordPress.Security.EscapeOutput.OutputNotEscaped', array_column( $report['files'][ ltrim( $this->fixture . '/' . $path, '/' ) ]['messages'], 'source' ) );
+			self::assertContains( 'WordPress.Security.EscapeOutput.ExceptionNotEscaped', array_column( $report['files'][ ltrim( $this->fixture . '/' . $path, '/' ) ]['messages'], 'source' ) );
 		}
 	}
 
@@ -336,7 +336,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 	public function test_real_occurrence_exceptions_leave_immediate_neighbors_checked(): void {
 		foreach ( array(
 			array( 'tests/Integration/wordpress-integration.php', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound', '$unrelated_new_global = true;' ),
-			array( 'scripts/lint-php.php', 'WordPress.Security.EscapeOutput.OutputNotEscaped', 'echo $unreviewed_output;' ),
+			array( 'src/Provider/GitHub/GitHubReleaseSource.php', 'WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'throw new \\RuntimeException( $unreviewed_message );' ),
 			array( 'src/WordPress/UpdateTransientMetadataCache.php', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode', 'json_encode( array() );' ),
 			array( 'bootstrap.php', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', 'parse_url( "https://example.test/" );' ),
 			array( 'src/WordPress/WordPressUpdaterLock.php', 'WordPress.DB.PreparedSQL.NotPrepared', '$wpdb->query( $unprepared_sql );' ),
