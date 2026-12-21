@@ -31,7 +31,7 @@ final class RequestBroker {
 	private bool $activation_attempted = false;
 	private string $state              = 'collecting';
 	private int $next_submission_id    = 1;
-	/** @var array<int,array{declaration:array<string,mixed>,accepted?:bool,key?:string,handle?:object,terminal_code?:string}> */
+	/** @var array<int,array{declaration:array<string,mixed>,accepted?:bool,key?:string,handle?:object,terminal_code?:string,fault_code?:string,fault_reason?:string,last_status?:array<string,mixed>}> */
 	private array $submissions         = array();
 	private ?object $handoff           = null;
 	private ?string $selected_root     = null;
@@ -217,48 +217,74 @@ final class RequestBroker {
 	/** @return array<string,mixed> */
 	public function target_status( int $submission_id ): array {
 		$this->protocol_live();
-		$item = $this->submissions[ $submission_id ] ?? null;
-		if ( null === $item ) {
+		if ( ! isset( $this->submissions[ $submission_id ] ) ) {
 			return $this->status( 'inactive', false, 'declaration_invalid' );
 		}
-		if ( isset( $item['terminal_code'] ) || null !== $this->terminal_code ) {
-			$code   = 'protocol_conflict_inactive' === $this->terminal_code ? 'protocol_conflict_inactive' : ( $item['terminal_code'] ?? $this->terminal_code ?? 'runtime_handoff_invalid' );
-			$live   = isset( $item['handle'] ) && is_object( $item['handle'] ) ? $this->call( $item['handle'], 'status' ) : null;
-			$native = is_array( $live ) && is_array( $live['native'] ?? null ) ? $live['native'] : null;
-			if ( is_array( $native ) ) {
-				$native['offered_release_identity'] = null;
-				$native['offered_version']          = null;
-				$native['last_native_outcome']      = null;
-			}
-			return array(
-				'state'                => 'inactive',
-				'declaration_accepted' => ! isset( $item['terminal_code'] ) && false !== ( $item['accepted'] ?? true ),
-				'hooks_registered'     => is_array( $live ) && true === ( $live['hooks_registered'] ?? null ),
-				'code'                 => $code,
-				'native'               => $native,
-			);
-		}
-		$live = isset( $item['handle'] ) && is_object( $item['handle'] ) ? $this->call( $item['handle'], 'status' ) : null;
-		return is_array( $live ) ? $live : $this->status( 'queued', true, 'target_queued' );
+		return $this->project_status( $submission_id );
 	}
 
 	/** @return array<string,mixed> */
 	public function target_diagnostics( int $submission_id ): array {
 		$this->protocol_live();
-		$item   = $this->submissions[ $submission_id ] ?? null;
-		$status = $this->target_status( $submission_id );
-		$live   = is_array( $item ) && isset( $item['handle'] ) && is_object( $item['handle'] ) && 'inactive' !== $status['state']
-			? $this->call( $item['handle'], 'diagnostics' )
-			: null;
-		return is_array( $live ) ? $live : array(
-			'state'       => (string) $status['state'],
-			'diagnostics' => array( array( 'code' => (string) $status['code'] ) ),
-		);
+		if ( ! isset( $this->submissions[ $submission_id ] ) ) {
+			return array(
+				'state'       => 'inactive',
+				'diagnostics' => array( array( 'code' => 'declaration_invalid' ) ),
+			);
+		}
+		$status = $this->project_status( $submission_id );
+		$item   = $this->submissions[ $submission_id ];
+		if ( ! isset( $item['handle'] ) || ! is_object( $item['handle'] ) || 'inactive' === $status['state'] ) {
+			return $this->inactive_diagnostics( $submission_id );
+		}
+		try {
+			$live = $this->call( $item['handle'], 'diagnostics' );
+		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
+			if ( $this->protocol_live() ) {
+				$this->contain_target_failure( $submission_id, 'target_diagnostics', 'target_diagnostics_threw', $error );
+			}
+			return $this->inactive_diagnostics( $submission_id );
+		}
+		if ( $this->broker_inactive() ) {
+			return $this->inactive_diagnostics( $submission_id );
+		}
+		if ( ! is_array( $live ) || ! is_string( $live['state'] ?? null ) || ! is_array( $live['diagnostics'] ?? null ) ) {
+			$this->contain_target_failure( $submission_id, 'target_diagnostics', 'target_diagnostics_invalid' );
+			return $this->inactive_diagnostics( $submission_id );
+		}
+		return $live;
 	}
 
 	public function refresh_target( int $submission_id ): bool {
-		$handle = $this->protocol_live() && 'active' === $this->state ? ( $this->submissions[ $submission_id ]['handle'] ?? null ) : null;
-		return is_object( $handle ) && (bool) $this->call( $handle, 'refresh' );
+		if ( ! $this->protocol_live() || ! isset( $this->submissions[ $submission_id ] ) || 'active' !== $this->project_status( $submission_id )['state'] ) {
+			return false;
+		}
+		$handle = $this->submissions[ $submission_id ]['handle'] ?? null;
+		if ( ! is_object( $handle ) ) {
+			return false;
+		}
+		try {
+			$refreshed = $this->call( $handle, 'refresh' );
+		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
+			if ( $this->protocol_live() ) {
+				$this->contain_target_failure( $submission_id, 'target_refresh', 'target_refresh_threw', $error );
+			}
+			return false;
+		}
+		if ( $this->broker_inactive() ) {
+			return false;
+		}
+		if ( ! is_bool( $refreshed ) ) {
+			$this->contain_target_failure( $submission_id, 'target_refresh', 'target_refresh_invalid' );
+			return false;
+		}
+		return $refreshed;
 	}
 
 	public function has_registered_target( string $target_type, string $installed_package_identity ): bool {
@@ -335,7 +361,13 @@ final class RequestBroker {
 				: fn ( string $s, string $c, string $r, ?string $d = null, ?string $t = null, ?int $i = null, ?string $sl = null, ?string $v = null ): null => $this->emit_failure( $s, $c, $r, $d, $t, $i, $sl ?? RequestProtocolValidator::copy_slug_from_path( $this->selected_root ), $v ?? $this->selected_copy_ver );
 			$handoff = require $entrypoint;
 		} catch ( Throwable $error ) {
-			$reason = $error instanceof \ParseError ? 'runtime_parse_error' : ( $error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' );
+			if ( $error instanceof \RuntimeException && 101 === $error->getCode() ) {
+				$reason = 'symlink_in_runtime';
+			} elseif ( $error instanceof \RuntimeException && 102 === $error->getCode() ) {
+				$reason = 'candidate_unreadable';
+			} else {
+				$reason = $error instanceof \ParseError ? 'runtime_parse_error' : ( $error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' );
+			}
 			return $this->disable( 'runtime_load_failed', 'runtime_load', $reason, RequestProtocolValidator::screen_exception_class( $error ) );
 		}
 		if ( ! is_object( $handoff ) || ! is_callable( array( $handoff, 'boot' ) ) || ! is_callable( array( $handoff, 'register_target' ) ) || ! is_callable( array( $handoff, 'release_source' ) ) ) {
@@ -432,18 +464,47 @@ final class RequestBroker {
 				return $fail( 'manifest_version_invalid', $field );
 			}
 		}
-		$runtime = $root . DIRECTORY_SEPARATOR . 'runtime.php';
-		$real    = realpath( $runtime );
-		if ( is_link( $runtime ) || ( false !== $real && $real !== $runtime ) ) {
-			return $fail( 'symlink_in_runtime' );
+		foreach ( array( 'src', 'src' . DIRECTORY_SEPARATOR . 'Runtime' ) as $rel_dir ) {
+			$dir = $root . DIRECTORY_SEPARATOR . $rel_dir;
+			if ( is_link( $dir ) ) {
+				return $fail( 'symlink_in_runtime' );
+			}
+			if ( ! is_dir( $dir ) ) {
+				return $fail( 'candidate_files_missing' );
+			}
+			if ( realpath( $dir ) !== $dir ) {
+				return $fail( 'symlink_in_runtime' );
+			}
 		}
-		if ( ! is_file( $runtime ) || false === $real ) {
-			return $fail( 'candidate_files_missing' );
+		$required_files = array(
+			'bootstrap.php',
+			'runtime.php',
+			'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'RequestBroker.php',
+			'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'RequestProtocolValidator.php',
+			'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'SelectedRuntimeState.php',
+		);
+		$manifest_path  = $root . DIRECTORY_SEPARATOR . 'json-manifest.php';
+		if ( file_exists( $manifest_path ) || is_link( $manifest_path ) ) {
+			$required_files[] = 'json-manifest.php';
+		}
+		$real_runtime = null;
+		foreach ( $required_files as $rel_file ) {
+			$candidate_file = $root . DIRECTORY_SEPARATOR . $rel_file;
+			$resolved_file  = realpath( $candidate_file );
+			if ( is_link( $candidate_file ) || ( false !== $resolved_file && $resolved_file !== $candidate_file ) ) {
+				return $fail( 'symlink_in_runtime' );
+			}
+			if ( ! is_file( $candidate_file ) || false === $resolved_file ) {
+				return $fail( 'candidate_files_missing' );
+			}
+			if ( 'runtime.php' === $rel_file ) {
+				$real_runtime = $resolved_file;
+			}
 		}
 		return array(
 			'package_version' => $facts['package_version'],
 			'php_floor'       => $facts['php_floor'],
-			'runtime_file'    => $real,
+			'runtime_file'    => $real_runtime,
 			'source_root'     => $root,
 			'wordpress_floor' => $facts['wordpress_floor'],
 		);
@@ -487,16 +548,43 @@ final class RequestBroker {
 
 	/** @return array{accepted:bool,submission_id:int,code:string} */
 	private function register_live_target( int $id ): array {
-		$item = is_object( $this->handoff )
-			? $this->call(
+		if ( ! is_object( $this->handoff ) ) {
+			$this->submissions[ $id ]['accepted'] = false;
+			$this->disable( 'runtime_handoff_invalid', 'runtime_handoff', 'target_result_invalid' );
+			return array(
+				'accepted'      => false,
+				'submission_id' => $id,
+				'code'          => 'runtime_handoff_invalid',
+			);
+		}
+		try {
+			$item = $this->call(
 				$this->handoff,
 				'register_target',
 				array(
 					'submission_id' => $id,
 					'declaration'   => $this->submissions[ $id ]['declaration'],
 				)
-			)
-			: null;
+			);
+		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
+			if ( $this->broker_inactive() ) {
+				$this->submissions[ $id ]['accepted'] = false;
+				return array(
+					'accepted'      => false,
+					'submission_id' => $id,
+					'code'          => $this->terminal_code ?? 'protocol_conflict_inactive',
+				);
+			}
+			$this->contain_target_failure( $id, 'target_registration', 'target_registration_threw', $error, false );
+			return array(
+				'accepted'      => false,
+				'submission_id' => $id,
+				'code'          => 'runtime_handoff_invalid',
+			);
+		}
 		if ( ! is_array( $item ) || ! $this->apply_composition( $id, $item ) ) {
 			$this->submissions[ $id ]['accepted'] = false;
 			$this->disable( 'runtime_handoff_invalid', 'runtime_handoff', 'target_result_invalid' );
@@ -504,6 +592,14 @@ final class RequestBroker {
 				'accepted'      => false,
 				'submission_id' => $id,
 				'code'          => 'runtime_handoff_invalid',
+			);
+		}
+		$fault_code = $this->submissions[ $id ]['fault_code'] ?? null;
+		if ( null !== $fault_code ) {
+			return array(
+				'accepted'      => false,
+				'submission_id' => $id,
+				'code'          => $fault_code,
 			);
 		}
 		$code = (string) $item['code'];
@@ -529,13 +625,142 @@ final class RequestBroker {
 		if ( true !== $result['accepted'] || ! is_string( $key ) || ! is_object( $handle ) ) {
 			return false;
 		}
+		$fault_code   = null;
+		$fault_reason = null;
+		if ( 'target_duplicate' === $result['code'] ) {
+			foreach ( $this->submissions as $existing ) {
+				if ( ( $existing['key'] ?? null ) === $key && isset( $existing['fault_code'] ) ) {
+					$fault_code   = $existing['fault_code'];
+					$fault_reason = $existing['fault_reason'] ?? $existing['fault_code'];
+					break;
+				}
+			}
+		} else {
+			$this->target_handles[ $key ] = $handle;
+		}
 		$this->submissions[ $expected_id ]['accepted'] = true;
 		$this->submissions[ $expected_id ]['handle']   = $handle;
 		$this->submissions[ $expected_id ]['key']      = $key;
-		if ( 'target_duplicate' !== $result['code'] ) {
-			$this->target_handles[ $key ] = $handle;
+		if ( null !== $fault_code && null !== $fault_reason ) {
+			$this->submissions[ $expected_id ]['fault_code']   = $fault_code;
+			$this->submissions[ $expected_id ]['fault_reason'] = $fault_reason;
 		}
 		return true;
+	}
+
+	/** @return array<string,mixed> */
+	private function project_status( int $submission_id ): array {
+		$item = $this->submissions[ $submission_id ];
+		if ( isset( $item['fault_code'] ) || isset( $item['terminal_code'] ) || null !== $this->terminal_code ) {
+			$last   = $this->last_native_status( $item );
+			$native = is_array( $last['native'] ?? null ) ? $last['native'] : null;
+			if ( is_array( $native ) ) {
+				$native['offered_release_identity'] = null;
+				$native['offered_version']          = null;
+				$native['last_native_outcome']      = null;
+			}
+			$accepted = isset( $item['terminal_code'] )
+				? false
+				: ( isset( $item['fault_code'] )
+					? true === ( $item['accepted'] ?? false )
+					: false !== ( $item['accepted'] ?? true ) );
+			$code     = 'protocol_conflict_inactive' === $this->terminal_code
+				? 'protocol_conflict_inactive'
+				: ( $item['fault_code'] ?? $item['terminal_code'] ?? $this->terminal_code ?? 'runtime_handoff_invalid' );
+			return array(
+				'state'                => 'inactive',
+				'declaration_accepted' => $accepted,
+				'hooks_registered'     => true === ( $last['hooks_registered'] ?? null ),
+				'code'                 => $code,
+				'native'               => $native,
+			);
+		}
+		if ( ! isset( $item['handle'] ) || ! is_object( $item['handle'] ) ) {
+			return $this->status( 'queued', true, 'target_queued' );
+		}
+		try {
+			$live = $this->call( $item['handle'], 'status' );
+		} catch ( Throwable $error ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+				throw $error;
+			}
+			if ( $this->protocol_live() ) {
+				$this->contain_target_failure( $submission_id, 'target_status', 'target_status_threw', $error );
+			}
+			return $this->project_status( $submission_id );
+		}
+		if ( $this->broker_inactive() ) {
+			return $this->project_status( $submission_id );
+		}
+		if ( ! is_array( $live ) || ! is_string( $live['state'] ?? null ) || ! is_string( $live['code'] ?? null ) || ! is_bool( $live['declaration_accepted'] ?? null ) || ! is_bool( $live['hooks_registered'] ?? null ) ) {
+			$this->contain_target_failure( $submission_id, 'target_status', 'target_status_invalid' );
+			return $this->project_status( $submission_id );
+		}
+		$this->submissions[ $submission_id ]['last_status'] = $live;
+		return $live;
+	}
+
+	/**
+	 * @param array<string,mixed> $item
+	 * @return array<string,mixed>
+	 */
+	private function last_native_status( array $item ): array {
+		if ( isset( $item['last_status'] ) && is_array( $item['last_status'] ) ) {
+			return $item['last_status'];
+		}
+		if ( isset( $item['fault_code'] ) || ! isset( $item['handle'] ) || ! is_object( $item['handle'] ) ) {
+			return array();
+		}
+		try {
+			$live = $this->call( $item['handle'], 'status' );
+			return is_array( $live ) ? $live : array();
+		} catch ( Throwable ) {
+			return array();
+		}
+	}
+
+	/** @return array{state:string,diagnostics:list<array{code:string}>} */
+	private function inactive_diagnostics( int $submission_id ): array {
+		$status  = $this->project_status( $submission_id );
+		$item    = $this->submissions[ $submission_id ] ?? array();
+		$entries = array( array( 'code' => (string) $status['code'] ) );
+		if ( 'protocol_conflict_inactive' !== $this->terminal_code && isset( $item['fault_reason'] ) && $item['fault_reason'] !== $status['code'] ) {
+			$entries[] = array( 'code' => $item['fault_reason'] );
+		}
+		return array(
+			'state'       => (string) $status['state'],
+			'diagnostics' => $entries,
+		);
+	}
+
+	private function contain_target_failure( int $submission_id, string $stage, string $reason, ?Throwable $error = null, ?bool $accepted = null ): void {
+		if ( $this->broker_inactive() || ! isset( $this->submissions[ $submission_id ] ) ) {
+			return;
+		}
+		$key = $this->submissions[ $submission_id ]['key'] ?? null;
+		foreach ( $this->submissions as $id => $entry ) {
+			if ( $id === $submission_id || ( is_string( $key ) && ( $entry['key'] ?? null ) === $key ) ) {
+				$entry['fault_code']   = 'runtime_handoff_invalid';
+				$entry['fault_reason'] = $reason;
+				if ( null !== $accepted && $id === $submission_id ) {
+					$entry['accepted'] = $accepted;
+				}
+				$this->submissions[ $id ] = $entry;
+			}
+		}
+		$declaration = $this->submissions[ $submission_id ]['declaration'];
+		$target_type = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
+		$detail      = null !== $error ? RequestProtocolValidator::screen_exception_class( $error ) : null;
+		if ( is_string( $key ) && null !== $this->selected_runtime_state && ! $this->selected_runtime_state->contain_target( $key ) ) {
+			$this->disable( 'runtime_handoff_invalid', $stage, $reason, $detail );
+			return;
+		}
+		$this->emit_failure( $stage, 'runtime_handoff_invalid', $reason, $detail, $target_type, $submission_id, RequestProtocolValidator::copy_slug_from_path( $this->selected_root ), $this->selected_copy_ver );
+	}
+
+	/** @phpstan-impure */
+	private function broker_inactive(): bool {
+		return ! $this->protocol_live() || null !== $this->terminal_code || in_array( $this->state, array( 'inactive', 'conflict' ), true );
 	}
 
 	/** @phpstan-impure */
@@ -593,11 +818,19 @@ final class RequestBroker {
 	}
 
 	private static function cmp( string $left, string $right ): int {
-		$l = explode( '-', explode( '+', ltrim( $left, 'v' ), 2 )[0], 2 );
-		$r = explode( '-', explode( '+', ltrim( $right, 'v' ), 2 )[0], 2 );
-		$c = version_compare( $l[0], $r[0] );
-		if ( 0 !== $c || ( ! isset( $l[1] ) && ! isset( $r[1] ) ) ) {
-			return $c;
+		$cmp_num = static fn ( string $a, string $b ): int => strlen( $a ) <=> strlen( $b ) ?: strcmp( $a, $b ); // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Exact unsigned decimal comparison without PHP_INT_MAX overflow.
+		$l       = explode( '-', explode( '+', ltrim( $left, 'v' ), 2 )[0], 2 );
+		$r       = explode( '-', explode( '+', ltrim( $right, 'v' ), 2 )[0], 2 );
+		$lc      = explode( '.', $l[0] );
+		$rc      = explode( '.', $r[0] );
+		for ( $i = 0; $i < 3; $i++ ) {
+			$c = $cmp_num( $lc[ $i ] ?? '0', $rc[ $i ] ?? '0' );
+			if ( 0 !== $c ) {
+				return $c;
+			}
+		}
+		if ( ! isset( $l[1] ) && ! isset( $r[1] ) ) {
+			return 0;
 		}
 		if ( ! isset( $l[1] ) || ! isset( $r[1] ) ) {
 			return isset( $l[1] ) ? -1 : 1;
@@ -613,7 +846,7 @@ final class RequestBroker {
 			}
 			$an = 1 === preg_match( '/\A[0-9]+\z/D', $a );
 			$bn = 1 === preg_match( '/\A[0-9]+\z/D', $rp[ $i ] );
-			return $an && $bn ? (int) $a <=> (int) $rp[ $i ] : ( $an ? -1 : ( $bn ? 1 : strcmp( $a, $rp[ $i ] ) ) );
+			return $an && $bn ? $cmp_num( $a, $rp[ $i ] ) : ( $an ? -1 : ( $bn ? 1 : strcmp( $a, $rp[ $i ] ) ) );
 		}
 		return count( $lp ) <=> count( $rp );
 	}

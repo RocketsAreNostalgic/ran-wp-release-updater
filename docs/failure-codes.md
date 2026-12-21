@@ -74,7 +74,7 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 | `late_candidate_rejected` | Another copy registered after runtime selection finished. | Load all bundled copies before `after_setup_theme`. |
 | `runtime_environment_invalid` | Current PHP or WordPress version or network ID couldn't be validated. | Check `$wp_version` and PHP runtime configuration. |
 | `runtime_selection_inactive` | No bundled copy matched this site's PHP/WordPress floor. | Update bundled copies so compatible versions ship together. |
-| `runtime_load_failed` | Selected `runtime.php` failed integrity checks, threw, or had a symbol conflict. | Reinstall cleanly without symlinks or preloaded conflicting copies. |
+| `runtime_load_failed` | Selected `runtime.php` failed integrity checks or threw while loading. | Reinstall cleanly without symlinks or damaged runtime files. |
 | `runtime_handoff_invalid` | Runtime handoff failed, or this target's handle faulted (contained to this target). | Listen to `ran_wp_release_updater_runtime_failed_v1` for the exact stage and reason. |
 | `protocol_conflict_inactive` | Incompatible copies of the library couldn't share the request broker, or the broker was replaced. | Update all plugins bundling the library to compatible versions. |
 | `target_composition_failed` | Target couldn't be composed (for example missing `$wpdb` or hooks, or invalid environment). | Check `ran_wp_release_updater_runtime_failed_v1` for the exact reason. |

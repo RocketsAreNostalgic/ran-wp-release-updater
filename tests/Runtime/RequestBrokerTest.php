@@ -473,11 +473,24 @@ PHP
 	}
 
 	public function test_incomplete_bootstrap_copy_fails_closed_without_fatal_error(): void {
-		foreach ( array( 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php', 'src/Runtime/RequestBroker.php' ) as $index => $missing_file ) {
+		$cases = array(
+			array( 'src/Runtime/RequestProtocolValidator.php', 'unlink', 'candidate_files_missing' ),
+			array( 'src/Runtime/SelectedRuntimeState.php', 'unlink', 'candidate_files_missing' ),
+			array( 'src/Runtime/RequestBroker.php', 'unlink', 'candidate_files_missing' ),
+			array( 'src/Runtime/RequestProtocolValidator.php', 'empty', 'candidate_unreadable' ),
+			array( 'src/Runtime/SelectedRuntimeState.php', 'empty', 'candidate_unreadable' ),
+			array( 'src/Runtime/RequestBroker.php', 'empty', 'candidate_unreadable' ),
+		);
+		foreach ( $cases as $index => [ $target_file, $mode, $expected_reason ] ) {
 			$broken  = $this->copy( 'broken-' . $index, '0.1.0-beta.2', 'broken' );
 			$healthy = $this->copy( 'healthy-' . $index, '0.1.0-beta.2', 'healthy' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate an incomplete plugin upload missing a runtime bootstrap file.
-			unlink( $broken . '/' . $missing_file );
+			if ( 'unlink' === $mode ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate an incomplete plugin upload missing a runtime bootstrap file.
+				unlink( $broken . '/' . $target_file );
+			} else {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate a zero-byte truncated runtime bootstrap file.
+				file_put_contents( $broken . '/' . $target_file, '' );
+			}
 			$result = $this->probe(
 				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=array("hook"=>$hook,"payload"=>$payload); } $broken=require $data["broken"]."/bootstrap.php"; $handle=$broken->plugin("/missing.php","acme/example","123","github"); $registered=$handle->register(); $inspect=$broken->releases("plugin","acme/example","123","github")->inspect("1","v1.0.0"); $global_before=isset($GLOBALS["ran_wp_release_updater_v1_broker_p16"]); $healthy=require $data["healthy"]."/bootstrap.php"; echo json_encode(array("broken_state"=>$broken->diagnostics()["state"],"registered"=>$registered,"status"=>$handle->status()["code"],"inspect"=>$inspect["code"],"global_before"=>$global_before,"healthy_state"=>$healthy->diagnostics()["state"],"healthy_candidates"=>$healthy->diagnostics()["candidate_count"],"events"=>$events));',
 				array(
@@ -485,15 +498,111 @@ PHP
 					'healthy' => $healthy,
 				)
 			);
-			self::assertSame( 'conflict', $result['broken_state'] );
-			self::assertFalse( $result['registered'] );
-			self::assertSame( 'protocol_conflict_inactive', $result['status'] );
-			self::assertSame( 'runtime_unavailable', $result['inspect'] );
-			self::assertFalse( $result['global_before'] );
-			self::assertSame( 'collecting', $result['healthy_state'] );
-			self::assertSame( 1, $result['healthy_candidates'] );
-			self::assertSame( 'candidate_files_missing', $result['events'][0]['payload']['reason'] );
+			self::assertSame( 'conflict', $result['broken_state'], $target_file . ':' . $mode );
+			self::assertFalse( $result['registered'], $target_file . ':' . $mode );
+			self::assertSame( 'protocol_conflict_inactive', $result['status'], $target_file . ':' . $mode );
+			self::assertSame( 'runtime_unavailable', $result['inspect'], $target_file . ':' . $mode );
+			self::assertFalse( $result['global_before'], $target_file . ':' . $mode );
+			self::assertSame( 'collecting', $result['healthy_state'], $target_file . ':' . $mode );
+			self::assertSame( 1, $result['healthy_candidates'], $target_file . ':' . $mode );
+			self::assertSame( $expected_reason, $result['events'][0]['payload']['reason'], $target_file . ':' . $mode );
 		}
+	}
+
+	public function test_incomplete_or_symlinked_higher_version_candidate_is_skipped_when_loaded_second(): void {
+		foreach ( array( 'missing_src', 'symlink_src' ) as $scenario ) {
+			$healthy = $this->copy( 'healthy-second-' . $scenario, '1.0.0', 'healthy' );
+			$broken  = $this->copy( 'broken-second-' . $scenario, '1.1.0', 'broken' );
+			if ( 'missing_src' === $scenario ) {
+				foreach ( array( 'RequestBroker.php', 'RequestProtocolValidator.php', 'SelectedRuntimeState.php' ) as $file ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove src/Runtime files to simulate an incomplete higher-version copy.
+					unlink( $broken . '/src/Runtime/' . $file );
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src/Runtime and src directories for incomplete-copy regression check.
+				rmdir( $broken . '/src/Runtime' );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src directory for incomplete-copy regression check.
+				rmdir( $broken . '/src' );
+			} else {
+				$real_src = $this->parent . '/external-src-' . $scenario;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Move fixture src directory outside copy to construct symlinked-src regression fixture.
+				rename( $broken . '/src', $real_src );
+				symlink( $real_src, $broken . '/src' );
+			}
+			$result = $this->probe(
+				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=$payload; } require $data["healthy"]."/bootstrap.php"; require $data["broken"]."/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"selected"=>is_file($data["selected"]) ? trim((string) file_get_contents($data["selected"])) : null,"events"=>$events,"diag"=>$broker->diagnostics()));',
+				array(
+					'healthy'  => $healthy,
+					'broken'   => $broken,
+					'selected' => $this->parent . '/selected.txt',
+				)
+			);
+			self::assertTrue( $result['act']['loaded'], $scenario );
+			self::assertSame( 'runtime_active', $result['act']['code'], $scenario );
+			self::assertSame( basename( $healthy ), $result['selected'], $scenario );
+			self::assertSame( 1, $result['diag']['candidate_count'], $scenario );
+			self::assertSame(
+				'missing_src' === $scenario ? 'candidate_files_missing' : 'symlink_in_runtime',
+				$result['events'][0]['reason'] ?? null,
+				$scenario
+			);
+		}
+	}
+
+	public function test_entrypoint_symlink_swap_after_registration_fails_closed(): void {
+		$copy   = $this->copy( 'symlink-swap', '1.0.0', 'swap' );
+		$target = $this->parent . '/swapped-runtime.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create symlink target outside the copy root for post-registration swap proof.
+		file_put_contents( $target, "<?php return new stdClass();\n" );
+		$result = $this->probe(
+			'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=$payload; } require $data["copy"]."/bootstrap.php"; unlink($data["copy"]."/runtime.php"); symlink($data["target"], $data["copy"]."/runtime.php"); $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$events));',
+			array(
+				'copy'   => $copy,
+				'target' => $target,
+			)
+		);
+		self::assertFalse( $result['act']['loaded'] );
+		self::assertSame( 'runtime_load_failed', $result['act']['code'] );
+		self::assertSame( 'symlink_in_runtime', $result['events'][0]['reason'] ?? null );
+	}
+
+	public function test_semver_ordering_handles_prereleases_build_metadata_v_prefix_and_large_numeric_identifiers(): void {
+		$pairs = array(
+			array( '1.0.0-alpha', '1.0.0-alpha.1' ),
+			array( '1.0.0-alpha.1', '1.0.0-beta' ),
+			array( '1.0.0-beta.2', '1.0.0-beta.11' ),
+			array( '1.0.0-beta.11', '1.0.0-rc.1' ),
+			array( '1.0.0-rc.1', '1.0.0' ),
+			array( 'v1.0.0', '1.0.1' ),
+			array( '1.0.0-beta.20261221123456789012', '1.0.0-beta.20261221123456789013' ),
+			array( '1.0.20261221123456789012', '1.0.20261221123456789013' ),
+		);
+		foreach ( $pairs as $index => [ $lower_ver, $higher_ver ] ) {
+			// Put higher version in a lexicographically LARGER folder name ('z-higher') so path tie-breaking alone would pick 'a-lower'.
+			$lower  = $this->copy( 'a-lower-' . $index, $lower_ver, 'lower' );
+			$higher = $this->copy( 'z-higher-' . $index, $higher_ver, 'higher' );
+			$result = $this->probe(
+				'require $data["lower"]."/bootstrap.php"; require $data["higher"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("loaded"=>$act["loaded"],"selected"=>trim((string) file_get_contents($data["selected"]))));',
+				array(
+					'lower'    => $lower,
+					'higher'   => $higher,
+					'selected' => $this->parent . '/selected.txt',
+				)
+			);
+			self::assertTrue( $result['loaded'], $lower_ver . ' < ' . $higher_ver );
+			self::assertSame( basename( $higher ), $result['selected'], $lower_ver . ' < ' . $higher_ver );
+		}
+	}
+
+	public function test_json_manifest_rejects_missing_file_or_invalid_origins_at_register_time(): void {
+		$copy   = $this->copy( 'bad-manifest-reg', '1.0.0', 'reg' );
+		$result = $this->probe(
+			'$reg=require $data["copy"]."/bootstrap.php"; $bad_origin=$reg->json_manifest("https://releases.example.com/releases.json", array("http://insecure.example.com"))->plugin("/p1.php","acme/p1","1"); $r1=$bad_origin->register(); unlink($data["copy"]."/json-manifest.php"); $missing_file=$reg->json_manifest("https://releases.example.com/releases.json")->plugin("/p2.php","acme/p2","2"); $r2=$missing_file->register(); echo json_encode(array("r1"=>$r1,"s1"=>$bad_origin->status()["code"],"r2"=>$r2,"s2"=>$missing_file->status()["code"]));',
+			array( 'copy' => $copy )
+		);
+		self::assertFalse( $result['r1'] );
+		self::assertSame( 'declaration_invalid', $result['s1'] );
+		self::assertFalse( $result['r2'] );
+		self::assertSame( 'declaration_invalid', $result['s2'] );
 	}
 
 	/** @param array<string, string|list<string>> $data

@@ -12,13 +12,38 @@ final class SelectedRuntimeState {
 	private const VERSION_SERIAL    = '(?:\.?((?:0|[1-9][0-9]*)))?';
 	private const PHP_BUILD         = '(?!-(?:dev|alpha|beta|rc)(?=[0-9.+_~-]|\z))[-+][A-Za-z0-9]+(?:[.+_~-][A-Za-z0-9]+)*';
 
+	private ?self $parent       = null;
+	private ?string $target_key = null;
+	/** @var array<string,true> */
+	private array $scoped_targets = array();
+	/** @var array<string,true> */
+	private array $contained_targets = array();
 	/** @var array<string,true> */
 	private array $operations = array();
 
 	public function __construct( private ?RequestBroker $broker = null ) {}
 
 	public function bind( RequestBroker $broker ): void {
-		$this->broker = $broker;
+		if ( null === $this->parent ) {
+			$this->broker = $broker;
+		}
+	}
+
+	/** @internal Marks one logical target key contained and returns false when never scoped via for_target(). */
+	public function contain_target( string $key ): bool {
+		$owner                            = $this->parent ?? $this;
+		$owner->contained_targets[ $key ] = true;
+		return isset( $owner->scoped_targets[ $key ] );
+	}
+
+	/** @internal Returns a target-scoped liveness view backed by this request-local state. */
+	public function for_target( string $key ): self {
+		$owner                         = $this->parent ?? $this;
+		$owner->scoped_targets[ $key ] = true;
+		$scoped                        = new self( $owner->broker );
+		$scoped->parent                = $owner;
+		$scoped->target_key            = $key;
+		return $scoped;
 	}
 
 	public function broker_is_live(): bool {
@@ -27,6 +52,10 @@ final class SelectedRuntimeState {
 
 	/** @internal */
 	public function liveness_code(): ?string {
+		if ( null !== $this->parent ) {
+			return $this->parent->liveness_code()
+				?? ( null !== $this->target_key && isset( $this->parent->contained_targets[ $this->target_key ] ) ? 'runtime_handoff_invalid' : null );
+		}
 		if ( ! $this->broker instanceof RequestBroker || ( $GLOBALS[ RequestBroker::global_key() ] ?? null ) !== $this->broker ) {
 			return 'protocol_conflict_inactive';
 		}
@@ -46,7 +75,8 @@ final class SelectedRuntimeState {
 			return 'runtime_unavailable';
 		}
 		try {
-			return 'active' === ( $this->broker?->diagnostics()['state'] ?? null ) ? null : 'runtime_not_ready';
+			$owner = $this->parent ?? $this;
+			return 'active' === ( $owner->broker?->diagnostics()['state'] ?? null ) ? null : 'runtime_not_ready';
 		} catch ( \Throwable ) {
 			return 'runtime_unavailable';
 		}
@@ -54,6 +84,9 @@ final class SelectedRuntimeState {
 
 	/** @return array{loaded:bool,state:string,code:string,diagnostics:list<array{code:string}>} */
 	public function activate(): array {
+		if ( null !== $this->parent ) {
+			return $this->parent->activate();
+		}
 		$fail = array(
 			'loaded'      => false,
 			'state'       => 'inactive',
@@ -80,12 +113,14 @@ final class SelectedRuntimeState {
 	}
 
 	public function operation_started( string $type ): bool {
-		return ( 'plugin' === $type || 'theme' === $type ) && isset( $this->operations[ $type ] );
+		$owner = $this->parent ?? $this;
+		return ( 'plugin' === $type || 'theme' === $type ) && isset( $owner->operations[ $type ] );
 	}
 
 	public function begin_operation( string $type ): void {
 		if ( 'plugin' === $type || 'theme' === $type ) {
-			$this->operations[ $type ] = true;
+			$owner                      = $this->parent ?? $this;
+			$owner->operations[ $type ] = true;
 		}
 	}
 

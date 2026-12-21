@@ -139,7 +139,7 @@ These files aren't replaced by another plugin's newer copy:
 
 | File | Whose copy runs | What it does |
 | --- | --- | --- |
-| `bootstrap.php` | Each plugin's own | Takes your settings, fills in defaults for your own release source, and checks the answers from `releases()`. |
+| `bootstrap.php` | Each plugin's own | Takes your settings, queues declarations, and delegates `releases()` calls to the selected runtime. |
 | `json-manifest.php` | Each plugin's own, if it calls `json_manifest()` | Fetches and reads the manifest, and sends your token. |
 | `RequestBroker`, `RequestProtocolValidator`, and `SelectedRuntimeState` in `src/Runtime/` | The first valid copy to load | Choose which copy runs and pass calls to it for the rest of the request. They make no network requests, open no ZIPs, and write nothing to the database. |
 

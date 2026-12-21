@@ -2303,6 +2303,111 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			unset( $policy['theme_template'] );
 			self::assertNull( NativePackageUpdater::from_configuration( $this->config( 'manual' ), $binding, $adapter, $database, $policy ) );
 		}
+		public function test_cached_theme_offer_reuses_unchanged_child_theme_and_rejects_standalone_theme_that_became_child(): void {
+			foreach ( array( 'child_theme', 'became_child' ) as $scenario ) {
+				$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+				$archive_template                                       = 'child_theme' === $scenario ? "Template: parent-theme\n" : '';
+				$archive = $this->archive();
+				$zip     = new \ZipArchive();
+				self::assertTrue( $zip->open( $archive, \ZipArchive::OVERWRITE ) );
+				self::assertTrue( $zip->addFromString( 'package/style.css', "/*\nTheme Name: Package\nVersion: 2.0.0\n{$archive_template}Update URI: {$this->uri()}\n*/" ) );
+				$zip->close();
+				$facts = $this->descriptor( $archive )->to_array();
+				unset( $facts['fingerprint'] );
+				$facts['target_type']                = 'theme';
+				$facts['installed_package_identity'] = 'package';
+				$descriptor                          = IdentityDescriptor::create( $facts );
+				$make_updater                        = function ( string $theme_template ) use ( $descriptor, $archive ): array {
+					$binding                                     = $this->binding( 'manual' );
+					$binding['target_type']                      = 'theme';
+					$binding['installed_package_identity']       = 'package';
+					$binding['theme_template']                   = $theme_template;
+					$configuration                               = $this->config( 'manual' );
+					$configuration['target_type']                = 'theme';
+					$configuration['installed_package_identity'] = 'package';
+					$policy                                      = $this->policy();
+					$policy['target_type']                       = 'theme';
+					$policy['installed_package_identity']        = 'package';
+					$policy['header_file']                       = 'style.css';
+					$policy['theme_template']                    = $theme_template;
+					$adapter                                     = new ControllableReleaseAdapter( $descriptor, $archive, $this->temporary_directory );
+					$updater                                     = NativePackageUpdater::from_configuration(
+						$configuration,
+						$binding,
+						$adapter,
+						new FakeOptionDatabase( 100 ),
+						$policy,
+						new PackageIdentityValidator(),
+						null,
+						true,
+						null,
+						null,
+						null,
+						static fn (): bool => true
+					);
+					self::assertInstanceOf( NativePackageUpdater::class, $updater );
+					return array( $updater, $adapter );
+				};
+
+				// Request 1 populates the site transient cache via filter_update + filter_store_update.
+				$initial_template           = 'child_theme' === $scenario ? 'parent-theme' : '';
+				list( $first_up, $first_a ) = $make_updater( $initial_template );
+				$first                      = $first_up->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+						'Template'  => $initial_template,
+					),
+					'package',
+					array()
+				);
+				self::assertIsArray( $first, $scenario );
+				self::assertSame( 1, $first_a->list_calls, $scenario );
+				$stored = $first_up->filter_store_update(
+					(object) array(
+						'response' => array(
+							'package' => $first,
+						),
+					)
+				);
+				self::assertIsObject( $stored );
+				$GLOBALS['ran_wp_release_updater_test_site_transients']['update_themes'] = $stored;
+
+				// Request 2 reads the cached transient with Template: parent-theme on disk.
+				list( $second_up, $second_a ) = $make_updater( 'parent-theme' );
+				$filtered                     = $second_up->filter_cached_update( $stored );
+				self::assertInstanceOf( \stdClass::class, $filtered );
+				self::assertIsArray( $filtered->response );
+				$second = $second_up->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+						'Template'  => 'parent-theme',
+					),
+					'package',
+					array()
+				);
+				if ( 'child_theme' === $scenario ) {
+					self::assertArrayHasKey( 'package', $filtered->response, 'Unchanged child theme should retain its cached offer.' );
+					self::assertIsArray( $filtered->response['package'] );
+					self::assertSame( $first['ran_wp_release_updater_binding_hash'], $filtered->response['package']['ran_wp_release_updater_binding_hash'] );
+					self::assertIsArray( $second, $scenario );
+					self::assertSame( $first['ran_wp_release_updater_binding_hash'], $second['ran_wp_release_updater_binding_hash'] );
+				} else {
+					self::assertArrayNotHasKey( 'package', $filtered->response, 'Standalone theme that gained a Template header must drop its cached offer.' );
+					self::assertIsArray( $second, $scenario );
+					self::assertNotSame( $first['ran_wp_release_updater_binding_hash'], $second['ran_wp_release_updater_binding_hash'] );
+					self::assertSame( 1, $second_a->list_calls, 'Changed theme template must invalidate cached discovery and re-check.' );
+					self::assertInstanceOf(
+						\WP_Error::class,
+						$second_up->filter_pre_download( false, $second['package'], null, array( 'theme' => 'package' ) ),
+						'Standalone archive must be rejected once the installed theme declares a parent Template.'
+					);
+				}
+			}
+		}
 		public function test_non_false_pre_download_result_cannot_bypass_release_validation(): void {
 			list( $updater, $adapter, $database ) = $this->subject();
 			$path                                 = tempnam( $this->temporary_directory, 'ran-unverified-download-' );

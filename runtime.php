@@ -5,8 +5,7 @@
  *
  * Composer autoload order cannot decide ownership when multiple physical
  * copies exist. The broker selects the root first; this entrypoint then loads
- * every lifecycle symbol from that root or fails closed if a loser already
- * defined one.
+ * any unloaded lifecycle symbols from that selected root.
  */
 
 declare(strict_types=1);
@@ -72,8 +71,11 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			: $ns_prefix . substr( $runtime_class, strlen( $canonical_ns ) );
 		$file     = $runtime_root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
 		$expected = realpath( $file );
-		if ( is_link( $file ) || ! is_file( $file ) || ! is_string( $expected ) || ! hash_equals( $file, $expected ) ) {
-			throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
+		if ( is_link( $file ) || ( is_string( $expected ) && ! hash_equals( $file, $expected ) ) ) {
+			throw new RuntimeException( 'A lifecycle file is symlinked outside the selected runtime root.', 101 );
+		}
+		if ( ! is_file( $file ) || ! is_string( $expected ) ) {
+			throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
 		}
 		if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
 			require_once $expected;
@@ -234,7 +236,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 						);
 						return $this->accepted( $id, 'declaration_deferred_operation_started', $key, $handle );
 				}
-				$target_state = $this->selected_runtime_state;
+				$target_state = is_object( $this->selected_runtime_state ) && is_callable( array( $this->selected_runtime_state, 'for_target' ) )
+					? $this->selected_runtime_state->for_target( $key )
+					: $this->selected_runtime_state;
 				$composition  = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state );
 			} catch ( Throwable $error ) {
 				$this->emit( 'target_composition', 'target_composition_failed', 'target_composition_threw', $this->exception_class( $error ), $target_type, $id );

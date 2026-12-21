@@ -324,6 +324,181 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		self::assertNull( $root_slash_res['slug'] );
 	}
 
+	public function test_single_target_fault_is_contained_while_other_targets_stay_active(): void {
+		$copy      = $this->full_copy( 'real-containment' );
+		$installed = $this->parent . '/installed-plugins';
+		foreach ( array( 'healthy', 'faulting' ) as $slug ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated installed plugin fixtures.
+			mkdir( $installed . '/' . $slug, 0700, true );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated plugin header fixtures.
+			file_put_contents(
+				$installed . '/' . $slug . '/main.php',
+				"<?php\n/*\nPlugin Name: " . ucfirst( $slug ) . "\nVersion: 1.0.0\nRequires PHP: 8.2\nRequires at least: 6.5\nUpdate URI: https://github.com/acme/" . $slug . "\n*/\n"
+			);
+		}
+		$real_refresh = $this->probe(
+			'define("WP_PLUGIN_DIR",$data["installed"]); define("FS_METHOD","direct"); $GLOBALS["f"]=array(); $GLOBALS["ev"]=array(); $GLOBALS["u"]=array(); $GLOBALS["throw_del"]=false; function add_filter(string $t,mixed $c,int $p=10,int $a=1): void { $GLOBALS["f"][$t][]=$c; } function add_action(string $t,mixed $c,int $p=10,int $a=1): void { $GLOBALS["f"][$t][]=$c; } function do_action(string $t,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$t) { $GLOBALS["ev"][]=$a[0]; } } function apply_filters(string $t,mixed $v,mixed ...$a): mixed { foreach ($GLOBALS["f"][$t]??array() as $c) { $v=$c($v,...$a); } return $v; } function delete_site_transient(string $n): bool { unset($n); if ($GLOBALS["throw_del"]) { throw new RuntimeException("ghp_secret"); } return true; } function get_site_transient(string $n): mixed { unset($n); return false; } function set_site_transient(string $n,mixed $v,int $e=0): bool { unset($n,$v,$e); return true; } function wp_safe_remote_get(string $u,array $a=array()): array { unset($a); $GLOBALS["u"][]=$u; return array("response"=>array("code"=>200),"headers"=>array(),"body"=>"[]"); } function is_wp_error(mixed $v): bool { unset($v); return false; } function wp_remote_retrieve_response_code(array $r): int { return $r["response"]["code"]; } function wp_remote_retrieve_body(array $r): string { return $r["body"]; } function wp_remote_retrieve_header(array $r,string $h): string { unset($r,$h); return ""; } function get_current_network_id(): int { return 1; } function wp_cache_delete(string $k,string $g=""): bool { unset($k,$g); return true; } $GLOBALS["wpdb"]=new class { public string $options="wp_options"; private ?string $l=null; public function prepare(string $q,mixed ...$a): string { if (str_starts_with($q,"INSERT IGNORE")) { $this->l=(string)($a[2]??""); } return $q; } public function query(string $q): int { if (str_starts_with($q,"DELETE")) { $this->l=null; } return 1; } public function get_row(string $q,mixed $o=OBJECT): ?array { unset($q,$o); return null===$this->l?null:array("option_value"=>$this->l); } }; $GLOBALS["wp_version"]="6.8.0"; $reg=require $data["copy"]."/bootstrap.php"; $b=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $healthy=$reg->plugin($data["installed"]."/healthy/main.php","acme/healthy","100","github"); $faulting=$reg->plugin($data["installed"]."/faulting/main.php","acme/faulting","200","github"); $healthy->register(); $faulting->register(); $b->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); $GLOBALS["throw_del"]=true; $refreshed=$faulting->refresh(); $GLOBALS["throw_del"]=false; $urls_before=count($GLOBALS["u"]); apply_filters("update_plugins_github.com",false,array("Version"=>"1.0.0","UpdateURI"=>"https://github.com/acme/faulting"),"faulting/main.php",array()); $urls_after_faulting=count($GLOBALS["u"]); apply_filters("update_plugins_github.com",false,array("Version"=>"1.0.0","UpdateURI"=>"https://github.com/acme/healthy"),"healthy/main.php",array()); $urls_after_healthy=count($GLOBALS["u"]); echo json_encode(array("refreshed"=>$refreshed,"broker_state"=>$b->diagnostics()["state"],"healthy_status"=>$healthy->status(),"faulting_status"=>$faulting->status(),"faulting_diag"=>$faulting->diagnostics(),"events"=>$GLOBALS["ev"],"urls_before"=>$urls_before,"urls_after_faulting"=>$urls_after_faulting,"urls_after_healthy"=>$urls_after_healthy));',
+			array(
+				'copy'      => $copy,
+				'installed' => $installed,
+			)
+		);
+		self::assertFalse( $real_refresh['refreshed'] );
+		self::assertSame( 'active', $real_refresh['broker_state'] );
+		self::assertSame( 'active', $real_refresh['healthy_status']['state'] );
+		self::assertSame( 'inactive', $real_refresh['faulting_status']['state'] );
+		self::assertSame( 'runtime_handoff_invalid', $real_refresh['faulting_status']['code'] );
+		self::assertSame( array( array( 'code' => 'runtime_handoff_invalid' ), array( 'code' => 'target_refresh_threw' ) ), $real_refresh['faulting_diag']['diagnostics'] );
+		self::assertSame( array( 'target_refresh', 'runtime_handoff_invalid', 'target_refresh_threw', 'RuntimeException' ), array( $real_refresh['events'][0]['stage'], $real_refresh['events'][0]['code'], $real_refresh['events'][0]['reason'], $real_refresh['events'][0]['detail'] ) );
+		self::assertSame( $real_refresh['urls_before'], $real_refresh['urls_after_faulting'] );
+		self::assertGreaterThan( $real_refresh['urls_after_faulting'], $real_refresh['urls_after_healthy'] );
+
+		// Synthetic fault modes (status/diagnostics/refresh/live registration) contain only the faulting target, while unscoped handles disable the broker.
+		$synthetic = $this->copy( 'synthetic-containment' );
+		$runtime   = <<<'PHP'
+<?php
+$state = $ran_wp_release_updater_selected_state;
+return new class( $state ) {
+	public function __construct( private mixed $state ) {}
+	private function make_handle( string $key, bool $faulting ): object {
+		$scoped = ( empty( $GLOBALS['skip_for_target'] ) && is_object( $this->state ) && is_callable( array( $this->state, 'for_target' ) ) ) ? $this->state->for_target( $key ) : $this->state;
+		return new class( $scoped, $faulting ) {
+			public function __construct( private mixed $s, private bool $faulting ) {}
+			public function status(): mixed {
+				if ( $this->faulting && ! empty( $GLOBALS['trigger_fault'] ) ) {
+					if ( 'status_throws' === $GLOBALS['fault_mode'] ) { throw new RuntimeException( 'ghp_secret' ); }
+					if ( 'status_invalid' === $GLOBALS['fault_mode'] ) { return 'bad-status'; }
+				}
+				return array( 'state' => 'active', 'declaration_accepted' => true, 'hooks_registered' => true, 'code' => 'target_active', 'native' => null );
+			}
+			public function diagnostics(): mixed {
+				if ( $this->faulting && ! empty( $GLOBALS['trigger_fault'] ) ) {
+					if ( 'diag_throws' === $GLOBALS['fault_mode'] ) { throw new RuntimeException( 'ghp_secret' ); }
+					if ( 'diag_invalid' === $GLOBALS['fault_mode'] ) { return 'bad-diag'; }
+				}
+				return array( 'state' => 'active', 'diagnostics' => array() );
+			}
+			public function refresh(): mixed {
+				if ( $this->faulting && ! empty( $GLOBALS['trigger_fault'] ) ) {
+					if ( 'refresh_throws' === $GLOBALS['fault_mode'] ) { throw new RuntimeException( 'ghp_secret' ); }
+					if ( 'refresh_invalid' === $GLOBALS['fault_mode'] ) { return 'not-bool'; }
+				}
+				return true;
+			}
+		};
+	}
+	public function boot( array $e, array $subs ): array {
+		unset( $e );
+		$out = array();
+		foreach ( $subs as $s ) {
+			$key   = hash( 'sha256', (string) $s['declaration']['installed_file'] );
+			$out[] = array( 'submission_id' => $s['submission_id'], 'accepted' => true, 'code' => 'target_active', 'target_key' => $key, 'target_handle' => $this->make_handle( $key, str_contains( (string) $s['declaration']['installed_file'], 'broken' ) ) );
+		}
+		return array( 'accepted' => true, 'code' => 'runtime_active', 'results' => $out );
+	}
+	public function register_target( array $s ): array {
+		if ( 'reg_throws' === ( $GLOBALS['fault_mode'] ?? '' ) && str_contains( (string) $s['declaration']['installed_file'], 'broken' ) ) {
+			throw new RuntimeException( 'ghp_secret' );
+		}
+		$key = hash( 'sha256', (string) $s['declaration']['installed_file'] );
+		return array( 'submission_id' => $s['submission_id'], 'accepted' => true, 'code' => 'target_active', 'target_key' => $key, 'target_handle' => $this->make_handle( $key, false ) );
+	}
+	public function release_source( array $d ): array { unset( $d ); return array( 'accepted' => false, 'code' => 'unsupported_provider', 'source_handle' => null ); }
+};
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated synthetic runtime for fault-containment checks.
+		file_put_contents( $synthetic . '/runtime.php', $runtime );
+		foreach ( array(
+			array( 'status_throws', 'target_status', 'target_status_threw', '$s->status();' ),
+			array( 'status_invalid', 'target_status', 'target_status_invalid', '$s->status();' ),
+			array( 'diag_throws', 'target_diagnostics', 'target_diagnostics_threw', '$s->diagnostics();' ),
+			array( 'diag_invalid', 'target_diagnostics', 'target_diagnostics_invalid', '$s->diagnostics();' ),
+			array( 'refresh_throws', 'target_refresh', 'target_refresh_threw', '$s->refresh();' ),
+			array( 'refresh_invalid', 'target_refresh', 'target_refresh_invalid', '$s->refresh();' ),
+		) as [ $mode, $stage, $reason, $call_expr ] ) {
+			$res = $this->probe(
+				'$GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } $GLOBALS["fault_mode"]=$data["mode"]; $GLOBALS["trigger_fault"]=false; $reg=require $data["copy"]."/bootstrap.php"; $b=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $f=$reg->plugin("/healthy.php","acme/healthy","100","github"); $s=$reg->plugin("/broken.php","acme/broken","200","github"); $f->register(); $s->register(); $b->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); $GLOBALS["trigger_fault"]=true; ' . $call_expr . ' echo json_encode(array("broker"=>$b->diagnostics()["state"],"first"=>$f->status()["state"],"second"=>$s->status(),"events"=>$GLOBALS["ev"]));',
+				array(
+					'copy' => $synthetic,
+					'mode' => $mode,
+				)
+			);
+			self::assertSame( 'active', $res['broker'], $mode );
+			self::assertSame( 'active', $res['first'], $mode );
+			self::assertSame( array( 'inactive', 'runtime_handoff_invalid' ), array( $res['second']['state'], $res['second']['code'] ), $mode );
+			self::assertSame( array( $stage, $reason ), array( $res['events'][0]['stage'], $res['events'][0]['reason'] ), $mode );
+		}
+
+		// Live target registration throwing after activation is contained to that target.
+		$reg_res = $this->probe(
+			'$GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } $GLOBALS["fault_mode"]="reg_throws"; $reg=require $data["copy"]."/bootstrap.php"; $b=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $f=$reg->plugin("/healthy.php","acme/healthy","100","github"); $f->register(); $b->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); $late=$reg->plugin("/broken-late.php","acme/broken","200","github"); $ok=$late->register(); echo json_encode(array("ok"=>$ok,"broker"=>$b->diagnostics()["state"],"first"=>$f->status()["state"],"late"=>$late->status(),"events"=>$GLOBALS["ev"]));',
+			array( 'copy' => $synthetic )
+		);
+		self::assertFalse( $reg_res['ok'] );
+		self::assertSame( 'active', $reg_res['broker'] );
+		self::assertSame( 'active', $reg_res['first'] );
+		self::assertSame( array( 'inactive', 'runtime_handoff_invalid' ), array( $reg_res['late']['state'], $reg_res['late']['code'] ) );
+		self::assertSame( array( 'target_registration', 'target_registration_threw' ), array( $reg_res['events'][0]['stage'], $reg_res['events'][0]['reason'] ) );
+
+		// Unscoped handle fails closed on the entire broker.
+		$unscoped = $this->probe(
+			'$GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } $GLOBALS["skip_for_target"]=true; $GLOBALS["fault_mode"]="status_throws"; $GLOBALS["trigger_fault"]=false; $reg=require $data["copy"]."/bootstrap.php"; $b=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $f=$reg->plugin("/healthy.php","acme/healthy","100","github"); $s=$reg->plugin("/broken.php","acme/broken","200","github"); $f->register(); $s->register(); $b->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); $GLOBALS["trigger_fault"]=true; $s->status(); echo json_encode(array("broker"=>$b->diagnostics()["state"],"first"=>$f->status()["state"],"second"=>$s->status()["state"]));',
+			array( 'copy' => $synthetic )
+		);
+		self::assertSame( 'inactive', $unscoped['broker'] );
+		self::assertSame( 'inactive', $unscoped['first'] );
+		self::assertSame( 'inactive', $unscoped['second'] );
+	}
+
+	public function test_protocol_15_first_conflict_reports_detail_slug_and_version(): void {
+		$plugins_dir = $this->parent . '/wp-plugins-p15';
+		$v16_root    = $plugins_dir . '/my-v16-plugin/vendor/rocketsarenostalgic/wp-release-updater';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugin copy root for protocol-15 conflict test.
+		mkdir( $v16_root . '/src/Runtime', 0700, true );
+		foreach ( array( 'bootstrap.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
+			copy( dirname( __DIR__, 2 ) . '/' . $file, $v16_root . '/' . $file );
+		}
+		$this->write_manifest( $v16_root, '2.0.0' );
+
+		$res = $this->probe(
+			'define("WP_PLUGIN_DIR", $data["plugins"]); eval("namespace RAN\\\\WPReleaseUpdater\\\\V1\\\\Runtime; final class RequestProtocolValidator { public const PROTOCOL_VERSION = 15; }"); $GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } $reg=require $data["copy"]."/bootstrap.php"; echo json_encode(array("diag"=>$reg->diagnostics(),"events"=>$GLOBALS["ev"]));',
+			array(
+				'plugins' => $plugins_dir,
+				'copy'    => $v16_root,
+			)
+		);
+		self::assertSame( 'conflict', $res['diag']['state'] );
+		self::assertSame( 'my-v16-plugin', $res['diag']['failing_copy_slug'] );
+		self::assertSame( '2.0.0', $res['diag']['failing_copy_version'] );
+		self::assertSame( 'runtime_protocol_mismatch', $res['events'][0]['reason'] );
+		self::assertSame( 'protocol 15, expected 16', $res['events'][0]['detail'] );
+		self::assertSame( 'my-v16-plugin', $res['events'][0]['copy_slug'] );
+		self::assertSame( '2.0.0', $res['events'][0]['copy_version'] );
+	}
+
+	public function test_lifecycle_file_symlink_and_missing_emit_specific_load_reasons(): void {
+		foreach ( array( 'missing', 'symlink' ) as $mode ) {
+			$copy   = $this->full_copy( 'lifecycle-' . $mode );
+			$target = $copy . '/src/Contract/ReleaseVersion.php';
+			if ( 'missing' === $mode ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate missing lifecycle file in selected copy.
+				unlink( $target );
+			} else {
+				$outside = $this->parent . '/outside-release-version.php';
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Move lifecycle file outside copy to construct symlinked-lifecycle regression fixture.
+				rename( $target, $outside );
+				symlink( $outside, $target );
+			}
+			$res = $this->probe(
+				'$GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } require $data["copy"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$GLOBALS["ev"]));',
+				array( 'copy' => $copy )
+			);
+			self::assertFalse( $res['act']['loaded'], $mode );
+			self::assertSame( 'runtime_load_failed', $res['act']['code'], $mode );
+			self::assertSame( 'missing' === $mode ? 'candidate_unreadable' : 'symlink_in_runtime', $res['events'][0]['reason'] ?? null, $mode );
+		}
+	}
+
 	private function mutate_candidate( string $target, string $scenario ): ?string {
 		$outside = $this->parent . '/out-' . $scenario;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create external symlink target for candidate validation tests.
