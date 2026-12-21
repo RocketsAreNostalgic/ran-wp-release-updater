@@ -161,7 +161,7 @@ Requires PHP: 8.2
 		$proof['no_provider_calls_until_new_check'] = 0 === $provider_calls;
 	}
 	if ( 'historical' === $phase ) {
-		$broker                              = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
+		$broker                              = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
 		$historical                          = getenv( 'RAN_UPDATER_METADATA_CACHE_HISTORICAL' );
 		$proof['historical_runtime_elected'] = is_object( $broker ) && is_string( $historical )
 			&& realpath( $historical ) === ( new ReflectionProperty( $broker, 'selected_root' ) )->getValue( $broker );

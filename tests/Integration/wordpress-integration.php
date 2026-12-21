@@ -1555,10 +1555,10 @@ function ran_wp_release_updater_test_installed_multi_consumer( string $source, s
 
 	// 8. Protocol disagreement (16 vs verified historical 11) in both active_plugins load orders: first-loaded protocol stays live while mismatched second fails closed without unsetting the live broker.
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-legacy', '200000004', '1.0.0-beta.23', $historical );
-	// Order A: ran-multi-alpha (protocol 16) loads before ran-multi-legacy (protocol 11).
+	// Order A: ran-multi-alpha (protocol 16) loads before ran-multi-legacy (protocol 11; protocol 11 predates runtime_failed_v1).
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-zeta' ) ), $site, 'multi-deactivate-zeta-for-conflict-a' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-legacy' ) ), $site, 'multi-activate-legacy-for-conflict-a' );
-	$run_case( 'protocol_conflict_current_first', 'conflict_isolated', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-legacy' ), 1, '', 'protocol_conflict_inactive' );
+	$run_case( 'protocol_conflict_current_first', 'conflict_isolated', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-legacy' ), 1, '', '' );
 	// Order B: ran-multi-legacy (protocol 11) loads before ran-multi-zeta (protocol 16).
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-alpha' ) ), $site, 'multi-deactivate-alpha-for-conflict-b' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-zeta' ) ), $site, 'multi-activate-zeta-for-conflict-b' );
