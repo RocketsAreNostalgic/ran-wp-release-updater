@@ -30,9 +30,9 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
 ## RAN quality profile
 
 This repository uses the RAN `php-library` quality profile. PHP coding and
-compatibility ancestry comes from `ran/coding-standards` through
-`RANWordPressLibrary`; the tracked Composer lock binds the published v1.0.0 release
-under the `^1.0` development constraint.
+compatibility ancestry comes from `rocketsarenostalgic/coding-standards` through
+`RANWordPressLibrary`; the tracked Composer lock binds the published v2.0.0 release
+under the `^2.0` development constraint.
 `RANOwnedMethods` and variable naming cover all maintained PHP, including every
 current and future test root. Yoda conditions, unused parameters and reserved
 parameter names likewise have no test file/root exclusions. Required foreign

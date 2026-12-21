@@ -52,7 +52,9 @@
 		failure data and are never emitted as HTML; escaping them would corrupt the
 		closed failure protocol rather than improve output safety.
 	-->
-	<rule ref="WordPress.Security.EscapeOutput.ExceptionNotEscaped"/>
+	<rule ref="WordPress.Security.EscapeOutput.ExceptionNotEscaped">
+		<severity>5</severity>
+	</rule>
 
 	<!--
 		Canonical protocol/hash JSON deliberately uses native json_encode() with
