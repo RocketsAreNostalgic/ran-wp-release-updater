@@ -76,7 +76,7 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 | `runtime_selection_inactive` | No bundled copy matched this site's PHP/WordPress floor. | Update bundled copies so compatible versions ship together. |
 | `runtime_load_failed` | Selected `runtime.php` failed integrity checks or threw while loading. | Reinstall cleanly without symlinks or damaged runtime files. |
 | `runtime_handoff_invalid` | Runtime handoff failed, or this target's handle faulted (contained to this target). | Listen to `ran_wp_release_updater_runtime_failed_v1` for the exact stage and reason. |
-| `protocol_conflict_inactive` | Incompatible copies of the library couldn't share the request broker, or the broker was replaced. | Update all plugins bundling the library to compatible versions. |
+| `protocol_conflict_inactive` | Incompatible copies of the library couldn't share the request broker, the broker was replaced, or this plugin's own copy is damaged. | Check the reason on `ran_wp_release_updater_runtime_failed_v1`. For `candidate_files_missing`, `symlink_in_runtime`, or `candidate_unreadable`, reinstall this plugin. Otherwise, update all plugins bundling the library to compatible versions. |
 | `target_composition_failed` | Target couldn't be composed (for example missing `$wpdb` or hooks, or invalid environment). | Check `ran_wp_release_updater_runtime_failed_v1` for the exact reason. |
 | `target_registration_threw`, `target_status_threw`, `target_status_invalid`, `target_diagnostics_threw`, `target_diagnostics_invalid`, `target_refresh_threw`, `target_refresh_invalid` | Contained per-target fault recorded in that target's `diagnostics()`. | Inspect `runtime_failed_v1` detail for the exception class name. |
 

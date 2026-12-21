@@ -98,7 +98,7 @@ WordPress can load several independently distributed plugins/themes that each bu
 
 The first valid bootstrap establishes the request-local broker. Other physical copies loaded before the activation boundary register themselves as candidates without loading their runtime implementation. At `after_setup_theme` priority `PHP_INT_MAX`, the broker filters the candidates for the current PHP and WordPress versions, selects the highest compatible package version, and loads only that copy's runtime entrypoint. Declarations collected through every participating bootstrap are then routed through the selected runtime, so the request has one runtime authority and one hook-owning implementation.
 
-Different package versions are therefore expected to coexist. A newer copy can be ignored when its environment floor is not satisfied and an older compatible copy can be selected instead. The integrity boundary is narrower: physical copies that claim the same package version must agree on the runtime revision, protocol-incompatible copies fail closed, and a copy arriving after activation cannot replace the already selected authority.
+Different package versions are therefore expected to coexist. A newer copy can be ignored when its environment floor is not satisfied and an older compatible copy can be selected instead. When two copies have the same highest version, the updater uses one of them and doesn't compare their contents. Copies with a different `runtime_protocol` can't work together, and a copy that arrives after activation can't replace the one already chosen.
 
 This mechanism lets downstream plugins/themes update the dependency independently while preventing separate bundled versions from competing for WordPress lifecycle authority.
 
@@ -127,9 +127,9 @@ If one plugin on a site has a bad copy of this library, or its release host is c
 
 - **Only local files count.** Each active plugin or theme that loads `bootstrap.php` offers the `runtime-copy.json` in its own folder, before `after_setup_theme` finishes. Nothing from a release host takes part.
 - **The highest version that suits the site wins.** The choice depends on the site's PHP and WordPress versions. An inactive plugin's copy takes no part.
-- **A copy that fails the first checks is skipped.** The highest copy that passes is used. The checks need a readable `runtime-copy.json`, `bootstrap.php`, `runtime.php`, and the three files in `src/Runtime/` listed in the next table. Neither `runtime-copy.json`, `runtime.php`, nor `json-manifest.php` can be a symlink. If the library's folder itself is a symlink, or is inside one, its real location is used.
+- **A copy that fails the first checks is skipped.** The highest copy that passes is used. The checks need a readable `runtime-copy.json`, `bootstrap.php`, `runtime.php`, and the three files in `src/Runtime/` listed in the next table. None of these, nor `json-manifest.php`, `src/`, or `src/Runtime/`, can be a symlink. If the library's folder itself is a symlink, or is inside one, its real location is used.
 - **The first checks don't cover every file.** A copy with another file missing from `src/`, for example after an incomplete upload, can still be chosen. It then [fails to start](#when-the-newest-copy-has-a-bug).
-- **A skipped copy can still affect its own plugin.** If it's the first copy to load, its plugin gets no updates through this library for that request. The other plugins still use the highest copy that passed.
+- **A damaged copy can still affect its own plugin.** If it's the first copy to load, and one of its three `src/Runtime/` files is missing, broken, or a symlink, its plugin gets no updates through this library for that request. The other plugins still use the highest copy that passed.
 
 ### What a newer copy fixes
 
@@ -154,7 +154,7 @@ Sharing works both ways. A bug in the newest copy affects every plugin that shar
 The updater catches errors while it loads and starts the chosen copy, so the plugins keep running. It can't catch:
 
 - a PHP error that always ends the request, such as running out of memory
-- an error in a plugin's own `bootstrap.php` or `json-manifest.php`, or in the first copy's `src/Runtime/` files
+- an error in a plugin's own `bootstrap.php` or `json-manifest.php`, or in the first copy's `src/Runtime/` files after they load
 - an error in the chosen copy after it has started, while WordPress checks for or installs updates
 - an error thrown by your own listener on one of the updater's hooks
 
