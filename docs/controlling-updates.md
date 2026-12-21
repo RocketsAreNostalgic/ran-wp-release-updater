@@ -65,7 +65,7 @@ It returns the same 8 keys as `check_releases_v1` plus `offered_version` (`?stri
 | Result | What happens to this target's cached offer |
 | --- | --- |
 | `update_available` | The new offer is written. |
-| `not_modified` | The cached offer (if still present, valid, and admitted) stays untouched (`status: 'skipped'`, `offered: false`). If the offer it vouched for is missing, invalid, or no longer admitted, the updater clears the saved ETag and runs one unconditional check. |
+| `not_modified` | The cached offer stays as it is (`status: 'skipped'`, `offered: false`). If the offer saved with that ETag is missing, invalid, or no longer allowed, the updater forgets the ETag and checks again without it. |
 | `no_candidates`, `no_newer_candidate`, `candidate_rejected` | Any old offer is removed. |
 | `search_exhausted`, with an offer already cached | That exact release is checked again. The offer stays if the release is still valid, or if the check hits a temporary error. It's removed if the release is invalid, withdrawn, or no longer newer. This doesn't mean the package is up to date. |
 
