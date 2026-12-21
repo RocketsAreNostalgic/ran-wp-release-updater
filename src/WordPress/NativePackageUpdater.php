@@ -13,6 +13,7 @@ use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 use RAN\WPReleaseUpdater\V1\Dependency\TargetWorkingCopy;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
@@ -296,12 +297,15 @@ final class NativePackageUpdater {
 		if ( ! is_object( $transient ) ) {
 			return $transient;
 		}
-		$should_prune = $this->offer_projection->prepare_transient_for_storage(
+		$can_store_metadata = $this->offer_projection->needs_storage_permission( $transient )
+			&& $this->live()
+			&& ! $this->policy_blocked();
+		$should_prune       = $this->offer_projection->prepare_transient_for_storage(
 			$transient,
 			$this->binding_hash,
 			$this->target_binding,
 			NativeTargetValidator::loaded_headers( $this->headers )['Version'],
-			$this->live() && ! $this->policy_blocked()
+			$can_store_metadata
 		);
 		if ( $should_prune ) {
 			$property = NativeOfferProjection::CACHE_PROPERTY;
@@ -312,6 +316,7 @@ final class NativePackageUpdater {
 				&& null === $this->valid_metadata_offer( $transient->{$property}[ $this->installed_identity ] )
 			) {
 				$this->offer_projection->forget_metadata( $transient );
+				$this->offer_projection->forget_etag( $transient );
 			}
 		}
 		return $transient;
@@ -1250,17 +1255,26 @@ final class NativePackageUpdater {
 		?array &$newest_rejection = null,
 		?array &$check_fault = null
 	): mixed {
-		$installed    = is_string( $package_data['Version'] ?? null ) ? $package_data['Version'] : '';
-		$runtime_uri  = is_string( $package_data['UpdateURI'] ?? null ) ? $package_data['UpdateURI'] : '';
-		$evict_cached = false;
-		$found        = $this->discover_offer( $installed, $runtime_uri, $reason, $check_id, false, $evict_cached, $newest_rejection, $check_fault, true );
+		$installed              = is_string( $package_data['Version'] ?? null ) ? $package_data['Version'] : '';
+		$runtime_uri            = is_string( $package_data['UpdateURI'] ?? null ) ? $package_data['UpdateURI'] : '';
+		$evict_cached           = false;
+		$sent_etag              = null;
+		$received_etag          = null;
+		$sent_offer_fingerprint = null;
+		$found                  = $this->discover_offer( $installed, $runtime_uri, $reason, $check_id, false, $evict_cached, $newest_rejection, $check_fault, true, $sent_etag, $received_etag, $sent_offer_fingerprint );
 		if ( null === $found && 'not_modified' === $reason ) {
 			$cached_descriptor = $this->offer_projection->cached_offer_for_not_modified( $this->target_type, $this->binding_hash, $this->target_binding, $installed );
-			if ( null !== $cached_descriptor && ! $this->descriptor_admitted( $cached_descriptor ) ) {
-				// Admission policy changed since the offer was cached; clear the ETag and run one unconditional discovery.
-				$this->offer_projection->clear_pending_etag( true );
+			$valid_cached      = null !== $cached_descriptor
+				&& $this->descriptor_admitted( $cached_descriptor )
+				&& ( null === $sent_offer_fingerprint || hash_equals( $sent_offer_fingerprint, $cached_descriptor->fingerprint_value() ) );
+			if (
+				( null !== $sent_offer_fingerprint && ! $valid_cached )
+				|| ( null === $sent_offer_fingerprint && null !== $cached_descriptor && ! $this->descriptor_admitted( $cached_descriptor ) )
+			) {
+				// The offer this ETag vouched for is missing, invalid, or no longer admitted; clear the ETag and run one unconditional discovery.
+				$this->offer_projection->evict_stored_etag( $this->target_type );
 				$found = $this->discover_offer( $installed, $runtime_uri, $reason, $check_id, false, $evict_cached, $newest_rejection, $check_fault, false );
-			} elseif ( null !== $cached_descriptor ) {
+			} elseif ( null !== $cached_descriptor && $valid_cached ) {
 				$token = $this->token( $cached_descriptor, self::METADATA_TOKEN_PREFIX );
 				if ( null !== $token ) {
 					$this->status['offered_version']          = (string) $cached_descriptor->to_array()['version'];
@@ -1273,6 +1287,8 @@ final class NativePackageUpdater {
 						$this->binding_hash
 					);
 				}
+				$this->offer_projection->evict_stored_etag( $this->target_type );
+				$found = $this->discover_offer( $installed, $runtime_uri, $reason, $check_id, false, $evict_cached, $newest_rejection, $check_fault, false );
 			}
 		}
 		if ( null === $found ) {
@@ -1355,25 +1371,32 @@ final class NativePackageUpdater {
 	/** @return CheckReport */
 	private function refresh_single_target(): array {
 		$this->clear_discovery_snapshot();
-		$reason           = 'unexpected_failure';
-		$check_id         = null;
-		$offered          = false;
-		$evict_cached     = false;
-		$newest_rejection = null;
-		$check_fault      = null;
-		$sent_etag        = null;
-		$received_etag    = null;
-		$found            = $this->discover_offer( null, null, $reason, $check_id, true, $evict_cached, $newest_rejection, $check_fault, true, $sent_etag, $received_etag );
+		$reason                 = 'unexpected_failure';
+		$check_id               = null;
+		$offered                = false;
+		$evict_cached           = false;
+		$newest_rejection       = null;
+		$check_fault            = null;
+		$sent_etag              = null;
+		$received_etag          = null;
+		$sent_offer_fingerprint = null;
+		$found                  = $this->discover_offer( null, null, $reason, $check_id, true, $evict_cached, $newest_rejection, $check_fault, true, $sent_etag, $received_etag, $sent_offer_fingerprint );
 		if ( null === $found && 'not_modified' === $reason && $this->live() ) {
 			$installed         = $this->status['installed_version'] ?? '';
 			$cached_descriptor = $this->offer_projection->cached_offer_for_not_modified( $this->target_type, $this->binding_hash, $this->target_binding, $installed );
-			if ( null !== $cached_descriptor && ! $this->descriptor_admitted( $cached_descriptor ) ) {
-				$this->offer_projection->clear_pending_etag( true );
-				$found = $this->discover_offer( null, null, $reason, $check_id, true, $evict_cached, $newest_rejection, $check_fault, false, $sent_etag, $received_etag );
+			$valid_cached      = null !== $cached_descriptor
+				&& $this->descriptor_admitted( $cached_descriptor )
+				&& ( null === $sent_offer_fingerprint || hash_equals( $sent_offer_fingerprint, $cached_descriptor->fingerprint_value() ) );
+			if (
+				( null !== $sent_offer_fingerprint && ! $valid_cached )
+				|| ( null === $sent_offer_fingerprint && null !== $cached_descriptor && ! $this->descriptor_admitted( $cached_descriptor ) )
+			) {
+				$this->offer_projection->evict_stored_etag( $this->target_type );
+				$found = $this->discover_offer( null, null, $reason, $check_id, true, $evict_cached, $newest_rejection, $check_fault, false, $sent_etag, $received_etag, $sent_offer_fingerprint );
 			} elseif ( null !== $received_etag && $received_etag !== $sent_etag ) {
 				$normalized_installed = ReleaseVersion::normalize_header( $installed );
 				if ( is_string( $normalized_installed ) ) {
-					$this->offer_projection->persist_etag_only( $this->target_type, $received_etag, $this->binding_hash, $normalized_installed );
+					$this->offer_projection->persist_etag_only( $this->target_type, $received_etag, $this->binding_hash, $normalized_installed, $sent_offer_fingerprint );
 				}
 			} else {
 				$this->offer_projection->clear_pending_etag();
@@ -1531,16 +1554,19 @@ final class NativePackageUpdater {
 		?array &$check_fault = null,
 		bool $use_conditional = false,
 		?string &$sent_etag = null,
-		?string &$received_etag = null
+		?string &$received_etag = null,
+		?string &$sent_offer_fingerprint = null
 	): ?IdentityDescriptor {
-		$newest_rejection     = null;
-		$check_fault          = null;
-		$sent_etag            = null;
-		$received_etag        = null;
-		$reason               = 'release_list_failed';
-		$search_exhausted     = false;
-		$rejected             = false;
-		$normalized_installed = ReleaseVersion::normalize_header( $installed );
+		$newest_rejection        = null;
+		$check_fault             = null;
+		$sent_etag               = null;
+		$received_etag           = null;
+		$sent_offer_fingerprint  = null;
+		$reason                  = 'release_list_failed';
+		$search_exhausted        = false;
+		$rejected                = false;
+		$skipped_newer_candidate = false;
+		$normalized_installed    = ReleaseVersion::normalize_header( $installed );
 		if ( ! is_string( $normalized_installed ) ) {
 			return null;
 		}
@@ -1555,9 +1581,11 @@ final class NativePackageUpdater {
 		$discovery_epoch = $this->discovery_epoch;
 		$conditional     = array();
 		if ( $use_conditional ) {
-			$sent_etag = $this->offer_projection->stored_etag( $this->target_type, $this->binding_hash, $normalized_installed );
-			if ( null !== $sent_etag ) {
-				$conditional['etag'] = $sent_etag;
+			$stored_conditional = $this->offer_projection->stored_conditional( $this->target_type, $this->binding_hash, $normalized_installed );
+			if ( null !== $stored_conditional ) {
+				$sent_etag              = $stored_conditional['etag'];
+				$sent_offer_fingerprint = $stored_conditional['offer_fingerprint'];
+				$conditional['etag']    = $sent_etag;
 			}
 		}
 		try {
@@ -1577,7 +1605,7 @@ final class NativePackageUpdater {
 		}
 		if ( $use_conditional ) {
 			$raw_etag      = is_array( $listed['conditional'] ?? null ) ? ( $listed['conditional']['etag'] ?? null ) : null;
-			$received_etag = NativeOfferProjection::valid_etag( $raw_etag ) ? $raw_etag : null;
+			$received_etag = ReleaseCustodyService::valid_etag( $raw_etag ) ? $raw_etag : null;
 		}
 		foreach ( $candidates as $candidate ) {
 			if ( ! is_array( $candidate ) || ! is_string( $candidate['release_identity'] ?? null ) || ! is_string( $candidate['tag'] ?? null ) || ! is_string( $candidate['version'] ?? null ) ) {
@@ -1596,6 +1624,7 @@ final class NativePackageUpdater {
 			if ( ReleaseVersion::RELATIONSHIP_NEWER !== $this->status['relationship'] ) {
 				if ( ReleaseVersion::RELATIONSHIP_INVALID === $this->status['relationship'] ) {
 					$rejected                                  = true;
+					$skipped_newer_candidate                   = true;
 					$reason                                    = 'candidate_invalid';
 					$this->status['candidate_validation_code'] = 'candidate_invalid';
 				} else {
@@ -1610,6 +1639,7 @@ final class NativePackageUpdater {
 				NativeTargetValidator::assert_descriptor_binding( $inspected, $this->target_binding );
 			} catch ( ReleaseFailure $failure ) {
 				if ( NativeFailureCatalog::can_reject_candidate( $failure ) ) {
+					$skipped_newer_candidate                   = true;
 					$reason                                    = 'candidate_rejected';
 					$this->status['candidate_validation_code'] = 'candidate_inspection_failed';
 					NativeFailureCatalog::record_candidate_rejection( $newest_rejection, $candidate['version'], 'candidate_inspection_failed', $failure );
@@ -1629,6 +1659,7 @@ final class NativePackageUpdater {
 			$admitted = $this->admit_candidate( $inspected, $candidate, $reason );
 			if ( true !== $admitted ) {
 				if ( false === $admitted ) {
+					$skipped_newer_candidate = true;
 					NativeFailureCatalog::record_candidate_rejection( $newest_rejection, $candidate['version'], 'candidate_admission_rejected' );
 					continue;
 				}
@@ -1638,10 +1669,10 @@ final class NativePackageUpdater {
 			$check_fault                               = null;
 			$this->status['candidate_validation_code'] = null;
 			$this->descriptor                          = $inspected;
-			if ( $use_conditional && true !== ( $listed['search_exhausted'] ?? null ) ) {
-				if ( null !== $received_etag ) {
-					$this->offer_projection->stage_etag( $received_etag, $this->binding_hash, $normalized_installed );
-				} elseif ( null !== $sent_etag ) {
+			if ( $use_conditional ) {
+				if ( ! $skipped_newer_candidate && true !== ( $listed['search_exhausted'] ?? null ) && null !== $received_etag ) {
+					$this->offer_projection->stage_etag( $received_etag, $this->binding_hash, $normalized_installed, $inspected->fingerprint_value() );
+				} elseif ( $skipped_newer_candidate || null !== $sent_etag ) {
 					$this->offer_projection->clear_pending_etag( true );
 				}
 			}
@@ -1660,7 +1691,7 @@ final class NativePackageUpdater {
 				if ( $use_conditional ) {
 					$effective_etag = $received_etag ?? $sent_etag;
 					if ( null !== $effective_etag ) {
-						$this->offer_projection->stage_etag( $effective_etag, $this->binding_hash, $normalized_installed );
+						$this->offer_projection->stage_etag( $effective_etag, $this->binding_hash, $normalized_installed, $sent_offer_fingerprint );
 					}
 				}
 			}
@@ -1672,16 +1703,19 @@ final class NativePackageUpdater {
 					$this->status['candidate_validation_code'] = 'search_exhausted';
 					$check_fault                               = NativeFailureCatalog::check_fault( 'search_exhausted' );
 				}
+				if ( $use_conditional && null !== $sent_etag ) {
+					$this->offer_projection->clear_pending_etag( true );
+				}
 			} elseif ( ! $rejected && false === ( $listed['search_exhausted'] ?? null ) ) {
 				$reason = array() === $candidates ? 'no_candidates' : 'no_newer_candidate';
 				if ( $use_conditional ) {
 					if ( null !== $received_etag ) {
-						$this->offer_projection->stage_etag( $received_etag, $this->binding_hash, $normalized_installed );
+						$this->offer_projection->stage_etag( $received_etag, $this->binding_hash, $normalized_installed, null );
 					} elseif ( null !== $sent_etag ) {
 						$this->offer_projection->clear_pending_etag( true );
 					}
 				}
-			} elseif ( $use_conditional && null !== $sent_etag ) {
+			} elseif ( $use_conditional && ( $rejected || null !== $sent_etag ) ) {
 				$this->offer_projection->clear_pending_etag( true );
 			}
 		}
@@ -1706,7 +1740,8 @@ final class NativePackageUpdater {
 		?array &$check_fault = null,
 		bool $use_conditional = false,
 		?string &$sent_etag = null,
-		?string &$received_etag = null
+		?string &$received_etag = null,
+		?string &$sent_offer_fingerprint = null
 	): ?array {
 		$this->begin_operation();
 		$this->status     = self::empty_status();
@@ -1765,7 +1800,8 @@ final class NativePackageUpdater {
 			$check_fault,
 			$use_conditional,
 			$sent_etag,
-			$received_etag
+			$received_etag,
+			$sent_offer_fingerprint
 		);
 		if ( ! $found_descriptor instanceof IdentityDescriptor && $recheck_on_exhausted && $search_exhausted ) {
 			$found_descriptor = $this->recheck_cached_offer_on_exhausted_search( $installed, $reason, $evict_cached, $newest_rejection, $check_fault );

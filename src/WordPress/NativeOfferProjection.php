@@ -6,6 +6,7 @@ namespace RAN\WPReleaseUpdater\V1\WordPress;
 
 use RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 
 /**
  * Owns update-transient metadata caching, opaque token encoding/parsing, conditional ETag sidecar,
@@ -32,7 +33,7 @@ final class NativeOfferProjection {
 	private ?array $displaced_ordinary_offer = null;
 	/** @var array<string,array{Author:string,Description:string,Name:string,PluginURI:string,RequiresPHP:string,RequiresWP:string}> Validated candidate headers keyed by descriptor fingerprint. */
 	private array $candidate_headers = array();
-	/** @var array{etag:string,binding_hash:string,installed:string}|null Conditional ETag staged for persistence on the next transient write. */
+	/** @var array{etag:string,binding_hash:string,installed:string,offer_fingerprint:?string}|null Conditional ETag staged for persistence on the next transient write. */
 	private ?array $pending_etag = null;
 	private bool $evict_etag     = false;
 
@@ -104,13 +105,6 @@ final class NativeOfferProjection {
 		} catch ( \Throwable ) {
 			return null;
 		}
-	}
-
-	/** Validates an RFC 9110 strong or weak entity-tag header value. */
-	public static function valid_etag( mixed $value ): bool {
-		return is_string( $value )
-			&& strlen( $value ) <= 512
-			&& 1 === preg_match( '/\A(?:W\/)?"[\x21\x23-\x7E]*"\z/D', $value );
 	}
 
 	/** Checks whether a transient or cached offer object can be cloned safely without throwing Error. */
@@ -190,15 +184,16 @@ final class NativeOfferProjection {
 		$this->evict_etag               = false;
 	}
 
-	public function stage_etag( mixed $etag, string $binding_hash, string $normalized_installed ): void {
-		if ( ! self::valid_etag( $etag ) ) {
+	public function stage_etag( mixed $etag, string $binding_hash, string $normalized_installed, ?string $offer_fingerprint ): void {
+		if ( ! ReleaseCustodyService::valid_etag( $etag ) || ( null !== $offer_fingerprint && '' === $offer_fingerprint ) ) {
 			return;
 		}
 		/** @var string $etag */
 		$this->pending_etag = array(
-			'etag'         => $etag,
-			'binding_hash' => $binding_hash,
-			'installed'    => $normalized_installed,
+			'etag'              => $etag,
+			'binding_hash'      => $binding_hash,
+			'installed'         => $normalized_installed,
+			'offer_fingerprint' => $offer_fingerprint,
 		);
 		$this->evict_etag   = false;
 	}
@@ -210,8 +205,12 @@ final class NativeOfferProjection {
 		}
 	}
 
-	/** Reads a validated conditional ETag bound to this target's current binding hash and installed version. */
-	public function stored_etag( string $target_type, string $binding_hash, string $normalized_installed ): ?string {
+	/**
+	 * Reads a validated conditional ETag and expected offer fingerprint bound to this target.
+	 *
+	 * @return array{etag:string,offer_fingerprint:?string}|null
+	 */
+	public function stored_conditional( string $target_type, string $binding_hash, string $normalized_installed ): ?array {
 		if ( ! function_exists( 'get_site_transient' ) ) {
 			return null;
 		}
@@ -220,12 +219,14 @@ final class NativeOfferProjection {
 		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) || ! is_array( $transient->$property ?? null ) ) {
 			return null;
 		}
-		$entry = $transient->{$property}[ $this->installed_identity ] ?? null;
+		$entry             = $transient->{$property}[ $this->installed_identity ] ?? null;
+		$offer_fingerprint = is_array( $entry ) && array_key_exists( 'offer_fingerprint', $entry ) ? $entry['offer_fingerprint'] : false;
 		if (
 			! is_array( $entry )
-			|| ! self::valid_etag( $entry['etag'] ?? null )
+			|| ! ReleaseCustodyService::valid_etag( $entry['etag'] ?? null )
 			|| ! is_string( $entry['binding_hash'] ?? null )
 			|| ! is_string( $entry['installed'] ?? null )
+			|| ( null !== $offer_fingerprint && ( ! is_string( $offer_fingerprint ) || '' === $offer_fingerprint ) )
 			|| ! hash_equals( $binding_hash, $entry['binding_hash'] )
 			|| $normalized_installed !== $entry['installed']
 		) {
@@ -233,12 +234,15 @@ final class NativeOfferProjection {
 		}
 		/** @var string $etag */
 		$etag = $entry['etag'];
-		return $etag;
+		return array(
+			'etag'              => $etag,
+			'offer_fingerprint' => $offer_fingerprint,
+		);
 	}
 
 	/** Persists a refreshed ETag on an existing site transient without altering cached update offers. */
-	public function persist_etag_only( string $target_type, string $etag, string $binding_hash, string $normalized_installed ): void {
-		if ( ! self::valid_etag( $etag ) || ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
+	public function persist_etag_only( string $target_type, string $etag, string $binding_hash, string $normalized_installed, ?string $offer_fingerprint ): void {
+		if ( ! ReleaseCustodyService::valid_etag( $etag ) || ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return;
 		}
 		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
@@ -246,8 +250,25 @@ final class NativeOfferProjection {
 		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) ) {
 			return;
 		}
-		$this->stage_etag( $etag, $binding_hash, $normalized_installed );
+		$this->stage_etag( $etag, $binding_hash, $normalized_installed, $offer_fingerprint );
 		$this->apply_etag_sidecar( $transient );
+		set_site_transient( $name, $transient );
+	}
+
+	/** Removes a persisted conditional ETag entry from the stored site transient immediately. */
+	public function evict_stored_etag( string $target_type ): void {
+		$this->clear_pending_etag( true );
+		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
+			return;
+		}
+		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$transient = get_site_transient( $name );
+		$property  = self::CONDITIONAL_PROPERTY;
+		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) || ! is_array( $transient->$property ?? null ) || ! array_key_exists( $this->installed_identity, $transient->$property ) ) {
+			return;
+		}
+		$this->forget_etag( $transient );
+		$this->evict_etag = false;
 		set_site_transient( $name, $transient );
 	}
 
@@ -437,6 +458,23 @@ final class NativeOfferProjection {
 		return $view;
 	}
 
+	/** Returns true when preparing this transient may persist metadata or conditional ETag state. */
+	public function needs_storage_permission( object $transient ): bool {
+		if ( null !== $this->pending_etag || null !== $this->displaced_ordinary_offer ) {
+			return true;
+		}
+		foreach ( array(
+			self::cached_entry( $transient, $this->installed_identity ),
+			is_array( $transient->no_update ?? null ) ? ( $transient->no_update[ $this->installed_identity ] ?? null ) : null,
+		) as $entry ) {
+			$package = self::entry_package( $entry );
+			if ( is_string( $package ) && str_starts_with( $package, self::METADATA_TOKEN_PREFIX ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * Applies sidecar persistence rules on pre_set_site_transient; returns true when caller should prune stale metadata.
 	 *
@@ -449,7 +487,6 @@ final class NativeOfferProjection {
 		string $installed_version,
 		bool $can_store_metadata
 	): bool {
-		$this->apply_etag_sidecar( $transient );
 		$entry = self::cached_entry( $transient, $this->installed_identity );
 		if ( is_array( $transient->no_update ?? null ) ) {
 			$no_update       = $transient->no_update[ $this->installed_identity ] ?? null;
@@ -461,13 +498,22 @@ final class NativeOfferProjection {
 				self::set_transient_property( $transient, 'no_update', $no_update_map );
 				if ( null === $entry ) {
 					$this->displaced_ordinary_offer = null;
-					$this->store_metadata_advisory( $transient, $no_update, $no_update_token, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
+					$stored                         = $this->store_metadata_advisory( $transient, $no_update, $no_update_token, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
+					if ( ! $stored ) {
+						$this->clear_pending_etag( true );
+						$this->forget_etag( $transient );
+					}
+					$this->apply_etag_sidecar( $transient );
 					return false;
 				}
 			}
 		}
 		if ( ! is_array( $transient->response ?? null ) ) {
 			$this->displaced_ordinary_offer = null;
+			if ( null !== $this->pending_etag && ( null !== $this->pending_etag['offer_fingerprint'] || ! $can_store_metadata ) ) {
+				$this->clear_pending_etag( true );
+			}
+			$this->apply_etag_sidecar( $transient );
 			return true;
 		}
 		$package = self::entry_package( $entry );
@@ -476,7 +522,12 @@ final class NativeOfferProjection {
 			unset( $response_map[ $this->installed_identity ] );
 			self::set_transient_property( $transient, 'response', $response_map );
 			$this->displaced_ordinary_offer = null;
-			$this->store_metadata_advisory( $transient, $entry, $package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
+			$stored                         = $this->store_metadata_advisory( $transient, $entry, $package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
+			if ( ! $stored ) {
+				$this->clear_pending_etag( true );
+				$this->forget_etag( $transient );
+			}
+			$this->apply_etag_sidecar( $transient );
 			return false;
 		}
 		$is_exact      = is_string( $package ) && str_starts_with( $package, self::EXACT_TOKEN_PREFIX );
@@ -502,16 +553,29 @@ final class NativeOfferProjection {
 						self::set_transient_property( $transient, 'checked', $checked_map );
 					}
 					if ( is_string( $restored_package ) && str_starts_with( $restored_package, self::METADATA_TOKEN_PREFIX ) ) {
-						$this->store_metadata_advisory( $transient, $restored_entry, $restored_package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
+						$stored = $this->store_metadata_advisory( $transient, $restored_entry, $restored_package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
+						if ( ! $stored ) {
+							$this->clear_pending_etag( true );
+							$this->forget_etag( $transient );
+						}
+						$this->apply_etag_sidecar( $transient );
 						return false;
 					}
 					$response_map[ $this->installed_identity ] = $restored_entry;
 					self::set_transient_property( $transient, 'response', $response_map );
 				}
+				if ( null !== $this->pending_etag && ( null !== $this->pending_etag['offer_fingerprint'] || ! $can_store_metadata ) ) {
+					$this->clear_pending_etag( true );
+				}
+				$this->apply_etag_sidecar( $transient );
 				return true;
 			}
 		}
 		$this->displaced_ordinary_offer = null;
+		if ( null !== $this->pending_etag && ( null !== $this->pending_etag['offer_fingerprint'] || ! $can_store_metadata ) ) {
+			$this->clear_pending_etag( true );
+		}
+		$this->apply_etag_sidecar( $transient );
 		if ( null !== $entry ) {
 			$this->forget_metadata( $transient );
 			return false;
@@ -652,6 +716,20 @@ final class NativeOfferProjection {
 		}
 	}
 
+	public function forget_etag( object $transient ): void {
+		$property = self::CONDITIONAL_PROPERTY;
+		if ( ! self::supports_metadata_cache( $transient ) || ! is_array( $transient->$property ?? null ) || ! array_key_exists( $this->installed_identity, $transient->$property ) ) {
+			return;
+		}
+		$entries = $transient->$property;
+		unset( $entries[ $this->installed_identity ] );
+		if ( array() === $entries ) {
+			self::unset_transient_property( $transient, $property );
+		} else {
+			self::set_transient_property( $transient, $property, $entries );
+		}
+	}
+
 	private function apply_etag_sidecar( object $transient ): void {
 		if ( ( null === $this->pending_etag && ! $this->evict_etag ) || ! self::supports_metadata_cache( $transient ) ) {
 			return;
@@ -664,12 +742,7 @@ final class NativeOfferProjection {
 			$this->pending_etag = null;
 			return;
 		}
-		unset( $entries[ $this->installed_identity ] );
-		if ( array() === $entries ) {
-			self::unset_transient_property( $transient, $property );
-		} else {
-			self::set_transient_property( $transient, $property, $entries );
-		}
+		$this->forget_etag( $transient );
 		$this->evict_etag = false;
 	}
 
@@ -691,7 +764,7 @@ final class NativeOfferProjection {
 		array $target_binding,
 		string $installed_version,
 		bool $can_store
-	): void {
+	): bool {
 		$checked = is_array( $transient->checked ?? null ) ? ( $transient->checked[ $this->installed_identity ] ?? null ) : null;
 		if ( is_array( $transient->checked ?? null ) ) {
 			$checked_map = $transient->checked;
@@ -716,8 +789,9 @@ final class NativeOfferProjection {
 				'checked' => $checked,
 			);
 			self::set_transient_property( $transient, $property, $advisories );
-		} else {
-			$this->forget_metadata( $transient );
+			return true;
 		}
+		$this->forget_metadata( $transient );
+		return false;
 	}
 }

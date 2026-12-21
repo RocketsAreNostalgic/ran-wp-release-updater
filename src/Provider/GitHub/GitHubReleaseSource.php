@@ -454,7 +454,7 @@ final class GitHubReleaseSource {
 			return array(
 				'ok'               => true,
 				'candidates'       => $candidates,
-				'conditional'      => $next_conditional,
+				'conditional'      => 1 === $requests ? $next_conditional : array(),
 				'diagnostics'      => $diagnostics,
 				'not_modified'     => false,
 				'rate_limit'       => $rate_limit,

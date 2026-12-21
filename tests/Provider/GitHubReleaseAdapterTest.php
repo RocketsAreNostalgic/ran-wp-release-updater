@@ -2178,7 +2178,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
-				$this->response( 200, $drafts ),
+				$this->response( 200, $drafts, array( 'etag' => '"page-one"' ) ),
 				$this->response( 200, $page_two ),
 			);
 
@@ -2195,6 +2195,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 			self::assertCount( 8, $result['candidates'] );
 			self::assertTrue( $result['search_exhausted'] );
+			// Page one's ETag can't vouch for later pages, so a multi-request scan must not return it.
+			self::assertNull( $result['conditional']['etag'] ?? null );
 		}
 
 		public function test_conditional_not_modified_and_rate_limit_remain_closed_provider_state(): void {

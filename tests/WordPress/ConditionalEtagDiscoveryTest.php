@@ -177,10 +177,191 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		self::assertFalse( isset( $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{$cond_prop} ) );
 	}
 
+	public function test_admission_off_then_on_recovers_under_wordpress_save_order(): void {
+		$descriptor = $this->make_descriptor( '2.0.0', 'v2.0.0', 'rel-2' );
+		$adapter    = $this->make_adapter( $descriptor );
+		$admitted   = true;
+		$updater    = $this->make_updater(
+			$adapter,
+			'1.0.0',
+			static function () use ( &$admitted ): bool {
+				return $admitted;
+			}
+		);
+		$this->wire_transient_filters( $updater );
+
+		$etag                  = '"etag-v2"';
+		$candidates            = array( $this->candidate_from( $descriptor ) );
+		$adapter->list_handler = fn ( array $cond ): array => ( $cond['etag'] ?? null ) === $etag
+			? $this->list_response( array(), true, $etag )
+			: $this->list_response( $candidates, false, $etag );
+
+		// 1. Initial WordPress check caches v2.0.0 and its ETag.
+		$first = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $first );
+		self::assertSame( '2.0.0', $first['version'] );
+
+		// 2. Admission flips off: WordPress pre-check save prunes offer + ETag, and check refuses v2.
+		$admitted = false;
+		$blocked  = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertFalse( $blocked );
+		$cond_prop = NativeOfferProjection::CONDITIONAL_PROPERTY;
+		$stored    = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] ?? null;
+		self::assertIsObject( $stored );
+		self::assertFalse( isset( $stored->{$cond_prop}[ self::IDENTITY ] ) );
+
+		// 3. Admission flips back on: both native check and refresh_target_v1 must offer v2.0.0.
+		$admitted  = true;
+		$recovered = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $recovered );
+		self::assertSame( '2.0.0', $recovered['version'] );
+
+		$refreshed = $updater->filter_refresh_target( null, 'plugin', self::IDENTITY );
+		self::assertIsArray( $refreshed );
+		self::assertSame( 'not_modified', $refreshed['reason'] );
+		$cached_view = get_site_transient( 'update_plugins' );
+		self::assertIsObject( $cached_view );
+		self::assertSame( '2.0.0', $cached_view->response[ self::IDENTITY ]->version ?? null );
+	}
+
+	public function test_guard_going_false_before_save_and_corrupted_cached_token_fail_closed(): void {
+		$descriptor = $this->make_descriptor( '2.0.0', 'v2.0.0', 'rel-2' );
+		$adapter    = $this->make_adapter( $descriptor );
+		$live       = true;
+		$updater    = $this->make_updater(
+			$adapter,
+			'1.0.0',
+			null,
+			'manual',
+			static function () use ( &$live ): bool {
+				return $live;
+			}
+		);
+		$this->wire_transient_filters( $updater );
+
+		$etag                  = '"etag-v2"';
+		$candidates            = array( $this->candidate_from( $descriptor ) );
+		$adapter->list_handler = fn ( array $cond ): array => ( $cond['etag'] ?? null ) === $etag
+			? $this->list_response( array(), true, $etag )
+			: $this->list_response( $candidates, false, $etag );
+
+		// Guard is true during check, then flips false right before WordPress saves the transient.
+		$offer = $updater->filter_update( false, $this->package_data( '1.0.0' ), self::IDENTITY, array() );
+		self::assertIsArray( $offer );
+		$live = false;
+		set_site_transient(
+			'update_plugins',
+			(object) array(
+				'checked'  => array( self::IDENTITY => '1.0.0' ),
+				'response' => array( self::IDENTITY => (object) $offer ),
+			)
+		);
+		$cond_prop = NativeOfferProjection::CONDITIONAL_PROPERTY;
+		$meta_prop = NativeOfferProjection::CACHE_PROPERTY;
+		$stored    = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
+		self::assertFalse( isset( $stored->{$cond_prop}[ self::IDENTITY ] ) );
+		self::assertFalse( isset( $stored->{$meta_prop}[ self::IDENTITY ] ) );
+
+		// Guard returns true: next check must fetch unconditionally and offer v2.0.0.
+		$live   = true;
+		$second = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $second );
+		self::assertSame( '2.0.0', $second['version'] );
+
+		// Corrupt cached token while ETag still vouches for v2.0.0: 304 must fail closed and retry unconditionally.
+		$raw_transient = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
+		$raw_transient->{$meta_prop}[ self::IDENTITY ]['offer']->package = NativeOfferProjection::METADATA_TOKEN_PREFIX . 'corrupted!!!';
+		$adapter->list_conditionals                                      = array();
+		$third = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $third );
+		self::assertSame( '2.0.0', $third['version'] );
+		self::assertContains( array(), $adapter->list_conditionals );
+	}
+
+	public function test_skipped_newer_candidate_never_saves_etag_for_admission_or_transient_inspect_failure(): void {
+		$v3      = $this->make_descriptor( '3.0.0', 'v3.0.0', 'rel-3' );
+		$v2      = $this->make_descriptor( '2.0.0', 'v2.0.0', 'rel-2' );
+		$adapter = $this->make_adapter( $v2 );
+		$allow3  = (object) array( 'enabled' => false );
+		$updater = $this->make_updater(
+			$adapter,
+			'1.0.0',
+			static function ( IdentityDescriptor $descriptor ) use ( $allow3 ): bool {
+				return true === $allow3->enabled || '3.0.0' !== $descriptor->to_array()['version'];
+			}
+		);
+		$this->wire_transient_filters( $updater );
+
+		$etag                      = '"etag-v3-v2"';
+		$candidates                = array( $this->candidate_from( $v3 ), $this->candidate_from( $v2 ) );
+		$adapter->list_handler     = fn ( array $cond ): array => ( $cond['etag'] ?? null ) === $etag
+			? $this->list_response( array(), true, $etag )
+			: $this->list_response( $candidates, false, $etag );
+		$adapter->inspect_outcomes = array(
+			'rel-3' => $v3,
+			'rel-2' => $v2,
+		);
+
+		// 1. v3 rejected by admission, v2 admitted: ETag MUST NOT be saved.
+		$first = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $first );
+		self::assertSame( '2.0.0', $first['version'] );
+		$cond_prop = NativeOfferProjection::CONDITIONAL_PROPERTY;
+		self::assertFalse( isset( $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{$cond_prop}[ self::IDENTITY ] ) );
+
+		// 2. Admission allows v3: next check immediately offers v3.0.0 (not stuck on 304/v2).
+		$allow3->enabled = true;
+		$second          = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $second );
+		self::assertSame( '3.0.0', $second['version'] );
+
+		// 3. Reset transient and simulate v3 failing inspect() with release_unavailable once while v2 succeeds.
+		$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+		$adapter->inspect_outcomes['rel-3']                     = new ReleaseFailure( 'release_unavailable' );
+		$fallback = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $fallback );
+		self::assertSame( '2.0.0', $fallback['version'] );
+		self::assertFalse( isset( $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{$cond_prop}[ self::IDENTITY ] ) );
+
+		// 4. Once v3 becomes inspectable, next check immediately offers v3.0.0.
+		$adapter->inspect_outcomes['rel-3'] = $v3;
+		$upgraded                           = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $upgraded );
+		self::assertSame( '3.0.0', $upgraded['version'] );
+	}
+
 	private function wire_pre_set_filter( NativePackageUpdater $updater ): void {
+		$this->wire_transient_filters( $updater );
+	}
+
+	private function wire_transient_filters( NativePackageUpdater $updater ): void {
+		$GLOBALS['ran_wp_release_updater_test_transient_filters']['site_transient_update_plugins']         = array(
+			static fn ( mixed $transient ): mixed => $updater->filter_cached_update( $transient ),
+		);
 		$GLOBALS['ran_wp_release_updater_test_transient_filters']['pre_set_site_transient_update_plugins'] = array(
 			static fn ( mixed $transient ): mixed => $updater->filter_store_update( $transient ),
 		);
+	}
+
+	/** Mirrors wp_update_plugins(): save current transient, run update_plugins_{host}, then save fresh transient. */
+	private function run_wordpress_plugin_check( NativePackageUpdater $updater, string $installed_version ): mixed {
+		$current = get_site_transient( 'update_plugins' );
+		if ( ! is_object( $current ) ) {
+			$current = (object) array(
+				'checked'   => array(),
+				'response'  => array(),
+				'no_update' => array(),
+			);
+		}
+		set_site_transient( 'update_plugins', $current );
+		$offer = $updater->filter_update( false, $this->package_data( $installed_version ), self::IDENTITY, array() );
+		$fresh = (object) array(
+			'checked'   => array( self::IDENTITY => $installed_version ),
+			'response'  => is_array( $offer ) ? array( self::IDENTITY => (object) $offer ) : array(),
+			'no_update' => array(),
+		);
+		set_site_transient( 'update_plugins', $fresh );
+		return $offer;
 	}
 
 	/**
@@ -247,7 +428,8 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		ControllableReleaseAdapter $adapter,
 		string $installed_version = '1.0.0',
 		?\Closure $admission = null,
-		string $policy = 'manual'
+		string $policy = 'manual',
+		?\Closure $operation_guard = null
 	): NativePackageUpdater {
 		$updater = NativePackageUpdater::from_configuration(
 			array(
@@ -293,6 +475,7 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 			),
 			new PackageIdentityValidator(),
 			native_discovery_reuse: false,
+			operation_guard: $operation_guard,
 			descriptor_admission: $admission
 		);
 		self::assertInstanceOf( NativePackageUpdater::class, $updater );

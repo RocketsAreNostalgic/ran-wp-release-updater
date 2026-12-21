@@ -71,7 +71,7 @@ Two-part stable tags such as `v1.3` are listed as version `1.3.0` (matching head
 ### What `list()` returns in `value`
 
 - **`candidates`:** Up to 8 releases, highest version first. Each entry has `release_identity`, `tag`, `version`, `prerelease`, `publication_immutable`, `published_at` (UTC ISO-8601), `details_url`, `expected_asset_names` (0–2 `.zip` names), and—when one valid uploaded ZIP can be bound from metadata—`artifact_identity` and `artifact_sha256`.
-- **`conditional`:** `['etag' => ?string, 'last_modified' => ?string]`.
+- **`conditional`:** `['etag' => ?string, 'last_modified' => ?string]`. Both are `null` when a GitHub listing took more than one request, because the first page's values don't cover the rest.
 - **`not_modified`:** `bool` (`true` on HTTP `304`, with empty `candidates` and `diagnostics: null`).
 - **`rate_limit`:** `['limited' => false, 'remaining' => ?int, 'reset_at' => ?int, 'retry_after' => 0]`.
 - **`search_exhausted`:** `bool` (`true` if more releases existed beyond the bounded scan).
