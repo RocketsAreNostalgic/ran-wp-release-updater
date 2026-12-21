@@ -1622,8 +1622,8 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				. "try {\n"
 				. "    \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('a.zip');\n"
 				. "    echo 'UNEXPECTED';\n"
-				. "} catch (\\RuntimeException \$e) {\n"
-				. "    echo 'THREW';\n"
+				. "} catch (\\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure \$e) {\n"
+				. "    echo \$e->fault['reason'] ?? 'MISSING';\n"
 				. "}\n";
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
 			file_put_contents( $sym_script, $sym_code );
@@ -1632,7 +1632,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess.
 			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $sym_script ) . ' 2>&1', $sym_out, $sym_status );
 			self::assertSame( 0, $sym_status, implode( "\n", $sym_out ) );
-			self::assertSame( 'THREW', trim( implode( "\n", $sym_out ) ) );
+			self::assertSame( 'temp_unwritable', trim( implode( "\n", $sym_out ) ) );
 			self::assertFileDoesNotExist( $outside_target );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove dangling symlink before tearDown.
 			unlink( $symlink_guarded . '/.htaccess' );
@@ -1679,6 +1679,51 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			self::assertFalse( $custody_decoded['discarded'] ?? true );
 			self::assertIsString( $custody_decoded['path'] ?? null );
 			self::assertFileExists( $custody_decoded['path'], 'Shutdown cleanup must not bypass TemporaryArtifact unchanged-file custody checks.' );
+
+			// Subprocess 5: Inaccessible peer-owned primary guarded directory falls back to per-account guarded sibling.
+			$peer_content = $this->tmp_dir . '/peer-wp-content';
+			$peer_primary = $peer_content . '/ran-wp-release-updater-tmp';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp dir to simulate another account's 0700 guarded subdir.
+			mkdir( $peer_primary, 0700, true );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Simulate an existing guarded dir inaccessible to the current account.
+			chmod( $peer_primary, 0000 );
+			try {
+				$peer_script = $this->tmp_dir . '/peer-account-probe.php';
+				$peer_code   = "<?php\n"
+					. "declare(strict_types=1);\n"
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+					. 'define("WP_CONTENT_DIR", ' . var_export( $peer_content, true ) . ");\n"
+					. "function get_temp_dir(): string { return WP_CONTENT_DIR . '/'; }\n"
+					. "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false {\n"
+					. "    \$target = rtrim(\$dir !== '' ? \$dir : get_temp_dir(), '/\\\\') . '/' . \$filename;\n"
+					. "    file_put_contents(\$target, '');\n"
+					. "    return \$target;\n"
+					. "}\n"
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+					. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+					. "list(\$path, \$id) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('peer.zip');\n"
+					. "echo json_encode(['dir' => dirname(\$path)], JSON_THROW_ON_ERROR);\n";
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+				file_put_contents( $peer_script, $peer_code );
+				$peer_out    = array();
+				$peer_status = 0;
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess.
+				exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $peer_script ) . ' 2>&1', $peer_out, $peer_status );
+				self::assertSame( 0, $peer_status, implode( "\n", $peer_out ) );
+				$peer_decoded = json_decode( implode( "\n", $peer_out ), true, 512, JSON_THROW_ON_ERROR );
+				self::assertIsArray( $peer_decoded );
+				self::assertIsString( $peer_decoded['dir'] ?? null );
+				self::assertNotSame( realpath( $peer_primary ), realpath( $peer_decoded['dir'] ) );
+				self::assertStringStartsWith( 'ran-wp-release-updater-tmp-', basename( $peer_decoded['dir'] ) );
+				self::assertFileExists( $peer_decoded['dir'] . '/.htaccess' );
+				self::assertFileExists( $peer_decoded['dir'] . '/web.config' );
+				self::assertFileExists( $peer_decoded['dir'] . '/index.php' );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify web.config hides the exact per-account sibling directory name.
+				self::assertStringContainsString( basename( $peer_decoded['dir'] ), (string) file_get_contents( $peer_decoded['dir'] . '/web.config' ) );
+			} finally {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions so tearDown can remove fixture tree.
+				chmod( $peer_primary, 0700 );
+			}
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable permissions so tearDown can remove fixture tree.
 			chmod( $ro_content, 0700 );

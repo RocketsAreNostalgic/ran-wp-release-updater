@@ -103,7 +103,7 @@ To get a default, leave the field out. Don't set it to `null`: a release with `n
 #### `Update URI`, download hosts, and tokens
 
 - **`Update URI` and custom domains:** Your plugin or theme header's `Update URI` must use the same HTTPS host as `$manifest_url`. By default it is `<manifest-origin>/<repository>`; pass `$canonical_update_uri` if you use another path on that host. Put S3 or R2 buckets behind your own custom domain rather than shared `s3.amazonaws.com` or `*.r2.dev` hosts, so `Update URI` stays on a host you control.
-- **Allowed download hosts:** The manifest's own host is always allowed for ZIP downloads. List any extra download hosts (such as a CDN) in `allowed_download_origins`, up to 8 unique HTTPS origins in total.
+- **Allowed download hosts:** The manifest's own host is always allowed for ZIP downloads. List any extra download or redirect target hosts (such as a CDN) in `allowed_download_origins`, up to 8 unique HTTPS origins in total; redirects to unlisted origins fail with `redirect_blocked`.
 - **Where your token goes:** If you pass `credentials`, the updater sends `Authorization: Bearer <token>` when fetching `$manifest_url`. For a ZIP, it sends the token **only** when `zip_url` is on the same host as `$manifest_url`, has no port, and isn't a presigned link (one with `X-Amz-*`, `X-Goog-*`, `se`, `Expires`, `Signature`, `sig`, or `AWSAccessKeyId` in its query). The token stays with a redirect to the same host. It's dropped when a redirect goes anywhere else, so it's never sent to a CDN or another host.
 - **Default `provider` and automatic updates:** `provider` defaults to `'json_manifest'`. Static manifests never claim immutable releases or verified build provenance, so automatic updates require the opt-in below.
 

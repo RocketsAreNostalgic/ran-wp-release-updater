@@ -466,47 +466,81 @@ final class ReleaseDownloadTransport {
 		if ( '' === $cmp_content || ( $cmp_temp !== $cmp_content && ! str_starts_with( $cmp_temp, $cmp_content . '/' ) ) ) {
 			return null;
 		}
-		$suffix  = '/' . self::GUARDED_TEMP_SUBDIR;
-		$guarded = str_ends_with( $cmp_temp, $is_windows ? strtolower( $suffix ) : $suffix )
-			? $norm_temp
-			: $norm_temp . $suffix;
+		$suffix         = '/' . self::GUARDED_TEMP_SUBDIR;
+		$account_suffix = self::GUARDED_TEMP_SUBDIR . '-' . self::temp_account_suffix();
+		$cmp_suffix     = $is_windows ? strtolower( $suffix ) : $suffix;
+		$cmp_account    = '/' . ( $is_windows ? strtolower( $account_suffix ) : $account_suffix );
+		if ( str_ends_with( $cmp_temp, $cmp_suffix ) || str_ends_with( $cmp_temp, $cmp_account ) ) {
+			self::prepare_guarded_temp_dir( $norm_temp, $is_windows, false );
+			return $norm_temp . '/';
+		}
+		$primary = $norm_temp . $suffix;
+		if ( ! self::prepare_guarded_temp_dir( $primary, $is_windows, true ) ) {
+			$sibling = $norm_temp . '/' . $account_suffix;
+			self::prepare_guarded_temp_dir( $sibling, $is_windows, false );
+			return $sibling . '/';
+		}
+		return $primary . '/';
+	}
+
+	private static function prepare_guarded_temp_dir( string $guarded, bool $is_windows, bool $allow_inaccessible_fallback ): bool {
 		clearstatcache( true, $guarded );
 		if ( is_link( $guarded ) ) {
-			throw new RuntimeException( 'The private temporary directory is invalid.' );
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 		}
 		if ( ! is_dir( $guarded ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Reject existing non-directory entries before attempting mkdir.
+			if ( false !== @lstat( $guarded ) ) {
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
+			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private deny-guarded temp directory before writing.
 			if ( ! @mkdir( $guarded, 0700, true ) && ! is_dir( $guarded ) ) {
-				throw new RuntimeException( 'A private temporary directory could not be created.' );
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 			}
 		}
 		clearstatcache( true, $guarded );
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Confirm guarded temp directory is a real directory, not a symlink.
 		$guarded_stat = @lstat( $guarded );
 		if ( ! is_array( $guarded_stat ) || 0040000 !== ( (int) $guarded_stat['mode'] & 0170000 ) ) {
-			throw new RuntimeException( 'The private temporary directory is invalid.' );
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Check native process access to local temp directory without initializing WP_Filesystem.
+		$accessible = is_readable( $guarded ) && is_writable( $guarded ) && ( $is_windows || is_executable( $guarded ) );
+		if ( ! $accessible ) {
+			if ( $allow_inaccessible_fallback ) {
+				return false;
+			}
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 		}
 		self::write_temp_dir_guards( $guarded );
-		return $guarded . '/';
+		return true;
+	}
+
+	private static function temp_account_suffix(): string {
+		if ( function_exists( 'posix_geteuid' ) ) {
+			return (string) posix_geteuid();
+		}
+		return substr( hash( 'sha256', get_current_user() . "\0" . PHP_SAPI ), 0, 8 );
 	}
 
 	private static function write_temp_dir_guards( string $directory ): void {
-		$guards = array(
+		$segment = basename( $directory );
+		$guards  = array(
 			'.htaccess'  => "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder deny,allow\nDeny from all\n</IfModule>\n",
-			'web.config' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><security><requestFiltering><hiddenSegments><add segment=\"" . self::GUARDED_TEMP_SUBDIR . "\" /></hiddenSegments></requestFiltering></security></system.webServer></configuration>\n",
+			'web.config' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><security><requestFiltering><hiddenSegments><add segment=\"" . $segment . "\" /></hiddenSegments></requestFiltering></security></system.webServer></configuration>\n",
 			'index.php'  => "<?php\n// Silence is golden.\n",
 		);
 		foreach ( $guards as $file => $contents ) {
 			$target = $directory . '/' . $file;
 			clearstatcache( true, $target );
 			if ( is_link( $target ) ) {
-				throw new RuntimeException( 'The private temporary directory guard is invalid.' );
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Probe existing guard entry before reading or rewriting.
 			if ( false !== @lstat( $target ) ) {
 				$stat = RegularFileStat::read( $target );
 				if ( null === $stat ) {
-					throw new RuntimeException( 'The private temporary directory guard is invalid.' );
+					throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 				}
 				if ( strlen( $contents ) === $stat['size'] ) {
 					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify existing guard bytes without failing open.
@@ -521,7 +555,7 @@ final class ReleaseDownloadTransport {
 			clearstatcache( true, $target );
 			$final_stat = RegularFileStat::read( $target );
 			if ( strlen( $contents ) !== $written || is_link( $target ) || null === $final_stat || strlen( $contents ) !== $final_stat['size'] ) {
-				throw new RuntimeException( 'The private temporary directory could not be guarded.' );
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 			}
 		}
 	}
