@@ -340,10 +340,11 @@ return static function (
 						'provenance_verified'   => false,
 					),
 					'download'            => array(
-						'url'             => $item['zip_url'] ?? null,
-						'allowed_origins' => $origins,
-						'headers'         => array( 'Accept' => 'application/octet-stream' ),
-						'authorize'       => $authorize,
+						'url'              => $item['zip_url'] ?? null,
+						'allowed_origins'  => $origins,
+						'redirect_origins' => $origins,
+						'headers'          => array( 'Accept' => 'application/octet-stream' ),
+						'authorize'        => $authorize,
 					),
 				);
 				if ( array_key_exists( 'draft', $item ) ) {

@@ -14,7 +14,7 @@ final class AutomaticEligibilityTest extends TestCase {
 	public static function truth_table_provider(): array {
 		return array(
 			'immutable and attested'      => array( true, true, true, 'eligible' ),
-			'immutable, not attested'     => array( true, false, false, 'not_attested' ),
+			'immutable, not attested'     => array( true, false, true, 'eligible' ),
 			'immutable, attestation null' => array( true, null, false, 'unknown' ),
 			'mutable and attested'        => array( false, true, false, 'not_immutable' ),
 			'mutable, not attested'       => array( false, false, false, 'not_immutable' ),
@@ -36,7 +36,7 @@ final class AutomaticEligibilityTest extends TestCase {
 		);
 	}
 
-	public function test_the_truth_table_covers_all_nine_cells_and_only_one_is_eligible(): void {
+	public function test_the_truth_table_covers_all_nine_cells_and_only_immutable_known_cells_are_eligible(): void {
 		$cells    = array();
 		$eligible = 0;
 		foreach ( self::truth_table_provider() as $row ) {
@@ -46,7 +46,7 @@ final class AutomaticEligibilityTest extends TestCase {
 			}
 		}
 		self::assertCount( 9, array_unique( $cells ) );
-		self::assertSame( 1, $eligible );
+		self::assertSame( 2, $eligible );
 	}
 
 	private static function label( ?bool $fact ): string {

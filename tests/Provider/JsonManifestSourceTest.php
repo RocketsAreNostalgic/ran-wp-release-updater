@@ -235,6 +235,78 @@ final class JsonManifestSourceTest extends TestCase {
 		self::assertSame( 'operation_failed', $result['bad_304_code'] );
 	}
 
+	public function test_json_manifest_blocks_cross_origin_download_redirects_outside_allowlist(): void {
+		$result = $this->run_subprocess(
+			<<<'PHP'
+			$zip_bytes      = $make_zip('redir-demo', '2.0.0', 'https://releases.example.com/acme/redir-demo');
+			$zip_sha        = hash('sha256', $zip_bytes);
+			$zip_bytes_good = $make_zip('redir-demo', '2.0.1', 'https://releases.example.com/acme/redir-demo');
+			$zip_sha_good   = hash('sha256', $zip_bytes_good);
+			$manifest       = json_encode([
+				'package_id' => 'pkg-redir-demo',
+				'releases' => [
+					[
+						'id' => 'rel-evil',
+						'tag' => 'v2.0.0',
+						'published_at' => '2026-01-15T12:00:00Z',
+						'filename' => 'redir-demo-2.0.0.zip',
+						'size' => strlen($zip_bytes),
+						'sha256' => $zip_sha,
+						'zip_url' => 'https://releases.example.com/zips/evil.zip',
+					],
+					[
+						'id' => 'rel-good',
+						'tag' => 'v2.0.1',
+						'published_at' => '2026-01-16T12:00:00Z',
+						'filename' => 'redir-demo-2.0.1.zip',
+						'size' => strlen($zip_bytes_good),
+						'sha256' => $zip_sha_good,
+						'zip_url' => 'https://releases.example.com/zips/good.zip',
+					],
+				],
+			], JSON_THROW_ON_ERROR);
+
+			$GLOBALS['http_handler'] = static function (string $url, array $args) use ($manifest, $zip_bytes_good): array {
+				if (str_ends_with($url, '/releases.json')) {
+					return ['response' => ['code' => 200], 'headers' => [], 'body' => $manifest];
+				}
+				if (str_ends_with($url, '/evil.zip')) {
+					return ['response' => ['code' => 302], 'headers' => ['location' => 'https://evil.example.net/hijack.zip'], 'body' => ''];
+				}
+				if (str_ends_with($url, '/good.zip')) {
+					return ['response' => ['code' => 302], 'headers' => ['location' => 'https://cdn.example.com/redir-demo-2.0.1.zip'], 'body' => ''];
+				}
+				if ('https://cdn.example.com/redir-demo-2.0.1.zip' === $url) {
+					file_put_contents($args['filename'], $zip_bytes_good);
+					chmod($args['filename'], 0600);
+					return ['response' => ['code' => 200], 'headers' => [], 'body' => ''];
+				}
+				return ['response' => ['code' => 404], 'headers' => [], 'body' => ''];
+			};
+
+			$registrar = require $REPO . '/bootstrap.php';
+			do_action('after_setup_theme');
+
+			$source = $registrar->json_manifest('https://releases.example.com/acme/redir-demo/releases.json', ['https://cdn.example.com'])
+				->releases('plugin', 'acme/redir-demo', 'pkg-redir-demo');
+			$blocked = $source->inspect('rel-evil', 'v2.0.0');
+			$allowed = $source->inspect('rel-good', 'v2.0.1');
+
+			echo json_encode([
+				'blocked_ok'   => $blocked['ok'],
+				'blocked_code' => $blocked['code'],
+				'evil_fetched' => array_values(array_filter($GLOBALS['requests'], static fn (array $r): bool => str_contains($r['url'], 'evil.example.net'))),
+				'allowed_ok'   => $allowed['ok'],
+			], JSON_THROW_ON_ERROR);
+			PHP
+		);
+
+		self::assertFalse( $result['blocked_ok'], 'Cross-origin redirect outside allowed_download_origins must be blocked.' );
+		self::assertSame( 'operation_failed', $result['blocked_code'] );
+		self::assertSame( array(), $result['evil_fetched'], 'Redirect target outside allowlist must never be fetched.' );
+		self::assertTrue( $result['allowed_ok'], 'Redirect to an explicitly allowed origin must succeed.' );
+	}
+
 	public function test_json_manifest_http_errors_redirect_block_1mib_cap_and_package_id_mismatch(): void {
 		$result = $this->run_subprocess(
 			<<<'PHP'

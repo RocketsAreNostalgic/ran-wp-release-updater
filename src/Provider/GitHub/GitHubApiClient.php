@@ -110,8 +110,11 @@ final class GitHubApiClient {
 			throw new GitHubReleaseReadUnavailable( 'The WordPress HTTP response API is unavailable.' );
 		}
 		$body = wp_remote_retrieve_body( $response );
-		if ( ! is_string( $body ) || strlen( $body ) > $limit ) {
+		if ( ! is_string( $body ) ) {
 			throw new GitHubReleaseReadUnavailable( 'The GitHub response body is invalid.', 0, null, 'response_invalid' );
+		}
+		if ( strlen( $body ) > $limit ) {
+			throw new GitHubReleaseReadUnavailable( 'The GitHub response body exceeds the size limit.', 0, null, 'response_too_large' );
 		}
 		return $body;
 	}

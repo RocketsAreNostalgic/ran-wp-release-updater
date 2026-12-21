@@ -200,10 +200,11 @@ final class ReleaseCustodyServiceTest extends TestCase {
 						'publication_immutable' => false,
 					),
 					'download'            => array(
-						'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
-						'allowed_origins' => array( 'https://api.bitbucket.org' ),
-						'headers'         => array( 'Accept' => 'application/octet-stream' ),
-						'authorize'       => static function () use ( $auth_headers, &$auth_invoked ): array {
+						'url'              => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+						'allowed_origins'  => array( 'https://api.bitbucket.org' ),
+						'redirect_origins' => array( 'https://api.bitbucket.org', 'https://cdn.example-s3.net' ),
+						'headers'          => array( 'Accept' => 'application/octet-stream' ),
+						'authorize'        => static function () use ( $auth_headers, &$auth_invoked ): array {
 							++$auth_invoked;
 							return $auth_headers;
 						},
@@ -814,6 +815,44 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		try {
 			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
 			self::fail( 'Exceeding max_redirects must be refused.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+			self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null );
+			self::assertSame( 'complete', $failure->cleanup_status );
+		}
+
+		// 5. Omitted redirect_origins defaults to allowed_origins and blocks cross-origin redirects.
+		$defaulted = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+				'commit_identity'     => null,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@120',
+				'artifact_size'       => strlen( $zip ),
+				'artifact_sha256'     => hash( 'sha256', $zip ),
+				'download'            => array(
+					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+				),
+			)
+		);
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_requests'] = array();
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://untrusted.example.test/steal.zip' ),
+				'body'     => '',
+			),
+		);
+		try {
+			$defaulted->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Omitted redirect_origins must fail closed on cross-origin redirects.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'operation_failed', $failure->release_code );
 			self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null );
@@ -1473,6 +1512,221 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			if ( is_string( $path ) ) {
 				self::assertFileDoesNotExist( $path );
 			}
+		}
+	}
+
+	public function test_allocate_temp_file_uses_random_hex_name_guards_wp_content_fallback_and_cleans_on_shutdown(): void {
+		$content_dir = $this->tmp_dir . '/wp-content';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated fake wp-content dir for unit test.
+		mkdir( $content_dir, 0700, true );
+		$script = $this->tmp_dir . '/temp-guard-probe.php';
+		$repo   = dirname( __DIR__, 2 );
+		$code   = "<?php\n"
+			. "declare(strict_types=1);\n"
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+			. 'define("WP_CONTENT_DIR", ' . var_export( $content_dir, true ) . ");\n"
+			. "function get_temp_dir(): string { return WP_CONTENT_DIR . '/'; }\n"
+			. "\$GLOBALS['seen_name'] = null;\n"
+			. "\$GLOBALS['seen_dir'] = null;\n"
+			. "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false {\n"
+			. "    \$GLOBALS['seen_name'] = \$filename;\n"
+			. "    \$GLOBALS['seen_dir'] = \$dir;\n"
+			. "    \$target = rtrim(\$dir !== '' ? \$dir : get_temp_dir(), '/\\\\') . '/' . \$filename;\n"
+			. "    file_put_contents(\$target, '');\n"
+			. "    return \$target;\n"
+			. "}\n"
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+			. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+			. "list(\$path, \$id) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('predictable-plugin-1.0.0.zip');\n"
+			. "echo json_encode([\n"
+			. "    'seen_name' => \$GLOBALS['seen_name'],\n"
+			. "    'seen_dir'  => \$GLOBALS['seen_dir'],\n"
+			. "    'path'      => \$path,\n"
+			. "    'existed'   => is_file(\$path),\n"
+			. "], JSON_THROW_ON_ERROR);\n";
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+		file_put_contents( $script, $code );
+		$output = array();
+		$status = 0;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess to verify shutdown cleanup and WP_CONTENT_DIR guard.
+		exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' 2>&1', $output, $status );
+		self::assertSame( 0, $status, implode( "\n", $output ) );
+		$decoded = json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $decoded );
+		self::assertIsString( $decoded['seen_name'] ?? null );
+		self::assertStringNotContainsString( 'predictable-plugin', $decoded['seen_name'] );
+		self::assertMatchesRegularExpression( '/\Aran-ru-[0-9a-f]{32}\.tmp\z/', $decoded['seen_name'] );
+		self::assertTrue( $decoded['existed'] ?? false );
+
+		$guarded = $content_dir . '/ran-wp-release-updater-tmp';
+		self::assertDirectoryExists( $guarded );
+		self::assertFileExists( $guarded . '/.htaccess' );
+		self::assertFileExists( $guarded . '/web.config' );
+		self::assertFileExists( $guarded . '/index.php' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect local test fixture guard file.
+		self::assertStringContainsString( 'Require all denied', (string) file_get_contents( $guarded . '/.htaccess' ) );
+		self::assertIsString( $decoded['path'] ?? null );
+		self::assertFileDoesNotExist( $decoded['path'], 'Orphaned temp file must be removed by shutdown cleanup.' );
+
+		// Subprocess 2: Writable nested temp dir beneath read-only WP_CONTENT_DIR succeeds without writing to content root.
+		$ro_content = $this->tmp_dir . '/ro-wp-content';
+		$nested_tmp = $ro_content . '/uploads/tmp';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated nested temp dir under read-only wp-content.
+		mkdir( $nested_tmp, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make wp-content root read-only while leaving nested temp dir writable.
+		chmod( $ro_content, 0555 );
+		try {
+			$nested_script = $this->tmp_dir . '/nested-temp-probe.php';
+			$nested_code   = "<?php\n"
+				. "declare(strict_types=1);\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'define("WP_CONTENT_DIR", ' . var_export( $ro_content, true ) . ");\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'function get_temp_dir(): string { return ' . var_export( $nested_tmp . '/', true ) . "; }\n"
+				. "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false {\n"
+				. "    \$target = rtrim(\$dir !== '' ? \$dir : get_temp_dir(), '/\\\\') . '/' . \$filename;\n"
+				. "    file_put_contents(\$target, '');\n"
+				. "    return \$target;\n"
+				. "}\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+				. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+				. "list(\$path, \$id) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('nested.zip');\n"
+				. "echo json_encode(['path' => \$path], JSON_THROW_ON_ERROR);\n";
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+			file_put_contents( $nested_script, $nested_code );
+			$nested_out    = array();
+			$nested_status = 0;
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $nested_script ) . ' 2>&1', $nested_out, $nested_status );
+			self::assertSame( 0, $nested_status, implode( "\n", $nested_out ) );
+			self::assertDirectoryExists( $nested_tmp . '/ran-wp-release-updater-tmp' );
+			self::assertFileExists( $nested_tmp . '/ran-wp-release-updater-tmp/.htaccess' );
+			self::assertDirectoryDoesNotExist( $ro_content . '/ran-wp-release-updater-tmp' );
+
+			// Subprocess 3: Dangling symlink at guard file throws and does not create or clobber symlink target.
+			$symlink_content = $this->tmp_dir . '/symlink-wp-content';
+			$symlink_guarded = $symlink_content . '/ran-wp-release-updater-tmp';
+			$outside_target  = $this->tmp_dir . '/outside-target.txt';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp dir for symlink guard test.
+			mkdir( $symlink_guarded, 0700, true );
+			symlink( $outside_target, $symlink_guarded . '/.htaccess' );
+			$sym_script = $this->tmp_dir . '/symlink-guard-probe.php';
+			$sym_code   = "<?php\n"
+				. "declare(strict_types=1);\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'define("WP_CONTENT_DIR", ' . var_export( $symlink_content, true ) . ");\n"
+				. "function get_temp_dir(): string { return WP_CONTENT_DIR . '/'; }\n"
+				. "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false { return false; }\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+				. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+				. "try {\n"
+				. "    \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('a.zip');\n"
+				. "    echo 'UNEXPECTED';\n"
+				. "} catch (\\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure \$e) {\n"
+				. "    echo \$e->fault['reason'] ?? 'MISSING';\n"
+				. "}\n";
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+			file_put_contents( $sym_script, $sym_code );
+			$sym_out    = array();
+			$sym_status = 0;
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $sym_script ) . ' 2>&1', $sym_out, $sym_status );
+			self::assertSame( 0, $sym_status, implode( "\n", $sym_out ) );
+			self::assertSame( 'temp_unwritable', trim( implode( "\n", $sym_out ) ) );
+			self::assertFileDoesNotExist( $outside_target );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove dangling symlink before tearDown.
+			unlink( $symlink_guarded . '/.htaccess' );
+
+			// Subprocess 4: Overwritten TemporaryArtifact preserved by both discard() and shutdown cleanup.
+			$custody_script = $this->tmp_dir . '/custody-shutdown-probe.php';
+			$custody_dir    = $this->tmp_dir . '/custody-tmp';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp dir for shutdown custody test.
+			mkdir( $custody_dir, 0700, true );
+			$custody_code = "<?php\n"
+				. "declare(strict_types=1);\n"
+				. "function wp_http_validate_url(string \$url): string { return \$url; }\n"
+				. "function wp_remote_retrieve_response_code(array \$response): int { return (int) (\$response['response']['code'] ?? 0); }\n"
+				. "function wp_remote_retrieve_headers(array \$response): array { return \$response['headers'] ?? []; }\n"
+				. "function wp_remote_retrieve_header(array \$response, string \$header): string { return ''; }\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'function wp_tempnam(string $filename = "", string $dir = ""): string|false { $p = ' . var_export( $custody_dir, true ) . " . '/' . \$filename; file_put_contents(\$p, ''); return \$p; }\n"
+				. "function wp_safe_remote_get(string \$url, array \$args = []): array {\n"
+				. "    file_put_contents(\$args['filename'], 'original-archive-bytes');\n"
+				. "    return ['response' => ['code' => 200], 'headers' => [], 'body' => ''];\n"
+				. "}\n"
+				. "function is_wp_error(mixed \$thing): bool { return false; }\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+				. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+				. "\$artifact = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::download_archive(\n"
+				. "    'pkg.zip', null, null,\n"
+				. "    ['url' => 'https://downloads.example.test/pkg.zip', 'allowed_origins' => ['https://downloads.example.test'], 'redirect_origins' => ['https://downloads.example.test'], 'max_redirects' => 0, 'headers' => [], 'authorize' => null],\n"
+				. "    1024, static function (): void {}, null\n"
+				. ");\n"
+				. "\$path = null;\n"
+				. "\$artifact->inspect(static function (string \$p) use (&\$path): void { \$path = \$p; });\n"
+				. "file_put_contents(\$path, 'mutated-in-place-bytes-longer');\n"
+				. "\$discarded = \$artifact->discard();\n"
+				. "echo json_encode(['path' => \$path, 'discarded' => \$discarded], JSON_THROW_ON_ERROR);\n";
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+			file_put_contents( $custody_script, $custody_code );
+			$custody_out    = array();
+			$custody_status = 0;
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $custody_script ) . ' 2>&1', $custody_out, $custody_status );
+			self::assertSame( 0, $custody_status, implode( "\n", $custody_out ) );
+			$custody_decoded = json_decode( implode( "\n", $custody_out ), true, 512, JSON_THROW_ON_ERROR );
+			self::assertIsArray( $custody_decoded );
+			self::assertFalse( $custody_decoded['discarded'] ?? true );
+			self::assertIsString( $custody_decoded['path'] ?? null );
+			self::assertFileExists( $custody_decoded['path'], 'Shutdown cleanup must not bypass TemporaryArtifact unchanged-file custody checks.' );
+
+			// Subprocess 5: Inaccessible peer-owned primary guarded directory falls back to per-account guarded sibling.
+			$peer_content = $this->tmp_dir . '/peer-wp-content';
+			$peer_primary = $peer_content . '/ran-wp-release-updater-tmp';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp dir to simulate another account's 0700 guarded subdir.
+			mkdir( $peer_primary, 0700, true );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Simulate an existing guarded dir inaccessible to the current account.
+			chmod( $peer_primary, 0000 );
+			try {
+				$peer_script = $this->tmp_dir . '/peer-account-probe.php';
+				$peer_code   = "<?php\n"
+					. "declare(strict_types=1);\n"
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+					. 'define("WP_CONTENT_DIR", ' . var_export( $peer_content, true ) . ");\n"
+					. "function get_temp_dir(): string { return WP_CONTENT_DIR . '/'; }\n"
+					. "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false {\n"
+					. "    \$target = rtrim(\$dir !== '' ? \$dir : get_temp_dir(), '/\\\\') . '/' . \$filename;\n"
+					. "    file_put_contents(\$target, '');\n"
+					. "    return \$target;\n"
+					. "}\n"
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+					. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+					. "list(\$path, \$id) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('peer.zip');\n"
+					. "echo json_encode(['dir' => dirname(\$path)], JSON_THROW_ON_ERROR);\n";
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+				file_put_contents( $peer_script, $peer_code );
+				$peer_out    = array();
+				$peer_status = 0;
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess.
+				exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $peer_script ) . ' 2>&1', $peer_out, $peer_status );
+				self::assertSame( 0, $peer_status, implode( "\n", $peer_out ) );
+				$peer_decoded = json_decode( implode( "\n", $peer_out ), true, 512, JSON_THROW_ON_ERROR );
+				self::assertIsArray( $peer_decoded );
+				self::assertIsString( $peer_decoded['dir'] ?? null );
+				self::assertNotSame( realpath( $peer_primary ), realpath( $peer_decoded['dir'] ) );
+				self::assertStringStartsWith( 'ran-wp-release-updater-tmp-', basename( $peer_decoded['dir'] ) );
+				self::assertFileExists( $peer_decoded['dir'] . '/.htaccess' );
+				self::assertFileExists( $peer_decoded['dir'] . '/web.config' );
+				self::assertFileExists( $peer_decoded['dir'] . '/index.php' );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify web.config hides the exact per-account sibling directory name.
+				self::assertStringContainsString( basename( $peer_decoded['dir'] ), (string) file_get_contents( $peer_decoded['dir'] . '/web.config' ) );
+			} finally {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions so tearDown can remove fixture tree.
+				chmod( $peer_primary, 0700 );
+			}
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable permissions so tearDown can remove fixture tree.
+			chmod( $ro_content, 0700 );
 		}
 	}
 

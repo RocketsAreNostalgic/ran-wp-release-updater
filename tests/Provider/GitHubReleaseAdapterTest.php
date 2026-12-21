@@ -2028,15 +2028,108 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 
 			$oversized         = $this->response( 200, null );
-			$oversized['body'] = str_repeat( 'x', 262145 );
+			$oversized['body'] = str_repeat( 'x', 1048577 );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = array( $oversized );
-			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
-				self::fail( 'An oversized response must stop the operation.' );
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'operation_failed', $exception->release_code );
+			$GLOBALS['ran_github_responses'] = array( $oversized, $oversized, $oversized, $oversized, $oversized, $this->response( 200, array() ) );
+			$listed_after_skip               = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			self::assertSame( array(), $listed_after_skip['candidates'] );
+			self::assertFalse( $listed_after_skip['not_modified'] );
+		}
+
+		public function test_list_releases_halves_per_page_on_oversized_page_and_skips_oversized_single_release(): void {
+			// 1. A >1 MiB per_page=20 response halves to per_page=10 and discovers candidates without failing.
+			$oversized         = $this->response( 200, null );
+			$oversized['body'] = str_repeat( 'x', 1048577 );
+			$first_ten         = array();
+			for ( $i = 1; $i <= 10; ++$i ) {
+				$first_ten[] = $this->release( 100 + $i, 'v1.0.' . $i );
 			}
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_requests'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses'] = array(
+				$oversized,
+				$this->response( 200, $first_ten ),
+			);
+			$listed                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			self::assertCount( 8, $listed['candidates'] );
+			self::assertSame( '110', $listed['candidates'][0]['release_identity'] );
+			self::assertStringContainsString( 'per_page=20&page=1', $GLOBALS['ran_github_requests'][0][0] );
+			self::assertStringContainsString( 'per_page=10&page=1', $GLOBALS['ran_github_requests'][1][0] );
+
+			// 2. When a single release exceeds 1 MiB, halving reaches per_page=1, skips that release, and discovers the next release.
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_requests'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses'] = array(
+				$oversized,
+				$oversized,
+				$oversized,
+				$oversized,
+				$oversized,
+				$this->response( 200, array( $this->release( 202, 'v2.0.0' ) ) ),
+				$this->response( 200, array() ),
+			);
+			$listed_skip                     = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			self::assertCount( 1, $listed_skip['candidates'] );
+			self::assertSame( '202', $listed_skip['candidates'][0]['release_identity'] );
+			self::assertStringContainsString( 'per_page=1&page=1', $GLOBALS['ran_github_requests'][4][0] );
+			self::assertStringContainsString( 'per_page=1&page=2', $GLOBALS['ran_github_requests'][5][0] );
+
+			// 3. Exhausting the 2 MiB cumulative listing budget preserves discovered candidates with search_exhausted=true.
+			$padded_release         = $this->release( 301, 'v3.0.0' );
+			$padded_release['body'] = str_repeat( 'a', 680000 );
+			$filler_release         = $this->release( 302, 'v3.0.1-beta.1', true );
+			$filler_release['body'] = str_repeat( 'b', 680000 );
+			$page_a                 = array( $padded_release );
+			$page_b                 = array( $filler_release );
+			$page_c                 = array( $filler_release );
+			for ( $i = 1; $i < 10; ++$i ) {
+				$page_a[] = $this->release( 310 + $i, 'v3.0.0-alpha.' . $i, true );
+				$page_b[] = $this->release( 320 + $i, 'v3.0.0-beta.' . $i, true );
+				$page_c[] = $this->release( 330 + $i, 'v3.0.0-rc.' . $i, true );
+			}
+			$normal_80k         = $this->release( 399, 'v3.1.0' );
+			$normal_80k['body'] = str_repeat( 'c', 80000 );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_requests'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses'] = array(
+				$oversized,
+				$this->response( 200, $page_a ),
+				$this->response( 200, $page_b ),
+				$this->response( 200, $page_c ),
+				$this->response( 200, array( $normal_80k ) ),
+				$this->response( 200, array( $normal_80k ) ),
+				$this->response( 200, array( $normal_80k ) ),
+				$this->response( 200, array( $normal_80k ) ),
+			);
+			$listed_budget                   = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			self::assertTrue( $listed_budget['search_exhausted'] );
+			self::assertCount( 1, $listed_budget['candidates'] );
+			self::assertSame( '301', $listed_budget['candidates'][0]['release_identity'] );
+
+			// 4. Hitting MAX_LIST_REQUESTS while halving per_page reports search_exhausted=true rather than false.
+			$two_prereleases = array(
+				$this->release( 401, 'v4.0.0-alpha.1', true ),
+				$this->release( 402, 'v4.0.0-alpha.2', true ),
+			);
+			$responses       = array(
+				$oversized, // 1: 20 -> 10
+				$oversized, // 2: 10 -> 5
+				$oversized, // 3: 5 -> 2
+			);
+			for ( $i = 4; $i <= 19; ++$i ) {
+				$responses[] = $this->response( 200, $two_prereleases ); // 4..19: offset 0..32 (< 40)
+			}
+			$responses[] = $oversized; // 20: 2 -> 1 at MAX_LIST_REQUESTS
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_requests'] = array();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses'] = $responses;
+			$listed_cap                      = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			self::assertTrue( $listed_cap['search_exhausted'] );
+			self::assertCount( 20, $GLOBALS['ran_github_requests'] );
 		}
 
 		public function test_response_containers_distinguish_operation_and_candidate_failures(): void {
@@ -2348,7 +2441,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( str_repeat( 'a', 40 ), $facts['commit_identity'] );
 			self::assertSame( hash( 'sha256', 'zip-data' ), $facts['artifact_sha256'] );
 			self::assertTrue( $facts['assurance_facts']['publication_immutable'] );
-			self::assertTrue( $facts['assurance_facts']['provenance_verified'] );
+			self::assertFalse( $facts['assurance_facts']['provenance_verified'] );
 			self::assertCount( 3, $GLOBALS['ran_github_requests'] );
 			self::assertSame( 'application/vnd.github.sha', $GLOBALS['ran_github_requests'][2][1]['headers']['Accept'] );
 			self::assertSame( 16385, $GLOBALS['ran_github_requests'][2][1]['limit_response_size'] );
@@ -3851,7 +3944,7 @@ PHP;
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ) );
 			$service->list_releases();
-			self::assertSame( 262145, $GLOBALS['ran_github_requests'][0][1]['limit_response_size'] );
+			self::assertSame( 1048577, $GLOBALS['ran_github_requests'][0][1]['limit_response_size'] );
 			// The artifact request is the only request sized from the target limit; invoke its private boundary through acquisition setup below.
 			$adapter = GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: PHP_INT_MAX ) );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.

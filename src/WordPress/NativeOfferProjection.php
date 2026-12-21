@@ -491,18 +491,32 @@ final class NativeOfferProjection {
 		if ( is_array( $transient->checked ?? null ) ) {
 			$transient->checked[ $this->installed_identity ] = $installed;
 		}
-		set_site_transient( $name, $transient );
+		if ( true === set_site_transient( $name, $transient ) ) {
+			return true;
+		}
+		// WordPress returns false both on storage failure and on an unchanged option value; re-read to confirm state.
+		$stored = get_site_transient( $name );
+		if ( ! is_object( $stored ) ) {
+			return false;
+		}
+		$persisted = $this->cached_descriptor( $stored, $live['binding_hash'], $live['target_binding'] );
+		if ( ! $persisted instanceof IdentityDescriptor || ! hash_equals( $descriptor->fingerprint_value(), $persisted->fingerprint_value() ) ) {
+			return false;
+		}
+		if ( is_array( $transient->checked ?? null ) ) {
+			return is_array( $stored->checked ?? null ) && ( $stored->checked[ $this->installed_identity ] ?? null ) === $installed;
+		}
 		return true;
 	}
 
-	public function evict_target_offer( string $installed, string $target_type ): void {
+	public function evict_target_offer( string $installed, string $target_type ): bool {
 		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
-			return;
+			return false;
 		}
 		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
 		$transient = get_site_transient( $name );
 		if ( ! is_object( $transient ) ) {
-			return;
+			return true;
 		}
 		if ( is_array( $transient->response ?? null ) ) {
 			unset( $transient->response[ $this->installed_identity ] );
@@ -514,7 +528,18 @@ final class NativeOfferProjection {
 		if ( is_array( $transient->checked ?? null ) ) {
 			$transient->checked[ $this->installed_identity ] = $installed;
 		}
-		set_site_transient( $name, $transient );
+		if ( true === set_site_transient( $name, $transient ) ) {
+			return true;
+		}
+		// Confirm eviction actually held when set_site_transient() returns false (unchanged vs write failure).
+		$stored = get_site_transient( $name );
+		if ( ! is_object( $stored ) ) {
+			return true;
+		}
+		$cache_property = UpdateTransientMetadataCache::CACHE_PROPERTY;
+		return null === UpdateTransientMetadataCache::cached_entry( $stored, $this->installed_identity )
+			&& ! ( is_array( $stored->no_update ?? null ) && array_key_exists( $this->installed_identity, $stored->no_update ) )
+			&& ! ( is_array( $stored->{$cache_property} ?? null ) && array_key_exists( $this->installed_identity, $stored->{$cache_property} ) );
 	}
 
 	public function cached_offer_descriptor( NativeDiscoveryCoordinator $discovery ): ?IdentityDescriptor {

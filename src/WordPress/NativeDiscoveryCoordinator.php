@@ -388,7 +388,9 @@ final class NativeDiscoveryCoordinator {
 				$reason = 'unexpected_failure';
 			}
 		} elseif ( $this->is_live( $status, $discovery_snapshot ) && ( $evict_cached || in_array( $reason, array( 'no_candidates', 'no_newer_candidate', 'candidate_rejected', 'candidate_not_eligible' ), true ) ) ) {
-			$this->offer_projection->evict_target_offer( $status['installed_version'] ?? '', $this->state()['target_type'] );
+			if ( ! $this->offer_projection->evict_target_offer( $status['installed_version'] ?? '', $this->state()['target_type'] ) ) {
+				$reason = 'unexpected_failure';
+			}
 		}
 		if ( ! $this->is_live( $status, $discovery_snapshot ) ) {
 			$descriptor = null;

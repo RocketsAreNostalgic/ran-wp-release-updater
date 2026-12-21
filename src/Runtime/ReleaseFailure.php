@@ -11,7 +11,7 @@ use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 final class ReleaseFailure extends \RuntimeException {
 
 	private const CODES        = array( 'invalid_configuration', 'invalid_release', 'runtime_not_ready', 'runtime_unavailable', 'unsupported_provider', 'filesystem_unsupported', 'credential_unavailable', 'repository_access_unavailable', 'repository_identity_changed', 'rate_limited', 'plan_feature_unavailable', 'release_unavailable', 'package_incompatible', 'release_changed', 'operation_failed', 'cleanup_failed' );
-	public const FAULT_REASONS = array( 'http_timeout', 'dns_failed', 'tls_failed', 'transport_other', 'redirect_blocked', 'signed_url_expired', 'http_401', 'http_403', 'http_404', 'http_422', 'http_5xx', 'rate_limited', 'rate_limited_secondary', 'plan_feature_unavailable', 'repository_identity_changed', 'response_invalid', 'response_too_large', 'credential_resolver_failed', 'credential_format_invalid', 'runtime_unavailable', 'operation_failed', 'search_exhausted', 'not_modified' );
+	public const FAULT_REASONS = array( 'http_timeout', 'dns_failed', 'tls_failed', 'transport_other', 'redirect_blocked', 'signed_url_expired', 'http_401', 'http_403', 'http_404', 'http_422', 'http_5xx', 'rate_limited', 'rate_limited_secondary', 'plan_feature_unavailable', 'repository_identity_changed', 'response_invalid', 'response_too_large', 'credential_resolver_failed', 'credential_format_invalid', 'runtime_unavailable', 'operation_failed', 'search_exhausted', 'not_modified', 'temp_unwritable' );
 	/** @var list<array{reason:string,detail:?string}> */
 	public readonly array $rejections;
 	public readonly ?string $rejection_reason;

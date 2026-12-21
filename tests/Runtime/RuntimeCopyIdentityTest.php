@@ -830,11 +830,17 @@ PHP,
 		self::assertTrue( $cached['repeats_without_duplication'] );
 		self::assertTrue( $cached['removed_advisory_stays_removed'] );
 		self::assertTrue( $cached['reads_without_provider_work'] );
+		$downgraded_provenance = 'verified' === $from && 'newer' === $winner;
 		self::assertSame( $allowed, $cached['automatic'] );
-		self::assertSame( $allowed, $cached['handoff'] );
-		self::assertSame( $allowed ? 1 : 0, $cached['install_zips'] );
+		self::assertSame( $allowed && ! $downgraded_provenance, $cached['handoff'] );
+		self::assertSame( $allowed && ! $downgraded_provenance ? 1 : 0, $cached['install_zips'] );
 		self::assertSame( $allowed, 0 < $cached['provider_requests'] );
-		self::assertSame( $allowed ? null : 'ran_wp_release_updater_unverified_pre_download', $cached['failure'] );
+		$expected_failure = match ( true ) {
+			$downgraded_provenance => 'ran_wp_release_updater_release_changed',
+			$allowed               => null,
+			default                => 'ran_wp_release_updater_unverified_pre_download',
+		};
+		self::assertSame( $expected_failure, $cached['failure'] );
 	}
 
 	/** @return iterable<string,array{string,string,string,string,string,bool,bool}> */

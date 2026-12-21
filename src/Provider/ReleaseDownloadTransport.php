@@ -20,7 +20,7 @@ use RuntimeException;
  * @phpstan-type DownloadDescriptor array{
  *   url:string,
  *   allowed_origins:non-empty-list<string>,
- *   redirect_origins:?non-empty-list<string>,
+ *   redirect_origins:non-empty-list<string>,
  *   max_redirects:int,
  *   headers:array<string,string>,
  *   authorize:?Closure
@@ -30,6 +30,11 @@ final class ReleaseDownloadTransport {
 
 	private const DEFAULT_MAX_REDIRECTS = 5;
 	private const DOWNLOAD_HTTP_TIMEOUT = 120;
+	private const GUARDED_TEMP_SUBDIR   = 'ran-wp-release-updater-tmp';
+
+	/** @var array<string,array{identity:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int},exact:bool}> */
+	private static array $active_temp_files  = array();
+	private static bool $shutdown_registered = false;
 
 	/**
 	 * Validates and normalizes a release download descriptor.
@@ -45,7 +50,7 @@ final class ReleaseDownloadTransport {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
 		$origins          = self::normalize_origins( $value['allowed_origins'] ?? null );
-		$redirect_origins = null;
+		$redirect_origins = $origins;
 		if ( array_key_exists( 'redirect_origins', $value ) ) {
 			$redirect_origins = self::normalize_origins( $value['redirect_origins'] );
 		}
@@ -146,7 +151,17 @@ final class ReleaseDownloadTransport {
 			self::require_http_success( $status, false, $credential_present );
 			list( $identity, $sha256 ) = self::verify_downloaded_file( $path, $maximum_artifact_bytes, $expected_size, $expected_sha256 );
 			$assert_live();
-			return new TemporaryArtifact( $path, $sha256, $identity, $liveness_guard );
+			$artifact = new TemporaryArtifact(
+				$path,
+				$sha256,
+				$identity,
+				$liveness_guard,
+				static function () use ( $path ): void {
+					self::untrack_temp_file( $path );
+				}
+			);
+			self::finalize_temp_file_tracking( $path, $identity );
+			return $artifact;
 		} catch ( \Throwable $exception ) {
 			if ( is_string( $path ) && is_array( $initial ) ) {
 				$clean = self::remove_temp_file( $path, $initial );
@@ -363,15 +378,19 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
-	 * Shared private temporary-file allocation with `0600` tightening and identity verification.
+	 * Shared private temporary-file allocation with random hex naming, guarded WP_CONTENT_DIR
+	 * fallback, `0600` tightening, identity verification, and shutdown cleanup registration.
 	 *
 	 * @return array{0:string,1:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}}
 	 */
 	public static function allocate_temp_file( string $filename ): array {
+		unset( $filename );
 		if ( ! function_exists( 'wp_tempnam' ) ) {
 			throw new RuntimeException( 'WordPress temporary-file custody is unavailable.' );
 		}
-		$path = wp_tempnam( $filename );
+		$random_name = 'ran-ru-' . bin2hex( random_bytes( 16 ) ) . '.tmp';
+		$guarded_dir = self::guarded_content_temp_dir();
+		$path        = null !== $guarded_dir ? wp_tempnam( $random_name, $guarded_dir ) : wp_tempnam( $random_name );
 		if ( ! is_string( $path ) || '' === $path ) {
 			throw new RuntimeException( 'A private temporary file could not be created.' );
 		}
@@ -391,6 +410,7 @@ final class ReleaseDownloadTransport {
 			$clean = self::remove_temp_file( $path, $created );
 			throw new ReleaseFailure( 'operation_failed', null, $clean ? 'complete' : 'failed' );
 		}
+		self::track_temp_file( $path, $identity );
 		return array( $path, $identity );
 	}
 
@@ -399,10 +419,21 @@ final class ReleaseDownloadTransport {
 	 *
 	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity
 	 */
-	public static function remove_temp_file( string $path, array $identity ): bool {
+	public static function remove_temp_file( string $path, array $identity, bool $exact = false ): bool {
+		unset( self::$active_temp_files[ $path ] );
 		for ( $attempt = 0; $attempt < 2; ++$attempt ) {
 			$current = FileCustody::identity( $path );
-			if ( ! is_array( $current ) || $current['dev'] !== $identity['dev'] || $current['ino'] !== $identity['ino'] ) {
+			if ( ! is_array( $current ) ) {
+				return FileCustody::absent( $path );
+			}
+			$matches = $exact
+				? ( $current === $identity )
+				: (
+					$current['dev'] === $identity['dev']
+					&& $current['ino'] === $identity['ino']
+					&& ( 0 !== $identity['ino'] || $current['ctime'] === $identity['ctime'] )
+				);
+			if ( ! $matches ) {
 				return FileCustody::absent( $path );
 			}
 			if ( FileCustody::delete( $path ) ) {
@@ -410,6 +441,154 @@ final class ReleaseDownloadTransport {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Returns a deny-guarded subdirectory beneath the resolved temporary directory when WordPress's
+	 * temp directory resolves inside WP_CONTENT_DIR, or null when a non-web-served temp directory is active.
+	 */
+	private static function guarded_content_temp_dir(): ?string {
+		if ( ! function_exists( 'get_temp_dir' ) || ! defined( 'WP_CONTENT_DIR' ) || '' === WP_CONTENT_DIR ) {
+			return null;
+		}
+		$temp_dir    = get_temp_dir();
+		$content_dir = WP_CONTENT_DIR;
+		if ( '' === $temp_dir ) {
+			return null;
+		}
+		$resolved_temp    = realpath( $temp_dir );
+		$resolved_content = realpath( $content_dir );
+		$norm_temp        = rtrim( str_replace( '\\', '/', false !== $resolved_temp ? $resolved_temp : $temp_dir ), '/' );
+		$norm_content     = rtrim( str_replace( '\\', '/', false !== $resolved_content ? $resolved_content : $content_dir ), '/' );
+		$is_windows       = 'Windows' === PHP_OS_FAMILY;
+		$cmp_temp         = $is_windows ? strtolower( $norm_temp ) : $norm_temp;
+		$cmp_content      = $is_windows ? strtolower( $norm_content ) : $norm_content;
+		if ( '' === $cmp_content || ( $cmp_temp !== $cmp_content && ! str_starts_with( $cmp_temp, $cmp_content . '/' ) ) ) {
+			return null;
+		}
+		$suffix         = '/' . self::GUARDED_TEMP_SUBDIR;
+		$account_suffix = self::GUARDED_TEMP_SUBDIR . '-' . self::temp_account_suffix();
+		$cmp_suffix     = $is_windows ? strtolower( $suffix ) : $suffix;
+		$cmp_account    = '/' . ( $is_windows ? strtolower( $account_suffix ) : $account_suffix );
+		if ( str_ends_with( $cmp_temp, $cmp_suffix ) || str_ends_with( $cmp_temp, $cmp_account ) ) {
+			self::prepare_guarded_temp_dir( $norm_temp, $is_windows, false );
+			return $norm_temp . '/';
+		}
+		$primary = $norm_temp . $suffix;
+		if ( ! self::prepare_guarded_temp_dir( $primary, $is_windows, true ) ) {
+			$sibling = $norm_temp . '/' . $account_suffix;
+			self::prepare_guarded_temp_dir( $sibling, $is_windows, false );
+			return $sibling . '/';
+		}
+		return $primary . '/';
+	}
+
+	private static function prepare_guarded_temp_dir( string $guarded, bool $is_windows, bool $allow_inaccessible_fallback ): bool {
+		clearstatcache( true, $guarded );
+		if ( is_link( $guarded ) ) {
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
+		}
+		if ( ! is_dir( $guarded ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Reject existing non-directory entries before attempting mkdir.
+			if ( false !== @lstat( $guarded ) ) {
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private deny-guarded temp directory before writing.
+			if ( ! @mkdir( $guarded, 0700, true ) && ! is_dir( $guarded ) ) {
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
+			}
+		}
+		clearstatcache( true, $guarded );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Confirm guarded temp directory is a real directory, not a symlink.
+		$guarded_stat = @lstat( $guarded );
+		if ( ! is_array( $guarded_stat ) || 0040000 !== ( (int) $guarded_stat['mode'] & 0170000 ) ) {
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Check native process access to local temp directory without initializing WP_Filesystem.
+		$accessible = is_readable( $guarded ) && is_writable( $guarded ) && ( $is_windows || is_executable( $guarded ) );
+		if ( ! $accessible ) {
+			if ( $allow_inaccessible_fallback ) {
+				return false;
+			}
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
+		}
+		self::write_temp_dir_guards( $guarded );
+		return true;
+	}
+
+	private static function temp_account_suffix(): string {
+		if ( function_exists( 'posix_geteuid' ) ) {
+			return (string) posix_geteuid();
+		}
+		return substr( hash( 'sha256', get_current_user() . "\0" . PHP_SAPI ), 0, 8 );
+	}
+
+	private static function write_temp_dir_guards( string $directory ): void {
+		$segment = basename( $directory );
+		$guards  = array(
+			'.htaccess'  => "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder deny,allow\nDeny from all\n</IfModule>\n",
+			'web.config' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><security><requestFiltering><hiddenSegments><add segment=\"" . $segment . "\" /></hiddenSegments></requestFiltering></security></system.webServer></configuration>\n",
+			'index.php'  => "<?php\n// Silence is golden.\n",
+		);
+		foreach ( $guards as $file => $contents ) {
+			$target = $directory . '/' . $file;
+			clearstatcache( true, $target );
+			if ( is_link( $target ) ) {
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Probe existing guard entry before reading or rewriting.
+			if ( false !== @lstat( $target ) ) {
+				$stat = RegularFileStat::read( $target );
+				if ( null === $stat ) {
+					throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
+				}
+				if ( strlen( $contents ) === $stat['size'] ) {
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify existing guard bytes without failing open.
+					$actual_hash = @hash_file( 'sha256', $target );
+					if ( is_string( $actual_hash ) && hash_equals( hash( 'sha256', $contents ), $actual_hash ) ) {
+						continue;
+					}
+				}
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write static web-access deny guard into private temp directory.
+			$written = @file_put_contents( $target, $contents );
+			clearstatcache( true, $target );
+			$final_stat = RegularFileStat::read( $target );
+			if ( strlen( $contents ) !== $written || is_link( $target ) || null === $final_stat || strlen( $contents ) !== $final_stat['size'] ) {
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
+			}
+		}
+	}
+
+	/** @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity */
+	private static function track_temp_file( string $path, array $identity ): void {
+		self::$active_temp_files[ $path ] = array(
+			'identity' => $identity,
+			'exact'    => false,
+		);
+		if ( self::$shutdown_registered ) {
+			return;
+		}
+		self::$shutdown_registered = true;
+		register_shutdown_function(
+			static function (): void {
+				foreach ( self::$active_temp_files as $tracked_path => $tracked ) {
+					self::remove_temp_file( $tracked_path, $tracked['identity'], $tracked['exact'] );
+				}
+			}
+		);
+	}
+
+	/** @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity */
+	private static function finalize_temp_file_tracking( string $path, array $identity ): void {
+		self::$active_temp_files[ $path ] = array(
+			'identity' => $identity,
+			'exact'    => true,
+		);
+	}
+
+	private static function untrack_temp_file( string $path ): void {
+		unset( self::$active_temp_files[ $path ] );
 	}
 
 	/** Clears any 3xx redirect response bytes written to the stream target before following Location. */
@@ -529,17 +708,17 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
-	 * @param non-empty-list<string>      $allowed_origins
-	 * @param non-empty-list<string>|null $redirect_origins
-	 * @param array<string,string>        $headers
-	 * @param callable():void             $assert_live
+	 * @param non-empty-list<string> $allowed_origins
+	 * @param non-empty-list<string> $redirect_origins
+	 * @param array<string,string>   $headers
+	 * @param callable():void        $assert_live
 	 * @return array<string,mixed>
 	 */
 	private static function stream_download(
 		#[\SensitiveParameter] string $current_url,
 		string $current_origin,
 		array $allowed_origins,
-		?array $redirect_origins,
+		array $redirect_origins,
 		int $max_redirects,
 		#[\SensitiveParameter] array $headers,
 		int $limit,
@@ -673,9 +852,9 @@ final class ReleaseDownloadTransport {
 
 	/**
 	 * @internal Shared HTTPS URL, origin allowlist, and signed-URL expiry check.
-	 * @param list<string>|null $allowed_origins
+	 * @param non-empty-list<string> $allowed_origins
 	 */
-	public static function validated_https_url( #[\SensitiveParameter] ?string $url, ?array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
+	public static function validated_https_url( #[\SensitiveParameter] ?string $url, array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
 		$reason = null;
 		if ( null === $url || '' === $url || strlen( $url ) > 4096 || 1 === preg_match( '/[\x00-\x1f\x7f]/', $url ) || str_contains( $url, '\\' )
 			|| ( $require_wp_safe_url && ( ! function_exists( 'wp_http_validate_url' ) || false === wp_http_validate_url( $url ) ) ) ) {
@@ -690,7 +869,7 @@ final class ReleaseDownloadTransport {
 			return null;
 		}
 		$origin = CanonicalUpdateUri::canonicalize_origin( 'https://' . $parts['host'] );
-		if ( null === $origin || ( null !== $allowed_origins && ! in_array( $origin, $allowed_origins, true ) ) ) {
+		if ( null === $origin || ! in_array( $origin, $allowed_origins, true ) ) {
 			$reason = 'redirect_blocked';
 			return null;
 		}

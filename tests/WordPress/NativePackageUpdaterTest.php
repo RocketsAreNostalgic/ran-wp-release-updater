@@ -94,8 +94,12 @@ namespace {
 			foreach ( $GLOBALS['ran_wp_release_updater_test_transient_filters'][ 'pre_set_site_transient_' . $transient ] ?? array() as $callback ) {
 				$value = $callback( $value );
 			}
+			$mode = $GLOBALS['ran_wp_release_updater_test_set_transient_mode'] ?? 'write';
+			if ( 'fail' === $mode ) {
+				return false;
+			}
 			$GLOBALS['ran_wp_release_updater_test_site_transients'][ $transient ] = is_object( $value ) ? clone $value : $value;
-			return true;
+			return 'unchanged' !== $mode;
 		}
 	}
 	if ( ! function_exists( 'do_action' ) ) {
@@ -3539,6 +3543,61 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertFalse( $report['offered'] );
 			self::assertNull( $report['offered_version'] );
 			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'] );
+		}
+
+		public function test_refresh_target_handles_transient_write_failure_unchanged_noop_and_eviction_failure(): void {
+			try {
+				// 1. Upsert write failure: set_site_transient() returns false and nothing is persisted.
+				list( $updater, $adapter ) = $this->subject( 'manual' );
+				$this->wire_transient_hooks( $updater );
+				$GLOBALS['ran_wp_release_updater_test_set_transient_mode'] = 'fail';
+				$failed = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+				self::assertIsArray( $failed );
+				self::assertSame( 'failed', $failed['status'] );
+				self::assertSame( 'unexpected_failure', $failed['reason'] );
+				self::assertFalse( $failed['offered'] );
+				self::assertNull( $failed['offered_version'] );
+
+				// 2. Upsert unchanged no-op: set_site_transient() returns false, but re-read confirms persisted offer.
+				$GLOBALS['ran_wp_release_updater_test_set_transient_mode'] = 'unchanged';
+				$unchanged = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+				self::assertIsArray( $unchanged );
+				self::assertSame( 'update_available', $unchanged['reason'] );
+				self::assertTrue( $unchanged['offered'] );
+				self::assertSame( '2.0.0', $unchanged['offered_version'] );
+
+				// 3. Eviction write failure: set_site_transient() returns false while stale offer stays in storage.
+				$adapter->list_response                                    = array(
+					'candidates'       => array(),
+					'not_modified'     => false,
+					'search_exhausted' => false,
+				);
+				$GLOBALS['ran_wp_release_updater_test_set_transient_mode'] = 'fail';
+				$evict_failed = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+				self::assertIsArray( $evict_failed );
+				self::assertSame( 'failed', $evict_failed['status'] );
+				self::assertSame( 'unexpected_failure', $evict_failed['reason'] );
+				self::assertFalse( $evict_failed['offered'] );
+
+				// 4. Eviction write failure with an unprojected stale advisory still in ran_wp_release_updater_metadata_offers.
+				$stored = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] ?? null;
+				self::assertInstanceOf( \stdClass::class, $stored );
+				$stored->response                               = array();
+				$stored->ran_wp_release_updater_metadata_offers = array(
+					'package/package.php' => array(
+						'offer'   => (object) array( 'package' => 'stale-metadata-token' ),
+						'checked' => '0.9.0',
+					),
+				);
+				$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = $stored;
+				$evict_meta_failed = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+				self::assertIsArray( $evict_meta_failed );
+				self::assertSame( 'failed', $evict_meta_failed['status'] );
+				self::assertSame( 'unexpected_failure', $evict_meta_failed['reason'] );
+				self::assertFalse( $evict_meta_failed['offered'] );
+			} finally {
+				$GLOBALS['ran_wp_release_updater_test_set_transient_mode'] = 'write';
+			}
 		}
 
 		public function test_refresh_target_preserves_cached_offer_on_transient_failures_and_skips(): void {

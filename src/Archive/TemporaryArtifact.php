@@ -23,14 +23,18 @@ final class TemporaryArtifact {
 
 	private readonly ?\Closure $liveness_guard;
 
+	private ?\Closure $on_discard_attempted = null;
+
 	/** @param array<string, int> $identity */
 	public function __construct(
 		private string $path,
 		private string $sha256,
 		private array $identity,
-		?callable $liveness_guard = null
+		?callable $liveness_guard = null,
+		?callable $on_discard_attempted = null
 	) {
-		$this->liveness_guard = null === $liveness_guard ? null : \Closure::fromCallable( $liveness_guard );
+		$this->liveness_guard       = null === $liveness_guard ? null : \Closure::fromCallable( $liveness_guard );
+		$this->on_discard_attempted = null === $on_discard_attempted ? null : \Closure::fromCallable( $on_discard_attempted );
 		if (
 			1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $this->sha256 )
 			|| ! isset( $this->identity['size'] )
@@ -247,7 +251,16 @@ final class TemporaryArtifact {
 
 		// Cleanup never throws, and a changed or foreign entry is left alone.
 		$this->discard_attempted = true;
-		$this->discarded         = $this->is_unchanged() ? FileCustody::delete( $this->path ) : FileCustody::absent( $this->path );
+		$callback                = $this->on_discard_attempted;
+		if ( null !== $callback ) {
+			self::run_silently(
+				static function () use ( $callback ): bool {
+					$callback();
+					return true;
+				}
+			);
+		}
+		$this->discarded = $this->is_unchanged() ? FileCustody::delete( $this->path ) : FileCustody::absent( $this->path );
 		return $this->discarded;
 	}
 

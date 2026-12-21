@@ -103,7 +103,7 @@ To get a default, leave the field out. Don't set it to `null`: a release with `n
 #### `Update URI`, download hosts, and tokens
 
 - **`Update URI` and custom domains:** Your plugin or theme header's `Update URI` must use the same HTTPS host as `$manifest_url`. By default it is `<manifest-origin>/<repository>`; pass `$canonical_update_uri` if you use another path on that host. Put S3 or R2 buckets behind your own custom domain rather than shared `s3.amazonaws.com` or `*.r2.dev` hosts, so `Update URI` stays on a host you control.
-- **Allowed download hosts:** The manifest's own host is always allowed for ZIP downloads. List any extra download hosts (such as a CDN) in `allowed_download_origins`, up to 8 unique HTTPS origins in total.
+- **Allowed download hosts:** The manifest's own host is always allowed for ZIP downloads. List any extra download or redirect target hosts (such as a CDN) in `allowed_download_origins`, up to 8 unique HTTPS origins in total; redirects to unlisted origins fail with `redirect_blocked`.
 - **Where your token goes:** If you pass `credentials`, the updater sends `Authorization: Bearer <token>` when fetching `$manifest_url`. For a ZIP, it sends the token **only** when `zip_url` is on the same host as `$manifest_url`, has no port, and isn't a presigned link (one with `X-Amz-*`, `X-Goog-*`, `se`, `Expires`, `Signature`, `sig`, or `AWSAccessKeyId` in its query). The token stays with a redirect to the same host. It's dropped when a redirect goes anywhere else, so it's never sent to a CDN or another host.
 - **Default `provider` and automatic updates:** `provider` defaults to `'json_manifest'`. Static manifests never claim immutable releases or verified build provenance, so automatic updates require the opt-in below.
 
@@ -143,7 +143,7 @@ $release_updater->register();
 
 You need this on any host without immutable releases or SHA-256 digests. The risk is that someone could replace a ZIP after you publish it, and sites would install the new file without anyone checking. Limit who can change files on your host.
 
-If your custom host does prevent a published file from being replaced, report that in [`assurance_facts`](#assurance_facts) instead (set both facts to `true`, and return `commit_identity` and `artifact_sha256`).
+If your custom host does prevent a published file from being replaced, report that in [`assurance_facts`](#assurance_facts) instead (set `publication_immutable` to `true`, set `provenance_verified` to `true` only if you verified cryptographic build provenance, and return `commit_identity` and `artifact_sha256`).
 
 ## Custom API provider object (`with_source()`)
 
@@ -391,9 +391,9 @@ Leave this out unless your host can promise one of these. Both are `false` by de
 | Key | Set it to `true` when |
 | --- | --- |
 | `publication_immutable` | Nobody can replace the ZIP after it's published. |
-| `provenance_verified` | Your code checked proof of where the ZIP was built. |
+| `provenance_verified` | Your code checked cryptographic proof of where the ZIP was built. Built-in GitHub releases report `false` until real attestation verification is added. |
 
-Automatic updates need both, plus `commit_identity` and `artifact_sha256`, unless you [opt in](#automatic-updates).
+Automatic updates need `publication_immutable`, `commit_identity`, and `artifact_sha256` (with known assurance facts), unless you [opt in](#automatic-updates).
 
 ### `download` and redirects
 
@@ -401,7 +401,7 @@ Automatic updates need both, plus `commit_identity` and `artifact_sha256`, unles
 | --- | --- |
 | `url` | Required HTTPS URL on port 443 (max 4,096 bytes), no userinfo, fragment, control chars, or `\`; origin in `allowed_origins`. Expired signed URLs (`se`, `expires`, `x-amz-date`/`x-amz-expires`) fail with `operation_failed`, and the fault reason is `signed_url_expired`. |
 | `allowed_origins` | Required list of 1–8 canonical `https://<host>` origins for the first request. |
-| `redirect_origins` | Optional list of 1–8 `https://<host>` origins that redirects may go to. Include the first host if it redirects to itself. Leave it out to allow any public HTTPS host. |
+| `redirect_origins` | Optional list of 1–8 `https://<host>` origins that redirects may go to. Defaults to `allowed_origins` when omitted; wildcard `null` is not permitted. Include the first host if it redirects to itself. |
 | `max_redirects` | Optional integer `0`–`5` (default `5`) capping redirect hops (for example `1` when an API redirects once to a signed object URL). |
 | `headers` | Optional. Only `Accept` (safe MIME value, max 1,024 bytes) and `X-GitHub-Api-Version` (`YYYY-MM-DD`). No control characters or duplicate header names. |
 | `authorize` | Optional callable receiving `$url` once before temp-file allocation. Returns `null`, `[]`, or **only** `Authorization` (`Bearer`, `Basic`, or `token`) and/or `Private-Token` (max 4,096 bytes each, printable ASCII, with no spaces in the token). Any other header or exception fails with `credential_unavailable`. |
