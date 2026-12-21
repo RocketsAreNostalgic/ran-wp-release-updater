@@ -10,6 +10,7 @@ use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\TargetWorkingCopy;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
+use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
 /**
@@ -20,7 +21,6 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
  * @phpstan-import-type Finalization from ExactInstallInvocation
  * @phpstan-import-type CheckFault from NativePackageUpdater
  * @phpstan-import-type NativeStatus from NativePackageUpdater
- * @phpstan-import-type LiveTargetState from NativePackageUpdater
  */
 final class NativeArchiveHandoff {
 	public const EXACT_TOKEN_PREFIX = 'ran-wp-release-updater:exact:v1:';
@@ -31,39 +31,28 @@ final class NativeArchiveHandoff {
 	private bool $temp_backup_disarm_scheduled = false;
 
 	/**
-	 * @param \Closure():LiveTargetState                                                       $live_state
-	 * @param \Closure():bool                                                                  $ensure_headers_loaded
-	 * @param \Closure(bool):bool                                                              $acquire_mutation_lock
-	 * @param \Closure(IdentityDescriptor):void                                                $start_native_attempt
-	 * @param \Closure(mixed):void                                                             $observe_wordpress_error
-	 * @param \Closure():void                                                                  $schedule_finalization
-	 * @param \Closure():bool                                                                  $begin_native_mutation
-	 * @param \Closure(mixed,array<string,mixed>):void                                         $admit_theme_error_bridge
-	 * @param \Closure(IdentityDescriptor):bool                                                $verify_installed_package
-	 * @param \Closure():void                                                                  $finalize_pending_install
-	 * @param \Closure(bool,bool,bool):void                                                    $clear_pending
-	 * @param \Closure():void                                                                  $disarm_exact_install
-	 * @param \Closure(string,bool,?string,?string,?string,?CheckFault):mixed                  $fail_pending
-	 * @param \Closure(string,bool,?string,?string,?string,?CheckFault,?string):mixed          $emit_failure
-	 * @param \Closure(string,mixed,bool):mixed                                                $diagnose
-	 * @param \Closure(\Throwable):bool                                                        $is_observer_error
-	 * @param \Closure(string):void                                                            $report_cleanup_failure
-	 * @param \Closure(IdentityDescriptor,?OwnedCopy&,?ExactInstallInvocation,?string&,?string&,?CheckFault&):?string $acquire_owned
+	 * @param \Closure(bool):bool                                                      $acquire_mutation_lock
+	 * @param \Closure(IdentityDescriptor):void                                        $start_native_attempt
+	 * @param \Closure(mixed):void                                                     $observe_wordpress_error
+	 * @param \Closure():void                                                          $schedule_finalization
+	 * @param \Closure():bool                                                          $begin_native_mutation
+	 * @param \Closure(mixed,array<string,mixed>):void                                 $admit_theme_error_bridge
+	 * @param \Closure(IdentityDescriptor):bool                                        $verify_installed_package
+	 * @param \Closure():void                                                          $finalize_pending_install
+	 * @param \Closure(bool,bool,bool):void                                            $clear_pending
+	 * @param \Closure():void                                                          $disarm_exact_install
+	 * @param \Closure(string,bool,?string,?string,?string,?CheckFault):mixed          $fail_pending
+	 * @param \Closure(string,bool,?string,?string,?string,?CheckFault,?string):mixed  $emit_failure
+	 * @param \Closure(string):void                                                    $report_cleanup_failure
 	 */
 	public function __construct(
 		private string $installed_directory,
-		private string $installed_identity,
-		private string $update_uri,
-		private string $policy,
 		private OwnedArchiveStore $archive_store,
 		private PendingInstallState $pending_install,
 		private WordPressUpdaterLock $updater_lock,
-		private ?\Closure $operation_guard,
 		private ?\Closure $native_mutation_begin,
 		private NativeOfferProjection $offer_projection,
 		private NativeDiscoveryCoordinator $discovery,
-		private \Closure $live_state,
-		private \Closure $ensure_headers_loaded,
 		private \Closure $acquire_mutation_lock,
 		private \Closure $start_native_attempt,
 		private \Closure $observe_wordpress_error,
@@ -76,10 +65,7 @@ final class NativeArchiveHandoff {
 		private \Closure $disarm_exact_install,
 		private \Closure $fail_pending,
 		private \Closure $emit_failure,
-		private \Closure $diagnose,
-		private \Closure $is_observer_error,
-		private \Closure $report_cleanup_failure,
-		private \Closure $acquire_owned
+		private \Closure $report_cleanup_failure
 	) {}
 
 	public function remember_upgrader( mixed $upgrader ): void {
@@ -185,7 +171,7 @@ final class NativeArchiveHandoff {
 		?string &$failure_detail = null,
 		?array &$fault = null
 	): ?string {
-		$state               = $this->state();
+		$state               = $this->discovery->state();
 		$artifact            = null;
 		$failure_reason      = null;
 		$failure_detail      = null;
@@ -211,7 +197,7 @@ final class NativeArchiveHandoff {
 			);
 			$inspected = true;
 		} catch ( \Throwable $error ) {
-			if ( ( $this->is_observer_error )( $error ) ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
 				if ( null !== $artifact ) {
 					self::discard_artifact( $artifact );
 				}
@@ -274,8 +260,8 @@ final class NativeArchiveHandoff {
 		?array &$discovery_snapshot,
 		?ExactInstallInvocation &$exact_install
 	): array {
-		$state = $this->state();
-		if ( null !== $result || $target_type !== $state['target_type'] || $installed_identity !== $this->installed_identity || ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
+		$identity = $this->discovery->installed_identity();
+		if ( null !== $result || $target_type !== $this->discovery->state()['target_type'] || $installed_identity !== $identity || ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
 			return array( 'matched' => false );
 		}
 		if (
@@ -295,20 +281,21 @@ final class NativeArchiveHandoff {
 			'artifact_sha256'   => $confirmation['artifact_sha256'],
 			'installed_version' => $confirmation['installed_version'],
 		);
+		$state     = $this->discovery->state();
 		$pre_error = match ( true ) {
-			in_array( $this->policy, array( 'disabled', 'forced-off' ), true ) => 'disabled' === $this->policy ? 'policy_disabled' : 'policy_forced_off',
+			$this->discovery->policy_blocked() => 'disabled' === $this->discovery->policy() ? 'policy_disabled' : 'policy_forced_off',
 			null !== $exact_install || $state['native_beginning'] || null !== $state['native_owner'] || $this->pending_install->active() || doing_action( 'shutdown' ) => 'runtime_busy',
 			! is_string( $release_identity ) || '' === $release_identity || ! is_string( $tag ) || '' === $tag || ! is_string( $expected_version ) || null === ReleaseVersion::normalize( $expected_version ) => 'invalid_release',
 			! SelectedRuntimeState::direct_filesystem_available() => 'filesystem_unsupported',
 			TargetWorkingCopy::is_working_copy( $this->installed_directory ) => 'target_is_working_copy',
-			! ( $this->ensure_headers_loaded )() => $this->state()['header_failure_code'] ?? 'runtime_package_identity_invalid',
+			! $this->discovery->ensure_headers_loaded() => $this->discovery->state()['header_failure_code'] ?? 'runtime_package_identity_invalid',
 			default => null,
 		};
 		if ( null !== $pre_error ) {
 			return self::exact_outcome( $pre_error );
 		}
-		$state     = $this->state();
-		$installed = NativeTargetValidator::bound_package_version( $this->installed_directory, $state['target_type'], $this->installed_identity, NativeTargetValidator::loaded_headers( $state['headers'] ), $this->update_uri, $state['target_binding'], true );
+		$state     = $this->discovery->state();
+		$installed = NativeTargetValidator::bound_package_version( $this->installed_directory, $state['target_type'], $identity, NativeTargetValidator::loaded_headers( $state['headers'] ), $this->discovery->update_uri(), $state['target_binding'], true );
 		if ( $installed !== $confirmed['installed_version'] ) {
 			return self::exact_outcome( 'confirmation_changed' );
 		}
@@ -330,7 +317,7 @@ final class NativeArchiveHandoff {
 		try {
 			$code = $this->install_exact_release( $exact, $release_identity, $tag, $expected_version, true === $older_intended, $confirmed, $status, $discovery_snapshot );
 		} catch ( \Throwable $error ) {
-			if ( ( $this->is_observer_error )( $error ) ) {
+			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
 				$unwinding_observer = true;
 				throw $error;
 			}
@@ -357,6 +344,7 @@ final class NativeArchiveHandoff {
 	 * @param array<string,mixed>                                        $hook_extra
 	 * @param NativeStatus                                               $status
 	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
+	 * @param callable(IdentityDescriptor,?OwnedCopy&,?ExactInstallInvocation,?string&,?string&,?CheckFault&):?string $acquire_owned
 	 */
 	public function pre_download(
 		mixed $reply,
@@ -367,9 +355,10 @@ final class NativeArchiveHandoff {
 		?IdentityDescriptor &$descriptor,
 		?IdentityDescriptor &$attempt_descriptor,
 		?array &$discovery_snapshot,
-		bool &$queued_multi_run
+		bool &$queued_multi_run,
+		callable $acquire_owned
 	): mixed {
-		$state = $this->state();
+		$state = $this->discovery->state();
 		if ( null !== $state['exact_install'] ) {
 			return $this->exact_pre_download( $state['exact_install'], $reply, $package, $upgrader, $hook_extra, $status, $attempt_descriptor, $descriptor, $discovery_snapshot, $queued_multi_run );
 		}
@@ -379,18 +368,19 @@ final class NativeArchiveHandoff {
 		}
 		// Every download attempt for this target consumes the authorisation; a later attempt needs a new one.
 		$held = $this->offer_projection->consume_authorized_fingerprint();
-		if ( in_array( $this->policy, array( 'disabled', 'forced-off' ), true ) ) {
-			return $reply instanceof \WP_Error ? $reply : ( $this->emit_failure )( 'policy_blocked', false, 'disabled' === $this->policy ? 'policy_disabled' : 'policy_forced_off', null, null, null, null );
+		if ( $this->discovery->policy_blocked() ) {
+			return $reply instanceof \WP_Error ? $reply : ( $this->emit_failure )( 'policy_blocked', false, 'disabled' === $this->discovery->policy() ? 'policy_disabled' : 'policy_forced_off', null, null, null, null );
 		}
 		if ( $state['native_beginning'] || null !== $state['native_owner'] || ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
-			$fail_closed = null !== $this->operation_guard
-				|| $state['native_beginning']
-				|| null !== $state['native_owner']
+			$after       = $this->discovery->state();
+			$fail_closed = $this->discovery->has_operation_guard()
+				|| $after['native_beginning']
+				|| null !== $after['native_owner']
 				|| ( false === $reply && str_starts_with( $package, 'ran-wp-release-updater:' ) );
 			return $fail_closed ? ( $reply instanceof \WP_Error ? $reply : ( $this->emit_failure )( 'runtime_liveness_lost', false, null, null, null, null, null ) ) : $reply;
 		}
 		$this->discovery->clear_discovery_snapshot( $status, $discovery_snapshot );
-		if ( ! NativeTargetValidator::matches_operation( $hook_extra, $state['target_type'], $this->installed_identity ) ) {
+		if ( ! NativeTargetValidator::matches_operation( $hook_extra, $this->discovery->state()['target_type'], $this->discovery->installed_identity() ) ) {
 			return false !== $reply && ! $reply instanceof \WP_Error ? ( $this->emit_failure )( 'unverified_pre_download_result', false, null, null, null, null, null ) : $reply;
 		}
 		$multi_run        = $queued_multi_run;
@@ -400,18 +390,17 @@ final class NativeArchiveHandoff {
 		}
 		( $this->clear_pending )( true, false, false );
 		$working_copy = TargetWorkingCopy::is_working_copy( $this->installed_directory );
-		if ( ! ( $this->ensure_headers_loaded )() ) {
-			return $reply instanceof \WP_Error ? $reply : ( $this->emit_failure )( $working_copy ? 'target_is_working_copy' : ( $this->state()['header_failure_code'] ?? 'unverified_pre_download' ), false, null, null, null, null, null );
+		if ( ! $this->discovery->ensure_headers_loaded() ) {
+			return $reply instanceof \WP_Error ? $reply : ( $this->emit_failure )( $working_copy ? 'target_is_working_copy' : ( $this->discovery->state()['header_failure_code'] ?? 'unverified_pre_download' ), false, null, null, null, null, null );
 		}
-		$state      = $this->state();
+		$state      = $this->discovery->state();
 		$token      = UpdateTransientMetadataCache::parse_token( $package, $state['binding_hash'], $state['target_binding'] );
 		$authorized = $token instanceof IdentityDescriptor && null !== $held && hash_equals( $held, $token->fingerprint_value() );
-		$installed  = NativeTargetValidator::loaded_headers( $state['headers'] )['Version'];
 		$pre_reason = match ( true ) {
 			! SelectedRuntimeState::direct_filesystem_available() => 'filesystem_unsupported',
 			! $token instanceof IdentityDescriptor => 'download_token_invalid',
 			! $this->discovery->descriptor_admitted( $token, $status ) => 'descriptor_admission_rejected',
-			! NativeTargetValidator::download_version_admitted( $token, $installed, $authorized ) => 'download_version_not_admitted',
+			! NativeTargetValidator::download_version_admitted( $token, NativeTargetValidator::loaded_headers( $this->discovery->state()['headers'] )['Version'], $authorized ) => 'download_version_not_admitted',
 			! NativeTargetValidator::manual_eligible( $token ) => 'candidate_not_eligible',
 			default => null,
 		};
@@ -443,12 +432,12 @@ final class NativeArchiveHandoff {
 		$acquire_detail = null;
 		$acquire_fault  = null;
 		try {
-			$failure = ( $this->acquire_owned )( $fresh, $owned, null, $acquire_reason, $acquire_detail, $acquire_fault );
+			$failure = $acquire_owned( $fresh, $owned, null, $acquire_reason, $acquire_detail, $acquire_fault );
 		} catch ( \Throwable $error ) {
-			if ( is_array( $owned ) ) {
+			if ( is_array( $owned ) && is_string( $owned['path'] ?? null ) && is_string( $owned['directory'] ?? null ) ) {
 				$this->archive_store->remove( $owned['path'], $owned['directory'] );
 			}
-			( $this->clear_pending )( true, true, ( $this->is_observer_error )( $error ) );
+			( $this->clear_pending )( true, true, RequestProtocolValidator::is_observer_error( $error ) );
 			throw $error;
 		}
 		if ( null !== $failure || null === $owned ) {
@@ -459,7 +448,7 @@ final class NativeArchiveHandoff {
 		}
 		/** @var OwnedCopy $owned */
 		$identity = $owned['identity'];
-		if ( ! $this->verify_mutation_lock( $this->state()['lock_token'] ) || ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
+		if ( ! $this->verify_mutation_lock( $this->discovery->state()['lock_token'] ) || ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
 			$this->remove_owned_copy_or_report( $owned['path'], $owned['directory'] );
 			return ( $this->fail_pending )( 'binding_fence_lost', false, null, null, null, null );
 		}
@@ -467,7 +456,7 @@ final class NativeArchiveHandoff {
 			if ( ! $this->archive_store->same_stat_identity( $owned['path'], $fresh, $identity, $owned['size'] ) ) {
 				throw new InvalidArgumentException( 'The owned archive identity changed.' );
 			}
-			$proof = $state['validator']->consume_receipt_proof( $owned['proof'], $fresh, $owned['sha256'], $owned['size'] );
+			$proof = $this->discovery->state()['validator']->consume_receipt_proof( $owned['proof'], $fresh, $owned['sha256'], $owned['size'] );
 		} catch ( \Throwable ) {
 			$this->remove_owned_copy_or_report( $owned['path'], $owned['directory'] );
 			return ( $this->fail_pending )( 'acquisition_identity_invalid', false, null, null, null, null );
@@ -483,23 +472,24 @@ final class NativeArchiveHandoff {
 	 * @param NativeStatus                                               $status
 	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
 	 */
-	public function pre_unzip_file( mixed $pre, string $file, array &$status, ?IdentityDescriptor $descriptor, ?array &$discovery_snapshot ): mixed {
+	public function pre_unzip_file( mixed $pre, string $file, array &$status, ?IdentityDescriptor &$descriptor, ?array &$discovery_snapshot ): mixed {
 		if ( ! $this->pending_install->active() || ! is_string( $this->pending_install->archive() ) || ! hash_equals( $this->pending_install->archive(), $file ) ) {
 			return $pre;
 		}
 		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
 			return ( $this->fail_pending )( 'runtime_liveness_lost', false, null, null, null, null );
 		}
-		$proof = $this->pending_install->archive_proof();
+		$current = $descriptor;
+		$proof   = $this->pending_install->archive_proof();
 		if (
 			! SelectedRuntimeState::direct_filesystem_available()
-			|| ! $this->verify_mutation_lock( $this->state()['lock_token'] )
-			|| ! $descriptor instanceof IdentityDescriptor
-			|| ! $this->discovery->descriptor_admitted( $descriptor, $status )
+			|| ! $this->verify_mutation_lock( $this->discovery->state()['lock_token'] )
+			|| ! $current instanceof IdentityDescriptor
+			|| ! $this->discovery->descriptor_admitted( $current, $status )
 			|| ! is_array( $this->pending_install->archive_identity() )
 			|| ! is_array( $proof )
-			|| ! $this->archive_store->verify_digest_and_stat( $file, $descriptor, $this->pending_install->archive_identity(), $proof['sha256'], $proof['size'] )
-			|| ! $this->pending_install->matches_descriptor( $descriptor )
+			|| ! $this->archive_store->verify_digest_and_stat( $file, $current, $this->pending_install->archive_identity(), $proof['sha256'], $proof['size'] )
+			|| ! $this->pending_install->matches_descriptor( $current )
 		) {
 			return ( $this->fail_pending )( 'archive_changed_before_extraction', false, null, null, null, null );
 		}
@@ -521,12 +511,13 @@ final class NativeArchiveHandoff {
 		mixed $upgrader,
 		array $hook_extra,
 		array &$status,
-		?IdentityDescriptor $descriptor,
+		?IdentityDescriptor &$descriptor,
 		?array &$discovery_snapshot,
 		?\WP_Error &$preserved_incoming_error
 	): mixed {
-		$state = $this->state();
-		if ( ! NativeTargetValidator::matches_operation( $hook_extra, $state['target_type'], $this->installed_identity ) ) {
+		$state    = $this->discovery->state();
+		$identity = $this->discovery->installed_identity();
+		if ( ! NativeTargetValidator::matches_operation( $hook_extra, $state['target_type'], $identity ) ) {
 			return $source;
 		}
 		if ( null === $state['exact_install'] && $upgrader instanceof \WP_Upgrader ) {
@@ -539,26 +530,27 @@ final class NativeArchiveHandoff {
 			return $source;
 		}
 		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
-			if ( null === $this->operation_guard && ! $this->pending_install->active() ) {
+			if ( ! $this->discovery->has_operation_guard() && ! $this->pending_install->active() ) {
 				return $source;
 			}
 			return ( $this->fail_pending )( 'runtime_liveness_lost', false, null, null, null, null );
 		}
-		$loaded_headers = NativeTargetValidator::loaded_headers( $state['headers'] );
+		$current = $descriptor;
+		$live    = $this->discovery->state();
 		if (
 			! SelectedRuntimeState::direct_filesystem_available()
 			|| ! $this->pending_install->active()
 			|| ! $this->pending_install->extraction_admitted()
-			|| ! $this->verify_mutation_lock( $state['lock_token'] )
-			|| ! $descriptor instanceof IdentityDescriptor
-			|| ! $this->discovery->descriptor_admitted( $descriptor, $status )
-			|| ! $this->pending_install->matches_descriptor( $descriptor )
+			|| ! $this->verify_mutation_lock( $live['lock_token'] )
+			|| ! $current instanceof IdentityDescriptor
+			|| ! $this->discovery->descriptor_admitted( $current, $status )
+			|| ! $this->pending_install->matches_descriptor( $current )
 			|| ! is_string( $source )
-			|| ! NativeTargetValidator::matches_staged_metadata( $source, (string) $descriptor->to_array()['version'], $state['target_type'], $this->installed_identity, $loaded_headers, $this->update_uri, $state['target_binding'] )
+			|| ! NativeTargetValidator::matches_staged_metadata( $source, (string) $current->to_array()['version'], $live['target_type'], $identity, NativeTargetValidator::loaded_headers( $this->discovery->state()['headers'] ), $this->discovery->update_uri(), $this->discovery->state()['target_binding'] )
 		) {
 			return ( $this->fail_pending )( 'staged_package_identity_invalid', false, null, null, null, null );
 		}
-		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) || ! $this->discovery->descriptor_admitted( $descriptor, $status ) ) {
+		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) || ! $this->discovery->descriptor_admitted( $current, $status ) ) {
 			return ( $this->fail_pending )( 'runtime_liveness_lost', false, null, null, null, null );
 		}
 		if ( TargetWorkingCopy::is_working_copy( $this->installed_directory ) ) {
@@ -567,13 +559,14 @@ final class NativeArchiveHandoff {
 		if ( ! $this->pending_install->verify_staging() ) {
 			return ( $this->fail_pending )( 'staged_package_identity_invalid', false, null, null, null, null );
 		}
-		$had_native_owner = null !== $this->state()['native_owner'];
+		$had_native_owner = null !== $this->discovery->state()['native_owner'];
 		if ( ! ( $this->begin_native_mutation )() ) {
-			$after = $this->state();
+			$after = $this->discovery->state();
 			return ( $this->fail_pending )( 'runtime_liveness_lost', ! $had_native_owner && ( null !== $after['native_owner'] || null !== $after['exact_install'] ), null, null, null, null );
 		}
-		$exact = $this->state()['exact_install'];
-		if ( null !== $exact && NativeTargetValidator::bound_package_version( $this->installed_directory, $state['target_type'], $this->installed_identity, $loaded_headers, $this->update_uri, $state['target_binding'], true ) !== $exact->installed_version ) {
+		$after = $this->discovery->state();
+		$exact = $after['exact_install'];
+		if ( null !== $exact && NativeTargetValidator::bound_package_version( $this->installed_directory, $after['target_type'], $identity, NativeTargetValidator::loaded_headers( $after['headers'] ), $this->discovery->update_uri(), $after['target_binding'], true ) !== $exact->installed_version ) {
 			$exact->download_failure = 'confirmation_changed';
 			return ( $this->fail_pending )( 'confirmation_changed', true, null, null, null, null );
 		}
@@ -581,7 +574,7 @@ final class NativeArchiveHandoff {
 			if ( null !== $exact ) {
 				$exact->download_failure = 'target_is_working_copy';
 			}
-			( $this->diagnose )( 'target_is_working_copy', null, true );
+			$this->discovery->diagnose( 'target_is_working_copy', null, true );
 			( $this->clear_pending )( true, true, false );
 			return ( $this->emit_failure )( 'target_is_working_copy', true, null, null, null, null, null );
 		}
@@ -600,12 +593,12 @@ final class NativeArchiveHandoff {
 		mixed $response,
 		array $hook_extra,
 		array &$status,
-		?IdentityDescriptor $descriptor,
+		?IdentityDescriptor &$descriptor,
 		?array &$discovery_snapshot,
 		?\WP_Error &$preserved_incoming_error
 	): mixed {
-		$state = $this->state();
-		if ( ! NativeTargetValidator::matches_operation( $hook_extra, $state['target_type'], $this->installed_identity ) ) {
+		$identity = $this->discovery->installed_identity();
+		if ( ! NativeTargetValidator::matches_operation( $hook_extra, $this->discovery->state()['target_type'], $identity ) ) {
 			return $response;
 		}
 		( $this->observe_wordpress_error )( $response );
@@ -615,7 +608,7 @@ final class NativeArchiveHandoff {
 			return $response;
 		}
 		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
-			if ( null === $this->operation_guard && ! $this->pending_install->active() ) {
+			if ( ! $this->discovery->has_operation_guard() && ! $this->pending_install->active() ) {
 				return $response;
 			}
 			return ( $this->fail_pending )( 'runtime_liveness_lost', false, null, null, null, null );
@@ -623,22 +616,24 @@ final class NativeArchiveHandoff {
 		if ( TargetWorkingCopy::is_working_copy( $this->installed_directory ) ) {
 			return ( $this->fail_pending )( 'target_is_working_copy', false, null, null, null, null );
 		}
+		$current = $descriptor;
 		if (
 			! SelectedRuntimeState::direct_filesystem_available()
 			|| ! $this->pending_install->active()
 			|| ! $this->pending_install->extraction_admitted()
-			|| ! $this->verify_mutation_lock( $this->state()['lock_token'] )
-			|| ! $descriptor instanceof IdentityDescriptor
-			|| ! $this->discovery->descriptor_admitted( $descriptor, $status )
-			|| ! $this->pending_install->matches_descriptor( $descriptor )
+			|| ! $this->verify_mutation_lock( $this->discovery->state()['lock_token'] )
+			|| ! $current instanceof IdentityDescriptor
+			|| ! $this->discovery->descriptor_admitted( $current, $status )
+			|| ! $this->pending_install->matches_descriptor( $current )
 		) {
 			return ( $this->fail_pending )( 'unverified_pre_install', false, null, null, null, null );
 		}
 		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
 			return ( $this->fail_pending )( 'runtime_liveness_lost', false, null, null, null, null );
 		}
-		$exact = $this->state()['exact_install'];
-		if ( null !== $exact && NativeTargetValidator::bound_package_version( $this->installed_directory, $state['target_type'], $this->installed_identity, NativeTargetValidator::loaded_headers( $state['headers'] ), $this->update_uri, $state['target_binding'], true ) !== $exact->installed_version ) {
+		$live  = $this->discovery->state();
+		$exact = $live['exact_install'];
+		if ( null !== $exact && NativeTargetValidator::bound_package_version( $this->installed_directory, $live['target_type'], $identity, NativeTargetValidator::loaded_headers( $live['headers'] ), $this->discovery->update_uri(), $live['target_binding'], true ) !== $exact->installed_version ) {
 			$exact->download_failure = 'confirmation_changed';
 			return ( $this->fail_pending )( 'confirmation_changed', false, null, null, null, null );
 		}
@@ -667,12 +662,12 @@ final class NativeArchiveHandoff {
 		);
 	}
 
-	/**
-	 * @phpstan-impure Reads current mutable state from the owning updater.
-	 * @return LiveTargetState
-	 */
-	private function state(): array {
-		return ( $this->live_state )();
+	public static function discard_artifact( TemporaryArtifact $artifact ): bool {
+		try {
+			return $artifact->discard() || $artifact->discard();
+		} catch ( \Throwable ) {
+			return false;
+		}
 	}
 
 	/** @return array{matched:true,code:string,exact:?ExactInstallInvocation} */
@@ -701,13 +696,13 @@ final class NativeArchiveHandoff {
 		?string &$detail = null,
 		?array &$fault = null
 	): IdentityDescriptor|string {
-		$state  = $this->state();
+		$state  = $this->discovery->state();
 		$reason = null;
 		$detail = null;
 		$fault  = null;
 		try {
 			$fresh = $state['adapter']->inspect( $token->release_identity(), (string) $token->to_array()['tag'] );
-			NativeTargetValidator::assert_descriptor_binding( $fresh, $state['target_binding'] );
+			NativeTargetValidator::assert_descriptor_binding( $fresh, $this->discovery->state()['target_binding'] );
 		} catch ( ReleaseFailure $failure ) {
 			$fault = NativeFailureCatalog::check_fault_from_throwable( $failure );
 			if ( null !== $failure->rejection_reason ) {
@@ -725,7 +720,7 @@ final class NativeArchiveHandoff {
 			$reason = 'operation_failed';
 			return 'acquisition_failed';
 		}
-		if ( $attempt_descriptor !== $token || ! $this->verify_mutation_lock( $this->state()['lock_token'] ) ) {
+		if ( $attempt_descriptor !== $token || ! $this->verify_mutation_lock( $this->discovery->state()['lock_token'] ) ) {
 			$reason = 'binding_fence_lost';
 			return 'binding_fence_lost';
 		}
@@ -737,7 +732,7 @@ final class NativeArchiveHandoff {
 			$reason = 'descriptor_admission_rejected';
 			return 'unverified_pre_download';
 		}
-		if ( ! NativeTargetValidator::download_version_admitted( $fresh, NativeTargetValidator::loaded_headers( $state['headers'] )['Version'], $authorized ) ) {
+		if ( ! NativeTargetValidator::download_version_admitted( $fresh, NativeTargetValidator::loaded_headers( $this->discovery->state()['headers'] )['Version'], $authorized ) ) {
 			$reason = 'download_version_not_admitted';
 			return 'unverified_pre_download';
 		}
@@ -770,11 +765,11 @@ final class NativeArchiveHandoff {
 			return ( $this->emit_failure )( 'unverified_pre_download', false, null, null, null, null, null );
 		}
 		$exact->download_consumed = true;
-		$state                    = $this->state();
+		$identity_slug            = $this->discovery->installed_identity();
 		$token                    = $exact->descriptor;
 		$owned                    = $exact->archive;
 		$identity                 = $exact->archive_identity;
-		if ( null === $token || null === $owned || null === $identity || ! hash_equals( $exact->token, $package ) || ! NativeTargetValidator::matches_operation( $hook_extra, $state['target_type'], $this->installed_identity ) ) {
+		if ( null === $token || null === $owned || null === $identity || ! hash_equals( $exact->token, $package ) || ! NativeTargetValidator::matches_operation( $hook_extra, $this->discovery->state()['target_type'], $identity_slug ) ) {
 			return $this->exact_download_failure( $exact, 'unverified_pre_download' );
 		}
 		( $this->start_native_attempt )( $token );
@@ -788,7 +783,7 @@ final class NativeArchiveHandoff {
 		if ( TargetWorkingCopy::is_working_copy( $this->installed_directory ) ) {
 			return $this->exact_download_failure( $exact, 'target_is_working_copy' );
 		}
-		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) || ! $this->verify_mutation_lock( $this->state()['lock_token'] ) ) {
+		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) || ! $this->verify_mutation_lock( $this->discovery->state()['lock_token'] ) ) {
 			return $this->exact_download_failure( $exact, 'binding_fence_lost' );
 		}
 		$refresh_reason = null;
@@ -798,17 +793,18 @@ final class NativeArchiveHandoff {
 		if ( is_string( $fresh ) ) {
 			return $this->exact_download_failure( $exact, $fresh, $refresh_reason, $refresh_detail, $refresh_fault );
 		}
-		if ( NativeTargetValidator::bound_package_version( $this->installed_directory, $state['target_type'], $this->installed_identity, NativeTargetValidator::loaded_headers( $state['headers'] ), $this->update_uri, $state['target_binding'], true ) !== $exact->installed_version ) {
+		$live = $this->discovery->state();
+		if ( NativeTargetValidator::bound_package_version( $this->installed_directory, $live['target_type'], $identity_slug, NativeTargetValidator::loaded_headers( $live['headers'] ), $this->discovery->update_uri(), $live['target_binding'], true ) !== $exact->installed_version ) {
 			return $this->exact_download_failure( $exact, 'confirmation_changed' );
 		}
-		if ( ! $this->verify_mutation_lock( $this->state()['lock_token'] ) || ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
+		if ( ! $this->verify_mutation_lock( $this->discovery->state()['lock_token'] ) || ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
 			return $this->exact_download_failure( $exact, 'binding_fence_lost' );
 		}
 		if ( ! $this->archive_store->same_stat_identity( $owned['path'], $fresh, $identity, $owned['size'] ) ) {
 			return $this->exact_download_failure( $exact, 'acquisition_identity_invalid' );
 		}
 		try {
-			$proof = $state['validator']->consume_receipt_proof( $owned['proof'], $fresh, $owned['sha256'], $owned['size'] );
+			$proof = $this->discovery->state()['validator']->consume_receipt_proof( $owned['proof'], $fresh, $owned['sha256'], $owned['size'] );
 		} catch ( \Throwable ) {
 			return $this->exact_download_failure( $exact, 'acquisition_identity_invalid' );
 		}
@@ -835,7 +831,7 @@ final class NativeArchiveHandoff {
 		array &$status,
 		?array &$discovery_snapshot
 	): string {
-		$state = $this->state();
+		$state = $this->discovery->state();
 		$this->discovery->begin_operation( $state['target_type'] );
 		if ( ! ( $this->acquire_mutation_lock )( false ) ) {
 			return 'binding_fence_lost';
@@ -844,7 +840,7 @@ final class NativeArchiveHandoff {
 		( $this->schedule_finalization )();
 		try {
 			$descriptor = $state['adapter']->inspect( $release_identity, $tag );
-			NativeTargetValidator::assert_descriptor_binding( $descriptor, $state['target_binding'] );
+			NativeTargetValidator::assert_descriptor_binding( $descriptor, $this->discovery->state()['target_binding'] );
 		} catch ( ReleaseFailure $failure ) {
 			return 'plan_feature_unavailable' === $failure->release_code ? 'plan_feature_unavailable' : 'release_unavailable';
 		} catch ( \Throwable ) {
@@ -868,7 +864,7 @@ final class NativeArchiveHandoff {
 		if ( ! NativeTargetValidator::manual_eligible( $descriptor ) || ! $this->discovery->descriptor_admitted( $descriptor, $status ) ) {
 			return 'candidate_not_eligible';
 		}
-		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) || ! $this->verify_mutation_lock( $this->state()['lock_token'] ) ) {
+		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) || ! $this->verify_mutation_lock( $this->discovery->state()['lock_token'] ) ) {
 			return 'binding_fence_lost';
 		}
 		$failure = $this->acquire_owned_archive( $descriptor, $exact->archive, $exact );
@@ -886,20 +882,20 @@ final class NativeArchiveHandoff {
 			return 'confirmation_changed';
 		}
 		$exact->archive_identity = $exact->archive['identity'];
-		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) || ! $this->discovery->descriptor_admitted( $descriptor, $status ) || ! $this->verify_mutation_lock( $this->state()['lock_token'] ) ) {
+		if ( ! $this->discovery->is_live( $status, $discovery_snapshot ) || ! $this->discovery->descriptor_admitted( $descriptor, $status ) || ! $this->verify_mutation_lock( $this->discovery->state()['lock_token'] ) ) {
 			return 'binding_fence_lost';
 		}
 
-		$loaded_headers = NativeTargetValidator::loaded_headers( $state['headers'] );
-		$offer          = $this->offer_projection->offer_entry(
+		$live   = $this->discovery->state();
+		$offer  = $this->offer_projection->offer_entry(
 			$descriptor,
 			$exact->token,
 			false,
-			$state['target_type'],
-			$state['binding_hash'],
-			$this->offer_projection->candidate_headers_for( $descriptor, $loaded_headers )
+			$live['target_type'],
+			$live['binding_hash'],
+			$this->offer_projection->candidate_headers_for( $descriptor, NativeTargetValidator::loaded_headers( $live['headers'] ) )
 		);
-		$result         = $this->run_exact_upgrade( $exact, $offer + array( 'new_version' => $facts['version'] ), $state['target_type'], $status, $discovery_snapshot );
+		$result = $this->run_exact_upgrade( $exact, $offer + array( 'new_version' => $facts['version'] ), $live['target_type'], $status, $discovery_snapshot );
 		if ( null === $exact->finalization && $exact->restore_pending() ) {
 			return 'backup_restore_pending';
 		}
@@ -931,21 +927,22 @@ final class NativeArchiveHandoff {
 	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
 	 */
 	private function run_exact_upgrade( ExactInstallInvocation $exact, array $offer, string $target_type, array &$status, ?array &$discovery_snapshot ): mixed {
+		$identity  = $this->discovery->installed_identity();
 		$transient = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
 		$hook      = 'site_transient_' . $transient;
-		$overlay   = function ( mixed $current ) use ( $exact, $offer, $target_type, &$status, &$discovery_snapshot ): mixed {
+		$overlay   = function ( mixed $current ) use ( $exact, $offer, $target_type, $identity, &$status, &$discovery_snapshot ): mixed {
 			if ( $exact->download_consumed || doing_action( 'shutdown' ) || ! $this->discovery->is_live( $status, $discovery_snapshot ) ) {
 				return $current;
 			}
-			$copy             = is_object( $current ) ? get_object_vars( $current ) : array();
-			$copy['response'] = is_array( $copy['response'] ?? null ) ? $copy['response'] : array();
-			$copy['response'][ $this->installed_identity ] = 'plugin' === $target_type ? (object) $offer : $offer;
+			$copy                          = is_object( $current ) ? get_object_vars( $current ) : array();
+			$copy['response']              = is_array( $copy['response'] ?? null ) ? $copy['response'] : array();
+			$copy['response'][ $identity ] = 'plugin' === $target_type ? (object) $offer : $offer;
 			return (object) $copy;
 		};
 		$this->offer_projection->clear_authorized_offer();
 		add_filter( $hook, $overlay, PHP_INT_MAX, 1 );
 		try {
-			return $exact->run( $this->installed_identity );
+			return $exact->run( $identity );
 		} finally {
 			remove_filter( $hook, $overlay, PHP_INT_MAX );
 		}
@@ -970,7 +967,7 @@ final class NativeArchiveHandoff {
 		?string $observed_sha256 = null,
 		?int $observed_size = null
 	): ?array {
-		$state          = $this->state();
+		$state          = $this->discovery->state();
 		$failure_reason = null;
 		try {
 			$proof = $state['validator']->validate( $descriptor, $state['archive_policy'], $path, $observed_sha256, $observed_size );
@@ -988,7 +985,7 @@ final class NativeArchiveHandoff {
 		if ( ! is_string( $verified_hash ) || ! is_int( $verified_size ) ) {
 			return null;
 		}
-		$this->offer_projection->remember_candidate_headers( $descriptor, $proof, NativeTargetValidator::loaded_headers( $state['headers'] ) );
+		$this->offer_projection->remember_candidate_headers( $descriptor, $proof, NativeTargetValidator::loaded_headers( $this->discovery->state()['headers'] ) );
 		$copy_failure        = null;
 		$copy_reason         = null;
 		$copy_cleanup_failed = false;
@@ -1023,14 +1020,6 @@ final class NativeArchiveHandoff {
 				( $this->clear_pending )( true, false, true );
 				throw $error;
 			}
-		}
-	}
-
-	public static function discard_artifact( TemporaryArtifact $artifact ): bool {
-		try {
-			return $artifact->discard() || $artifact->discard();
-		} catch ( \Throwable ) {
-			return false;
 		}
 	}
 

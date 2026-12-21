@@ -22,7 +22,7 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
  * @phpstan-type CheckFault array{code:string,reason:string,detail:?string,http_status:?int,retry_after:?int,reset_at:?int,remaining:?int,credential_present:?bool}
  * @phpstan-type CheckReport array{status:string,reason:string,policy:string,relationship:string|null,installed_version:string|null,candidate_version:string|null,offered_version?:string|null,candidate_validation_code:string|null,offered:bool}
  * @phpstan-type NativeStatus array{candidate_header_version:string|null,candidate_tag:string|null,candidate_validation_code:string|null,candidate_version:string|null,failure_code:string|null,installed_version:string|null,last_check:int|null,offered_release_identity:string|null,offered_version:string|null,relationship:string|null}
- * @phpstan-type LiveTargetState array{target_type:string,adapter:ReleaseAdapter,validator:PackageIdentityValidator,target_binding:TargetBinding,binding_hash:string,archive_policy:array<string,mixed>,headers:array<string,string>|null,header_failure_code:string|null,lock_token:string|null,native_beginning:bool,native_owner:string|null,exact_install:?ExactInstallInvocation}
+ * @phpstan-type LiveTargetState array{target_type:string,adapter:ReleaseAdapter,validator:PackageIdentityValidator,target_binding:TargetBinding,binding_hash:string,archive_policy:array<string,mixed>,headers:array<string,string>|null,header_failure_code:string|null,lock_token:string|null,native_beginning:bool,native_owner:string|null,exact_install:?ExactInstallInvocation,pending_active:bool}
  */
 final class NativePackageUpdater {
 	private const LEGACY_TOKEN_PREFIX   = UpdateTransientMetadataCache::LEGACY_TOKEN_PREFIX;
@@ -133,27 +133,19 @@ final class NativePackageUpdater {
 			'native_beginning'    => $this->native_beginning,
 			'native_owner'        => $this->native_owner,
 			'exact_install'       => $this->exact_install,
+			'pending_active'      => $this->pending_install->active(),
 		);
-		$on_lost    = function (): void {
-			$this->discovery->clear_discovery_snapshot( $this->status, $this->discovery_snapshot );
-		};
 
-		$this->offer_projection = new NativeOfferProjection( $this->installed_identity, $this->update_uri, $this->policy, $this->selected_runtime_state, $this->operation_guard, $this->descriptor_admission, $live_state, $this->ensure_headers_loaded( ... ), $on_lost, $this->token( ... ) );
+		$this->offer_projection = new NativeOfferProjection( $this->installed_identity, $this->update_uri );
 		$this->discovery        = new NativeDiscoveryCoordinator( $this->installed_identity, $this->update_uri, $this->policy, $this->native_discovery_reuse, $this->selected_runtime_state, $this->operation_guard, $this->descriptor_admission, $this->offer_projection, $live_state, $this->ensure_headers_loaded( ... ), $this->diagnose( ... ), self::observe_check( ... ) );
 		$this->archive_handoff  = new NativeArchiveHandoff(
 			$this->installed_directory,
-			$this->installed_identity,
-			$this->update_uri,
-			$this->policy,
 			$this->archive_store,
 			$this->pending_install,
 			$this->updater_lock,
-			$this->operation_guard,
 			$this->native_mutation_begin,
 			$this->offer_projection,
 			$this->discovery,
-			$live_state,
-			$this->ensure_headers_loaded( ... ),
 			$this->acquire_mutation_lock( ... ),
 			$this->start_native_attempt( ... ),
 			$this->observe_wordpress_error( ... ),
@@ -166,10 +158,7 @@ final class NativePackageUpdater {
 			$this->disarm_exact_install( ... ),
 			$this->fail_pending( ... ),
 			$this->failure( ... ),
-			$this->diagnose( ... ),
-			self::is_observer_error( ... ),
-			$this->report_cleanup_failure( ... ),
-			$this->acquire_owned_archive( ... )
+			$this->report_cleanup_failure( ... )
 		);
 	}
 
@@ -285,12 +274,12 @@ final class NativePackageUpdater {
 	}
 
 	public function filter_cached_update( mixed $transient ): mixed {
-		return $this->offer_projection->filter_cached_update( $transient, $this->status );
+		return $this->offer_projection->filter_cached_update( $transient, $this->discovery, $this->status, $this->discovery_snapshot );
 	}
 
 	/** Keep metadata advisories out of the native cache and request-authorised releases out of storage. */
 	public function filter_store_update( mixed $transient ): mixed {
-		return $this->offer_projection->filter_store_update( $transient, $this->status );
+		return $this->offer_projection->filter_store_update( $transient, $this->discovery, $this->status, $this->discovery_snapshot );
 	}
 
 	/**
@@ -312,9 +301,10 @@ final class NativePackageUpdater {
 			$release_identity,
 			$tag,
 			$older_intended,
-			$this->native_beginning || null !== $this->native_owner || $this->pending_install->active(),
 			self::LEGACY_TOKEN_PREFIX,
+			$this->discovery,
 			$this->status,
+			$this->discovery_snapshot,
 			$this->report_cleanup_failure( ... )
 		);
 	}
@@ -327,8 +317,7 @@ final class NativePackageUpdater {
 
 	/** Read-only release check that reports facts without mutating transients or install state. */
 	public function filter_check_releases( mixed $result, mixed $target_type, mixed $installed_identity ): mixed {
-		$busy = null !== $this->exact_install || $this->native_beginning || null !== $this->native_owner || $this->pending_install->active();
-		return $this->discovery->filter_check_releases( $result, $target_type, $installed_identity, $busy, $this->status, $this->descriptor, $this->discovery_snapshot );
+		return $this->discovery->filter_check_releases( $result, $target_type, $installed_identity, $this->status, $this->descriptor, $this->discovery_snapshot );
 	}
 
 	/** Single-target release refresh that updates or evicts only this target's cached offer. */
@@ -351,11 +340,11 @@ final class NativePackageUpdater {
 	}
 
 	public function filter_plugin_information( mixed $result, string $action, mixed $arguments ): mixed {
-		return $this->offer_projection->filter_plugin_information( $result, $action, $arguments, $this->discovery, $this->status, $this->descriptor, $this->discovery_snapshot );
+		return $this->offer_projection->filter_plugin_information( $result, $action, $arguments, $this->discovery, $this->status, $this->descriptor, $this->discovery_snapshot, $this->token( ... ) );
 	}
 
 	public function filter_auto_update( ?bool $update, mixed $item ): ?bool {
-		return $this->offer_projection->filter_auto_update( $update, $item, $this->discovery, $this->status );
+		return $this->offer_projection->filter_auto_update( $update, $item, $this->discovery, $this->status, $this->discovery_snapshot );
 	}
 
 	public function capture_package_options( mixed $options ): mixed {
@@ -387,7 +376,7 @@ final class NativePackageUpdater {
 			return $reply;
 		}
 		$this->preserved_incoming_error = null;
-		return $this->archive_handoff->pre_download( $reply, $package, $upgrader, $hook_extra, $this->status, $this->descriptor, $this->attempt_descriptor, $this->discovery_snapshot, $this->queued_multi_run );
+		return $this->archive_handoff->pre_download( $reply, $package, $upgrader, $hook_extra, $this->status, $this->descriptor, $this->attempt_descriptor, $this->discovery_snapshot, $this->queued_multi_run, $this->acquire_owned_archive( ... ) );
 	}
 
 	/** @param list<string> $needed_dirs */
@@ -425,7 +414,7 @@ final class NativePackageUpdater {
 			}
 		}
 		$this->observe_wordpress_error( $result );
-		if ( $result instanceof \WP_Error && self::is_owned_wp_error( $result ) ) {
+		if ( $result instanceof \WP_Error && NativeTargetValidator::is_owned_wp_error( $result ) ) {
 			$this->clear_pending();
 			return $result;
 		}
@@ -731,7 +720,7 @@ final class NativePackageUpdater {
 	}
 
 	private function observe_wordpress_error( mixed $result ): void {
-		if ( null === $this->attempt_outcome || ! $result instanceof \WP_Error || self::is_owned_wp_error( $result ) ) {
+		if ( null === $this->attempt_outcome || ! $result instanceof \WP_Error || NativeTargetValidator::is_owned_wp_error( $result ) ) {
 			return;
 		}
 		$this->attempt_outcome = array(
@@ -739,16 +728,6 @@ final class NativePackageUpdater {
 			'source'         => 'wordpress',
 			'wordpress_code' => RequestProtocolValidator::screen_wordpress_code( (string) $result->get_error_code() ),
 		);
-	}
-
-	private static function is_owned_wp_error( \WP_Error $error ): bool {
-		$code   = (string) $error->get_error_code();
-		$prefix = 'ran_wp_release_updater_';
-		if ( ! str_starts_with( $code, $prefix ) ) {
-			return false;
-		}
-		$suffix = substr( $code, strlen( $prefix ) );
-		return 'confirmation_changed' === $suffix || RequestProtocolValidator::is_native_failure_code( $suffix );
 	}
 
 	private function verify_installed_package( IdentityDescriptor $descriptor ): bool {

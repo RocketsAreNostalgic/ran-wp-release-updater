@@ -13,6 +13,7 @@ use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\PackageDirectory;
 use RAN\WPReleaseUpdater\V1\Dependency\PluginFileIdentifier;
 use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
+use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 
 /**
  * Stateless target-binding, configuration, header, eligibility, and staged-metadata validator.
@@ -594,6 +595,16 @@ final class NativeTargetValidator {
 			'uri'           => $uri,
 			'binding_hash'  => $binding_hash,
 		);
+	}
+
+	public static function is_owned_wp_error( \WP_Error $error ): bool {
+		$code   = (string) $error->get_error_code();
+		$prefix = 'ran_wp_release_updater_';
+		if ( ! str_starts_with( $code, $prefix ) ) {
+			return false;
+		}
+		$suffix = substr( $code, strlen( $prefix ) );
+		return 'confirmation_changed' === $suffix || RequestProtocolValidator::is_native_failure_code( $suffix );
 	}
 
 	/** @param list<string> $keys */

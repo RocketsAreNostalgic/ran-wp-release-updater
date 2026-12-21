@@ -53,6 +53,47 @@ final class NativeDiscoveryCoordinator {
 		private \Closure $observe_check
 	) {}
 
+	public function policy(): string {
+		return $this->policy;
+	}
+
+	public function installed_identity(): string {
+		return $this->installed_identity;
+	}
+
+	public function update_uri(): string {
+		return $this->update_uri;
+	}
+
+	public function policy_blocked(): bool {
+		return in_array( $this->policy, array( 'disabled', 'forced-off' ), true );
+	}
+
+	public function has_operation_guard(): bool {
+		return null !== $this->operation_guard;
+	}
+
+	public function has_descriptor_admission(): bool {
+		return null !== $this->descriptor_admission;
+	}
+
+	/**
+	 * @phpstan-impure Reads current mutable state from the owning updater.
+	 * @return LiveTargetState
+	 */
+	public function state(): array {
+		return ( $this->live_state )();
+	}
+
+	/** @phpstan-impure Lazy header loading can mutate headers, binding, and failure state. */
+	public function ensure_headers_loaded(): bool {
+		return ( $this->ensure_headers_loaded )();
+	}
+
+	public function diagnose( string $code, mixed $return_value, bool $record_attempt = false ): mixed {
+		return ( $this->diagnose )( $code, $return_value, $record_attempt );
+	}
+
 	/**
 	 * @phpstan-impure The runtime and host authority can change during callbacks.
 	 * @param NativeStatus                                           $status
@@ -171,7 +212,6 @@ final class NativeDiscoveryCoordinator {
 		mixed $result,
 		mixed $target_type,
 		mixed $installed_identity,
-		bool $is_busy,
 		array &$status,
 		?IdentityDescriptor &$descriptor,
 		?array &$discovery_snapshot
@@ -186,7 +226,7 @@ final class NativeDiscoveryCoordinator {
 			return $result;
 		}
 		try {
-			return $this->read_only_check( $is_busy, $status, $descriptor, $discovery_snapshot );
+			return $this->read_only_check( $status, $descriptor, $discovery_snapshot );
 		} finally {
 			// The check leaves native status, descriptor and reusable discovery as the last native check left them.
 			$status = $previous;
@@ -251,13 +291,14 @@ final class NativeDiscoveryCoordinator {
 	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
 	 * @return CheckReport
 	 */
-	private function read_only_check( bool $is_busy, array &$status, ?IdentityDescriptor &$descriptor, ?array &$discovery_snapshot ): array {
+	private function read_only_check( array &$status, ?IdentityDescriptor &$descriptor, ?array &$discovery_snapshot ): array {
 		$reason           = 'unexpected_failure';
 		$check_id         = null;
 		$newest_rejection = null;
 		$check_fault      = null;
 		$status           = self::empty_status();
-		if ( $is_busy ) {
+		$state            = $this->state();
+		if ( null !== $state['exact_install'] || $state['native_beginning'] || null !== $state['native_owner'] || $state['pending_active'] ) {
 			return $this->check_report( $status, 'runtime_busy' );
 		}
 		$headers_loaded              = ( $this->ensure_headers_loaded )();
@@ -326,8 +367,8 @@ final class NativeDiscoveryCoordinator {
 		$newest_rejection = null;
 		$check_fault      = null;
 		$found            = $this->discover_offer( null, null, $reason, $check_id, true, $status, $descriptor, $discovery_snapshot, $evict_cached, $newest_rejection, $check_fault );
-		$state            = $this->state();
 		if ( null !== $found && $this->is_live( $status, $discovery_snapshot ) ) {
+			$state = $this->state();
 			if (
 				$this->offer_projection->upsert_target_offer(
 					$found['descriptor'],
@@ -346,7 +387,7 @@ final class NativeDiscoveryCoordinator {
 				$reason = 'unexpected_failure';
 			}
 		} elseif ( $this->is_live( $status, $discovery_snapshot ) && ( $evict_cached || in_array( $reason, array( 'no_candidates', 'no_newer_candidate', 'candidate_rejected', 'candidate_not_eligible' ), true ) ) ) {
-			$this->offer_projection->evict_target_offer( $status['installed_version'] ?? '', $state['target_type'] );
+			$this->offer_projection->evict_target_offer( $status['installed_version'] ?? '', $this->state()['target_type'] );
 		}
 		if ( ! $this->is_live( $status, $discovery_snapshot ) ) {
 			$descriptor = null;
@@ -545,8 +586,8 @@ final class NativeDiscoveryCoordinator {
 			$rejected = true;
 			$reason   = 'candidate_rejected';
 			try {
-				$inspected = $state['adapter']->inspect( $candidate['release_identity'], $candidate['tag'] );
-				NativeTargetValidator::assert_descriptor_binding( $inspected, $state['target_binding'] );
+				$inspected = $this->state()['adapter']->inspect( $candidate['release_identity'], $candidate['tag'] );
+				NativeTargetValidator::assert_descriptor_binding( $inspected, $this->state()['target_binding'] );
 			} catch ( ReleaseFailure $failure ) {
 				if ( NativeFailureCatalog::can_reject_candidate( $failure ) ) {
 					$reason                              = 'candidate_rejected';
@@ -603,14 +644,6 @@ final class NativeDiscoveryCoordinator {
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * @phpstan-impure Reads current mutable state from the owning updater.
-	 * @return LiveTargetState
-	 */
-	private function state(): array {
-		return ( $this->live_state )();
 	}
 
 	/**
@@ -749,7 +782,7 @@ final class NativeDiscoveryCoordinator {
 		$status['relationship']      = $relationship;
 		try {
 			$fresh = $state['adapter']->inspect( $cached->release_identity(), $cached_tag );
-			NativeTargetValidator::assert_descriptor_binding( $fresh, $state['target_binding'] );
+			NativeTargetValidator::assert_descriptor_binding( $fresh, $this->state()['target_binding'] );
 		} catch ( \Throwable $failure ) {
 			if ( $failure instanceof ReleaseFailure && NativeFailureCatalog::can_reject_candidate( $failure ) && 'release_unavailable' === $failure->release_code ) {
 				list( $status['candidate_tag'], $status['candidate_version'], $status['candidate_validation_code'], $status['relationship'] ) = $previous;
@@ -837,9 +870,5 @@ final class NativeDiscoveryCoordinator {
 		$status['relationship']              = ReleaseVersion::relationship( $cached_ver, $installed );
 		$descriptor                          = $cached;
 		return $cached;
-	}
-
-	private function policy_blocked(): bool {
-		return in_array( $this->policy, array( 'disabled', 'forced-off' ), true );
 	}
 }

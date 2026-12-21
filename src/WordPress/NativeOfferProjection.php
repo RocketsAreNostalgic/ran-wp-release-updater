@@ -16,7 +16,6 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
  * @internal
  * @phpstan-import-type TargetBinding from NativePackageUpdater
  * @phpstan-import-type NativeStatus from NativePackageUpdater
- * @phpstan-import-type LiveTargetState from NativePackageUpdater
  */
 final class NativeOfferProjection {
 	private const LEGACY_TOKEN_PREFIX   = UpdateTransientMetadataCache::LEGACY_TOKEN_PREFIX;
@@ -34,23 +33,9 @@ final class NativeOfferProjection {
 	/** @var array<string,array{Author:string,Description:string,Name:string,PluginURI:string,RequiresPHP:string,RequiresWP:string}> Validated candidate headers keyed by descriptor fingerprint. */
 	private array $candidate_headers = array();
 
-	/**
-	 * @param \Closure():LiveTargetState                       $live_state
-	 * @param \Closure():bool                                  $ensure_headers_loaded
-	 * @param \Closure():void                                  $on_liveness_lost
-	 * @param \Closure(IdentityDescriptor,string=):?string     $encode_token
-	 */
 	public function __construct(
 		private string $installed_identity,
-		private string $update_uri,
-		private string $policy,
-		private ?SelectedRuntimeState $selected_runtime_state,
-		private ?\Closure $operation_guard,
-		private ?\Closure $descriptor_admission,
-		private \Closure $live_state,
-		private \Closure $ensure_headers_loaded,
-		private \Closure $on_liveness_lost,
-		private \Closure $encode_token
+		private string $update_uri
 	) {}
 
 	/** @param array<string,mixed> $offer */
@@ -160,8 +145,9 @@ final class NativeOfferProjection {
 	/**
 	 * Authorises one exact verified release for this request (older only when $older_intended is true).
 	 *
-	 * @param NativeStatus          $status
-	 * @param callable(string):void $report_cleanup_failure
+	 * @param NativeStatus                                               $status
+	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
+	 * @param callable(string):void                                      $report_cleanup_failure
 	 */
 	public function filter_offer_release(
 		mixed $result,
@@ -170,12 +156,13 @@ final class NativeOfferProjection {
 		mixed $release_identity,
 		mixed $tag,
 		mixed $older_intended,
-		bool $is_busy,
 		string $legacy_token_prefix,
+		NativeDiscoveryCoordinator $discovery,
 		array &$status,
+		?array &$discovery_snapshot,
 		callable $report_cleanup_failure
 	): mixed {
-		$state = $this->state();
+		$state = $discovery->state();
 		if ( $target_type !== $state['target_type'] || ! is_string( $installed_identity ) || ! hash_equals( $this->installed_identity, $installed_identity ) ) {
 			return $result;
 		}
@@ -183,7 +170,7 @@ final class NativeOfferProjection {
 			return self::offer_report( 'runtime_busy' );
 		}
 		$this->clear_authorized_offer();
-		if ( ! $this->is_live() ) {
+		if ( ! $discovery->is_live( $status, $discovery_snapshot ) ) {
 			return $result;
 		}
 		$previous = $status;
@@ -192,9 +179,10 @@ final class NativeOfferProjection {
 				is_string( $release_identity ) ? $release_identity : '',
 				is_string( $tag ) ? $tag : '',
 				true === $older_intended,
-				$is_busy,
 				$legacy_token_prefix,
+				$discovery,
 				$status,
+				$discovery_snapshot,
 				$report_cleanup_failure
 			);
 		} finally {
@@ -208,6 +196,7 @@ final class NativeOfferProjection {
 	 *
 	 * @param NativeStatus                                               $status
 	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
+	 * @param callable(IdentityDescriptor):?string                       $encode_token
 	 */
 	public function filter_plugin_information(
 		mixed $result,
@@ -216,53 +205,55 @@ final class NativeOfferProjection {
 		NativeDiscoveryCoordinator $discovery,
 		array &$status,
 		?IdentityDescriptor &$descriptor,
-		?array &$discovery_snapshot
+		?array &$discovery_snapshot,
+		callable $encode_token
 	): mixed {
-		$state = $this->state();
+		$state = $discovery->state();
 		if (
 			'plugin_information' !== $action
 			|| ! is_object( $arguments )
 			|| NativeTargetValidator::information_slug( $state['target_type'], $this->installed_identity ) !== ( $arguments->slug ?? null )
 			|| null !== $state['exact_install']
-			|| $this->policy_blocked()
-			|| ! $this->is_live()
+			|| $discovery->policy_blocked()
+			|| ! $discovery->is_live( $status, $discovery_snapshot )
 		) {
 			return $result;
 		}
 		$previous_status     = $status;
 		$previous_descriptor = $descriptor;
 		try {
-			$discovery->begin_operation( $state['target_type'] );
-			if ( ! SelectedRuntimeState::direct_filesystem_available() || ! ( $this->ensure_headers_loaded )() ) {
+			$discovery->begin_operation( $discovery->state()['target_type'] );
+			if ( ! SelectedRuntimeState::direct_filesystem_available() || ! $discovery->ensure_headers_loaded() ) {
 				return $result;
 			}
-			$state  = $this->state();
-			$loaded = NativeTargetValidator::loaded_headers( $state['headers'] );
+			$loaded = NativeTargetValidator::loaded_headers( $discovery->state()['headers'] );
 			$found  = $discovery->discover( $loaded['Version'], $status, $descriptor, $discovery_snapshot );
 			if ( ! $found instanceof IdentityDescriptor || ! NativeTargetValidator::manual_eligible( $found ) ) {
 				return $result;
 			}
+			$live                = $discovery->state();
+			$loaded              = NativeTargetValidator::loaded_headers( $live['headers'] );
 			$facts               = $found->to_array();
 			$candidate_headers   = $this->candidate_headers[ $found->fingerprint_value() ] ?? null;
 			$info                = new \stdClass();
 			$info->name          = $candidate_headers['Name'] ?? $loaded['Name'];
-			$info->slug          = NativeTargetValidator::information_slug( $state['target_type'], $this->installed_identity );
+			$info->slug          = NativeTargetValidator::information_slug( $live['target_type'], $this->installed_identity );
 			$info->version       = $facts['version'];
 			$info->author        = $candidate_headers['Author'] ?? $loaded['Author'];
 			$info->homepage      = $candidate_headers['PluginURI'] ?? $loaded['PluginURI'];
 			$info->requires      = $candidate_headers['RequiresWP'] ?? '';
 			$info->requires_php  = $candidate_headers['RequiresPHP'] ?? '';
-			$info->download_link = ( $this->encode_token )( $found ) ?? '';
+			$info->download_link = $encode_token( $found ) ?? '';
 			$info->external      = true;
 			$info->sections      = array(
 				'description' => $candidate_headers['Description'] ?? $loaded['Description'],
 				'changelog'   => '',
 			);
-			return $this->is_live() ? $info : false;
+			return $discovery->is_live( $status, $discovery_snapshot ) ? $info : false;
 		} finally {
 			// Modal rendering is read-only: native check status stays as the last native check left it.
 			$status = $previous_status;
-			if ( $this->is_live() ) {
+			if ( $discovery->is_live( $status, $discovery_snapshot ) ) {
 				$descriptor = $previous_descriptor;
 			} else {
 				$descriptor                         = null;
@@ -272,36 +263,42 @@ final class NativeOfferProjection {
 		}
 	}
 
-	/** @param NativeStatus $status */
-	public function filter_auto_update( ?bool $update, mixed $item, NativeDiscoveryCoordinator $discovery, array &$status ): ?bool {
-		$state = $this->state();
+	/**
+	 * @param NativeStatus                                               $status
+	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
+	 */
+	public function filter_auto_update( ?bool $update, mixed $item, NativeDiscoveryCoordinator $discovery, array &$status, ?array &$discovery_snapshot ): ?bool {
+		$state = $discovery->state();
 		if ( ! is_object( $item ) || ! NativeTargetValidator::matches_item_identity( $item, $state['target_type'], $this->installed_identity ) ) {
 			return $update;
 		}
 		if ( null !== $state['exact_install'] ) {
 			return false;
 		}
-		if ( ! $this->is_live() ) {
-			return null === $this->operation_guard ? $update : false;
+		if ( ! $discovery->is_live( $status, $discovery_snapshot ) ) {
+			return $discovery->has_operation_guard() ? false : $update;
 		}
-		$discovery->begin_operation( $state['target_type'] );
-		if ( ! ( $this->ensure_headers_loaded )() ) {
+		$discovery->begin_operation( $discovery->state()['target_type'] );
+		if ( ! $discovery->ensure_headers_loaded() ) {
 			return false;
 		}
-		$state      = $this->state();
-		$descriptor = UpdateTransientMetadataCache::parse_token( is_string( $item->package ?? null ) ? $item->package : '', $state['binding_hash'], $state['target_binding'] );
+		$live       = $discovery->state();
+		$descriptor = UpdateTransientMetadataCache::parse_token( is_string( $item->package ?? null ) ? $item->package : '', $live['binding_hash'], $live['target_binding'] );
 		return SelectedRuntimeState::direct_filesystem_available()
 			&& $descriptor instanceof IdentityDescriptor
-			&& $this->descriptor_admitted( $descriptor, $status )
-			&& NativeTargetValidator::newer_than_installed( $descriptor, NativeTargetValidator::loaded_headers( $state['headers'] )['Version'] )
-			&& NativeTargetValidator::automatic_eligible( $descriptor, $this->policy, $state['target_binding'] )
-			&& $this->is_live();
+			&& $discovery->descriptor_admitted( $descriptor, $status )
+			&& NativeTargetValidator::newer_than_installed( $descriptor, NativeTargetValidator::loaded_headers( $discovery->state()['headers'] )['Version'] )
+			&& NativeTargetValidator::automatic_eligible( $descriptor, $discovery->policy(), $discovery->state()['target_binding'] )
+			&& $discovery->is_live( $status, $discovery_snapshot );
 	}
 
-	/** @param NativeStatus $status */
-	public function filter_cached_update( mixed $transient, array &$status ): mixed {
-		$state = $this->state();
-		if ( null !== $this->authorized_offer && $this->is_live() ) {
+	/**
+	 * @param NativeStatus                                               $status
+	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
+	 */
+	public function filter_cached_update( mixed $transient, NativeDiscoveryCoordinator $discovery, array &$status, ?array &$discovery_snapshot ): mixed {
+		if ( null !== $this->authorized_offer && $discovery->is_live( $status, $discovery_snapshot ) ) {
+			$state = $discovery->state();
 			// Supply the authorised release so WordPress's native upgrader finds it in this request.
 			if ( ! is_object( $transient ) ) {
 				$this->displaced_ordinary_offer = null;
@@ -337,28 +334,29 @@ final class NativeOfferProjection {
 				$transient,
 				$this->installed_identity,
 				SelectedRuntimeState::direct_filesystem_available(),
-				fn ( mixed $cached ): ?array => $this->valid_metadata_offer( $cached, $status )
+				function ( mixed $cached ) use ( $discovery, &$status, &$discovery_snapshot ): ?array {
+					return $this->valid_metadata_offer( $cached, $discovery, $status, $discovery_snapshot );
+				}
 			);
 		}
-		if ( $this->policy_blocked() ) {
+		if ( $discovery->policy_blocked() ) {
 			unset( $transient->response[ $this->installed_identity ] );
 			return $transient;
 		}
-		if ( null === $this->descriptor_admission ) {
+		if ( ! $discovery->has_descriptor_admission() ) {
 			return $transient;
 		}
-		if ( ! ( $this->ensure_headers_loaded )() ) {
+		if ( ! $discovery->ensure_headers_loaded() ) {
 			unset( $transient->response[ $this->installed_identity ] );
 			return $transient;
 		}
-		$state      = $this->state();
+		$state      = $discovery->state();
 		$descriptor = $this->cached_descriptor( $transient, $state['binding_hash'], $state['target_binding'] );
-		$installed  = NativeTargetValidator::loaded_headers( $state['headers'] )['Version'];
 		if (
 			! $descriptor instanceof IdentityDescriptor
-			|| ! $this->is_live()
-			|| ! $this->descriptor_admitted( $descriptor, $status )
-			|| ! NativeTargetValidator::newer_than_installed( $descriptor, $installed )
+			|| ! $discovery->is_live( $status, $discovery_snapshot )
+			|| ! $discovery->descriptor_admitted( $descriptor, $status )
+			|| ! NativeTargetValidator::newer_than_installed( $descriptor, NativeTargetValidator::loaded_headers( $discovery->state()['headers'] )['Version'] )
 		) {
 			unset( $transient->response[ $this->installed_identity ] );
 		}
@@ -368,17 +366,22 @@ final class NativeOfferProjection {
 	/**
 	 * Keep metadata advisories out of the native cache and request-authorised releases out of storage.
 	 *
-	 * @param NativeStatus $status
+	 * @param NativeStatus                                               $status
+	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
 	 */
-	public function filter_store_update( mixed $transient, array &$status ): mixed {
+	public function filter_store_update( mixed $transient, NativeDiscoveryCoordinator $discovery, array &$status, ?array &$discovery_snapshot ): mixed {
 		if ( ! is_object( $transient ) ) {
 			return $transient;
 		}
-		$validate_offer    = fn ( mixed $cached ): ?array => $this->valid_metadata_offer( $cached, $status );
-		$can_store         = fn (): bool => $this->is_live() && ! $this->policy_blocked();
-		$installed_version = fn (): string => NativeTargetValidator::loaded_headers( $this->state()['headers'] )['Version'];
-		$parse_token       = function ( string $token ): ?IdentityDescriptor {
-			$state = $this->state();
+		$validate_offer    = function ( mixed $cached ) use ( $discovery, &$status, &$discovery_snapshot ): ?array {
+			return $this->valid_metadata_offer( $cached, $discovery, $status, $discovery_snapshot );
+		};
+		$can_store         = function () use ( $discovery, &$status, &$discovery_snapshot ): bool {
+			return $discovery->is_live( $status, $discovery_snapshot ) && ! $discovery->policy_blocked();
+		};
+		$installed_version = static fn (): string => NativeTargetValidator::loaded_headers( $discovery->state()['headers'] )['Version'];
+		$parse_token       = static function ( string $token ) use ( $discovery ): ?IdentityDescriptor {
+			$state = $discovery->state();
 			return UpdateTransientMetadataCache::parse_token( $token, $state['binding_hash'], $state['target_binding'] );
 		};
 		$entry             = UpdateTransientMetadataCache::cached_entry( $transient, $this->installed_identity );
@@ -409,7 +412,7 @@ final class NativeOfferProjection {
 			$this->displaced_ordinary_offer = null;
 			return UpdateTransientMetadataCache::store( $transient, $this->installed_identity, $entry, $package, $installed_version, $can_store, $parse_token );
 		}
-		$state         = $this->state();
+		$state         = $discovery->state();
 		$is_exact      = is_string( $package ) && str_starts_with( $package, self::EXACT_TOKEN_PREFIX );
 		$is_authorized = ! $is_exact && $this->is_authorized_package( $package, $state['binding_hash'], $state['target_binding'] );
 		if ( $is_exact || $is_authorized ) {
@@ -517,56 +520,55 @@ final class NativeOfferProjection {
 	}
 
 	/**
-	 * @param NativeStatus          $status
-	 * @param callable(string):void $report_cleanup_failure
+	 * @param NativeStatus                                               $status
+	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
+	 * @param callable(string):void                                      $report_cleanup_failure
 	 * @return array{status:string,code:string,version:string|null,relationship:string|null}
 	 */
 	private function authorize_release(
 		string $release_identity,
 		string $tag,
 		bool $older_intended,
-		bool $is_busy,
 		string $legacy_token_prefix,
+		NativeDiscoveryCoordinator $discovery,
 		array &$status,
+		?array &$discovery_snapshot,
 		callable $report_cleanup_failure
 	): array {
-		if ( $this->policy_blocked() ) {
-			return self::offer_report( 'disabled' === $this->policy ? 'policy_disabled' : 'policy_forced_off' );
+		if ( $discovery->policy_blocked() ) {
+			return self::offer_report( 'disabled' === $discovery->policy() ? 'policy_disabled' : 'policy_forced_off' );
 		}
-		if ( $is_busy ) {
+		$state = $discovery->state();
+		if ( $state['native_beginning'] || null !== $state['native_owner'] || $state['pending_active'] ) {
 			return self::offer_report( 'runtime_busy' );
 		}
-		$state = $this->state();
-		if ( $this->selected_runtime_state instanceof SelectedRuntimeState ) {
-			$this->selected_runtime_state->begin_operation( $state['target_type'] );
-		}
+		$discovery->begin_operation( $state['target_type'] );
 		if ( ! SelectedRuntimeState::direct_filesystem_available() ) {
 			return self::offer_report( 'filesystem_unsupported' );
 		}
-		if ( ! ( $this->ensure_headers_loaded )() ) {
-			return self::offer_report( $this->state()['header_failure_code'] ?? 'runtime_package_identity_invalid' );
+		if ( ! $discovery->ensure_headers_loaded() ) {
+			return self::offer_report( $discovery->state()['header_failure_code'] ?? 'runtime_package_identity_invalid' );
 		}
-		$state = $this->state();
+		$state = $discovery->state();
 		try {
 			$descriptor = $state['adapter']->inspect( $release_identity, $tag );
-			NativeTargetValidator::assert_descriptor_binding( $descriptor, $state['target_binding'] );
+			NativeTargetValidator::assert_descriptor_binding( $descriptor, $discovery->state()['target_binding'] );
 		} catch ( ReleaseFailure $failure ) {
 			return self::offer_report( 'plan_feature_unavailable' === $failure->release_code ? 'plan_feature_unavailable' : 'release_unavailable' );
 		} catch ( \Throwable ) {
 			return self::offer_report( 'release_unavailable' );
 		}
-		$loaded_headers = NativeTargetValidator::loaded_headers( $state['headers'] );
-		$facts          = $descriptor->to_array();
-		$version        = (string) $facts['version'];
-		$relationship   = ReleaseVersion::relationship( $version, $loaded_headers['Version'] );
-		$older          = ReleaseVersion::RELATIONSHIP_OLDER === $relationship;
+		$facts        = $descriptor->to_array();
+		$version      = (string) $facts['version'];
+		$relationship = ReleaseVersion::relationship( $version, NativeTargetValidator::loaded_headers( $discovery->state()['headers'] )['Version'] );
+		$older        = ReleaseVersion::RELATIONSHIP_OLDER === $relationship;
 		if ( ReleaseVersion::RELATIONSHIP_INVALID === $relationship || ( $older && ! $older_intended ) ) {
 			return self::offer_report( $older ? 'release_older' : 'invalid_release', $version, $relationship );
 		}
 		if ( ! NativeTargetValidator::manual_eligible( $descriptor ) ) {
 			return self::offer_report( 'candidate_not_eligible', $version, $relationship );
 		}
-		if ( ! $this->descriptor_admitted( $descriptor, $status ) ) {
+		if ( ! $discovery->descriptor_admitted( $descriptor, $status ) ) {
 			$status['candidate_validation_code'] = 'candidate_admission_rejected';
 			return self::offer_report( 'candidate_admission_rejected', $version, $relationship );
 		}
@@ -574,22 +576,24 @@ final class NativeOfferProjection {
 			$status['candidate_validation_code'] = 'candidate_descriptor_mismatch';
 			return self::offer_report( 'candidate_descriptor_mismatch', $version, $relationship );
 		}
-		$failure = $this->verify_selected_archive( $descriptor, $status, $report_cleanup_failure );
+		$failure = $this->verify_selected_archive( $descriptor, $discovery, $status, $report_cleanup_failure );
 		if ( null !== $failure ) {
 			return self::offer_report( $failure, $version, $relationship );
 		}
-		$token = ( $this->encode_token )( $descriptor, $legacy_token_prefix );
-		if ( null === $token || ! $this->is_live() ) {
+		$live  = $discovery->state();
+		$token = UpdateTransientMetadataCache::encode_token( $descriptor, $live['binding_hash'], $legacy_token_prefix );
+		if ( null === $token || ! $discovery->is_live( $status, $discovery_snapshot ) ) {
 			return self::offer_report( null === $token ? 'offer_token_unavailable' : 'runtime_liveness_lost', $version, $relationship );
 		}
+		$live = $discovery->state();
 		// WordPress adds new_version when it saves a check; a supplied offer is never saved, so it carries its own.
 		$offer = $this->offer_entry(
 			$descriptor,
 			$token,
 			false,
-			$state['target_type'],
-			$state['binding_hash'],
-			$this->candidate_headers_for( $descriptor, $loaded_headers )
+			$live['target_type'],
+			$live['binding_hash'],
+			$this->candidate_headers_for( $descriptor, NativeTargetValidator::loaded_headers( $live['headers'] ) )
 		) + array( 'new_version' => $version );
 		$this->set_authorized_offer( $offer, $descriptor->fingerprint_value() );
 		return self::offer_report( 'release_authorized', $version, $relationship );
@@ -601,12 +605,17 @@ final class NativeOfferProjection {
 	 * @param NativeStatus          $status
 	 * @param callable(string):void $report_cleanup_failure
 	 */
-	private function verify_selected_archive( IdentityDescriptor $descriptor, array &$status, callable $report_cleanup_failure ): ?string {
-		$state    = $this->state();
+	private function verify_selected_archive( IdentityDescriptor $descriptor, NativeDiscoveryCoordinator $discovery, array &$status, callable $report_cleanup_failure ): ?string {
+		$state    = $discovery->state();
 		$artifact = null;
 		try {
 			$artifact = $state['adapter']->acquire( $descriptor );
-			$proof    = $artifact->inspect( fn ( string $path ) => $state['validator']->validate( $descriptor, $state['archive_policy'], $path, $artifact->sha256(), $artifact->size() ) );
+			$proof    = $artifact->inspect(
+				static function ( string $path ) use ( $descriptor, $discovery, $artifact ) {
+					$live = $discovery->state();
+					return $live['validator']->validate( $descriptor, $live['archive_policy'], $path, $artifact->sha256(), $artifact->size() );
+				}
+			);
 		} catch ( ReleaseFailure $failure ) {
 			if ( null !== $artifact && ! NativeArchiveHandoff::discard_artifact( $artifact ) ) {
 				$report_cleanup_failure( 'cleanup_failed' );
@@ -627,10 +636,10 @@ final class NativeOfferProjection {
 		if ( ! $proof->is_valid() ) {
 			return $proof->code();
 		}
-		if ( ! $this->descriptor_admitted( $descriptor, $status ) ) {
+		if ( ! $discovery->descriptor_admitted( $descriptor, $status ) ) {
 			return 'candidate_admission_rejected';
 		}
-		$this->remember_candidate_headers( $descriptor, $proof, NativeTargetValidator::loaded_headers( $state['headers'] ) );
+		$this->remember_candidate_headers( $descriptor, $proof, NativeTargetValidator::loaded_headers( $discovery->state()['headers'] ) );
 		return null;
 	}
 
@@ -644,14 +653,6 @@ final class NativeOfferProjection {
 		);
 	}
 
-	/**
-	 * @phpstan-impure Reads current mutable state from the owning updater.
-	 * @return LiveTargetState
-	 */
-	private function state(): array {
-		return ( $this->live_state )();
-	}
-
 	/** @param TargetBinding $target_binding */
 	private function is_authorized_package( mixed $package, string $binding_hash, array $target_binding ): bool {
 		if ( ! is_string( $package ) || ! str_starts_with( $package, self::LEGACY_TOKEN_PREFIX ) || array() === $this->authorized_fingerprints ) {
@@ -662,33 +663,34 @@ final class NativeOfferProjection {
 	}
 
 	/**
-	 * @param NativeStatus $status
+	 * @param NativeStatus                                               $status
+	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
 	 * @return array{offer:object|array<string,mixed>,checked:string}|null
 	 */
-	private function valid_metadata_offer( mixed $cached, array &$status ): ?array {
-		if ( ! is_array( $cached ) || ! is_string( $cached['checked'] ?? null ) || ! $this->is_live() || $this->policy_blocked() ) {
+	private function valid_metadata_offer( mixed $cached, NativeDiscoveryCoordinator $discovery, array &$status, ?array &$discovery_snapshot ): ?array {
+		if ( ! is_array( $cached ) || ! is_string( $cached['checked'] ?? null ) || ! $discovery->is_live( $status, $discovery_snapshot ) || $discovery->policy_blocked() ) {
 			return null;
 		}
-		$state   = $this->state();
+		$state   = $discovery->state();
 		$entry   = $cached['offer'] ?? null;
 		$package = UpdateTransientMetadataCache::entry_package( $entry );
 		if (
 			( 'plugin' === $state['target_type'] ? ! is_object( $entry ) || ! UpdateTransientMetadataCache::is_cloneable_object( $entry ) : ! is_array( $entry ) )
 			|| ! is_string( $package )
 			|| ! str_starts_with( $package, self::METADATA_TOKEN_PREFIX )
-			|| ! ( $this->ensure_headers_loaded )()
+			|| ! $discovery->ensure_headers_loaded()
 		) {
 			return null;
 		}
-		$state      = $this->state();
+		$state      = $discovery->state();
 		$descriptor = UpdateTransientMetadataCache::parse_token( $package, $state['binding_hash'], $state['target_binding'] );
 		$installed  = NativeTargetValidator::loaded_headers( $state['headers'] )['Version'];
 		if (
 			null === $descriptor
 			|| $installed !== $cached['checked']
 			|| ! NativeTargetValidator::newer_than_installed( $descriptor, $installed )
-			|| ! $this->descriptor_admitted( $descriptor, $status )
-			|| ! $this->is_live()
+			|| ! $discovery->descriptor_admitted( $descriptor, $status )
+			|| ! $discovery->is_live( $status, $discovery_snapshot )
 		) {
 			return null;
 		}
@@ -702,41 +704,5 @@ final class NativeOfferProjection {
 	private function cached_descriptor( mixed $transient, string $binding_hash, array $target_binding ): ?IdentityDescriptor {
 		$package = UpdateTransientMetadataCache::entry_package( UpdateTransientMetadataCache::cached_entry( $transient, $this->installed_identity ) );
 		return is_string( $package ) ? UpdateTransientMetadataCache::parse_token( $package, $binding_hash, $target_binding ) : null;
-	}
-
-	private function policy_blocked(): bool {
-		return in_array( $this->policy, array( 'disabled', 'forced-off' ), true );
-	}
-
-	/** @phpstan-impure Runtime and host authority may change between checks. */
-	private function is_live(): bool {
-		try {
-			$allowed = null === $this->operation_guard || true === ( $this->operation_guard )();
-		} catch ( \Throwable ) {
-			$allowed = false;
-		}
-		$live = ( ! $this->selected_runtime_state instanceof SelectedRuntimeState || $this->selected_runtime_state->broker_is_live() ) && $allowed;
-		if ( ! $live ) {
-			( $this->on_liveness_lost )();
-		}
-		return $live;
-	}
-
-	/**
-	 * @phpstan-impure Admission is a live host decision.
-	 * @param NativeStatus $status
-	 */
-	private function descriptor_admitted( IdentityDescriptor $descriptor, array &$status ): bool {
-		if ( null === $this->descriptor_admission ) {
-			return true;
-		}
-		$previous_status = $status;
-		try {
-			return true === ( $this->descriptor_admission )( $descriptor );
-		} catch ( \Throwable ) {
-			return false;
-		} finally {
-			$status = $previous_status;
-		}
 	}
 }
