@@ -226,7 +226,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: RocketsAreNostalgic/ran-wp-release-updater-example
-          ref: 401829ebd9a608389f7659d789d1a96a62bac1d5
+          ref: 7dbf120766848b1e741c392c6f0a5caec58b9f25
           path: .workspaces/ran-wp-release-updater-example
           persist-credentials: false
 

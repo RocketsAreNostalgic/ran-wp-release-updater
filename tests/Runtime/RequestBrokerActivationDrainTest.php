@@ -61,6 +61,38 @@ PHP,
 		self::assertSame( 'runtime_active', $result['again']['code'] );
 	}
 
+	public function test_chained_submissions_appended_during_activation_drain_all_complete(): void {
+		$copy   = $this->package(
+			'chained-drain',
+			<<<'PHP'
+<?php
+return new class {
+	private function result(array $submission): array { return array('submission_id'=>$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); }
+	public function boot(array $environment, array $submissions): array { unset($environment); $GLOBALS['p02_boot_ids']=array_column($submissions,'submission_id'); $GLOBALS['ran_wp_release_updater_v1_broker_p16']->register_target(array('target_type'=>'plugin','installed_file'=>'/second.php','provider_code'=>'github','repository_locator'=>'acme/second','repository_identity'=>'2','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null,'maximum_artifact_bytes'=>52428800,'operation_guard'=>null,'native_mutation_begin'=>null,'native_mutation_complete'=>null,'descriptor_admission'=>null)); return array('accepted'=>true,'code'=>'runtime_active','results'=>array_map(fn(array $submission): array=>$this->result($submission),$submissions)); }
+	public function register_target(array $submission): array { $GLOBALS['p02_target_ids'][]=$submission['submission_id']; if (2 === $submission['submission_id']) { $GLOBALS['ran_wp_release_updater_v1_broker_p16']->register_target(array('target_type'=>'plugin','installed_file'=>'/third.php','provider_code'=>'github','repository_locator'=>'acme/third','repository_identity'=>'3','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null,'maximum_artifact_bytes'=>52428800,'operation_guard'=>null,'native_mutation_begin'=>null,'native_mutation_complete'=>null,'descriptor_admission'=>null)); } return $this->result($submission); }
+	public function release_source(array $declaration): array { unset($declaration); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); }
+};
+PHP
+		);
+		$result = $this->probe(
+			<<<'PHP'
+require $data['copy'] . '/bootstrap.php';
+$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$GLOBALS['p02_target_ids']=array();
+$broker->register_target(array('target_type'=>'plugin','installed_file'=>'/first.php','provider_code'=>'github','repository_locator'=>'acme/first','repository_identity'=>'1','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null,'maximum_artifact_bytes'=>52428800,'operation_guard'=>null,'native_mutation_begin'=>null,'native_mutation_complete'=>null,'descriptor_admission'=>null));
+$activation=$broker->activate(array('php_version'=>'8.2.0','runtime_protocol' => 16,'wordpress_version'=>'6.8.0'));
+echo json_encode(array('activation'=>$activation,'boot'=>$GLOBALS['p02_boot_ids'],'targets'=>$GLOBALS['p02_target_ids'],'status3'=>$broker->target_status(3)));
+PHP,
+			array( 'copy' => $copy )
+		);
+
+		self::assertTrue( $result['activation']['loaded'] );
+		self::assertSame( array( 1 ), $result['boot'] );
+		self::assertSame( array( 2, 3 ), $result['targets'] );
+		self::assertSame( 'target_composition_failed', $result['status3']['code'] );
+		self::assertSame( 'inactive', $result['status3']['state'] );
+	}
+
 	public function test_active_candidate_idempotency_and_terminal_inactive_target_and_activation_remain_passive(): void {
 		$copy   = $this->package( 'active', $this->runtime() );
 		$unseen = $this->package( 'unseen', $this->runtime() );

@@ -15,11 +15,29 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
 $ran_wp_release_updater_bootstrap = static function (): object {
 	$protocol = 16;
-	if ( ! class_exists( RequestProtocolValidator::class, false ) ) {
-		require_once __DIR__ . '/src/Runtime/RequestProtocolValidator.php';
-	}
-	$v16          = defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) && constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) === $protocol;
-	$emit_failure = static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null, ?string $copy_slug = null, ?string $copy_version = null ) use ( $v16 ): void {
+
+	$load_fail        = null;
+	$load_file        = static function ( string $relative ) use ( &$load_fail ): bool {
+		$path = __DIR__ . '/' . $relative;
+		if ( is_link( $path ) ) {
+			$load_fail = 'symlink_in_runtime';
+			return false;
+		}
+		if ( ! is_file( $path ) ) {
+			$load_fail = 'candidate_files_missing';
+			return false;
+		}
+		try {
+			require_once $path;
+		} catch ( Throwable ) {
+			$load_fail = 'candidate_unreadable';
+			return false;
+		}
+		return true;
+	};
+	$validator_loaded = class_exists( RequestProtocolValidator::class, false ) || $load_file( 'src/Runtime/RequestProtocolValidator.php' );
+	$v16              = $validator_loaded && defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) && constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) === $protocol;
+	$emit_failure     = static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null, ?string $copy_slug = null, ?string $copy_version = null ) use ( $v16 ): void {
 		if ( ! function_exists( 'do_action' ) ) {
 			return;
 		}
@@ -44,17 +62,17 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			throw $error;
 		}
 	};
-	$broker_key   = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === RequestBroker::class
+	$broker_key       = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === RequestBroker::class
 		? 'ran_wp_release_updater_v1_broker_p16'
 		: 'ran_wp_release_updater_v1_broker_p16_' . hash( 'sha256', RequestBroker::class );
-	$existing     = $GLOBALS[ $broker_key ] ?? null;
-	$broker       = null;
-	$slug         = $v16 ? RequestProtocolValidator::copy_slug_from_path( __DIR__ ) : null;
+	$existing         = $GLOBALS[ $broker_key ] ?? null;
+	$broker           = null;
+	$slug             = $v16 ? RequestProtocolValidator::copy_slug_from_path( __DIR__ ) : null;
 	if ( null === $existing ) {
-		if ( ! class_exists( RequestBroker::class, false ) ) {
-			require_once __DIR__ . '/src/Runtime/RequestBroker.php';
-		}
-		if ( $v16 && defined( RequestBroker::class . '::PROTOCOL_VERSION' ) && constant( RequestBroker::class . '::PROTOCOL_VERSION' ) === $protocol ) {
+		$broker_loaded = $v16
+			&& ( class_exists( SelectedRuntimeState::class, false ) || $load_file( 'src/Runtime/SelectedRuntimeState.php' ) )
+			&& ( class_exists( RequestBroker::class, false ) || $load_file( 'src/Runtime/RequestBroker.php' ) );
+		if ( $broker_loaded && defined( RequestBroker::class . '::PROTOCOL_VERSION' ) && constant( RequestBroker::class . '::PROTOCOL_VERSION' ) === $protocol ) {
 			$can_schedule = false;
 			$missed       = false;
 			if ( function_exists( 'doing_action' ) && function_exists( 'did_action' ) && function_exists( 'add_action' ) ) {
@@ -84,14 +102,14 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				);
 			}
 		} else {
-			$emit_failure( 'bootstrap', 'protocol_conflict_inactive', 'runtime_protocol_mismatch', null, null, null, $slug );
+			$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $load_fail ?? 'runtime_protocol_mismatch', null, null, null, $slug );
 		}
-	} elseif ( $existing instanceof RequestBroker && is_callable( array( $existing, 'protocol_version' ) ) && $protocol === $existing->protocol_version() ) {
+	} elseif ( $v16 && $existing instanceof RequestBroker && is_callable( array( $existing, 'protocol_version' ) ) && $protocol === $existing->protocol_version() ) {
 		$broker = $existing;
 	} else {
 		// Never unset an already-live broker belonging to another protocol generation or host object.
 		$reported = is_object( $existing ) && is_callable( array( $existing, 'protocol_version' ) ) ? $existing->protocol_version() : null;
-		$emit_failure( 'bootstrap', 'protocol_conflict_inactive', is_int( $reported ) ? 'runtime_protocol_mismatch' : 'broker_origin_invalid', is_int( $reported ) ? 'protocol ' . $reported . ', expected ' . $protocol : null, null, null, $slug );
+		$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $load_fail ?? ( is_int( $reported ) ? 'runtime_protocol_mismatch' : 'broker_origin_invalid' ), is_int( $reported ) ? 'protocol ' . $reported . ', expected ' . $protocol : null, null, null, $slug );
 	}
 	if ( $broker instanceof RequestBroker ) {
 		$broker->register_candidate( __DIR__ . '/runtime-copy.json' );
@@ -221,13 +239,13 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				}
 				/** @return array<string,mixed> */
 				public function inspect( string $release_id, string $expected_tag ): array {
-					return RequestProtocolValidator::opaque( $release_id, 191 ) && RequestProtocolValidator::opaque( $expected_tag, 191 )
+					return null !== $this->broker && RequestProtocolValidator::opaque( $release_id, 191 ) && RequestProtocolValidator::opaque( $expected_tag, 191 )
 						? $this->call( 'inspect', array( $release_id, $expected_tag ) )
 						: $this->invalid_before_ready( 'invalid_release' );
 				}
 				/** @return array<string,mixed> */
 				public function acquire( string $release_id, string $expected_tag, ?string $expected_fingerprint = null ): array {
-					return RequestProtocolValidator::opaque( $release_id, 191 ) && RequestProtocolValidator::opaque( $expected_tag, 191 ) && ( null === $expected_fingerprint || 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) )
+					return null !== $this->broker && RequestProtocolValidator::opaque( $release_id, 191 ) && RequestProtocolValidator::opaque( $expected_tag, 191 ) && ( null === $expected_fingerprint || 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) )
 						? $this->call( 'acquire', array( $release_id, $expected_tag, $expected_fingerprint ) )
 						: $this->invalid_before_ready( 'invalid_release' );
 				}

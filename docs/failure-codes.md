@@ -73,7 +73,7 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 | `runtime_candidate_invalid` | A bundled copy of the library is damaged or incomplete (in `$registrar->diagnostics()`). | Reinstall the plugin that bundles it. Listen to `ran_wp_release_updater_runtime_failed_v1` for the reason. |
 | `late_candidate_rejected` | Another copy registered after runtime selection finished. | Load all bundled copies before `after_setup_theme`. |
 | `runtime_environment_invalid` | Current PHP or WordPress version or network ID couldn't be validated. | Check `$wp_version` and PHP runtime configuration. |
-| `runtime_selection_inactive` | No bundled copy matched this site's PHP/WordPress floor, or same-version copies had different revisions. | Update bundled copies so compatible, matching versions ship together. |
+| `runtime_selection_inactive` | No bundled copy matched this site's PHP/WordPress floor. | Update bundled copies so compatible versions ship together. |
 | `runtime_load_failed` | Selected `runtime.php` failed integrity checks, threw, or had a symbol conflict. | Reinstall cleanly without symlinks or preloaded conflicting copies. |
 | `runtime_handoff_invalid` | Runtime handoff failed, or this target's handle faulted (contained to this target). | Listen to `ran_wp_release_updater_runtime_failed_v1` for the exact stage and reason. |
 | `protocol_conflict_inactive` | Incompatible copies of the library couldn't share the request broker, or the broker was replaced. | Update all plugins bundling the library to compatible versions. |
@@ -289,7 +289,7 @@ Emitted on `ran_wp_release_updater_runtime_failed_v1` (`stage`, `code`, `reason`
 
 | Stage | Closed reasons | Bounded `detail` |
 | --- | --- | --- |
-| `bootstrap` | `runtime_protocol_mismatch`, `broker_origin_invalid` | Protocol mismatch string or `null`. |
+| `bootstrap` | `candidate_files_missing`, `symlink_in_runtime`, `candidate_unreadable`, `runtime_protocol_mismatch`, `broker_origin_invalid` | Protocol mismatch string or `null`. |
 | `candidate_registration` | `candidate_filename_invalid`, `candidate_unreadable`, `symlink_in_runtime`, `manifest_json_invalid`, `manifest_keys_invalid`, `runtime_file_invalid`, `runtime_protocol_mismatch`, `manifest_version_invalid`, `candidate_files_missing`, `late_candidate_rejected`, `activation_boundary_missed`, `runtime_candidate_invalid` | Protocol mismatch string, manifest version field name, or `null`. |
 | `runtime_selection` | `environment_keys_invalid`, `runtime_protocol_mismatch`, `php_version_invalid`, `wp_version_invalid`, `no_candidates`, `php_floor_unmet`, `wp_floor_unmet`, `environment_floors_unmet`, `runtime_environment_invalid`, `runtime_selection_inactive` | `php <v>, required <floor>`, `wp <v>, required <floor>`, protocol mismatch string, or `null`. |
 | `runtime_load` | `symlink_in_runtime`, `candidate_unreadable`, `runtime_parse_error`, `runtime_fatal_error`, `runtime_load_threw` | Screened short exception class name or `null`. |

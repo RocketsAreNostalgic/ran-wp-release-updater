@@ -6,8 +6,12 @@ namespace RAN\WPReleaseUpdater\V1\Runtime;
 
 use Throwable;
 
-require_once __DIR__ . '/SelectedRuntimeState.php';
-require_once __DIR__ . '/RequestProtocolValidator.php';
+if ( ! class_exists( SelectedRuntimeState::class, false ) ) {
+	require_once __DIR__ . '/SelectedRuntimeState.php';
+}
+if ( ! class_exists( RequestProtocolValidator::class, false ) ) {
+	require_once __DIR__ . '/RequestProtocolValidator.php';
+}
 
 /** Request-local deferred copy election and target intake broker (protocol 16). */
 final class RequestBroker {
@@ -364,9 +368,17 @@ final class RequestBroker {
 			}
 			$drained[ $id ] = true;
 		}
-		foreach ( array_keys( $this->submissions ) as $id ) {
-			if ( ! isset( $drained[ $id ] ) ) {
+		while ( null === $this->terminal_code && $this->protocol_live() ) {
+			$pending = array_values( array_diff( array_keys( $this->submissions ), array_keys( $drained ) ) );
+			if ( array() === $pending ) {
+				break;
+			}
+			foreach ( $pending as $id ) {
+				$drained[ $id ] = true;
 				$this->register_live_target( $id );
+				if ( null !== $this->terminal_code || ! $this->protocol_live() ) {
+					break 2;
+				}
 			}
 		}
 		if ( null !== $this->terminal_code || ! $this->protocol_live() ) {

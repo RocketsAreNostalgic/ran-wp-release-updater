@@ -472,6 +472,30 @@ PHP
 		self::assertSame( 'runtime_handoff_invalid', $result['registered']['code'] );
 	}
 
+	public function test_incomplete_bootstrap_copy_fails_closed_without_fatal_error(): void {
+		foreach ( array( 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php', 'src/Runtime/RequestBroker.php' ) as $index => $missing_file ) {
+			$broken  = $this->copy( 'broken-' . $index, '0.1.0-beta.2', 'broken' );
+			$healthy = $this->copy( 'healthy-' . $index, '0.1.0-beta.2', 'healthy' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate an incomplete plugin upload missing a runtime bootstrap file.
+			unlink( $broken . '/' . $missing_file );
+			$result = $this->probe(
+				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=array("hook"=>$hook,"payload"=>$payload); } $broken=require $data["broken"]."/bootstrap.php"; $handle=$broken->plugin("/missing.php","acme/example","123","github"); $registered=$handle->register(); $inspect=$broken->releases("plugin","acme/example","123","github")->inspect("1","v1.0.0"); $global_before=isset($GLOBALS["ran_wp_release_updater_v1_broker_p16"]); $healthy=require $data["healthy"]."/bootstrap.php"; echo json_encode(array("broken_state"=>$broken->diagnostics()["state"],"registered"=>$registered,"status"=>$handle->status()["code"],"inspect"=>$inspect["code"],"global_before"=>$global_before,"healthy_state"=>$healthy->diagnostics()["state"],"healthy_candidates"=>$healthy->diagnostics()["candidate_count"],"events"=>$events));',
+				array(
+					'broken'  => $broken,
+					'healthy' => $healthy,
+				)
+			);
+			self::assertSame( 'conflict', $result['broken_state'] );
+			self::assertFalse( $result['registered'] );
+			self::assertSame( 'protocol_conflict_inactive', $result['status'] );
+			self::assertSame( 'runtime_unavailable', $result['inspect'] );
+			self::assertFalse( $result['global_before'] );
+			self::assertSame( 'collecting', $result['healthy_state'] );
+			self::assertSame( 1, $result['healthy_candidates'] );
+			self::assertSame( 'candidate_files_missing', $result['events'][0]['payload']['reason'] );
+		}
+	}
+
 	/** @param array<string, string|list<string>> $data
 	 * @return array<string, mixed>
 	 */
