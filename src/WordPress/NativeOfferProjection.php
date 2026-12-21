@@ -458,14 +458,12 @@ final class NativeOfferProjection {
 		IdentityDescriptor $descriptor,
 		string $token,
 		string $installed,
-		string $target_type,
-		string $binding_hash,
-		bool $autoupdate
+		NativeDiscoveryCoordinator $discovery
 	): bool {
 		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return false;
 		}
-		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$name      = 'plugin' === $discovery->state()['target_type'] ? 'update_plugins' : 'update_themes';
 		$transient = get_site_transient( $name );
 		if ( ! is_object( $transient ) ) {
 			$transient = (object) array(
@@ -478,11 +476,18 @@ final class NativeOfferProjection {
 		if ( ! is_array( $transient->response ?? null ) ) {
 			return false;
 		}
-		$offer = $this->offer_entry( $descriptor, $token, $autoupdate, $target_type, $binding_hash ) + array( 'new_version' => $descriptor->to_array()['version'] );
+		$live  = $discovery->state();
+		$offer = $this->offer_entry(
+			$descriptor,
+			$token,
+			NativeTargetValidator::automatic_eligible( $descriptor, $discovery->policy(), $live['target_binding'] ),
+			$live['target_type'],
+			$live['binding_hash']
+		) + array( 'new_version' => $descriptor->to_array()['version'] );
 		if ( is_array( $transient->no_update ?? null ) ) {
 			unset( $transient->no_update[ $this->installed_identity ] );
 		}
-		$transient->response[ $this->installed_identity ] = 'plugin' === $target_type ? (object) $offer : $offer;
+		$transient->response[ $this->installed_identity ] = 'plugin' === $live['target_type'] ? (object) $offer : $offer;
 		if ( is_array( $transient->checked ?? null ) ) {
 			$transient->checked[ $this->installed_identity ] = $installed;
 		}
@@ -512,11 +517,14 @@ final class NativeOfferProjection {
 		set_site_transient( $name, $transient );
 	}
 
-	/** @param TargetBinding $target_binding */
-	public function cached_offer_descriptor( string $target_type, string $binding_hash, array $target_binding ): ?IdentityDescriptor {
-		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+	public function cached_offer_descriptor( NativeDiscoveryCoordinator $discovery ): ?IdentityDescriptor {
+		$name      = 'plugin' === $discovery->state()['target_type'] ? 'update_plugins' : 'update_themes';
 		$transient = function_exists( 'get_site_transient' ) ? get_site_transient( $name ) : false;
-		return is_object( $transient ) ? $this->cached_descriptor( $transient, $binding_hash, $target_binding ) : null;
+		if ( ! is_object( $transient ) ) {
+			return null;
+		}
+		$live = $discovery->state();
+		return $this->cached_descriptor( $transient, $live['binding_hash'], $live['target_binding'] );
 	}
 
 	/**

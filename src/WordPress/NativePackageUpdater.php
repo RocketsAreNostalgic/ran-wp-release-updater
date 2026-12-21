@@ -158,7 +158,8 @@ final class NativePackageUpdater {
 			$this->disarm_exact_install( ... ),
 			$this->fail_pending( ... ),
 			$this->failure( ... ),
-			$this->report_cleanup_failure( ... )
+			$this->report_cleanup_failure( ... ),
+			self::is_observer_error( ... )
 		);
 	}
 

@@ -100,12 +100,16 @@ final class NativeDiscoveryCoordinator {
 	 * @param array{descriptor:IdentityDescriptor,installed:string}|null $discovery_snapshot
 	 */
 	public function is_live( array &$status, ?array &$discovery_snapshot ): bool {
-		try {
-			$allowed = null === $this->operation_guard || true === ( $this->operation_guard )();
-		} catch ( \Throwable ) {
-			$allowed = false;
+		$broker_live = ! $this->selected_runtime_state instanceof SelectedRuntimeState || $this->selected_runtime_state->broker_is_live();
+		$allowed     = false;
+		if ( $broker_live ) {
+			try {
+				$allowed = null === $this->operation_guard || true === ( $this->operation_guard )();
+			} catch ( \Throwable ) {
+				$allowed = false;
+			}
 		}
-		$live = ( ! $this->selected_runtime_state instanceof SelectedRuntimeState || $this->selected_runtime_state->broker_is_live() ) && $allowed;
+		$live = $broker_live && $allowed;
 		if ( ! $live ) {
 			$this->clear_discovery_snapshot( $status, $discovery_snapshot );
 		}
@@ -368,15 +372,12 @@ final class NativeDiscoveryCoordinator {
 		$check_fault      = null;
 		$found            = $this->discover_offer( null, null, $reason, $check_id, true, $status, $descriptor, $discovery_snapshot, $evict_cached, $newest_rejection, $check_fault );
 		if ( null !== $found && $this->is_live( $status, $discovery_snapshot ) ) {
-			$state = $this->state();
 			if (
 				$this->offer_projection->upsert_target_offer(
 					$found['descriptor'],
 					$found['token'],
 					$status['installed_version'] ?? '',
-					$state['target_type'],
-					$state['binding_hash'],
-					NativeTargetValidator::automatic_eligible( $found['descriptor'], $this->policy, $state['target_binding'] )
+					$this
 				)
 			) {
 				$offered                            = true;
@@ -759,8 +760,7 @@ final class NativeDiscoveryCoordinator {
 		?array &$newest_rejection = null,
 		?array &$check_fault = null
 	): ?IdentityDescriptor {
-		$state  = $this->state();
-		$cached = $this->offer_projection->cached_offer_descriptor( $state['target_type'], $state['binding_hash'], $state['target_binding'] );
+		$cached = $this->offer_projection->cached_offer_descriptor( $this );
 		if ( ! $cached instanceof IdentityDescriptor ) {
 			return null;
 		}
@@ -781,7 +781,7 @@ final class NativeDiscoveryCoordinator {
 		$status['candidate_version'] = $cached_ver;
 		$status['relationship']      = $relationship;
 		try {
-			$fresh = $state['adapter']->inspect( $cached->release_identity(), $cached_tag );
+			$fresh = $this->state()['adapter']->inspect( $cached->release_identity(), $cached_tag );
 			NativeTargetValidator::assert_descriptor_binding( $fresh, $this->state()['target_binding'] );
 		} catch ( \Throwable $failure ) {
 			if ( $failure instanceof ReleaseFailure && NativeFailureCatalog::can_reject_candidate( $failure ) && 'release_unavailable' === $failure->release_code ) {

@@ -10,7 +10,6 @@ use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\TargetWorkingCopy;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
-use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
 /**
@@ -44,6 +43,7 @@ final class NativeArchiveHandoff {
 	 * @param \Closure(string,bool,?string,?string,?string,?CheckFault):mixed          $fail_pending
 	 * @param \Closure(string,bool,?string,?string,?string,?CheckFault,?string):mixed  $emit_failure
 	 * @param \Closure(string):void                                                    $report_cleanup_failure
+	 * @param \Closure(\Throwable):bool                                                $is_observer_error
 	 */
 	public function __construct(
 		private string $installed_directory,
@@ -65,7 +65,8 @@ final class NativeArchiveHandoff {
 		private \Closure $disarm_exact_install,
 		private \Closure $fail_pending,
 		private \Closure $emit_failure,
-		private \Closure $report_cleanup_failure
+		private \Closure $report_cleanup_failure,
+		private \Closure $is_observer_error
 	) {}
 
 	public function remember_upgrader( mixed $upgrader ): void {
@@ -197,7 +198,7 @@ final class NativeArchiveHandoff {
 			);
 			$inspected = true;
 		} catch ( \Throwable $error ) {
-			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+			if ( ( $this->is_observer_error )( $error ) ) {
 				if ( null !== $artifact ) {
 					self::discard_artifact( $artifact );
 				}
@@ -317,7 +318,7 @@ final class NativeArchiveHandoff {
 		try {
 			$code = $this->install_exact_release( $exact, $release_identity, $tag, $expected_version, true === $older_intended, $confirmed, $status, $discovery_snapshot );
 		} catch ( \Throwable $error ) {
-			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+			if ( ( $this->is_observer_error )( $error ) ) {
 				$unwinding_observer = true;
 				throw $error;
 			}
@@ -437,7 +438,7 @@ final class NativeArchiveHandoff {
 			if ( is_array( $owned ) && is_string( $owned['path'] ?? null ) && is_string( $owned['directory'] ?? null ) ) {
 				$this->archive_store->remove( $owned['path'], $owned['directory'] );
 			}
-			( $this->clear_pending )( true, true, RequestProtocolValidator::is_observer_error( $error ) );
+			( $this->clear_pending )( true, true, ( $this->is_observer_error )( $error ) );
 			throw $error;
 		}
 		if ( null !== $failure || null === $owned ) {
