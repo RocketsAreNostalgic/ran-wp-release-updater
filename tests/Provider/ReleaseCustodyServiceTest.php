@@ -200,10 +200,11 @@ final class ReleaseCustodyServiceTest extends TestCase {
 						'publication_immutable' => false,
 					),
 					'download'            => array(
-						'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
-						'allowed_origins' => array( 'https://api.bitbucket.org' ),
-						'headers'         => array( 'Accept' => 'application/octet-stream' ),
-						'authorize'       => static function () use ( $auth_headers, &$auth_invoked ): array {
+						'url'              => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+						'allowed_origins'  => array( 'https://api.bitbucket.org' ),
+						'redirect_origins' => array( 'https://api.bitbucket.org', 'https://cdn.example-s3.net' ),
+						'headers'          => array( 'Accept' => 'application/octet-stream' ),
+						'authorize'        => static function () use ( $auth_headers, &$auth_invoked ): array {
 							++$auth_invoked;
 							return $auth_headers;
 						},
@@ -814,6 +815,44 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		try {
 			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
 			self::fail( 'Exceeding max_redirects must be refused.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+			self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null );
+			self::assertSame( 'complete', $failure->cleanup_status );
+		}
+
+		// 5. Omitted redirect_origins defaults to allowed_origins and blocks cross-origin redirects.
+		$defaulted = $this->custody_service(
+			resolve_release: static fn ( string $id, ?string $tag ): array => array(
+				'ok'                  => true,
+				'repository_identity' => '{repo-uuid-1}',
+				'release_identity'    => $id,
+				'tag'                 => $tag ?? 'v2.0.0',
+				'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+				'commit_identity'     => null,
+				'artifact_filename'   => 'demo-2.0.0.zip',
+				'artifact_identity'   => 'demo-2.0.0.zip@120',
+				'artifact_size'       => strlen( $zip ),
+				'artifact_sha256'     => hash( 'sha256', $zip ),
+				'download'            => array(
+					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+				),
+			)
+		);
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_requests'] = array();
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://untrusted.example.test/steal.zip' ),
+				'body'     => '',
+			),
+		);
+		try {
+			$defaulted->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Omitted redirect_origins must fail closed on cross-origin redirects.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'operation_failed', $failure->release_code );
 			self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null );
@@ -1474,6 +1513,60 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				self::assertFileDoesNotExist( $path );
 			}
 		}
+	}
+
+	public function test_allocate_temp_file_uses_random_hex_name_guards_wp_content_fallback_and_cleans_on_shutdown(): void {
+		$content_dir = $this->tmp_dir . '/wp-content';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated fake wp-content dir for unit test.
+		mkdir( $content_dir, 0700, true );
+		$script = $this->tmp_dir . '/temp-guard-probe.php';
+		$repo   = dirname( __DIR__, 2 );
+		$code   = "<?php\n"
+			. "declare(strict_types=1);\n"
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+			. 'define("WP_CONTENT_DIR", ' . var_export( $content_dir, true ) . ");\n"
+			. "function get_temp_dir(): string { return WP_CONTENT_DIR . '/'; }\n"
+			. "\$GLOBALS['seen_name'] = null;\n"
+			. "\$GLOBALS['seen_dir'] = null;\n"
+			. "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false {\n"
+			. "    \$GLOBALS['seen_name'] = \$filename;\n"
+			. "    \$GLOBALS['seen_dir'] = \$dir;\n"
+			. "    \$target = rtrim(\$dir !== '' ? \$dir : get_temp_dir(), '/\\\\') . '/' . \$filename;\n"
+			. "    file_put_contents(\$target, '');\n"
+			. "    return \$target;\n"
+			. "}\n"
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+			. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+			. "list(\$path, \$id) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('predictable-plugin-1.0.0.zip');\n"
+			. "echo json_encode([\n"
+			. "    'seen_name' => \$GLOBALS['seen_name'],\n"
+			. "    'seen_dir'  => \$GLOBALS['seen_dir'],\n"
+			. "    'path'      => \$path,\n"
+			. "    'existed'   => is_file(\$path),\n"
+			. "], JSON_THROW_ON_ERROR);\n";
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+		file_put_contents( $script, $code );
+		$output = array();
+		$status = 0;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess to verify shutdown cleanup and WP_CONTENT_DIR guard.
+		exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' 2>&1', $output, $status );
+		self::assertSame( 0, $status, implode( "\n", $output ) );
+		$decoded = json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $decoded );
+		self::assertIsString( $decoded['seen_name'] ?? null );
+		self::assertStringNotContainsString( 'predictable-plugin', $decoded['seen_name'] );
+		self::assertMatchesRegularExpression( '/\Aran-ru-[0-9a-f]{32}\.tmp\z/', $decoded['seen_name'] );
+		self::assertTrue( $decoded['existed'] ?? false );
+
+		$guarded = $content_dir . '/ran-wp-release-updater-tmp';
+		self::assertDirectoryExists( $guarded );
+		self::assertFileExists( $guarded . '/.htaccess' );
+		self::assertFileExists( $guarded . '/web.config' );
+		self::assertFileExists( $guarded . '/index.php' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect local test fixture guard file.
+		self::assertStringContainsString( 'Require all denied', (string) file_get_contents( $guarded . '/.htaccess' ) );
+		self::assertIsString( $decoded['path'] ?? null );
+		self::assertFileDoesNotExist( $decoded['path'], 'Orphaned temp file must be removed by shutdown cleanup.' );
 	}
 
 	private function remove_tree( string $path ): void {

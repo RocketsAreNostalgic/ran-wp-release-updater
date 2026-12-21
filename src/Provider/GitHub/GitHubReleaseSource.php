@@ -29,8 +29,10 @@ final class GitHubReleaseSource {
 	private const MAX_CANDIDATES           = 8;
 	private const MAX_PAGES                = 2;
 	private const PAGE_SIZE                = 20;
-	private const RELEASE_LIST_BYTES_LIMIT = 524288;
-	private const RELEASE_RESPONSE_LIMIT   = 262144;
+	private const PAGE_SIZES               = array( 20, 10, 5, 2, 1 );
+	private const MAX_LIST_REQUESTS        = 20;
+	private const RELEASE_LIST_BYTES_LIMIT = 2097152;
+	private const RELEASE_RESPONSE_LIMIT   = 1048576;
 	private const COMMIT_RESPONSE_LIMIT    = 16384;
 	private const WEB_ORIGIN               = 'https://github.com';
 	private const DOWNLOAD_ALLOWED_ORIGINS = array( 'https://api.github.com' );
@@ -341,20 +343,60 @@ final class GitHubReleaseSource {
 				'retry_after' => 0,
 			);
 
-			for ( $page = 1; $page <= self::MAX_PAGES; ++$page ) {
-				$headers  = 1 === $page ? self::conditional_headers( $conditional ) : array();
-				$response = $this->client->request(
-					$this->repository_api_url() . '/releases?per_page=' . self::PAGE_SIZE . '&page=' . $page,
-					$token,
-					$headers,
-					min( self::RELEASE_RESPONSE_LIMIT, self::RELEASE_LIST_BYTES_LIMIT - $response_bytes )
-				);
-				$status   = GitHubApiClient::response_code( $response );
-				if ( 1 === $page ) {
+			$max_items     = self::MAX_PAGES * self::PAGE_SIZE;
+			$offset        = 0;
+			$size_index    = 0;
+			$requests      = 0;
+			$first_request = true;
+
+			while ( $offset < $max_items && $requests < self::MAX_LIST_REQUESTS && $response_bytes < self::RELEASE_LIST_BYTES_LIMIT ) {
+				$per_page      = self::PAGE_SIZES[ $size_index ];
+				$page          = intdiv( $offset, $per_page ) + 1;
+				$page_start    = ( $page - 1 ) * $per_page;
+				$request_limit = min( self::RELEASE_RESPONSE_LIMIT, self::RELEASE_LIST_BYTES_LIMIT - $response_bytes );
+				$headers       = $first_request ? self::conditional_headers( $conditional ) : array();
+				$is_first_page = 0 === $offset && self::PAGE_SIZE === $per_page && 1 === $page;
+				$first_request = false;
+				++$requests;
+
+				try {
+					$response = $this->client->request(
+						$this->repository_api_url() . '/releases?per_page=' . $per_page . '&page=' . $page,
+						$token,
+						$headers,
+						$request_limit
+					);
+				} catch ( GitHubReleaseReadUnavailable $read_error ) {
+					if ( 'response_too_large' !== $read_error->fault_reason ) {
+						throw $read_error;
+					}
+					if ( $size_index + 1 < count( self::PAGE_SIZES ) ) {
+						++$size_index;
+						continue;
+					}
+					if ( $request_limit < self::RELEASE_RESPONSE_LIMIT ) {
+						throw $read_error;
+					}
+					++$diagnostics['scanned_count'];
+					++$diagnostics['dropped_count'];
+					if ( count( $diagnostics['drops'] ) < self::MAX_CANDIDATES ) {
+						$diagnostics['drops'][] = ReleaseRejection::sample( null, null, 'release_metadata_invalid' );
+					} else {
+						$diagnostics['truncated'] = true;
+					}
+					++$offset;
+					if ( $offset >= $max_items || $requests >= self::MAX_LIST_REQUESTS ) {
+						$search_exhausted = true;
+					}
+					continue;
+				}
+
+				$status = GitHubApiClient::response_code( $response );
+				if ( $is_first_page ) {
 					$next_conditional = self::response_conditional( $response );
 				}
 				$rate_limit = ReleaseDownloadTransport::classify_rate_limit( $response );
-				if ( 1 === $page && 304 === $status ) {
+				if ( $is_first_page && 304 === $status ) {
 					return array(
 						'ok'               => true,
 						'candidates'       => array(),
@@ -369,13 +411,14 @@ final class GitHubReleaseSource {
 				}
 				ReleaseDownloadTransport::require_http_success( $status, true, null !== $token );
 
-				$body            = GitHubApiClient::response_body( $response, self::RELEASE_RESPONSE_LIMIT );
+				$body            = GitHubApiClient::response_body( $response, $request_limit );
 				$response_bytes += strlen( $body );
 				if ( $response_bytes > self::RELEASE_LIST_BYTES_LIMIT ) {
 					throw new RuntimeException( 'The GitHub release listing is too large.' );
 				}
 				$decoded = self::decode_list( $body );
-				foreach ( $decoded as $release ) {
+				$skip    = max( 0, $offset - $page_start );
+				foreach ( array_slice( $decoded, $skip ) as $release ) {
 					++$diagnostics['scanned_count'];
 					$reason    = '';
 					$candidate = $this->project_listed_release( $release, $reason, $asset_binding );
@@ -393,12 +436,13 @@ final class GitHubReleaseSource {
 						$candidates[]                           = $candidate;
 					}
 				}
-				$page_full = self::PAGE_SIZE === count( $decoded );
+				$offset    = max( $offset, $page_start + count( $decoded ) );
+				$page_full = count( $decoded ) === $per_page;
 				if ( count( $candidates ) >= self::MAX_CANDIDATES || ! $page_full ) {
 					$search_exhausted = count( $candidates ) > self::MAX_CANDIDATES || $page_full;
 					break;
 				}
-				if ( self::MAX_PAGES === $page ) {
+				if ( $offset >= $max_items || $requests >= self::MAX_LIST_REQUESTS || $response_bytes >= self::RELEASE_LIST_BYTES_LIMIT ) {
 					$search_exhausted = true;
 				}
 			}
@@ -544,7 +588,7 @@ final class GitHubReleaseSource {
 			'artifact_sha256'     => $asset['sha256'],
 			'commit_identity'     => $commit,
 			'assurance_facts'     => array(
-				'provenance_verified'   => $immutable,
+				'provenance_verified'   => false,
 				'publication_immutable' => $immutable,
 			),
 			'download'            => $this->download_descriptor( $asset['identity'], $token ),

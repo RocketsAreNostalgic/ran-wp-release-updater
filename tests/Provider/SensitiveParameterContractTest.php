@@ -133,7 +133,7 @@ final class SensitiveParameterContractTest extends TestCase {
 			. 'array('
 			. '"url" => "https://api.github.com/repos/owner/repository/releases/assets/1",'
 			. '"allowed_origins" => array( "https://api.github.com" ),'
-			. '"redirect_origins" => null,'
+			. '"redirect_origins" => array( "https://api.github.com" ),'
 			. '"max_redirects" => 1,'
 			. '"headers" => array( "Accept" => "application/octet-stream" ),'
 			. '"authorize" => static fn ( string $u ): array => array( "Authorization" => "Bearer " . $sentinel ),'

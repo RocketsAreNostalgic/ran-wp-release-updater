@@ -20,7 +20,7 @@ use RuntimeException;
  * @phpstan-type DownloadDescriptor array{
  *   url:string,
  *   allowed_origins:non-empty-list<string>,
- *   redirect_origins:?non-empty-list<string>,
+ *   redirect_origins:non-empty-list<string>,
  *   max_redirects:int,
  *   headers:array<string,string>,
  *   authorize:?Closure
@@ -30,6 +30,11 @@ final class ReleaseDownloadTransport {
 
 	private const DEFAULT_MAX_REDIRECTS = 5;
 	private const DOWNLOAD_HTTP_TIMEOUT = 120;
+	private const GUARDED_TEMP_SUBDIR   = 'ran-wp-release-updater-tmp';
+
+	/** @var array<string,array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}> */
+	private static array $active_temp_files  = array();
+	private static bool $shutdown_registered = false;
 
 	/**
 	 * Validates and normalizes a release download descriptor.
@@ -45,7 +50,7 @@ final class ReleaseDownloadTransport {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
 		$origins          = self::normalize_origins( $value['allowed_origins'] ?? null );
-		$redirect_origins = null;
+		$redirect_origins = $origins;
 		if ( array_key_exists( 'redirect_origins', $value ) ) {
 			$redirect_origins = self::normalize_origins( $value['redirect_origins'] );
 		}
@@ -363,15 +368,19 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
-	 * Shared private temporary-file allocation with `0600` tightening and identity verification.
+	 * Shared private temporary-file allocation with random hex naming, guarded WP_CONTENT_DIR
+	 * fallback, `0600` tightening, identity verification, and shutdown cleanup registration.
 	 *
 	 * @return array{0:string,1:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}}
 	 */
 	public static function allocate_temp_file( string $filename ): array {
+		unset( $filename );
 		if ( ! function_exists( 'wp_tempnam' ) ) {
 			throw new RuntimeException( 'WordPress temporary-file custody is unavailable.' );
 		}
-		$path = wp_tempnam( $filename );
+		$random_name = 'ran-ru-' . bin2hex( random_bytes( 16 ) ) . '.tmp';
+		$guarded_dir = self::guarded_content_temp_dir();
+		$path        = null !== $guarded_dir ? wp_tempnam( $random_name, $guarded_dir ) : wp_tempnam( $random_name );
 		if ( ! is_string( $path ) || '' === $path ) {
 			throw new RuntimeException( 'A private temporary file could not be created.' );
 		}
@@ -391,6 +400,7 @@ final class ReleaseDownloadTransport {
 			$clean = self::remove_temp_file( $path, $created );
 			throw new ReleaseFailure( 'operation_failed', null, $clean ? 'complete' : 'failed' );
 		}
+		self::track_temp_file( $path, $identity );
 		return array( $path, $identity );
 	}
 
@@ -400,6 +410,7 @@ final class ReleaseDownloadTransport {
 	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity
 	 */
 	public static function remove_temp_file( string $path, array $identity ): bool {
+		unset( self::$active_temp_files[ $path ] );
 		for ( $attempt = 0; $attempt < 2; ++$attempt ) {
 			$current = FileCustody::identity( $path );
 			if ( ! is_array( $current ) || $current['dev'] !== $identity['dev'] || $current['ino'] !== $identity['ino'] ) {
@@ -410,6 +421,72 @@ final class ReleaseDownloadTransport {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Returns a deny-guarded subdirectory under WP_CONTENT_DIR when WordPress's temp directory
+	 * resolves inside WP_CONTENT_DIR, or null when a non-web-served temp directory is active.
+	 */
+	private static function guarded_content_temp_dir(): ?string {
+		if ( ! function_exists( 'get_temp_dir' ) || ! defined( 'WP_CONTENT_DIR' ) || '' === WP_CONTENT_DIR ) {
+			return null;
+		}
+		$temp_dir    = get_temp_dir();
+		$content_dir = WP_CONTENT_DIR;
+		if ( '' === $temp_dir ) {
+			return null;
+		}
+		$resolved_temp    = realpath( $temp_dir );
+		$resolved_content = realpath( $content_dir );
+		$norm_temp        = rtrim( str_replace( '\\', '/', false !== $resolved_temp ? $resolved_temp : $temp_dir ), '/' );
+		$norm_content     = rtrim( str_replace( '\\', '/', false !== $resolved_content ? $resolved_content : $content_dir ), '/' );
+		if ( '' === $norm_content || ( $norm_temp !== $norm_content && ! str_starts_with( $norm_temp, $norm_content . '/' ) ) ) {
+			return null;
+		}
+		$guarded = $norm_content . '/' . self::GUARDED_TEMP_SUBDIR;
+		if ( ! is_dir( $guarded ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private deny-guarded temp directory before writing.
+			if ( ! @mkdir( $guarded, 0700, true ) && ! is_dir( $guarded ) ) {
+				throw new RuntimeException( 'A private temporary directory could not be created.' );
+			}
+		}
+		if ( is_link( $guarded ) ) {
+			throw new RuntimeException( 'The private temporary directory is invalid.' );
+		}
+		self::write_temp_dir_guards( $guarded );
+		return $guarded . '/';
+	}
+
+	private static function write_temp_dir_guards( string $directory ): void {
+		$guards = array(
+			'.htaccess'  => "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder deny,allow\nDeny from all\n</IfModule>\n",
+			'web.config' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><security><requestFiltering><hiddenSegments><add segment=\"" . self::GUARDED_TEMP_SUBDIR . "\" /></hiddenSegments></requestFiltering></security></system.webServer></configuration>\n",
+			'index.php'  => "<?php\n// Silence is golden.\n",
+		);
+		foreach ( $guards as $file => $contents ) {
+			$target = $directory . '/' . $file;
+			if ( file_exists( $target ) ) {
+				continue;
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write static web-access deny guard into private temp directory.
+			@file_put_contents( $target, $contents );
+		}
+	}
+
+	/** @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity */
+	private static function track_temp_file( string $path, array $identity ): void {
+		self::$active_temp_files[ $path ] = $identity;
+		if ( self::$shutdown_registered ) {
+			return;
+		}
+		self::$shutdown_registered = true;
+		register_shutdown_function(
+			static function (): void {
+				foreach ( self::$active_temp_files as $tracked_path => $tracked_identity ) {
+					self::remove_temp_file( $tracked_path, $tracked_identity );
+				}
+			}
+		);
 	}
 
 	/** Clears any 3xx redirect response bytes written to the stream target before following Location. */
@@ -529,17 +606,17 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
-	 * @param non-empty-list<string>      $allowed_origins
-	 * @param non-empty-list<string>|null $redirect_origins
-	 * @param array<string,string>        $headers
-	 * @param callable():void             $assert_live
+	 * @param non-empty-list<string> $allowed_origins
+	 * @param non-empty-list<string> $redirect_origins
+	 * @param array<string,string>   $headers
+	 * @param callable():void        $assert_live
 	 * @return array<string,mixed>
 	 */
 	private static function stream_download(
 		#[\SensitiveParameter] string $current_url,
 		string $current_origin,
 		array $allowed_origins,
-		?array $redirect_origins,
+		array $redirect_origins,
 		int $max_redirects,
 		#[\SensitiveParameter] array $headers,
 		int $limit,
@@ -673,9 +750,9 @@ final class ReleaseDownloadTransport {
 
 	/**
 	 * @internal Shared HTTPS URL, origin allowlist, and signed-URL expiry check.
-	 * @param list<string>|null $allowed_origins
+	 * @param non-empty-list<string> $allowed_origins
 	 */
-	public static function validated_https_url( #[\SensitiveParameter] ?string $url, ?array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
+	public static function validated_https_url( #[\SensitiveParameter] ?string $url, array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
 		$reason = null;
 		if ( null === $url || '' === $url || strlen( $url ) > 4096 || 1 === preg_match( '/[\x00-\x1f\x7f]/', $url ) || str_contains( $url, '\\' )
 			|| ( $require_wp_safe_url && ( ! function_exists( 'wp_http_validate_url' ) || false === wp_http_validate_url( $url ) ) ) ) {
@@ -690,7 +767,7 @@ final class ReleaseDownloadTransport {
 			return null;
 		}
 		$origin = CanonicalUpdateUri::canonicalize_origin( 'https://' . $parts['host'] );
-		if ( null === $origin || ( null !== $allowed_origins && ! in_array( $origin, $allowed_origins, true ) ) ) {
+		if ( null === $origin || ! in_array( $origin, $allowed_origins, true ) ) {
 			$reason = 'redirect_blocked';
 			return null;
 		}

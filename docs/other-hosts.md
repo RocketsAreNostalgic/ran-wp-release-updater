@@ -391,9 +391,9 @@ Leave this out unless your host can promise one of these. Both are `false` by de
 | Key | Set it to `true` when |
 | --- | --- |
 | `publication_immutable` | Nobody can replace the ZIP after it's published. |
-| `provenance_verified` | Your code checked proof of where the ZIP was built. |
+| `provenance_verified` | Your code checked cryptographic proof of where the ZIP was built. Built-in GitHub releases report `false` until real attestation verification is added. |
 
-Automatic updates need both, plus `commit_identity` and `artifact_sha256`, unless you [opt in](#automatic-updates).
+Automatic updates need `publication_immutable`, `commit_identity`, and `artifact_sha256` (with known assurance facts), unless you [opt in](#automatic-updates).
 
 ### `download` and redirects
 
@@ -401,7 +401,7 @@ Automatic updates need both, plus `commit_identity` and `artifact_sha256`, unles
 | --- | --- |
 | `url` | Required HTTPS URL on port 443 (max 4,096 bytes), no userinfo, fragment, control chars, or `\`; origin in `allowed_origins`. Expired signed URLs (`se`, `expires`, `x-amz-date`/`x-amz-expires`) fail with `operation_failed`, and the fault reason is `signed_url_expired`. |
 | `allowed_origins` | Required list of 1–8 canonical `https://<host>` origins for the first request. |
-| `redirect_origins` | Optional list of 1–8 `https://<host>` origins that redirects may go to. Include the first host if it redirects to itself. Leave it out to allow any public HTTPS host. |
+| `redirect_origins` | Optional list of 1–8 `https://<host>` origins that redirects may go to. Defaults to `allowed_origins` when omitted; wildcard `null` is not permitted. Include the first host if it redirects to itself. |
 | `max_redirects` | Optional integer `0`–`5` (default `5`) capping redirect hops (for example `1` when an API redirects once to a signed object URL). |
 | `headers` | Optional. Only `Accept` (safe MIME value, max 1,024 bytes) and `X-GitHub-Api-Version` (`YYYY-MM-DD`). No control characters or duplicate header names. |
 | `authorize` | Optional callable receiving `$url` once before temp-file allocation. Returns `null`, `[]`, or **only** `Authorization` (`Bearer`, `Basic`, or `token`) and/or `Private-Token` (max 4,096 bytes each, printable ASCII, with no spaces in the token). Any other header or exception fails with `credential_unavailable`. |
