@@ -72,43 +72,17 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			: $ns_prefix . substr( $runtime_class, strlen( $canonical_ns ) );
 		$file     = $runtime_root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
 		$expected = realpath( $file );
-		if ( is_link( $file ) || ( is_file( $file ) && is_string( $expected ) && ! hash_equals( $file, $expected ) ) ) {
-			throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 101 );
-		}
-		if ( ! is_file( $file ) || ! is_string( $expected ) ) {
+		if ( is_link( $file ) || ! is_file( $file ) || ! is_string( $expected ) || ! hash_equals( $file, $expected ) ) {
 			throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
 		}
-		if ( class_exists( $symbol, false ) || interface_exists( $symbol, false ) ) {
-			$loaded = ( new ReflectionClass( $symbol ) )->getFileName();
-			$actual = is_string( $loaded ) ? realpath( $loaded ) : false;
-			if ( ! is_string( $actual ) || ! hash_equals( $expected, $actual ) ) {
-				throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 103 );
-			}
-			continue;
+		if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
+			require_once $expected;
 		}
-		require_once $expected;
 	}
 
-	$broker_key     = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class
-		? 'ran_wp_release_updater_v1_broker'
-		: 'ran_wp_release_updater_v1_broker_' . hash( 'sha256', \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class );
-	$provenance_key = $broker_key . '_provenance';
-	$broker_origin  = static function ( mixed $broker, mixed $provenance ) use ( $broker_key ): bool {
-		if ( ! is_object( $broker ) || ! is_array( $provenance ) || ( $provenance['broker'] ?? null ) !== $broker || ( $GLOBALS[ $broker_key ] ?? null ) !== $broker ) {
-			return false;
-		}
-		try {
-			$source = ( new ReflectionClass( $broker ) )->getFileName();
-			$source = is_string( $source ) ? realpath( $source ) : false;
-		} catch ( Throwable ) {
-			return false;
-		}
-		if ( ! is_string( $source ) || ( $provenance['source'] ?? null ) !== $source || 'RequestBroker.php' !== basename( $source ) ) {
-			return false;
-		}
-		$root = realpath( dirname( $source, 3 ) );
-		return is_string( $root ) && ( $provenance['root'] ?? null ) === $root && realpath( $root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'RequestBroker.php' ) === $source;
-	};
+	$broker_key = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class
+		? 'ran_wp_release_updater_v1_broker_p16'
+		: 'ran_wp_release_updater_v1_broker_p16_' . hash( 'sha256', \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class );
 
 	$emit_runtime_failure = $failure_observer instanceof Closure
 		? static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $failure_observer ): void {
@@ -138,10 +112,8 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 
 	return new class(
 		$GLOBALS[ $broker_key ] ?? null,
-		$GLOBALS[ $provenance_key ] ?? null,
 		$selected_state,
 		$provider_catalog,
-		$broker_origin,
 		$emit_runtime_failure,
 		$broker_key,
 	) {
@@ -150,17 +122,14 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		private ?int $network_id;
 
 		/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure,effective_uri?:Closure}> $provider_catalog */
-		public function __construct( private mixed $broker, private mixed $broker_provenance, private mixed $selected_runtime_state, private array $provider_catalog, private Closure $broker_origin, private ?Closure $emit_failure, private string $broker_key ) {
+		public function __construct( private mixed $broker, private mixed $selected_runtime_state, private array $provider_catalog, private ?Closure $emit_failure, private string $broker_key ) {
 			$this->network_id = $this->network_id();
 		}
 		private function live(): bool {
 			if (
-				! ( $this->broker_origin )( $this->broker, $this->broker_provenance )
-				|| ! $this->broker instanceof \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker
+				! $this->broker instanceof \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker
 				|| ( $GLOBALS[ $this->broker_key ] ?? null ) !== $this->broker
-				|| ! is_callable( array( $this->broker, 'protocol_version' ) )
-				|| ! is_callable( array( $this->broker, 'diagnostics' ) )
-				|| 15 !== $this->broker->protocol_version()
+				|| \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::PROTOCOL_VERSION !== $this->broker->protocol_version()
 			) {
 				return false;
 			}
@@ -239,6 +208,11 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 					}
 					return $this->failure( $id, 'target_declaration_conflict' );
 				}
+				$raw_d = $d;
+				$d     = $this->materialize_source( $d );
+				if ( null === $d ) {
+					return $this->failure( $id, 'declaration_invalid' );
+				}
 				$has_custom_source = isset( $d['source'] ) && is_array( $d['source'] );
 				$provider          = $has_custom_source
 				? static function ( array $declaration, array $resolved_target, Closure $loader, string $pkg_identity, int $net_id, mixed $state ): array {
@@ -255,15 +229,12 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				) {
 						$handle                = $this->deferred_handle();
 						$this->targets[ $key ] = array(
-							'declaration' => $d,
+							'declaration' => $raw_d,
 							'handle'      => $handle,
 						);
 						return $this->accepted( $id, 'declaration_deferred_operation_started', $key, $handle );
 				}
-				$target_state = is_object( $this->selected_runtime_state )
-				&& is_callable( array( $this->selected_runtime_state, 'for_target' ) )
-				? $this->selected_runtime_state->for_target( $key )
-				: $this->selected_runtime_state;
+				$target_state = $this->selected_runtime_state;
 				$composition  = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state );
 			} catch ( Throwable $error ) {
 				$this->emit( 'target_composition', 'target_composition_failed', 'target_composition_threw', $this->exception_class( $error ), $target_type, $id );
@@ -345,7 +316,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				}
 			};
 			$this->targets[ $key ] = array(
-				'declaration' => $d,
+				'declaration' => $raw_d,
 				'handle'      => $handle,
 			);
 			return $this->accepted( $id, 'target_active', $key, $handle );
@@ -369,6 +340,11 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			if ( null !== $readiness ) {
 				$this->emit( 'release_source', $readiness, $readiness, null, $target_type );
 				return $this->release_failure( $readiness );
+			}
+			$declaration = $this->materialize_source( $declaration );
+			if ( null === $declaration ) {
+				$this->emit( 'release_source', 'invalid_configuration', 'release_declaration_invalid', 'source', $target_type );
+				return $this->release_failure( 'invalid_configuration' );
 			}
 			$has_custom_source = isset( $declaration['source'] ) && is_array( $declaration['source'] );
 			$compose           = $has_custom_source
@@ -488,12 +464,97 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			if ( null === $first_uri || null === $next_uri || ! hash_equals( $first_uri, $next_uri ) ) {
 				return false;
 			}
-			return ( $first['source'] ?? null ) === ( $next['source'] ?? null );
+			return ( $first['source'] ?? null ) === ( $next['source'] ?? null )
+				&& ( $first['source_spec'] ?? null ) === ( $next['source_spec'] ?? null );
+		}
+		/**
+		 * Materializes a deferred `source_spec` from bootstrap.php into the internal `source` contract.
+		 *
+		 * @param array<string,mixed> $declaration
+		 * @return array<string,mixed>|null
+		 */
+		private function materialize_source( array $declaration ): ?array {
+			if ( ! array_key_exists( 'source_spec', $declaration ) ) {
+				return $declaration;
+			}
+			$spec = $declaration['source_spec'];
+			if ( ! is_array( $spec ) || ! is_string( $spec['mode'] ?? null ) ) {
+				return null;
+			}
+			unset( $declaration['source_spec'] );
+			$web_origin  = is_string( $spec['web_origin'] ?? null ) ? $spec['web_origin'] : '';
+			$repository  = is_string( $declaration['repository_locator'] ?? null ) ? $declaration['repository_locator'] : '';
+			$raw_uri     = is_string( $declaration['canonical_update_uri'] ?? null ) ? $declaration['canonical_update_uri'] : ( $web_origin . '/' . $repository );
+			$details_url = \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $raw_uri );
+			if ( 'manifest' === $spec['mode'] ) {
+				$file = (string) ( $spec['package_root'] ?? '' ) . DIRECTORY_SEPARATOR . 'json-manifest.php';
+				$real = realpath( $file );
+				if ( ! is_string( $real ) || is_link( $file ) || ! is_file( $real ) ) {
+					return null;
+				}
+				/** @var array<string,Closure> $factories */
+				static $factories = array();
+				if ( ! isset( $factories[ $real ] ) ) {
+					$loaded = require $real;
+					if ( ! $loaded instanceof Closure ) {
+						return null;
+					}
+					$factories[ $real ] = $loaded;
+				}
+				$creds  = is_callable( $spec['credentials'] ?? null )
+					? ( $spec['credentials'] instanceof Closure ? $spec['credentials'] : Closure::fromCallable( $spec['credentials'] ) )
+					: null;
+				$source = $factories[ $real ]( (string) ( $spec['manifest_url'] ?? '' ), is_array( $spec['allowed_download_origins'] ?? null ) ? $spec['allowed_download_origins'] : array(), $creds, (string) ( $declaration['repository_identity'] ?? '' ), $details_url );
+				if ( ! is_array( $source ) ) {
+					return null;
+				}
+				$declaration['source'] = $source;
+				return $declaration;
+			}
+			$list_cb               = 'object' === $spec['mode']
+				? static fn ( mixed ...$args ): mixed => $spec['object']->list_releases( ...$args )
+				: $spec['list_releases'];
+			$resolve_cb            = 'object' === $spec['mode']
+				? static fn ( mixed ...$args ): mixed => $spec['object']->resolve_release( ...$args )
+				: $spec['resolve_release'];
+			$declaration['source'] = array(
+				'identity'        => (string) ( $spec['identity'] ?? '' ),
+				'web_origin'      => $web_origin,
+				'list_releases'   => static function ( mixed ...$args ) use ( $list_cb, $details_url ): mixed {
+					$result = $list_cb( ...$args );
+					if ( is_array( $result ) && true === ( $result['ok'] ?? null ) && is_array( $result['candidates'] ?? null ) ) {
+						foreach ( $result['candidates'] as $i => $c ) {
+							if ( ! is_array( $c ) ) {
+								continue;
+							}
+							$c['publication_immutable'] = array_key_exists( 'publication_immutable', $c ) ? $c['publication_immutable'] : false;
+							$c['prerelease']            = array_key_exists( 'prerelease', $c ) ? $c['prerelease'] : false;
+							if ( null !== $details_url && ! array_key_exists( 'details_url', $c ) ) {
+								$c['details_url'] = $details_url;
+							}
+							$result['candidates'][ $i ] = $c;
+						}
+					}
+					return $result;
+				},
+				'resolve_release' => static function ( mixed ...$args ) use ( $resolve_cb, $details_url ): mixed {
+					$result = $resolve_cb( ...$args );
+					if ( is_array( $result ) && true === ( $result['ok'] ?? null ) ) {
+						$result['prerelease'] = array_key_exists( 'prerelease', $result ) ? $result['prerelease'] : false;
+						if ( null !== $details_url && ! array_key_exists( 'details_url', $result ) ) {
+							$result['details_url'] = $details_url;
+						}
+					}
+					return $result;
+				},
+			);
+			return $declaration;
 		}
 		/** @param array<string,mixed> $declaration */
 		private function effective_declaration_uri( array $declaration ): ?string {
-			if ( array_key_exists( 'source', $declaration ) ) {
-				$uris = \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::resolve_declaration_uris( $declaration );
+			if ( array_key_exists( 'source', $declaration ) || array_key_exists( 'source_spec', $declaration ) ) {
+				$src  = $declaration['source'] ?? $declaration['source_spec'] ?? array();
+				$uris = \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::resolve_declaration_uris( $declaration + array( 'source' => $src ) );
 				return null === $uris['invalid_field'] ? $uris['uri'] : null;
 			}
 			$resolver = $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['effective_uri'] ?? null;

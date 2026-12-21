@@ -27,7 +27,7 @@ final class RequestBrokerActivationDrainTest extends TestCase {
 <?php
 return new class {
 	private function result(array $submission): array { return array('submission_id'=>$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); }
-	public function boot(array $environment, array $submissions): array { $GLOBALS['p02_inner']=$GLOBALS['ran_wp_release_updater_v1_broker']->activate($environment); $GLOBALS['p02_boot_ids']=array_column($submissions,'submission_id'); $GLOBALS['ran_wp_release_updater_v1_broker']->register_target(array('target_type'=>'plugin','installed_file'=>'/during.php','provider_code'=>'github','repository_locator'=>'acme/during','repository_identity'=>'2','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null,'maximum_artifact_bytes'=>52428800,'operation_guard'=>null,'native_mutation_begin'=>null,'native_mutation_complete'=>null,'descriptor_admission'=>null)); return array('accepted'=>true,'code'=>'runtime_active','results'=>array_map(fn(array $submission): array=>$this->result($submission),$submissions)); }
+	public function boot(array $environment, array $submissions): array { $GLOBALS['p02_inner']=$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate($environment); $GLOBALS['p02_boot_ids']=array_column($submissions,'submission_id'); $GLOBALS['ran_wp_release_updater_v1_broker_p16']->register_target(array('target_type'=>'plugin','installed_file'=>'/during.php','provider_code'=>'github','repository_locator'=>'acme/during','repository_identity'=>'2','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null,'maximum_artifact_bytes'=>52428800,'operation_guard'=>null,'native_mutation_begin'=>null,'native_mutation_complete'=>null,'descriptor_admission'=>null)); return array('accepted'=>true,'code'=>'runtime_active','results'=>array_map(fn(array $submission): array=>$this->result($submission),$submissions)); }
 	public function register_target(array $submission): array { $GLOBALS['p02_target_ids'][]=$submission['submission_id']; return $this->result($submission); }
 	public function release_source(array $declaration): array { unset($declaration); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); }
 };
@@ -36,12 +36,12 @@ PHP
 		$result = $this->probe(
 			<<<'PHP'
 require $data['copy'] . '/bootstrap.php';
-$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 $GLOBALS['p02_target_ids']=array();
 $first=$broker->register_target(array('target_type'=>'plugin','installed_file'=>'/first.php','provider_code'=>'github','repository_locator'=>'acme/first','repository_identity'=>'1','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null,'maximum_artifact_bytes'=>52428800,'operation_guard'=>null,'native_mutation_begin'=>null,'native_mutation_complete'=>null,'descriptor_admission'=>null));
-$outer=$broker->activate(array('php_version'=>'8.2.0','runtime_protocol' => 15,'wordpress_version'=>'6.8.0'));
+$outer=$broker->activate(array('php_version'=>'8.2.0','runtime_protocol' => 16,'wordpress_version'=>'6.8.0'));
 $after=$broker->register_target(array('target_type'=>'plugin','installed_file'=>'/after.php','provider_code'=>'github','repository_locator'=>'acme/after','repository_identity'=>'3','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null,'maximum_artifact_bytes'=>52428800,'operation_guard'=>null,'native_mutation_begin'=>null,'native_mutation_complete'=>null,'descriptor_admission'=>null));
-$again=$broker->activate(array('php_version'=>'8.2.0','runtime_protocol' => 15,'wordpress_version'=>'6.8.0'));
+$again=$broker->activate(array('php_version'=>'8.2.0','runtime_protocol' => 16,'wordpress_version'=>'6.8.0'));
 echo json_encode(array('first'=>$first,'inner'=>$GLOBALS['p02_inner'],'outer'=>$outer,'after'=>$after,'again'=>$again,'boot'=>$GLOBALS['p02_boot_ids'],'targets'=>$GLOBALS['p02_target_ids'],'submissions'=>$broker->diagnostics()['submission_count']));
 PHP,
 			array( 'copy' => $copy )
@@ -67,8 +67,8 @@ PHP,
 		$result = $this->probe(
 			<<<'PHP'
 require $data['copy'] . '/bootstrap.php';
-$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];
-$environment=array('php_version'=>'8.2.0','runtime_protocol' => 15,'wordpress_version'=>'6.8.0');
+$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$environment=array('php_version'=>'8.2.0','runtime_protocol' => 16,'wordpress_version'=>'6.8.0');
 $active=$broker->activate($environment);
 $candidateCountBefore=$broker->diagnostics()['candidate_count'];
 $known=$broker->register_candidate($data['copy'].'/runtime-copy.json');
@@ -77,7 +77,7 @@ $unseenAgain=$broker->register_candidate($data['unseen'].'/runtime-copy.json');
 $activeDiagnostics=$broker->diagnostics();
 $inactive=new RAN\WPReleaseUpdater\V1\Runtime\RequestBroker();
 $inactive->register_candidate($data['copy'].'/runtime-copy.json');
-$firstInactive=$inactive->activate(array('php_version'=>array(),'runtime_protocol' => 15,'wordpress_version'=>'6.8.0'));
+$firstInactive=$inactive->activate(array('php_version'=>array(),'runtime_protocol' => 16,'wordpress_version'=>'6.8.0'));
 $knownInactive=$inactive->register_candidate($data['copy'].'/runtime-copy.json');
 $targetInactive=$inactive->register_target(array('target_type'=>'plugin','installed_file'=>'/inactive.php','provider_code'=>'github','repository_locator'=>'acme/inactive','repository_identity'=>'4','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null,'maximum_artifact_bytes'=>52428800,'operation_guard'=>null,'native_mutation_begin'=>null,'native_mutation_complete'=>null));
 $againInactive=$inactive->activate($environment);
@@ -109,9 +109,9 @@ PHP,
 		$load_result = $this->probe(
 			<<<'PHP'
 require $data['load'] . '/bootstrap.php';
-$load=$GLOBALS['ran_wp_release_updater_v1_broker'];
+$load=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 $queued=$load->register_target(array('target_type'=>'plugin','installed_file'=>'/queued.php','provider_code'=>'github','repository_locator'=>'acme/queued','repository_identity'=>'7','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null,'maximum_artifact_bytes'=>52428800,'operation_guard'=>null,'native_mutation_begin'=>null,'native_mutation_complete'=>null,'descriptor_admission'=>null));
-$environment=array('php_version'=>'8.2.0','runtime_protocol' => 15,'wordpress_version'=>'6.8.0');
+$environment=array('php_version'=>'8.2.0','runtime_protocol' => 16,'wordpress_version'=>'6.8.0');
 $firstLoad=$load->activate($environment);
 $statusLoad=$load->target_status($queued['submission_id']);
 $againLoad=$load->activate($environment);
@@ -131,8 +131,8 @@ PHP,
 $registrar=require $data['copy'] . '/bootstrap.php';
 $handle=$registrar->plugin('/terminal.php','acme/terminal','8','github');
 $first=$handle->register();
-$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];
-$broker->activate(array('php_version'=>'8.2.0','runtime_protocol' => 15,'wordpress_version'=>'6.8.0'));
+$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$broker->activate(array('php_version'=>'8.2.0','runtime_protocol' => 16,'wordpress_version'=>'6.8.0'));
 $second=$handle->register();
 echo json_encode(array('first'=>$first,'second'=>$second,'status'=>$handle->status(),'submissions'=>$broker->diagnostics()['submission_count']));
 PHP,
@@ -152,7 +152,7 @@ $registrar=require $data['bootstrap'];
 $handle=$registrar->plugin('/single.php','acme/single','5','github');
 $first=$handle->register();
 $second=$handle->register();
-echo json_encode(array('first'=>$first,'second'=>$second,'submissions'=>$GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics()['submission_count']));
+echo json_encode(array('first'=>$first,'second'=>$second,'submissions'=>$GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['submission_count']));
 PHP,
 			array( 'bootstrap' => dirname( __DIR__, 2 ) . '/bootstrap.php' )
 		);
@@ -169,8 +169,8 @@ PHP,
 		$composition          = $this->package( 'retained-composition', $this->runtime() );
 		$stale                = $this->probe(
 			<<<'PHP'
-$environment=array('php_version'=>'8.2.0','runtime_protocol' => 15,'wordpress_version'=>'6.8.0');
-$registrar=require $data['active'] . '/bootstrap.php';$handle=$registrar->plugin('/active.php','acme/active','1','github');$handle->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate($environment);$before=$broker->diagnostics();$GLOBALS['ran_wp_release_updater_v1_broker']=new stdClass();$stale=array('known'=>$broker->register_candidate($data['active'].'/runtime-copy.json'),'unseen'=>$broker->register_candidate($data['unseen'].'/runtime-copy.json'),'target'=>$broker->register_target(array('target_type'=>'plugin','installed_file'=>'/late.php','provider_code'=>'github','repository_locator'=>'acme/late','repository_identity'=>'2','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null)),'refresh'=>$handle->refresh(),'status'=>$handle->status(),'diagnostics'=>$handle->diagnostics(),'again'=>$broker->activate($environment),'counts'=>$broker->diagnostics());
+$environment=array('php_version'=>'8.2.0','runtime_protocol' => 16,'wordpress_version'=>'6.8.0');
+$registrar=require $data['active'] . '/bootstrap.php';$handle=$registrar->plugin('/active.php','acme/active','1','github');$handle->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate($environment);$before=$broker->diagnostics();$GLOBALS['ran_wp_release_updater_v1_broker_p16']=new stdClass();$stale=array('known'=>$broker->register_candidate($data['active'].'/runtime-copy.json'),'unseen'=>$broker->register_candidate($data['unseen'].'/runtime-copy.json'),'target'=>$broker->register_target(array('target_type'=>'plugin','installed_file'=>'/late.php','provider_code'=>'github','repository_locator'=>'acme/late','repository_identity'=>'2','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null)),'refresh'=>$handle->refresh(),'status'=>$handle->status(),'diagnostics'=>$handle->diagnostics(),'again'=>$broker->activate($environment),'counts'=>$broker->diagnostics());
 echo json_encode(array('before'=>$before,'stale'=>$stale));
 PHP,
 			array(
@@ -180,16 +180,16 @@ PHP,
 		);
 		$load_terminal        = $this->probe(
 			<<<'PHP'
-$environment=array('php_version'=>'8.2.0','runtime_protocol' => 15,'wordpress_version'=>'6.8.0');
-$loadRegistrar=require $data['load'].'/bootstrap.php';$loadHandle=$loadRegistrar->plugin('/load.php','acme/load','3','github');$loadHandle->register();$loadBroker=$GLOBALS['ran_wp_release_updater_v1_broker'];$loadBroker->activate($environment);$terminal=array('candidate'=>$loadBroker->register_candidate($data['load'].'/runtime-copy.json'),'target'=>$loadBroker->register_target(array('target_type'=>'plugin','installed_file'=>'/after-load.php','provider_code'=>'github','repository_locator'=>'acme/after-load','repository_identity'=>'4','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null)),'again'=>$loadBroker->activate($environment),'status'=>$loadHandle->status(),'counts'=>$loadBroker->diagnostics());
+$environment=array('php_version'=>'8.2.0','runtime_protocol' => 16,'wordpress_version'=>'6.8.0');
+$loadRegistrar=require $data['load'].'/bootstrap.php';$loadHandle=$loadRegistrar->plugin('/load.php','acme/load','3','github');$loadHandle->register();$loadBroker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$loadBroker->activate($environment);$terminal=array('candidate'=>$loadBroker->register_candidate($data['load'].'/runtime-copy.json'),'target'=>$loadBroker->register_target(array('target_type'=>'plugin','installed_file'=>'/after-load.php','provider_code'=>'github','repository_locator'=>'acme/after-load','repository_identity'=>'4','channel'=>'stable','update_policy'=>'manual','credential_resolver'=>null)),'again'=>$loadBroker->activate($environment),'status'=>$loadHandle->status(),'counts'=>$loadBroker->diagnostics());
 echo json_encode($terminal);
 PHP,
 			array( 'load' => $load )
 		);
 		$composition_terminal = $this->probe(
 			<<<'PHP'
-$environment=array('php_version'=>'8.2.0','runtime_protocol' => 15,'wordpress_version'=>'6.8.0');
-$compositionRegistrar=require $data['composition'].'/bootstrap.php';$compositionHandle=$compositionRegistrar->plugin('/composition.php','acme/composition','5','github');$compositionHandle->register();$compositionBroker=$GLOBALS['ran_wp_release_updater_v1_broker'];$compositionBroker->activate($environment);$terminal=array('again'=>$compositionHandle->register(),'status'=>$compositionHandle->status(),'diagnostics'=>$compositionHandle->diagnostics(),'candidate'=>$compositionBroker->register_candidate($data['composition'].'/runtime-copy.json'),'activation'=>$compositionBroker->activate($environment),'counts'=>$compositionBroker->diagnostics());
+$environment=array('php_version'=>'8.2.0','runtime_protocol' => 16,'wordpress_version'=>'6.8.0');
+$compositionRegistrar=require $data['composition'].'/bootstrap.php';$compositionHandle=$compositionRegistrar->plugin('/composition.php','acme/composition','5','github');$compositionHandle->register();$compositionBroker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$compositionBroker->activate($environment);$terminal=array('again'=>$compositionHandle->register(),'status'=>$compositionHandle->status(),'diagnostics'=>$compositionHandle->diagnostics(),'candidate'=>$compositionBroker->register_candidate($data['composition'].'/runtime-copy.json'),'activation'=>$compositionBroker->activate($environment),'counts'=>$compositionBroker->diagnostics());
 echo json_encode($terminal);
 PHP,
 			array( 'composition' => $composition )
@@ -223,8 +223,8 @@ PHP,
 $registrar = require $data['copy'] . '/bootstrap.php';
 $handle = $registrar->plugin( '/completed.php', 'acme/completed', '9', 'github' );
 $handle->register();
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$broker->activate( array( 'php_version' => '8.2.0', 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0' ) );
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$broker->activate( array( 'php_version' => '8.2.0', 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
 $diagnostics = $handle->diagnostics();
 $status = $handle->status();
 $brokerDiagnostics = $broker->diagnostics();
@@ -267,9 +267,9 @@ PHP;
 $r = require $data['copy'] . '/bootstrap.php';
 $h = $r->plugin('/completed.php', 'acme/completed', '9', 'github');
 $h->register();
-$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0']);
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0']);
 $before = $h->status();
-$GLOBALS['ran_wp_release_updater_v1_broker'] = new stdClass();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new stdClass();
 echo json_encode(['before' => $before, 'after' => $h->status()]);
 PHP,
 			array( 'copy' => $copy )
@@ -371,7 +371,6 @@ PHP;
 		copy( dirname( __DIR__, 2 ) . '/bootstrap.php', $root . '/bootstrap.php' );
 		copy( dirname( __DIR__, 2 ) . '/json-manifest.php', $root . '/json-manifest.php' );
 		copy( dirname( __DIR__, 2 ) . '/src/Runtime/RequestBroker.php', $root . '/src/Runtime/RequestBroker.php' );
-		copy( dirname( __DIR__, 2 ) . '/src/Runtime/RuntimeCopySelector.php', $root . '/src/Runtime/RuntimeCopySelector.php' );
 		copy( dirname( __DIR__, 2 ) . '/src/Runtime/RequestProtocolValidator.php', $root . '/src/Runtime/RequestProtocolValidator.php' );
 		copy( dirname( __DIR__, 2 ) . '/src/Runtime/SelectedRuntimeState.php', $root . '/src/Runtime/SelectedRuntimeState.php' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
@@ -382,11 +381,10 @@ PHP;
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
 			json_encode(
 				array(
-					'package_revision' => $this->identity( $root ),
 					'package_version'  => '0.1.0-beta.2',
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 15,
+					'runtime_protocol' => 16,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR
@@ -407,15 +405,5 @@ PHP;
 		exec( escapeshellarg( PHP_BINARY ) . ' -n -d sys_temp_dir=' . escapeshellarg( dirname( __DIR__, 2 ) . '/.workspaces/p0.2/php-tmp' ) . ' ' . escapeshellarg( $file ), $output, $status );
 		self::assertSame( 0, $status, implode( "\n", $output ) );
 		return json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
-	}
-
-	private function identity( string $root ): string {
-		$files = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php', 'src/Contract/ReleaseVersion.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/RuntimeCopySelector.php', 'src/Runtime/SelectedRuntimeState.php' );
-		sort( $files, SORT_STRING );
-		$payload = '';
-		foreach ( $files as $file ) {
-			$payload .= $file . "\0" . hash_file( 'sha256', $root . '/' . $file ) . "\n";
-		}
-		return hash( 'sha256', $payload );
 	}
 }

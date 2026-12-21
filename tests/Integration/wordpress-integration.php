@@ -43,7 +43,7 @@ try {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$runtime = ran_wp_release_updater_test_verify_runtime( $source );
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$result['candidate_revision'] = $runtime['package_revision'];
+	$result['candidate_version'] = $runtime['package_version'];
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$result['candidate_manifest_hash'] = hash_file( 'sha256', $source . '/runtime-copy.json' );
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
@@ -665,7 +665,7 @@ function ran_wp_release_updater_test_attest_database( int $server, string $socke
 /**
  * @return list<string>
  */
-function ran_wp_release_updater_test_runtime_files( string $source, int $expected_protocol = 15 ): array {
+function ran_wp_release_updater_test_runtime_files( string $source, int $expected_protocol = 16 ): array {
 	$files    = 15 <= $expected_protocol
 		? array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' )
 		: array( 'bootstrap.php', 'runtime.php' );
@@ -683,13 +683,26 @@ function ran_wp_release_updater_test_runtime_files( string $source, int $expecte
 /**
  * @return array<array-key,mixed>
  */
-function ran_wp_release_updater_test_verify_runtime( string $source, int $expected_protocol = 15 ): array {
-	$runtime = ran_wp_release_updater_test_read_json( $source . '/runtime-copy.json' );
+function ran_wp_release_updater_test_verify_runtime( string $source, int $expected_protocol = 16 ): array {
+	$runtime  = ran_wp_release_updater_test_read_json( $source . '/runtime-copy.json' );
+	$protocol = $runtime['runtime_protocol'] ?? null;
+	if ( 16 <= $expected_protocol ) {
+		$keys = array( 'package_version', 'php_floor', 'runtime_file', 'runtime_protocol', 'wordpress_floor' );
+		ran_wp_release_updater_test_require_fact(
+			array_keys( $runtime ) === $keys
+			&& $expected_protocol === $protocol
+			&& 'runtime.php' === ( $runtime['runtime_file'] ?? null )
+			&& is_string( $runtime['package_version'] ?? null )
+			&& is_string( $runtime['php_floor'] ?? null )
+			&& is_string( $runtime['wordpress_floor'] ?? null ),
+			'Runtime manifest does not match the expected protocol-16 shape.'
+		);
+		return $runtime;
+	}
 	$payload = '';
 	foreach ( ran_wp_release_updater_test_runtime_files( $source, $expected_protocol ) as $file ) {
 		$payload .= $file . "\0" . hash_file( 'sha256', $source . '/' . $file ) . "\n";
 	}
-	$protocol = $runtime['runtime_protocol'] ?? null;
 	ran_wp_release_updater_test_require_fact(
 		$expected_protocol === $protocol
 		&& hash( 'sha256', $payload ) === ( $runtime['package_revision'] ?? null ),
@@ -1230,7 +1243,7 @@ function ran_wp_release_updater_test_installed_mixed_bulk( string $source, strin
 		);
 		$proof                         = ran_wp_release_updater_test_read_json( $output );
 		$proofs[ $type . '-' . $mode ] = $proof;
-		ran_wp_release_updater_test_require_fact( true === ( $proof['pass'] ?? null ) && ( $proof['candidate_revision'] ?? null ) === $runtime['package_revision'], 'Installed native mixed-bulk ' . $type . '-' . $mode . ' assertions or candidate identity failed.' );
+		ran_wp_release_updater_test_require_fact( true === ( $proof['pass'] ?? null ) && ( $proof['candidate_version'] ?? null ) === $runtime['package_version'], 'Installed native mixed-bulk ' . $type . '-' . $mode . ' assertions or candidate identity failed.' );
 	}
 }
 /**
@@ -1527,33 +1540,29 @@ function ran_wp_release_updater_test_installed_multi_consumer( string $source, s
 	$run_case( 'highest_deleted', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.30' );
 
 	// 6. Higher-version copy (ran-multi-zeta at beta.35) has an invalid runtime-copy.json manifest: rejected at request time, valid alpha (beta.30) serves both targets.
-	$zeta_runtime                           = ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-zeta', '200000003', '1.0.0-beta.35' );
-	$corrupted_manifest                     = ran_wp_release_updater_test_read_json( $zeta_runtime . '/runtime-copy.json' );
-	$corrupted_manifest['package_revision'] = 'invalid-not-sha256';
+	$zeta_runtime                          = ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-zeta', '200000003', '1.0.0-beta.35' );
+	$corrupted_manifest                    = ran_wp_release_updater_test_read_json( $zeta_runtime . '/runtime-copy.json' );
+	$corrupted_manifest['package_version'] = 'invalid-not-semver';
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write disposable corrupted manifest to prove request-time candidate rejection.
 	ran_wp_release_updater_test_write_file( $zeta_runtime . '/runtime-copy.json', json_encode( $corrupted_manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n" );
 	$run_case( 'highest_candidate_invalid', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 1, '1.0.0-beta.30', 'runtime_candidate_invalid' );
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-zeta', '200000003', '1.0.0-beta.20' );
 
-	// 7a. Completed mid-request replacement of winning copy (1.0.0-beta.30 -> 1.0.0-beta.35): active request completes, and next request elects beta.35 over zeta's beta.32 without reinstalling alpha.
+	// 7. Completed mid-request replacement of winning copy (1.0.0-beta.30 -> 1.0.0-beta.35): active request completes, and next request elects beta.35 over zeta's beta.32 without reinstalling alpha.
 	$run_case( 'mid_request_completed_replacement', 'mid_request_completed_replacement', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.30' );
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-zeta', '200000003', '1.0.0-beta.32' );
 	$run_case( 'after_mid_request_consumer_update', 'active', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.35' );
 
-	// 7b. Missing-file mid-upgrade window (RequestBroker.php absent during check): fails closed with runtime_handoff_invalid across active targets.
-	$run_case( 'mid_request_missing_broker_fails_closed', 'mid_request_missing_broker', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-zeta' ), 2, '1.0.0-beta.35' );
-	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-alpha', '200000001', '1.0.0-beta.35' );
-
-	// 8. Protocol disagreement (15 vs verified historical 11) in both active_plugins load orders: fail closed.
+	// 8. Protocol disagreement (16 vs verified historical 11) in both active_plugins load orders: first-loaded protocol stays live while mismatched second fails closed without unsetting the live broker.
 	ran_wp_release_updater_test_install_multi_plugin( $source, $site, 'ran-multi-legacy', '200000004', '1.0.0-beta.23', $historical );
-	// Order A: ran-multi-alpha (protocol 15) loads before ran-multi-legacy (protocol 11).
+	// Order A: ran-multi-alpha (protocol 16) loads before ran-multi-legacy (protocol 11).
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-zeta' ) ), $site, 'multi-deactivate-zeta-for-conflict-a' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-legacy' ) ), $site, 'multi-activate-legacy-for-conflict-a' );
-	$run_case( 'protocol_conflict_current_first', 'conflict', '', array( 'ran-multi-alpha', 'ran-multi-legacy' ), 0, '', 'protocol_conflict_inactive' );
-	// Order B: ran-multi-legacy (protocol 11) loads before ran-multi-zeta (protocol 15).
+	$run_case( 'protocol_conflict_current_first', 'conflict_isolated', 'ran-multi-alpha', array( 'ran-multi-alpha', 'ran-multi-legacy' ), 1, '', 'protocol_conflict_inactive' );
+	// Order B: ran-multi-legacy (protocol 11) loads before ran-multi-zeta (protocol 16).
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'ran-multi-alpha' ) ), $site, 'multi-deactivate-alpha-for-conflict-b' );
 	ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'activate', 'ran-multi-zeta' ) ), $site, 'multi-activate-zeta-for-conflict-b' );
-	$run_case( 'protocol_conflict_legacy_first', 'conflict', '', array( 'ran-multi-legacy', 'ran-multi-zeta' ), 0, '', 'protocol_conflict_inactive' );
+	$run_case( 'protocol_conflict_legacy_first', 'conflict_isolated', 'ran-multi-legacy', array( 'ran-multi-legacy', 'ran-multi-zeta' ), 1, '', 'protocol_conflict_inactive' );
 }
 
 /**

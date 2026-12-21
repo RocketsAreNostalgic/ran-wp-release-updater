@@ -21,7 +21,7 @@ $conditional = $source->list(array('bad' => 'value'));
 $release = $source->inspect(release_id: '', expected_tag: 'v1.0.0');
 $tag = $source->inspect('1', "bad\nvalue");
 $fingerprint = $source->acquire(release_id: '1', expected_tag: 'v1.0.0', expected_fingerprint: 'v1:wrong');
-$GLOBALS['ran_wp_release_updater_v1_broker'] = new stdClass();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new stdClass();
 $terminal = $source->inspect('', '');
 echo json_encode(array('early' => $early, 'conditional' => $conditional, 'release' => $release, 'tag' => $tag, 'fingerprint' => $fingerprint, 'terminal' => $terminal, 'calls' => $calls));
 PHP
@@ -59,7 +59,7 @@ PHP
 $registrar = require $data['bootstrap'];
 $source = $registrar->releases('plugin', 'acme/example', '123456789', 'github');
 $before = $source->list();
-$activation = $GLOBALS['ran_wp_release_updater_v1_broker']->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
+$activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0'));
 $after = $source->list();
 echo json_encode(array('before' => $before, 'activation' => $activation, 'after' => $after, 'hooks' => $GLOBALS['release_source_hooks'], 'filesystem_gate_calls' => $GLOBALS['release_source_filesystem_gate_calls']));
 PHP
@@ -78,9 +78,9 @@ PHP
 		$result = $this->probe(
 			<<<'PHP'
 $registrar = require $data['bootstrap'];
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 $before = $broker->diagnostics();
-$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
+$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0'));
 $source = $registrar->releases('theme', 'acme/example', '123456789', 'github');
 $result = $source->list();
 $after = $broker->diagnostics();
@@ -104,7 +104,7 @@ PHP
 $credentials = 0;
 $registrar = require $data['bootstrap'];
 $source = $registrar->releases('plugin', 'acme/example', '123456789', 'github', 'stable', static function () use (&$credentials): string { ++$credentials; return 'secret'; });
-$GLOBALS['ran_wp_release_updater_v1_broker']->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0'));
 $inspect = $source->inspect('1', 'v1.0.0');
 $acquire = $source->acquire('1', 'v1.0.0', 'v2:' . str_repeat('0', 64));
 $beforeList = array('credentials' => $credentials, 'http_calls' => $GLOBALS['release_source_http_calls']);
@@ -137,7 +137,7 @@ PHP,
 $GLOBALS['wp_filesystem'] = new WP_Filesystem_Direct();
 $credentials = 0;
 $registrar = require $data['bootstrap'];
-$GLOBALS['ran_wp_release_updater_v1_broker']->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0'));
 $source = $registrar->releases('plugin', 'acme/example', '123456789', 'github', 'stable', static function () use (&$credentials): string { ++$credentials; return 'secret'; });
 $first = $source->inspect('1', 'v1.0.0');
 $before = array('credentials' => $credentials, 'http_calls' => $GLOBALS['release_source_http_calls']);
@@ -172,12 +172,12 @@ PHP,
 			<<<'PHP'
 $registrar = require $data['bootstrap'];
 $source = $registrar->releases('plugin', 'acme/example', '123456789', 'github');
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0'));
 $first = $source->list();
-$GLOBALS['ran_wp_release_updater_v1_broker'] = new stdClass();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new stdClass();
 $lost = $source->list();
-$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
+$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
 $restored = $source->list();
 echo json_encode(array('first' => $first, 'lost' => $lost, 'restored' => $restored, 'filesystem_gate_calls' => $GLOBALS['release_source_filesystem_gate_calls'], 'http_calls' => $GLOBALS['release_source_http_calls']));
 PHP
@@ -205,7 +205,7 @@ PHP
 define('ABSPATH', $data['abspath'] . '/');
 $GLOBALS['wp_filesystem'] = null;
 $registrar = require $data['bootstrap'];
-$GLOBALS['ran_wp_release_updater_v1_broker']->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0'));
 $source = $registrar->releases('plugin', 'acme/example', '123456789', 'github');
 $beforeLoaded = function_exists('get_filesystem_method');
 $inspect = $source->inspect('1', 'v1.0.0');

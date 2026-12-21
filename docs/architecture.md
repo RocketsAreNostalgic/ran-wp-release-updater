@@ -104,18 +104,18 @@ This mechanism lets downstream plugins/themes update the dependency independentl
 
 ### What stays fixed across 1.x and how prefixed copies stay separate
 
-Because different plugins on one site can bundle different `1.x` versions of this library, an older plugin's copy has to work with a newer selected copy, and a newer plugin's copy has to work with an older selected copy. For all of `1.x`, `runtime_protocol` stays at `15` and these six contracts stay backwards-compatible:
+Because different plugins on one site can bundle different `1.x` versions of this library, an older plugin's copy has to work with a newer selected copy, and a newer plugin's copy has to work with an older selected copy. For all of `1.x`, `runtime_protocol` stays at `16` and these six contracts stay backwards-compatible:
 
 | Boundary | What stays backwards-compatible across `1.x` |
 | --- | --- |
-| Bootstrap and manifest | `bootstrap.php`, `runtime-copy.json` (`package_revision`, `package_version`, `php_floor`, `runtime_file`, `runtime_protocol: 15`, `wordpress_floor`), and optional `json-manifest.php`. When `json-manifest.php` is present in a copy, it must be a regular file and not a symlink; calling `json_manifest()` refuses the declaration if `json-manifest.php` is missing or symlinked. |
-| Request broker | `RequestBroker`'s 10 public methods (`protocol_version`, `register_candidate`, `activate`, `register_target`, `release_source`, `has_registered_target`, `target_status`, `target_diagnostics`, `refresh_target`, `diagnostics`) and the broker global `$GLOBALS['ran_wp_release_updater_v1_broker']`. |
+| Bootstrap and manifest | `bootstrap.php`, `runtime-copy.json` (`package_version`, `php_floor`, `runtime_file`, `runtime_protocol: 16`, `wordpress_floor`), and optional `json-manifest.php`. When `json-manifest.php` is present in a copy, it must be a regular file and not a symlink; calling `json_manifest()` refuses the declaration if `json-manifest.php` is missing or symlinked. |
+| Request broker | `RequestBroker`'s public methods (`global_key`, `protocol_version`, `register_candidate`, `activate`, `register_target`, `release_source`, `has_registered_target`, `target_status`, `target_diagnostics`, `refresh_target`, `diagnostics`) and the protocol-scoped broker global `$GLOBALS['ran_wp_release_updater_v1_broker_p16']`. |
 | Selected-copy handoff | `runtime.php` receives the broker's selected state and failure observer and returns a handoff object with `boot`, `register_target`, and `release_source`. |
 | Registrar and handles | `plugin()`, `theme()`, and `releases()` keep their required target arguments first and optional `?string $provider = null` after them. The registrar keeps `with_source()`, `json_manifest()`, `with_release_source()`, `with_allow_mutable_automatic_updates()`, `with_operation_guard()`, `with_native_mutation_callbacks()`, `with_descriptor_admission()`, `has_registered_target()`, and `diagnostics()`, plus the `TargetHandle` (`register()`, `status()`, `diagnostics()`, `refresh()`) and `ReleaseSourceHandle` (`list()`, `inspect()`, `acquire()`) methods. |
 | WordPress hooks and control filters | `update_plugins_<host>`, `update_themes_<host>`, and the `ran_wp_release_updater_*_v1` control and observation hooks. |
 | Cross-copy `src/` classes and helpers | Older `1.x` `bootstrap.php` and `json-manifest.php` files call these symbols directly against whichever `1.x` copy was selected, so their names, parameter lists, and return shapes stay backwards-compatible: `IdentityDescriptor`, `ProspectiveReleaseInspection`, `TemporaryArtifact::discard()`, `ReleaseRejection::valid_diagnostics()`, `ReleaseVersion` (`normalize()`, `normalize_header()`, `normalize_php_version()`), `CanonicalUpdateUri::canonicalize()`, `PackageDirectory::is_valid_name()`, `PluginFileIdentifier::is_valid()`, `ReleaseCustodyService` (`valid_etag()`, `valid_last_modified()`), `ReleaseDownloadTransport` (`classify_transport_error()`, `classify_rate_limit()` returning `'retry_after'`), and the closed `ReleaseFailure` code and fault-reason sets. |
 
-Some plugins are built with a tool such as Strauss or PHP-Scoper, which renames a library's PHP namespace so it can't clash with another plugin's copy. A copy renamed this way is called *prefixed*. It keeps its broker under its own global, `$GLOBALS['ran_wp_release_updater_v1_broker_' . hash('sha256', RequestBroker::class)]`, and never removes another copy's.
+Some plugins are built with a tool such as Strauss or PHP-Scoper, which renames a library's PHP namespace so it can't clash with another plugin's copy. A copy renamed this way is called *prefixed*. It keeps its broker under its own global, `$GLOBALS['ran_wp_release_updater_v1_broker_p16_' . hash('sha256', RequestBroker::class)]`, and never removes another copy's.
 
 A future major version with breaking changes is meant to use its own namespace, such as `RAN\WPReleaseUpdater\V2\*`, and its own broker global, so both major versions can run on one site.
 
@@ -127,7 +127,7 @@ If one plugin on a site has a bad copy of this library, or its release host is c
 
 - **Only local files count.** Each active plugin or theme that loads `bootstrap.php` offers the `runtime-copy.json` in its own folder, before `after_setup_theme` finishes. Nothing from a release host takes part.
 - **The highest version that suits the site wins.** The choice depends on the site's PHP and WordPress versions. An inactive plugin's copy takes no part.
-- **A copy that fails the first checks is skipped.** The highest copy that passes is used. The checks need a readable `runtime-copy.json`, `bootstrap.php`, `runtime.php`, and the four files in `src/Runtime/` listed in the next table. None of these, nor `json-manifest.php`, can be a symlink. If the library's folder itself is a symlink, or is inside one, its real location is used.
+- **A copy that fails the first checks is skipped.** The highest copy that passes is used. The checks need a readable `runtime-copy.json`, `bootstrap.php`, `runtime.php`, and the three files in `src/Runtime/` listed in the next table. Neither `runtime-copy.json`, `runtime.php`, nor `json-manifest.php` can be a symlink. If the library's folder itself is a symlink, or is inside one, its real location is used.
 - **The first checks don't cover every file.** A copy with another file missing from `src/`, for example after an incomplete upload, can still be chosen. It then [fails to start](#when-the-newest-copy-has-a-bug).
 - **A skipped copy can still affect its own plugin.** If it's the first copy to load, its plugin gets no updates through this library for that request. The other plugins still use the highest copy that passed.
 
@@ -141,15 +141,15 @@ These files aren't replaced by another plugin's newer copy:
 | --- | --- | --- |
 | `bootstrap.php` | Each plugin's own | Takes your settings, fills in defaults for your own release source, and checks the answers from `releases()`. |
 | `json-manifest.php` | Each plugin's own, if it calls `json_manifest()` | Fetches and reads the manifest, and sends your token. |
-| `RequestBroker`, `RuntimeCopySelector`, `RequestProtocolValidator`, and `SelectedRuntimeState` in `src/Runtime/` | The first valid copy to load | Choose which copy runs, then pass calls to it and check its answers for the rest of the request. They make no network requests, open no ZIPs, and write nothing to the database. |
+| `RequestBroker`, `RequestProtocolValidator`, and `SelectedRuntimeState` in `src/Runtime/` | The first valid copy to load | Choose which copy runs and pass calls to it for the rest of the request. They make no network requests, open no ZIPs, and write nothing to the database. |
 
-A fix to `bootstrap.php` or `json-manifest.php` reaches a plugin only when that plugin updates its own copy. A fix to the four `src/Runtime/` files takes effect when the plugin that loads first has it.
+A fix to `bootstrap.php` or `json-manifest.php` reaches a plugin only when that plugin updates its own copy. A fix to the three `src/Runtime/` files takes effect when the plugin that loads first has it.
 
 ### When the newest copy has a bug
 
 Sharing works both ways. A bug in the newest copy affects every plugin that shares it, until an active plugin brings a higher version with the fix.
 
-**If the chosen copy can't start, no plugin that shares it gets updates through this library.** The same happens when two copies claim the same highest version but have a different `package_revision`, the hash that identifies a copy's contents. The updater doesn't try an older copy instead, so a copy that breaks while starting can't quietly move the site back to an older version.
+**If the chosen copy can't start, no plugin that shares it gets updates through this library.** The updater doesn't try an older copy instead, so a copy that breaks while starting can't quietly move the site back to an older version.
 
 The updater catches errors while it loads and starts the chosen copy, so the plugins keep running. It can't catch:
 
@@ -166,7 +166,7 @@ The choice is made again on every request, so there's nothing to clear. Any one 
 - **Deactivate that plugin.** The next-highest copy is used.
 - **Bring a higher working version** in any other active plugin.
 
-To find the plugin or theme that brought the broken copy, check `copy_slug` and `copy_version` on the `ran_wp_release_updater_runtime_failed_v1` hook, or `failing_copy_slug` and `failing_copy_version` on `$registrar->diagnostics()`. Both report the sanitized top-level plugin, mu-plugin, or theme directory name (never an absolute server path) when the failing copy resolves inside a standard WordPress package root, and `null` otherwise (for example, symlinked plugins resolving outside `wp-content/plugins`, custom paths, external broker replacement, or `revision_conflict` where two equal-version copies disagree). If an older `1.x` copy loaded first before this field was added, those keys are absent. For custom layouts or `revision_conflict`, you can also run this from the site's root folder to list each copy's version:
+To find the plugin or theme that brought the broken copy, check `copy_slug` and `copy_version` on the `ran_wp_release_updater_runtime_failed_v1` hook, or `failing_copy_slug` and `failing_copy_version` on `$registrar->diagnostics()`. Both report the sanitized top-level plugin, mu-plugin, or theme directory name (never an absolute server path) when the failing copy resolves inside a standard WordPress package root, and `null` otherwise (for example, symlinked plugins resolving outside `wp-content/plugins`, custom paths, or external broker replacement). If an older `1.x` copy loaded first before this field was added, those keys are absent. For custom layouts, you can also run this from the site's root folder to list each copy's version:
 
 ```sh
 grep -r --include=runtime-copy.json '"package_version"' wp-content/plugins wp-content/themes
@@ -182,7 +182,7 @@ A compromised host can offer updates only for the packages that use it. Each reg
 
 ### What isn't checked
 
-- **The version is a claim.** `package_version` and `package_revision` come from each copy's own `runtime-copy.json`. They aren't compared with the PHP files on each request, so an altered copy that claims the highest version is used.
+- **The version is a claim.** `package_version` comes from each copy's own `runtime-copy.json`. It isn't compared with the PHP files on each request, so an altered copy that claims the highest version is used.
 - **The chosen copy handles every plugin's tokens.** It runs the `credentials` and `authorize` callbacks of each plugin that shares it, and sends those tokens to the release hosts.
 - **Active plugins are trusted.** A plugin that's already running can change files, the database, or this choice. No PHP library can prevent that.
 

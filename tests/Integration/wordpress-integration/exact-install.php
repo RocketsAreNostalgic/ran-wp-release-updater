@@ -350,7 +350,7 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
  */
 function ran_wp_release_updater_test_mixed_late_refusal( string $type, string $identity, string $header_file, string $source_root, string $backup, callable $read_bytes, array $confirmation, stdClass $observed ): void {
 	$registrar    = require $source_root . '/bootstrap.php';
-	$broker_file  = ( new ReflectionClass( $GLOBALS['ran_wp_release_updater_v1_broker'] ) )->getFileName();
+	$broker_file  = ( new ReflectionClass( $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ) )->getFileName();
 	$runtime_file = ( new ReflectionClass( NativePackageUpdater::class ) )->getFileName();
 	$broker_root  = (string) getenv( 'RAN_UPDATER_BROKER_ROOT' );
 	if ( realpath( $broker_root . '/src/Runtime/RequestBroker.php' ) !== $broker_file || realpath( $source_root . '/src/WordPress/NativePackageUpdater.php' ) !== $runtime_file ) {

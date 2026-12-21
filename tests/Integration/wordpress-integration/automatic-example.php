@@ -65,7 +65,7 @@ $ran_wp_release_updater_test_automatic_proof       = array(
 	'archive_manifest'          => hash( 'sha256', json_encode( $ran_wp_release_updater_test_automatic_archive_manifest, JSON_THROW_ON_ERROR ) ),
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Exact manifest bytes provide stable process-boundary evidence.
 	'installed_manifest'        => hash( 'sha256', json_encode( $ran_wp_release_updater_test_automatic_installed_manifest, JSON_THROW_ON_ERROR ) ),
-	'runtime_revision'          => $ran_wp_release_updater_test_automatic_runtime_copy['package_revision'] ?? null,
+	'runtime_version'           => $ran_wp_release_updater_test_automatic_runtime_copy['package_version'] ?? null,
 	'runtime_origin'            => $ran_wp_release_updater_test_automatic_origin,
 	'plugin_inventory'          => array_keys( $ran_wp_release_updater_test_automatic_plugins ),
 	'booster_absent'            => ! is_dir( WP_PLUGIN_DIR . '/ran-booster' ) && ! class_exists( 'RAN\\Booster', false ) && ! array_filter( get_declared_classes(), static fn( string $fixture_class ): bool => str_starts_with( $fixture_class, 'RAN\\Booster\\' ) ),
@@ -78,7 +78,8 @@ $ran_wp_release_updater_test_automatic_proof       = array(
 		&& is_plugin_active( $ran_wp_release_updater_test_automatic_plugin )
 		&& $ran_wp_release_updater_test_automatic_archive_manifest === $ran_wp_release_updater_test_automatic_installed_manifest
 		&& is_array( $ran_wp_release_updater_test_automatic_runtime_copy ) && is_array( $ran_wp_release_updater_test_automatic_source_copy )
-		&& ( $ran_wp_release_updater_test_automatic_source_copy['package_revision'] ?? null ) === ( $ran_wp_release_updater_test_automatic_runtime_copy['package_revision'] ?? null )
+		&& ( $ran_wp_release_updater_test_automatic_source_copy['package_version'] ?? null ) === ( $ran_wp_release_updater_test_automatic_runtime_copy['package_version'] ?? null )
+		&& ( $ran_wp_release_updater_test_automatic_source_copy['runtime_protocol'] ?? null ) === ( $ran_wp_release_updater_test_automatic_runtime_copy['runtime_protocol'] ?? null )
 		&& is_string( $ran_wp_release_updater_test_automatic_origin ) && str_starts_with( $ran_wp_release_updater_test_automatic_origin, $ran_wp_release_updater_test_automatic_runtime . '/' )
 		&& ! in_array( false, $ran_wp_release_updater_test_automatic_cleanup, true )
 		),

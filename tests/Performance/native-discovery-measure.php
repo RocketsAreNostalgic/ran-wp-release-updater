@@ -177,7 +177,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 			throw new \RuntimeException( $message );
 		}
 	}
-	/** @return array{package_revision:string,package_version:string,php_floor:string,runtime_file:string,runtime_protocol:int,wordpress_floor:string} */
+	/** @return array{package_version:string,php_floor:string,runtime_file:string,runtime_protocol:int,wordpress_floor:string} */
 	function native_measure_runtime_manifest( string $root ): array {
 		$file = $root . '/runtime-copy.json';
 		native_measure_assert( is_file( $file ) && ! is_link( $file ), 'Runtime manifest is not a regular file: ' . $file );
@@ -188,10 +188,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- This exception carries internal failure data rather than an HTML response; escaping would alter the failure contract.
 			throw new \RuntimeException( 'Runtime manifest is unreadable: ' . $file, 0, $error );
 		}
-		$keys = array( 'package_revision', 'package_version', 'php_floor', 'runtime_file', 'runtime_protocol', 'wordpress_floor' );
+		$keys = array( 'package_version', 'php_floor', 'runtime_file', 'runtime_protocol', 'wordpress_floor' );
 		native_measure_assert( is_array( $manifest ) && ! array_is_list( $manifest ) && array_keys( $manifest ) === $keys, 'Runtime manifest has an unexpected shape: ' . $file );
-		native_measure_assert( is_string( $manifest ['package_revision'] ) && is_string( $manifest ['package_version'] ) && is_string( $manifest ['php_floor'] ) && 'runtime.php' === $manifest ['runtime_file'] && is_int( $manifest ['runtime_protocol'] ) && 0 < $manifest ['runtime_protocol'] && is_string( $manifest ['wordpress_floor'] ), 'Runtime manifest contains invalid values: ' . $file );
-		return $manifest;
+		native_measure_assert( is_string( $manifest ['package_version'] ) && is_string( $manifest ['php_floor'] ) && 'runtime.php' === $manifest ['runtime_file'] && is_int( $manifest ['runtime_protocol'] ) && 0 < $manifest ['runtime_protocol'] && is_string( $manifest ['wordpress_floor'] ), 'Runtime manifest contains invalid values: ' . $file );
+		return array(
+			'package_version'  => $manifest['package_version'],
+			'php_floor'        => $manifest['php_floor'],
+			'runtime_file'     => $manifest['runtime_file'],
+			'runtime_protocol' => $manifest['runtime_protocol'],
+			'wordpress_floor'  => $manifest['wordpress_floor'],
+		);
 	}
 	/**
 	 * @param list<string> $roots
@@ -341,7 +347,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 			'time_ns' => hrtime( true ),
 			'memory'  => memory_get_usage( true ),
 		);
-		$broker            = $GLOBALS ['ran_wp_release_updater_v1_broker'];
+		$broker            = $GLOBALS ['ran_wp_release_updater_v1_broker_p16'];
 		$activation        = $broker->activate(
 			array(
 				'php_version'       => '8.2.0',

@@ -33,8 +33,8 @@ $handle = 'plugin' === $data['type']
 	? $registrar->plugin($data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual', $resolver)
 	: $registrar->theme($data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual', $resolver);
 $registered = $handle->register();
-$activation = $GLOBALS['ran_wp_release_updater_v1_broker']->activate(
-	array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0')
+$activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(
+	array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0')
 );
 $before = $handle->status();
 $hook_name = 'plugin' === $data['type'] ? 'update_plugins_github.com' : 'update_themes_github.com';
@@ -82,11 +82,11 @@ PHP,
 $registrar = require $data['bootstrap'];
 $handle    = $registrar->plugin( $data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual' );
 $handle->register();
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 $broker->activate(
 	array(
 		'php_version'       => PHP_VERSION,
-		'runtime_protocol'  => 15,
+		'runtime_protocol'  => 16,
 		'wordpress_version' => '6.8.0',
 	)
 );
@@ -174,8 +174,8 @@ $handle = $registrar->plugin(
 	static function () use (&$credentials): string { ++$credentials; return 'credential'; }
 );
 $handle->register();
-$GLOBALS['ran_wp_release_updater_v1_broker']->activate(
-	array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0')
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(
+	array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0')
 );
 $answers = array();
 foreach ($GLOBALS['p03_hooks'] as $registered) {
@@ -320,11 +320,10 @@ PHP,
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
 			json_encode(
 				array(
-					'package_revision' => hash( 'sha256', $payload ),
 					'package_version'  => '0.1.0-beta.3',
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 15,
+					'runtime_protocol' => 16,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR

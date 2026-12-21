@@ -297,7 +297,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$root = dirname( __DIR__, 2 );
 			$GLOBALS['ran_wp_release_updater_test_hooks'] = array();
 			require $root . '/bootstrap.php';
-			$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+			$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 			self::assertSame(
 				array(
 					'loaded'      => true,
@@ -308,7 +308,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => '8.2.0',
-						'runtime_protocol'  => 15,
+						'runtime_protocol'  => 16,
 						'wordpress_version' => '6.8.0',
 					)
 				)
@@ -379,7 +379,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed the controlled WordPress global state observed by this fixture and its native callbacks.
 			$GLOBALS['wp_version'] = '6.8.0';
 			$registrar             = require dirname( __DIR__, 2 ) . '/bootstrap.php';
-			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
 			self::assertIsObject( $broker );
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
 			self::assertSame(
@@ -387,7 +387,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => PHP_VERSION,
-						'runtime_protocol'  => 15,
+						'runtime_protocol'  => 16,
 						'wordpress_version' => '6.8.0',
 					)
 				)['code']
@@ -476,7 +476,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed the controlled WordPress global state observed by this fixture and its native callbacks.
 			$GLOBALS['wp_version'] = '6.8.0';
 			$registrar             = require dirname( __DIR__, 2 ) . '/bootstrap.php';
-			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
 			self::assertIsObject( $broker );
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
 			self::assertSame(
@@ -484,7 +484,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$broker->activate(
 					array(
 						'php_version'       => PHP_VERSION,
-						'runtime_protocol'  => 15,
+						'runtime_protocol'  => 16,
 						'wordpress_version' => '6.8.0',
 					)
 				)['code']
@@ -1921,7 +1921,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 			$declaration = ( new \ReflectionProperty( $source, 'declaration' ) )->getValue( $source );
 			self::assertIsArray( $declaration );
-			$broker = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+			$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
 			$selected = $broker->release_source( $declaration )['source_handle'];
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class, $selected );
@@ -1960,8 +1960,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.json_decode_json_decode -- Read exact local manifest bytes without WordPress filesystem initialization; native JSON preserves the manifest contract.
 			$copy = json_decode( (string) file_get_contents( $root . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
 			self::assertIsArray( $copy );
-			self::assertSame( 15, $copy['runtime_protocol'] );
-			self::assertSame( 15, ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class ) )->newInstanceWithoutConstructor()->protocol_version() );
+			self::assertSame( 16, $copy['runtime_protocol'] );
+			self::assertSame( 16, ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class ) )->newInstanceWithoutConstructor()->protocol_version() );
 			$methods = array();
 			foreach ( ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class ) )->getMethods( \ReflectionMethod::IS_PUBLIC ) as $method ) {
 				if ( ! $method->isConstructor() ) {
@@ -4563,7 +4563,7 @@ PHP;
 			$GLOBALS['wp_version'] = '6.8.0';
 			$registrar             = require dirname( __DIR__, 2 ) . '/bootstrap.php';
 			$source                = $registrar->releases( $package_type, 'owner/repository', '99', 'github', 'stable', $credentials, 52428800 );
-			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
 			if ( 'active' !== $broker->diagnostics()['state'] ) {
 				self::assertSame(
@@ -4571,7 +4571,7 @@ PHP;
 					$broker->activate(
 						array(
 							'php_version'       => PHP_VERSION,
-							'runtime_protocol'  => 15,
+							'runtime_protocol'  => 16,
 							'wordpress_version' => '6.8.0',
 						)
 					)['code']

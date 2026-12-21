@@ -37,14 +37,14 @@ final class RejectionDeclarationTest extends TestCase {
 	}
 
 	public function test_an_absent_flag_is_accepted(): void {
-		self::assertNull( RequestProtocolValidator::release_declaration_code( $this->declaration() ) );
+		self::assertNull( RequestProtocolValidator::release_declaration_field( $this->declaration() ) );
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'flag_provider' )]
 	public function test_the_broker_validator_rejects_retired_rejection_reasons_key( mixed $flag ): void {
 		$declaration                      = $this->declaration();
 		$declaration['rejection_reasons'] = $flag;
-		self::assertSame( 'invalid_configuration', RequestProtocolValidator::release_declaration_code( $declaration ) );
+		self::assertSame( 'declaration_keys', RequestProtocolValidator::release_declaration_field( $declaration ) );
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'flag_provider' )]
