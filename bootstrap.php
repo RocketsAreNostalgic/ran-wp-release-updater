@@ -41,18 +41,23 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	};
 	$validator_loaded = class_exists( RequestProtocolValidator::class, false ) || $load_file( 'src/Runtime/RequestProtocolValidator.php', RequestProtocolValidator::class );
 	$v16              = $validator_loaded && defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) && constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) === $protocol;
-	$safe_slug        = static function ( ?string $candidate ) use ( $v16 ): ?string {
+	$has_cred_prefix  = static function ( string $value ): bool {
+		return 1 === preg_match( '/gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|(?<![a-z0-9])sk-|shp(?:at|ca|pa|ss)_|dop_v1_/i', $value )
+			|| 1 === preg_match( '/AKIA|ASIA|AROA|AIDA|ABIA|ACCA|AGPA|ANPA|ANVA|APKA|eyJ|AT(?:BB|CTT3|ATT3)|AIza|ya29\./', $value );
+	};
+	$safe_slug        = static function ( ?string $candidate ) use ( $v16, $has_cred_prefix ): ?string {
 		if ( $v16 ) {
 			return RequestProtocolValidator::screen_copy_slug( $candidate );
 		}
-		return is_string( $candidate ) && '' !== $candidate && ! str_contains( $candidate, '..' ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $candidate ) ? $candidate : null;
+		return is_string( $candidate ) && '' !== $candidate && ! str_contains( $candidate, '..' ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $candidate ) && ! $has_cred_prefix( $candidate ) ? $candidate : null;
 	};
-	$safe_version     = static function ( ?string $candidate ) use ( $v16 ): ?string {
+	$safe_version     = static function ( ?string $candidate ) use ( $v16, $has_cred_prefix ): ?string {
 		if ( $v16 ) {
 			return RequestProtocolValidator::screen_copy_version( $candidate );
 		}
 		return is_string( $candidate ) && 64 >= strlen( $candidate )
 			&& 1 === preg_match( '/\Av?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $candidate )
+			&& ! $has_cred_prefix( $candidate )
 			&& 1 !== preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|privatekey/i', $candidate )
 			? $candidate
 			: null;
@@ -143,6 +148,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	$broker_key       = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === RequestBroker::class
 		? 'ran_wp_release_updater_v1_broker_p16'
 		: 'ran_wp_release_updater_v1_broker_p16_' . hash( 'sha256', RequestBroker::class );
+	$legacy_key       = str_replace( '_v1_broker_p16', '_v1_broker', $broker_key );
 	$existing         = $GLOBALS[ $broker_key ] ?? null;
 	$broker           = null;
 	$slug             = $slug_from_dir( __DIR__ );
@@ -150,6 +156,19 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	$loaded_protocol  = defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' )
 		? constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' )
 		: ( defined( RequestBroker::class . '::PROTOCOL_VERSION' ) ? constant( RequestBroker::class . '::PROTOCOL_VERSION' ) : null );
+	if ( ! is_int( $loaded_protocol ) ) {
+		$legacy = $GLOBALS[ $legacy_key ] ?? null;
+		if ( is_object( $legacy ) && is_callable( array( $legacy, 'protocol_version' ) ) ) {
+			try {
+				$legacy_protocol = $legacy->protocol_version();
+				if ( is_int( $legacy_protocol ) ) {
+					$loaded_protocol = $legacy_protocol;
+				}
+			} catch ( Throwable ) {
+				$loaded_protocol = null;
+			}
+		}
+	}
 	if ( null === $existing ) {
 		$broker_loaded = $v16
 			&& ( class_exists( SelectedRuntimeState::class, false ) || $load_file( 'src/Runtime/SelectedRuntimeState.php', SelectedRuntimeState::class ) )

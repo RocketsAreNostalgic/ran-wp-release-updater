@@ -450,7 +450,7 @@ PHP;
 		self::assertSame( 'inactive', $unscoped['second'] );
 	}
 
-	public function test_protocol_15_first_conflict_reports_detail_slug_and_version(): void {
+	public function test_protocol_15_first_conflict_reports_detail_slug_and_version_and_scrubs_credential_prefixes(): void {
 		$plugins_dir = $this->parent . '/wp-plugins-p15';
 		$v16_root    = $plugins_dir . '/my-v16-plugin/vendor/rocketsarenostalgic/wp-release-updater';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugin copy root for protocol-15 conflict test.
@@ -460,8 +460,9 @@ PHP;
 		}
 		$this->write_manifest( $v16_root, '2.0.0' );
 
+		// Match real protocol-15 shape: RequestProtocolValidator has no PROTOCOL_VERSION constant, and the live legacy broker reports protocol_version() === 15.
 		$res = $this->probe(
-			'define("WP_PLUGIN_DIR", $data["plugins"]); eval("namespace RAN\\\\WPReleaseUpdater\\\\V1\\\\Runtime; final class RequestProtocolValidator { public const PROTOCOL_VERSION = 15; }"); $GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } $reg=require $data["copy"]."/bootstrap.php"; echo json_encode(array("diag"=>$reg->diagnostics(),"events"=>$GLOBALS["ev"]));',
+			'define("WP_PLUGIN_DIR", $data["plugins"]); eval("namespace RAN\\\\WPReleaseUpdater\\\\V1\\\\Runtime; final class RequestProtocolValidator {}"); $GLOBALS["ran_wp_release_updater_v1_broker"] = new class { public function protocol_version(): int { return 15; } }; $GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } $reg=require $data["copy"]."/bootstrap.php"; echo json_encode(array("diag"=>$reg->diagnostics(),"events"=>$GLOBALS["ev"]));',
 			array(
 				'plugins' => $plugins_dir,
 				'copy'    => $v16_root,
@@ -474,6 +475,29 @@ PHP;
 		self::assertSame( 'protocol 15, expected 16', $res['events'][0]['detail'] );
 		self::assertSame( 'my-v16-plugin', $res['events'][0]['copy_slug'] );
 		self::assertSame( '2.0.0', $res['events'][0]['copy_version'] );
+
+		// Fallback screening must still scrub credential-shaped slugs and versions when protocol 15 loaded first.
+		$secret_root = $plugins_dir . '/ghp_FAKEfake0123456789/vendor/rocketsarenostalgic/wp-release-updater';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugin copy root for fallback credential-prefix scrubbing test.
+		mkdir( $secret_root . '/src/Runtime', 0700, true );
+		foreach ( array( 'bootstrap.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
+			copy( dirname( __DIR__, 2 ) . '/' . $file, $secret_root . '/' . $file );
+		}
+		$this->write_manifest( $secret_root, '1.0.0-AKIAFAKEFAKE1234' );
+		$scrubbed = $this->probe(
+			'define("WP_PLUGIN_DIR", $data["plugins"]); eval("namespace RAN\\\\WPReleaseUpdater\\\\V1\\\\Runtime; final class RequestProtocolValidator {}"); $GLOBALS["ran_wp_release_updater_v1_broker"] = new class { public function protocol_version(): int { return 15; } }; $GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } $reg=require $data["copy"]."/bootstrap.php"; echo json_encode(array("diag"=>$reg->diagnostics(),"events"=>$GLOBALS["ev"]));',
+			array(
+				'plugins' => $plugins_dir,
+				'copy'    => $secret_root,
+			)
+		);
+		self::assertSame( 'conflict', $scrubbed['diag']['state'] );
+		self::assertNull( $scrubbed['diag']['failing_copy_slug'] );
+		self::assertNull( $scrubbed['diag']['failing_copy_version'] );
+		self::assertSame( 'runtime_protocol_mismatch', $scrubbed['events'][0]['reason'] );
+		self::assertSame( 'protocol 15, expected 16', $scrubbed['events'][0]['detail'] );
+		self::assertNull( $scrubbed['events'][0]['copy_slug'] );
+		self::assertNull( $scrubbed['events'][0]['copy_version'] );
 	}
 
 	public function test_lifecycle_file_symlink_and_missing_emit_specific_load_reasons(): void {

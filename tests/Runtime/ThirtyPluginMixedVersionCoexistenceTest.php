@@ -617,13 +617,14 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 				do_action('after_setup_theme');
 
 				echo json_encode([
-					'p15_status'  => $h15->status()['code'],
-					'p16_status'  => $h16->status()['code'],
-					'p15_state'   => $r15->diagnostics()['state'],
-					'p16_state'   => $r16->diagnostics()['state'],
-					'p15_broker'  => isset($GLOBALS['ran_wp_release_updater_v1_broker']),
-					'p16_broker'  => isset($GLOBALS['ran_wp_release_updater_v1_broker_p16']),
+					'p15_status'    => $h15->status()['code'],
+					'p16_status'    => $h16->status()['code'],
+					'p15_state'     => $r15->diagnostics()['state'],
+					'p16_state'     => $r16->diagnostics()['state'],
+					'p15_broker'    => isset($GLOBALS['ran_wp_release_updater_v1_broker']),
+					'p16_broker'    => isset($GLOBALS['ran_wp_release_updater_v1_broker_p16']),
 					'failure_codes' => array_values(array_map(static fn (array $e): string => (string) ($e['code'] ?? ''), $GLOBALS['runtime_failures'])),
+					'failures'      => $GLOBALS['runtime_failures'],
 				], JSON_THROW_ON_ERROR);
 				PHP
 			);
@@ -634,12 +635,16 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 				self::assertSame( 'target_active', $result['p15_status'], $order );
 				self::assertSame( 'conflict', $result['p16_state'], $order );
 				self::assertSame( 'protocol_conflict_inactive', $result['p16_status'], $order );
+				self::assertSame( 'runtime_protocol_mismatch', $result['failures'][0]['reason'] ?? null, $order );
+				self::assertSame( 'protocol 15, expected 16', $result['failures'][0]['detail'] ?? null, $order );
+				self::assertSame( '1.2.0', $result['failures'][0]['copy_version'] ?? null, $order );
 			} else {
 				self::assertTrue( $result['p16_broker'], $order );
 				self::assertSame( 'active', $result['p16_state'], $order );
 				self::assertSame( 'target_active', $result['p16_status'], $order );
 				self::assertSame( 'conflict', $result['p15_state'], $order );
 				self::assertSame( 'protocol_conflict_inactive', $result['p15_status'], $order );
+				self::assertSame( 'broker_origin_invalid', $result['failures'][0]['reason'] ?? null, $order );
 			}
 			self::assertContains( 'protocol_conflict_inactive', $result['failure_codes'], $order );
 		}
