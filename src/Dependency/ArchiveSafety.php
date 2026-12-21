@@ -39,6 +39,17 @@ final class ArchiveSafety {
 	);
 
 	/**
+	 * Closed vocabulary assigned to $reason when collision_key() returns null.
+	 *
+	 * Fixed identifiers only; none carries archive text.
+	 */
+	public const COLLISION_KEY_FAILURES = array(
+		'utf8_normalization_failed',
+		'utf8_intl_unavailable',
+		'utf8_mbstring_unavailable',
+	);
+
+	/**
 	 * Closed vocabulary returned by entry_size_failure().
 	 *
 	 * Fixed identifiers only; none carries archive text.
@@ -128,21 +139,40 @@ final class ArchiveSafety {
 			return 'path_empty_component';
 		}
 		foreach ( explode( '/', $path ) as $component ) {
-			if ( '' === $component ) {
-				return 'path_empty_component';
+			$component_failure = self::component_failure( $component );
+			if ( null !== $component_failure ) {
+				return $component_failure;
 			}
-			if ( '.' === $component || '..' === $component ) {
-				return 'path_dot_segment';
-			}
-			if ( strlen( $component ) > self::MAX_COMPONENT_BYTES ) {
-				return 'component_too_long';
-			}
-			if ( str_ends_with( $component, '.' ) || str_ends_with( $component, ' ' ) ) {
-				return 'component_trailing_dot_or_space';
-			}
-			if ( 0 !== preg_match( '/\\A(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])(?:\\.|\\z)/iu', $component ) ) {
-				return 'component_reserved_name';
-			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Say which per-component rule rejects a single path segment, or null when it is admitted.
+	 *
+	 * @internal Shared across archive entry inspection, repository-relative paths, and package
+	 *           directory/plugin-file checks. Callers must enforce whole-path separator,
+	 *           control/format, UTF-8 validity, and unsafe-character rules separately.
+	 *
+	 * Returns one of: path_empty_component, path_dot_segment, component_too_long,
+	 * component_trailing_dot_or_space, component_reserved_name.
+	 */
+	public static function component_failure( string $component ): ?string {
+		if ( '' === $component ) {
+			return 'path_empty_component';
+		}
+		if ( '.' === $component || '..' === $component ) {
+			return 'path_dot_segment';
+		}
+		if ( strlen( $component ) > self::MAX_COMPONENT_BYTES ) {
+			return 'component_too_long';
+		}
+		if ( str_ends_with( $component, '.' ) || str_ends_with( $component, ' ' ) ) {
+			return 'component_trailing_dot_or_space';
+		}
+		if ( 0 !== preg_match( '/\\A(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])(?:\\.|\\z)/iu', $component ) ) {
+			return 'component_reserved_name';
 		}
 
 		return null;
@@ -189,23 +219,6 @@ final class ArchiveSafety {
 	 */
 	public static function normalize_path( string $name, bool $allow_utf8 = false ): ?array {
 		return self::inspect_path( $name, $allow_utf8 )['entry'];
-	}
-
-	/**
-	 * Legacy two-code entry check. Consumers compare against exactly these
-	 * codes, so no other non-null value may ever be returned here.
-	 *
-	 * Prefer entry_type_reason() for closed five-cause ENTRY_TYPE_REASONS reporting.
-	 */
-	public static function entry_type_failure( ?int $origin_os, ?int $attributes, bool $directory ): ?string {
-		$reason = self::entry_type_reason( $origin_os, $attributes, $directory );
-		if ( null === $reason ) {
-			return null;
-		}
-
-		return in_array( $reason, array( 'entry_metadata_unavailable', 'entry_type_mismatch' ), true )
-			? 'entry_metadata_invalid'
-			: 'entry_type_unsupported';
 	}
 
 	/**
@@ -340,6 +353,64 @@ final class ArchiveSafety {
 		}
 
 		return $stat['size'] > $remaining_expanded_bytes ? 'archive_expanded_limit' : null;
+	}
+
+	/**
+	 * Fold an archive path to a case- and canonical-normalization-insensitive collision key.
+	 *
+	 * Preserves the ASCII fast path while failing closed with a fixed reason from
+	 * COLLISION_KEY_FAILURES when non-ASCII paths cannot be safely case-folded or
+	 * canonically normalized for destination collision checks.
+	 */
+	public static function collision_key( string $path, ?string &$reason = null ): ?string {
+		$reason = null;
+		if ( 0 === preg_match( '/[^\x00-\x7f]/', $path ) ) {
+			return strtolower( $path );
+		}
+
+		$has_normalizer = class_exists( \Normalizer::class );
+		if ( $has_normalizer ) {
+			$normalized = \Normalizer::normalize( $path, \Normalizer::FORM_D );
+			if ( ! is_string( $normalized ) ) {
+				$reason = 'utf8_normalization_failed';
+				return null;
+			}
+		} else {
+			// Without ext-intl, fail closed on combining marks, Hangul Jamo, CJK Compatibility
+			// Ideographs, canonical singletons / composition exclusions, and Kirat Rai compositions
+			// whose NFC/NFD equivalence cannot be normalized safely without \Normalizer.
+			$needs_intl = preg_match( '/[\p{M}\x{0374}\x{037E}\x{0387}\x{0958}-\x{095F}\x{09DC}-\x{09DF}\x{0A33}\x{0A36}\x{0A59}-\x{0A5B}\x{0A5E}\x{0B5C}\x{0B5D}\x{0F43}\x{0F4D}\x{0F52}\x{0F57}\x{0F5C}\x{0F69}\x{1100}-\x{11FF}\x{1F71}\x{1F73}\x{1F75}\x{1F77}\x{1F79}\x{1F7B}\x{1F7D}\x{1FBB}\x{1FBE}\x{1FC9}\x{1FCB}\x{1FD3}\x{1FDB}\x{1FE3}\x{1FEB}\x{1FEE}\x{1FEF}\x{1FF9}\x{1FFB}\x{1FFD}\x{2000}\x{2001}\x{2126}\x{212A}\x{212B}\x{2329}\x{232A}\x{2ADC}\x{F900}-\x{FAFF}\x{FB1D}-\x{FB4E}\x{16D63}\x{16D67}-\x{16D6A}\x{1D15E}-\x{1D164}\x{1D1BB}-\x{1D1C0}\x{2F800}-\x{2FA1F}]/u', $path );
+			if ( false === $needs_intl ) {
+				$reason = 'utf8_normalization_failed';
+				return null;
+			}
+			if ( 1 === $needs_intl ) {
+				$reason = 'utf8_intl_unavailable';
+				return null;
+			}
+			$normalized = $path;
+		}
+
+		if ( ! function_exists( 'mb_convert_case' ) ) {
+			$reason = 'utf8_mbstring_unavailable';
+			return null;
+		}
+		$folded = mb_convert_case( $normalized, MB_CASE_FOLD, 'UTF-8' );
+
+		if ( $has_normalizer ) {
+			$folded = \Normalizer::normalize( $folded, \Normalizer::FORM_C );
+			if ( ! is_string( $folded ) ) {
+				$reason = 'utf8_normalization_failed';
+				return null;
+			}
+		}
+
+		if ( substr_count( $folded, '/' ) !== substr_count( $path, '/' ) ) {
+			$reason = 'utf8_normalization_failed';
+			return null;
+		}
+
+		return $folded;
 	}
 
 	/** @param list<array{path:string,directory:bool}> $entries */

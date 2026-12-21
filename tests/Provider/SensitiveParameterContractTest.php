@@ -6,6 +6,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
 
 use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
+use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubApiClient;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
@@ -43,7 +44,11 @@ final class SensitiveParameterContractTest extends TestCase {
 			array( ReleaseDownloadTransport::class, 'signed_url_expired', 'query' ),
 			array( ReleaseDownloadTransport::class, 'validate_download_descriptor', 'value' ),
 			array( ReleaseDownloadTransport::class, 'validated_https_url', 'url' ),
-			array( ReleaseDownloadTransport::class, 'url_origin', 'url' ),
+			array( HttpTransferPolicy::class, 'normalize_origin', 'value' ),
+			array( HttpTransferPolicy::class, 'origin_allowed', 'url' ),
+			array( HttpTransferPolicy::class, 'strip_auth_headers', 'headers' ),
+			array( HttpTransferPolicy::class, 'resolve_redirect', 'current_url' ),
+			array( HttpTransferPolicy::class, 'resolve_redirect', 'location' ),
 		);
 
 		foreach ( $expected as [$class, $method, $parameter_name] ) {

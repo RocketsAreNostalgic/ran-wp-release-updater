@@ -26,11 +26,7 @@ final class PluginFileIdentifier {
 			return false;
 		}
 		foreach ( explode( '/', $value ) as $part ) {
-			if (
-				strlen( $part ) > self::MAX_COMPONENT_BYTES
-				|| str_ends_with( $part, '.' )
-				|| 0 !== preg_match( '/\A(?:con|prn|aux|nul|(?:com|lpt)[1-9])(?:\.|\z)/iD', $part )
-			) {
+			if ( null !== ArchiveSafety::component_failure( $part ) ) {
 				return false;
 			}
 		}

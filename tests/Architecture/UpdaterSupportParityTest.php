@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\WPReleaseUpdater\V1\Tests\Architecture;
+
+use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection;
+use ReflectionClass;
+use ReflectionNamedType;
+
+final class UpdaterSupportParityTest extends TestCase {
+
+	private const SYNCED_CLASSES = array(
+		'ArchiveSafety',
+		'FailureText',
+		'HttpTransferPolicy',
+		'TargetWorkingCopy',
+		'PackageDirectory',
+		'RepositoryRelativePath',
+		'InvalidRepositoryPathException',
+		'RegularFileStat',
+		'WordPressHeaders',
+		'RuntimeVersion',
+		'PluginFileIdentifier',
+	);
+
+	public function test_synced_dependencies_match_upstream_source_manifest_byte_for_byte(): void {
+		$root          = dirname( __DIR__, 2 );
+		$manifest_path = $root . '/vendor/rocketsarenostalgic/updater-support/tests/fixtures/source-manifest.php';
+		self::assertFileExists( $manifest_path );
+		$manifest = require $manifest_path;
+		self::assertIsArray( $manifest );
+		self::assertSame( 'RAN\\UpdaterSupport\\V1', $manifest['namespace'] ?? null );
+		self::assertIsArray( $manifest['files'] ?? null );
+
+		$from = 'RAN\\UpdaterSupport\\V1';
+		$to   = 'RAN\\WPReleaseUpdater\\V1\\Dependency';
+		foreach ( self::SYNCED_CLASSES as $class_name ) {
+			$file_name = $class_name . '.php';
+			$entry     = $manifest['files'][ $file_name ] ?? null;
+			self::assertIsArray( $entry, $file_name );
+
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify exact canonical upstream bytes against source-manifest.php without a WordPress runtime.
+			$canonical = file_get_contents( $root . '/vendor/rocketsarenostalgic/updater-support/src/' . $file_name );
+			self::assertIsString( $canonical, $file_name );
+			self::assertSame( $entry['bytes'], strlen( $canonical ), $file_name );
+			self::assertSame( $entry['sha256'], hash( 'sha256', $canonical ), $file_name );
+
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify exact synced dependency bytes without a WordPress runtime.
+			$synced = file_get_contents( $root . '/src/Dependency/' . $file_name );
+			self::assertIsString( $synced, $file_name );
+			self::assertSame( str_replace( $from, $to, $canonical ), $synced, $file_name );
+		}
+
+		$actual = glob( $root . '/src/Dependency/*.php' );
+		self::assertIsArray( $actual );
+		$expected = array_map( static fn ( string $name ): string => $name . '.php', self::SYNCED_CLASSES );
+		sort( $expected );
+		$basenames = array_map( 'basename', $actual );
+		sort( $basenames );
+		self::assertSame( $expected, $basenames );
+	}
+
+	public function test_runtime_entrypoint_registers_every_synced_dependency_and_omits_retired_splits(): void {
+		$root = dirname( __DIR__, 2 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect runtime entrypoint registration table directly without executing bootstrap state.
+		$runtime = file_get_contents( $root . '/runtime.php' );
+		self::assertIsString( $runtime );
+
+		foreach ( self::SYNCED_CLASSES as $class_name ) {
+			self::assertStringContainsString( "'src/Dependency/" . $class_name . ".php'", $runtime, $class_name );
+		}
+
+		foreach ( array( 'NativeArchiveHandoff', 'NativeDiscoveryCoordinator', 'UpdateTransientMetadataCache' ) as $retired ) {
+			self::assertFileDoesNotExist( $root . '/src/WordPress/' . $retired . '.php' );
+			self::assertStringNotContainsString( $retired, $runtime );
+		}
+	}
+
+	public function test_native_offer_projection_holds_zero_callback_parameters(): void {
+		$reflection = new ReflectionClass( NativeOfferProjection::class );
+		foreach ( $reflection->getMethods() as $method ) {
+			foreach ( $method->getParameters() as $parameter ) {
+				$type = $parameter->getType();
+				if ( $type instanceof ReflectionNamedType ) {
+					self::assertNotSame( 'callable', $type->getName(), $method->getName() . '::$' . $parameter->getName() );
+					self::assertNotSame( \Closure::class, $type->getName(), $method->getName() . '::$' . $parameter->getName() );
+				}
+			}
+		}
+	}
+
+	public function test_production_sources_do_not_call_untargeted_clearstatcache(): void {
+		$root     = dirname( __DIR__, 2 );
+		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/src', \FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $iterator as $file ) {
+			if ( ! $file instanceof \SplFileInfo || ! $file->isFile() || 'php' !== $file->getExtension() ) {
+				continue;
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Static source guard across shipped PHP files without a WordPress runtime.
+			$source = file_get_contents( $file->getPathname() );
+			self::assertIsString( $source );
+			self::assertDoesNotMatchRegularExpression(
+				'/\bclearstatcache\s*\(\s*(?:true|false)?\s*\)/i',
+				$source,
+				$file->getPathname()
+			);
+		}
+	}
+}

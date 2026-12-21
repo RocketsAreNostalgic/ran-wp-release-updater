@@ -14,7 +14,7 @@ namespace RAN\WPReleaseUpdater\V1\Dependency;
  * The screen is by shape, deliberately broad, and a safety net rather than a
  * proof: false positives are accepted, false negatives are not. Sinks must still
  * prefer fixed or provider-public text, and consumers must escape the result on
- * output. See the README for the policy, the rule list and the dropped benign
+ * output. See docs/failure-text.md for the policy, the rules and the dropped benign
  * shapes. `tests/fixtures/failure-text-corpus.php` is the cross-package contract.
  *
  * Every row of RULES and every `// rule:` line in `hostile()` is one named rule.

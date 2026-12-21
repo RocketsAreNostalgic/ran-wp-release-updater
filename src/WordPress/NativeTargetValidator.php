@@ -520,7 +520,8 @@ final class NativeTargetValidator {
 	public static function installed_destination_matches( string $destination, string $installed_directory, string $target_type, string $installed_identity ): bool {
 		$destination = rtrim( $destination, '/\\' );
 		$registered  = rtrim( $installed_directory, '/\\' );
-		clearstatcache( true );
+		clearstatcache( true, $destination );
+		clearstatcache( true, $registered );
 		$resolved = realpath( $destination );
 		if ( false === $resolved || realpath( $registered ) !== $resolved ) {
 			return false;

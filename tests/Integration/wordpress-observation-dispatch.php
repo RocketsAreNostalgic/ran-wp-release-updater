@@ -23,7 +23,7 @@ if ( 'runtime_failed' === $ran_wp_release_updater_stage ) {
 	};
 } elseif ( 'operation_failed' === $ran_wp_release_updater_stage ) {
 	require dirname( __DIR__, 2 ) . '/src/WordPress/NativeFailureCatalog.php';
-	require dirname( __DIR__, 2 ) . '/src/WordPress/UpdateTransientMetadataCache.php';
+	require dirname( __DIR__, 2 ) . '/src/WordPress/NativeOfferProjection.php';
 	require dirname( __DIR__, 2 ) . '/src/WordPress/NativePackageUpdater.php';
 	$ran_wp_release_updater_hook     = 'ran_wp_release_updater_operation_failed_v1';
 	$ran_wp_release_updater_instance = ( new ReflectionClass( NativePackageUpdater::class ) )->newInstanceWithoutConstructor();
@@ -41,7 +41,7 @@ if ( 'runtime_failed' === $ran_wp_release_updater_stage ) {
 	};
 } else {
 	require dirname( __DIR__, 2 ) . '/src/WordPress/NativeFailureCatalog.php';
-	require dirname( __DIR__, 2 ) . '/src/WordPress/UpdateTransientMetadataCache.php';
+	require dirname( __DIR__, 2 ) . '/src/WordPress/NativeOfferProjection.php';
 	require dirname( __DIR__, 2 ) . '/src/WordPress/NativePackageUpdater.php';
 	$ran_wp_release_updater_hook    = 'ran_wp_release_updater_check_' . $ran_wp_release_updater_stage . '_v1';
 	$ran_wp_release_updater_method  = new ReflectionMethod( NativePackageUpdater::class, 'observe_check' );

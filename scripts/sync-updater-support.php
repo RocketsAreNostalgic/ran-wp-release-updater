@@ -6,7 +6,7 @@ declare(strict_types=1);
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $root = dirname( __DIR__ );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$classes = array( 'ArchiveSafety', 'FailureText', 'TargetWorkingCopy', 'PackageDirectory', 'RepositoryRelativePath', 'InvalidRepositoryPathException', 'RegularFileStat', 'WordPressHeaders', 'RuntimeVersion', 'PluginFileIdentifier' );
+$classes = array( 'ArchiveSafety', 'FailureText', 'HttpTransferPolicy', 'TargetWorkingCopy', 'PackageDirectory', 'RepositoryRelativePath', 'InvalidRepositoryPathException', 'RegularFileStat', 'WordPressHeaders', 'RuntimeVersion', 'PluginFileIdentifier' );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $check = array_slice( $argv ?? array(), 1 ) === array( '--check' );
 if ( ! $check && 0 !== count( array_slice( $argv ?? array(), 1 ) ) ) {
@@ -15,11 +15,40 @@ if ( ! $check && 0 !== count( array_slice( $argv ?? array(), 1 ) ) ) {
 	exit( 2 );
 }
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$from = 'RAN\\UpdaterSupport\\V1';
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$to = 'RAN\\WPReleaseUpdater\\V1\\Dependency';
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$manifest_path = $root . '/vendor/rocketsarenostalgic/updater-support/tests/fixtures/source-manifest.php';
+if ( is_link( $manifest_path ) || ! is_file( $manifest_path ) || ! is_readable( $manifest_path ) ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
+	fwrite( STDERR, "Installed updater-support source manifest is unavailable or unsafe.\n" );
+	exit( 1 );
+}
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$manifest = require $manifest_path;
+if ( ! is_array( $manifest ) || ! is_string( $manifest['namespace'] ?? null ) || ! hash_equals( $from, $manifest['namespace'] ) || ! is_array( $manifest['files'] ?? null ) ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
+	fwrite( STDERR, "Installed updater-support source manifest shape is unexpected.\n" );
+	exit( 1 );
+}
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$manifest_files = $manifest['files'];
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 foreach ( $classes as $class_name ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$source = $root . '/vendor/rocketsarenostalgic/updater-support/src/' . $class_name . '.php';
+	$file_name = $class_name . '.php';
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$target = $root . '/src/Dependency/' . $class_name . '.php';
+	$manifest_entry = $manifest_files[ $file_name ] ?? null;
+	if ( ! is_array( $manifest_entry ) || ! is_string( $manifest_entry['sha256'] ?? null ) || ! is_int( $manifest_entry['bytes'] ?? null ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
+		fwrite( STDERR, "Installed updater-support source manifest is missing {$file_name}.\n" );
+		exit( 1 );
+	}
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+	$source = $root . '/vendor/rocketsarenostalgic/updater-support/src/' . $file_name;
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+	$target = $root . '/src/Dependency/' . $file_name;
 	if ( is_link( $source ) || ! is_file( $source ) || ! is_readable( $source ) ) {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
 		fwrite( STDERR, "Installed updater-support source is unavailable or unsafe.\n" );
@@ -32,10 +61,11 @@ foreach ( $classes as $class_name ) {
 		fwrite( STDERR, "Installed updater-support source could not be read.\n" );
 		exit( 1 );
 	}
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$from = 'RAN\\UpdaterSupport\\V1';
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$to = 'RAN\\WPReleaseUpdater\\V1\\Dependency';
+	if ( strlen( $canonical ) !== $manifest_entry['bytes'] || ! hash_equals( $manifest_entry['sha256'], hash( 'sha256', $canonical ) ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
+		fwrite( STDERR, "Installed updater-support source does not match source-manifest.php for {$file_name}.\n" );
+		exit( 1 );
+	}
 	if ( 1 !== substr_count( $canonical, $from ) || 1 !== substr_count( $canonical, 'namespace ' . $from . ';' ) ) {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
 		fwrite( STDERR, "Canonical updater-support namespace shape is unexpected.\n" );
@@ -103,5 +133,24 @@ foreach ( $classes as $class_name ) {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
 		fwrite( STDERR, "Generated updater-support runtime copy could not be replaced atomically.\n" );
 		exit( 1 );
+	}
+}
+if ( $check ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+	$expected_files = array_map( static fn ( string $name ): string => $name . '.php', $classes );
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+	$actual_files = glob( $root . '/src/Dependency/*.php' );
+	if ( ! is_array( $actual_files ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
+		fwrite( STDERR, "Generated dependency directory could not be listed.\n" );
+		exit( 1 );
+	}
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+	foreach ( $actual_files as $actual_file ) {
+		if ( ! in_array( basename( $actual_file ), $expected_files, true ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
+			fwrite( STDERR, 'Unexpected file in src/Dependency/: ' . basename( $actual_file ) . "\n" );
+			exit( 1 );
+		}
 	}
 }

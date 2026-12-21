@@ -280,7 +280,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			$excluded[] = $node->getAttribute( 'type' ) . ':' . trim( $node->textContent );
 		}
 		sort( $excluded );
-		if ( array( ':/.phpunit.cache/', ':/.workspaces/', ':/coverage/', ':/node_modules/', ':/vendor/', 'relative:^src/Dependency/ArchiveSafety\\.php$' ) !== $excluded ) {
+		if ( array( ':/.phpunit.cache/', ':/.workspaces/', ':/coverage/', ':/node_modules/', ':/vendor/', 'relative:^src/Dependency/ArchiveSafety\\.php$', 'relative:^src/Dependency/RepositoryRelativePath\\.php$' ) !== $excluded ) {
 			return true;
 		}
 		$local_overrides = $xpath->query( '//rule/exclude | //rule/exclude-pattern | //rule/include-pattern | //*[@phpcs-only or @phpcbf-only]' );
@@ -337,10 +337,10 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		foreach ( array(
 			array( 'tests/Integration/wordpress-integration.php', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound', '$unrelated_new_global = true;' ),
 			array( 'src/Provider/GitHub/GitHubReleaseSource.php', 'WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'throw new \\RuntimeException( $unreviewed_message );' ),
-			array( 'src/WordPress/UpdateTransientMetadataCache.php', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode', 'json_encode( array() );' ),
+			array( 'src/WordPress/NativeOfferProjection.php', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode', 'json_encode( array() );' ),
 			array( 'bootstrap.php', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', 'parse_url( "https://example.test/" );' ),
 			array( 'src/WordPress/WordPressUpdaterLock.php', 'WordPress.DB.PreparedSQL.NotPrepared', '$wpdb->query( $unprepared_sql );' ),
-			array( 'src/WordPress/UpdateTransientMetadataCache.php', 'WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode', 'base64_encode( "unrelated" );' ),
+			array( 'src/WordPress/NativeOfferProjection.php', 'WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode', 'base64_encode( "unrelated" );' ),
 			array( 'src/Runtime/RequestBroker.php', 'WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents', 'file_get_contents( "/tmp/unrelated" );' ),
 		) as list( $path, $diagnostic, $probe ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the actual narrowed annotation without executing fixture code.

@@ -8,6 +8,7 @@ use Closure;
 use RAN\WPReleaseUpdater\V1\Archive\FileCustody;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
+use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
 use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RuntimeException;
@@ -216,30 +217,27 @@ final class ReleaseDownloadTransport {
 	 * @return array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int}
 	 */
 	public static function classify_rate_limit( array $response ): array {
-		$now         = time();
-		$status      = self::response_code( $response );
-		$remaining   = self::non_negative_header( self::response_header( $response, 'x-ratelimit-remaining' ) );
-		$reset       = self::response_header( $response, 'x-ratelimit-reset' );
-		$reset_at    = self::non_negative_header( $reset );
-		$retry       = self::response_header( $response, 'retry-after' );
-		$retry_date  = in_array( $status, array( 403, 429 ), true ) ? self::retry_date_header( $retry ) : null;
-		$retry_after = in_array( $status, array( 403, 429 ), true ) ? self::positive_delay_header( $retry ) : null;
-		if ( null === $retry_after && null !== $retry_date && $retry_date > $now ) {
-			$retry_after = min( 86400, $retry_date - $now );
-		}
-		$limited  = 429 === $status
-			|| ( 403 === $status && ( null !== $retry_after || 0 === $remaining || ( '0' === $retry || null !== $retry_date ) ) );
-		$cooldown = 0;
+		$now          = time();
+		$status       = self::response_code( $response );
+		$remaining    = self::non_negative_header( self::response_header( $response, 'x-ratelimit-remaining' ) );
+		$reset        = self::response_header( $response, 'x-ratelimit-reset' );
+		$reset_at     = self::non_negative_header( $reset );
+		$retry        = self::response_header( $response, 'retry-after' );
+		$parsed_retry = in_array( $status, array( 403, 429 ), true )
+			? HttpTransferPolicy::parse_retry_after( $retry, $now, 86400 )
+			: null;
+		$limited      = 429 === $status
+			|| ( 403 === $status && ( null !== $parsed_retry || 0 === $remaining ) );
+		$cooldown     = 0;
 		if ( $limited ) {
 			$delays = array();
-			if ( null !== $retry_after ) {
-				$delays[] = $retry_after;
+			if ( null !== $parsed_retry && $parsed_retry > 0 ) {
+				$delays[] = $parsed_retry;
 			}
 			if ( 0 === $remaining && is_string( $reset ) && 1 === preg_match( '/\A\d+\z/D', $reset ) ) {
-				if ( null === $reset_at || $reset_at > $now + 86400 ) {
-					$delays[] = 86400;
-				} elseif ( $reset_at > $now ) {
-					$delays[] = $reset_at - $now;
+				$reset_delay = HttpTransferPolicy::parse_rate_limit_reset( $reset, $now, 86400 );
+				if ( null !== $reset_delay && $reset_delay > 0 ) {
+					$delays[] = $reset_delay;
 				}
 			}
 			$cooldown = array() === $delays ? null : max( $delays );
@@ -692,7 +690,7 @@ final class ReleaseDownloadTransport {
 			$failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => $hop1_reason ?? 'redirect_blocked' ) );
 			throw $failure;
 		}
-		$current_origin = self::url_origin( $current_url );
+		$current_origin = HttpTransferPolicy::normalize_origin( $current_url, true );
 		if ( null === $current_origin ) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'redirect_blocked' ) );
 		}
@@ -725,37 +723,45 @@ final class ReleaseDownloadTransport {
 		string $filename,
 		callable $assert_live
 	): array {
-		$credentials_bound = true;
+		$credentials_stripped = false;
 		for ( $redirects = 0; ; ++$redirects ) {
 			$assert_live();
 			$response = self::send_stream_request( $current_url, $headers, $limit, $filename );
 			$assert_live();
 			$status = self::response_code( $response );
-			if ( ! in_array( $status, array( 301, 302, 303, 307, 308 ), true ) ) {
+			if ( ! HttpTransferPolicy::is_redirect_status( $status ) ) {
 				return $response;
 			}
 			if ( $redirects >= $max_redirects ) {
 				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'redirect_blocked' ) );
 			}
 			self::reset_stream_target( $filename );
-			$redirect_reason = null;
-			$next_url        = self::validated_https_url( self::response_header( $response, 'location' ), $redirect_origins, $redirect_reason );
-			if ( null === $next_url ) {
+			$location = self::response_header( $response, 'location' );
+			if ( null === $location || ! str_starts_with( strtolower( $location ), 'https://' ) ) {
+				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'redirect_blocked' ) );
+			}
+			$credential_origins = in_array( $current_origin, $allowed_origins, true ) ? array( $current_origin ) : array();
+			$resolved           = HttpTransferPolicy::resolve_redirect(
+				$current_url,
+				$location,
+				$redirect_origins,
+				$credential_origins,
+				$credentials_stripped
+			);
+			$redirect_reason    = null;
+			$next_url           = null !== $resolved
+				? self::validated_https_url( $resolved['url'], $redirect_origins, $redirect_reason )
+				: null;
+			if ( null === $resolved || null === $next_url ) {
 				$failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => $redirect_reason ?? 'redirect_blocked' ) );
 				throw $failure;
 			}
-			$next_origin = self::url_origin( $next_url );
-			if ( null === $next_origin ) {
-				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'redirect_blocked' ) );
-			}
-			if ( ! hash_equals( $current_origin, $next_origin ) || ! in_array( $next_origin, $allowed_origins, true ) ) {
-				$credentials_bound = false;
-			}
-			if ( ! $credentials_bound ) {
+			$credentials_stripped = $resolved['strip_auth'];
+			if ( $credentials_stripped ) {
 				$headers = self::strip_auth_headers( $headers );
 			}
 			$current_url    = $next_url;
-			$current_origin = $next_origin;
+			$current_origin = $resolved['origin'];
 		}
 	}
 
@@ -812,14 +818,23 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
-	 * Resets outbound headers to only the updater's own User-Agent permanently when leaving the Hop-1 origin.
+	 * Strips credentials and provider-specific headers permanently when leaving the Hop-1 origin.
 	 *
 	 * @param array<string,string> $headers
 	 * @return array<string,string>
 	 */
 	private static function strip_auth_headers( #[\SensitiveParameter] array $headers ): array {
-		unset( $headers );
-		return array( 'User-Agent' => 'ran-wp-release-updater' );
+		$stripped = HttpTransferPolicy::strip_auth_headers( $headers, array( 'Accept', 'X-GitHub-Api-Version' ) );
+		$clean    = array();
+		foreach ( $stripped as $name => $value ) {
+			if ( is_string( $value ) ) {
+				$clean[ $name ] = $value;
+			}
+		}
+		if ( ! isset( $clean['User-Agent'] ) ) {
+			$clean['User-Agent'] = 'ran-wp-release-updater';
+		}
+		return $clean;
 	}
 
 	/**
@@ -856,34 +871,21 @@ final class ReleaseDownloadTransport {
 	 */
 	public static function validated_https_url( #[\SensitiveParameter] ?string $url, array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
 		$reason = null;
-		if ( null === $url || '' === $url || strlen( $url ) > 4096 || 1 === preg_match( '/[\x00-\x1f\x7f]/', $url ) || str_contains( $url, '\\' )
-			|| ( $require_wp_safe_url && ( ! function_exists( 'wp_http_validate_url' ) || false === wp_http_validate_url( $url ) ) ) ) {
+		if (
+			null === $url
+			|| ! HttpTransferPolicy::origin_allowed( $url, $allowed_origins )
+			|| ( $require_wp_safe_url && ( ! function_exists( 'wp_http_validate_url' ) || false === wp_http_validate_url( $url ) ) )
+		) {
 			$reason = 'redirect_blocked';
 			return null;
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
-		$parts = parse_url( $url );
-		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || ! is_string( $parts['host'] ?? null )
-			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || ( isset( $parts['port'] ) && 443 !== $parts['port'] ) || isset( $parts['fragment'] ) ) {
-			$reason = 'redirect_blocked';
-			return null;
-		}
-		$origin = CanonicalUpdateUri::canonicalize_origin( 'https://' . $parts['host'] );
-		if ( null === $origin || ! in_array( $origin, $allowed_origins, true ) ) {
-			$reason = 'redirect_blocked';
-			return null;
-		}
-		if ( self::signed_url_expired( (string) ( $parts['query'] ?? '' ) ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Extract query string after strict HTTPS origin validation.
+		$query = parse_url( $url, PHP_URL_QUERY );
+		if ( is_string( $query ) && self::signed_url_expired( $query ) ) {
 			$reason = 'signed_url_expired';
 			return null;
 		}
 		return $url;
-	}
-
-	private static function url_origin( #[\SensitiveParameter] string $url ): ?string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
-		$host = parse_url( $url, PHP_URL_HOST );
-		return is_string( $host ) ? CanonicalUpdateUri::canonicalize_origin( 'https://' . $host ) : null;
 	}
 
 	private static function exact_utc_date( string $format, string $value ): ?int {
@@ -905,27 +907,5 @@ final class ReleaseDownloadTransport {
 		}
 		$integer = filter_var( $value, FILTER_VALIDATE_INT );
 		return false === $integer ? null : $integer;
-	}
-
-	private static function positive_delay_header( ?string $value ): ?int {
-		if ( null === $value || 1 !== preg_match( '/\A[1-9]\d*\z/D', $value ) ) {
-			return null;
-		}
-		if (
-			strlen( $value ) > strlen( '86400' )
-			|| ( strlen( $value ) === strlen( '86400' ) && strcmp( $value, '86400' ) > 0 )
-		) {
-			return 86400;
-		}
-		return (int) $value;
-	}
-
-	private static function retry_date_header( ?string $value ): ?int {
-		if ( null === $value || ! ReleaseCustodyService::valid_last_modified( $value ) ) {
-			return null;
-		}
-		$format = 'D, d M Y H:i:s \\G\\M\\T';
-		$date   = \DateTimeImmutable::createFromFormat( '!' . $format, $value, new \DateTimeZone( 'GMT' ) );
-		return false !== $date && $date->format( $format ) === $value ? $date->getTimestamp() : null;
 	}
 }

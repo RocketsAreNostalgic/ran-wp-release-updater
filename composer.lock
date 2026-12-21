@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "8d2b21c50f40051c05100e4da8ecc9d2",
+    "content-hash": "3f98cdcf2c0ae38152768c4188eef6d6",
     "packages": [],
     "packages-dev": [
         {
@@ -1371,16 +1371,16 @@
         },
         {
             "name": "rocketsarenostalgic/updater-support",
-            "version": "v1.0.0-beta.17",
+            "version": "v1.0.0-beta.19",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "4ef231da2fa28e033455e077f750cb2311a0012e"
+                "reference": "9ea546d6f8120f563a5387ab9fb371fb741e941f"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/4ef231da2fa28e033455e077f750cb2311a0012e",
-                "reference": "4ef231da2fa28e033455e077f750cb2311a0012e",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/9ea546d6f8120f563a5387ab9fb371fb741e941f",
+                "reference": "9ea546d6f8120f563a5387ab9fb371fb741e941f",
                 "shasum": ""
             },
             "require": {
@@ -1392,7 +1392,7 @@
                 "phpcompatibility/phpcompatibility-wp": "3.0.0-alpha2",
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^11.5",
-                "ran/coding-standards": "^1.0"
+                "rocketsarenostalgic/coding-standards": "^2.0"
             },
             "type": "library",
             "autoload": {
@@ -1409,7 +1409,7 @@
                     "@test"
                 ],
                 "validate:strict": [
-                    "composer validate --strict --no-check-publish"
+                    "composer validate --strict"
                 ],
                 "test:standards": [
                     "node --test tests/owned-methods.test.mjs"
@@ -1492,7 +1492,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-19T07:04:18+00:00"
+            "time": "2026-12-21T13:54:19+00:00"
         },
         {
             "name": "sebastian/cli-parser",

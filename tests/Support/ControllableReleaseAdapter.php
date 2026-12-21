@@ -10,10 +10,14 @@ final class ControllableReleaseAdapter implements ReleaseAdapter {
 	public int $list_calls    = 0;
 	public int $inspect_calls = 0;
 	public int $acquire_calls = 0;
+	/** @var list<array<string,mixed>> */
+	public array $list_conditionals = array();
 	/** @var list<string> */
 	public array $acquired_paths = array();
 	/** @var array<string,mixed>|null */
-	public ?array $list_response     = null;
+	public ?array $list_response = null;
+	/** @var (\Closure(array<string,mixed>):array<string,mixed>)|null */
+	public ?\Closure $list_handler   = null;
 	public ?\Throwable $list_failure = null;
 	/** @var array<int|string,IdentityDescriptor|\Throwable> */
 	public array $inspect_outcomes = array();
@@ -32,8 +36,12 @@ final class ControllableReleaseAdapter implements ReleaseAdapter {
 	/** @return array<string,mixed> */
 	public function list_releases( array $conditional = array() ): array {
 		++$this->list_calls;
+		$this->list_conditionals[] = $conditional;
 		if ( null !== $this->list_failure ) {
 			throw $this->list_failure;
+		}
+		if ( null !== $this->list_handler ) {
+			return ( $this->list_handler )( $conditional );
 		}
 		if ( is_array( $this->list_response ) ) {
 			return $this->list_response;

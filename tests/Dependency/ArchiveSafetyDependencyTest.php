@@ -17,7 +17,7 @@ final class ArchiveSafetyDependencyTest extends TestCase {
 		}
 		foreach ( $fixture['metadata'] as $name => $case ) {
 			[$origin, $attributes, $directory, $expected] = $case;
-			self::assertSame( $expected, ArchiveSafety::entry_type_failure( $origin, $attributes, $directory ), $name );
+			self::assertSame( $expected, ArchiveSafety::entry_type_reason( $origin, $attributes, $directory ), $name );
 		}
 		foreach ( $fixture['collisions'] as $name => $case ) {
 			[$entries, $expected] = $case;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Provider\GitHub;
 
+use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
 
 /** Owns bounded WordPress HTTP metadata transport, redirect validation, and response projection for GitHub. */
@@ -48,33 +49,48 @@ final class GitHubApiClient {
 			$headers['Authorization'] = 'Bearer ' . $token;
 		}
 
-		$current_url       = $url;
-		$credentials_bound = true;
+		$current_url          = $url;
+		$credentials_stripped = false;
 		for ( $redirects = 0; ; ++$redirects ) {
 			$this->assert_live();
 			$response = self::send( $current_url, $headers, $limit );
 			$this->assert_live();
 			$status = self::response_code( $response );
-			if ( ! in_array( $status, array( 301, 302, 303, 307, 308 ), true ) ) {
+			if ( ! HttpTransferPolicy::is_redirect_status( $status ) ) {
 				return $response;
 			}
 			if ( $redirects >= 1 ) {
 				throw new GitHubReleaseReadUnavailable( 'The GitHub redirect limit was exceeded.', 0, null, 'redirect_blocked' );
 			}
 
+			$location = self::response_header( $response, 'location' );
+			if ( null === $location || ! str_starts_with( strtolower( $location ), 'https://' ) ) {
+				throw new GitHubReleaseReadUnavailable( 'The GitHub redirect is unsafe.', 0, null, 'redirect_blocked' );
+			}
+			$resolved        = HttpTransferPolicy::resolve_redirect(
+				$current_url,
+				$location,
+				self::REDIRECT_ORIGINS,
+				array( self::API_ORIGIN ),
+				$credentials_stripped
+			);
 			$redirect_reason = null;
-			$next_url        = ReleaseDownloadTransport::validated_https_url( self::response_header( $response, 'location' ), self::REDIRECT_ORIGINS, $redirect_reason );
-			if ( null === $next_url ) {
+			$next_url        = null !== $resolved
+				? ReleaseDownloadTransport::validated_https_url( $resolved['url'], self::REDIRECT_ORIGINS, $redirect_reason )
+				: null;
+			if ( null === $resolved || null === $next_url ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 				throw new GitHubReleaseReadUnavailable( 'The GitHub redirect is unsafe.', 0, null, $redirect_reason ?? 'redirect_blocked' );
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
-			$next_host = strtolower( (string) parse_url( $next_url, PHP_URL_HOST ) );
-			if ( self::API_HOST !== $next_host ) {
-				$credentials_bound = false;
-			}
-			if ( ! $credentials_bound ) {
-				unset( $headers['Authorization'] );
+			$credentials_stripped = $resolved['strip_auth'];
+			if ( $credentials_stripped ) {
+				$stripped = HttpTransferPolicy::strip_auth_headers( $headers );
+				$headers  = array();
+				foreach ( $stripped as $name => $value ) {
+					if ( is_string( $value ) ) {
+						$headers[ $name ] = $value;
+					}
+				}
 			}
 			$current_url = $next_url;
 		}
