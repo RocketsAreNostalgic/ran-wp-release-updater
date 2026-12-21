@@ -32,7 +32,7 @@ final class ReleaseDownloadTransport {
 	private const DOWNLOAD_HTTP_TIMEOUT = 120;
 	private const GUARDED_TEMP_SUBDIR   = 'ran-wp-release-updater-tmp';
 
-	/** @var array<string,array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}> */
+	/** @var array<string,array{identity:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int},exact:bool}> */
 	private static array $active_temp_files  = array();
 	private static bool $shutdown_registered = false;
 
@@ -151,7 +151,17 @@ final class ReleaseDownloadTransport {
 			self::require_http_success( $status, false, $credential_present );
 			list( $identity, $sha256 ) = self::verify_downloaded_file( $path, $maximum_artifact_bytes, $expected_size, $expected_sha256 );
 			$assert_live();
-			return new TemporaryArtifact( $path, $sha256, $identity, $liveness_guard );
+			$artifact = new TemporaryArtifact(
+				$path,
+				$sha256,
+				$identity,
+				$liveness_guard,
+				static function () use ( $path ): void {
+					self::untrack_temp_file( $path );
+				}
+			);
+			self::finalize_temp_file_tracking( $path, $identity );
+			return $artifact;
 		} catch ( \Throwable $exception ) {
 			if ( is_string( $path ) && is_array( $initial ) ) {
 				$clean = self::remove_temp_file( $path, $initial );
@@ -409,11 +419,21 @@ final class ReleaseDownloadTransport {
 	 *
 	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity
 	 */
-	public static function remove_temp_file( string $path, array $identity ): bool {
+	public static function remove_temp_file( string $path, array $identity, bool $exact = false ): bool {
 		unset( self::$active_temp_files[ $path ] );
 		for ( $attempt = 0; $attempt < 2; ++$attempt ) {
 			$current = FileCustody::identity( $path );
-			if ( ! is_array( $current ) || $current['dev'] !== $identity['dev'] || $current['ino'] !== $identity['ino'] ) {
+			if ( ! is_array( $current ) ) {
+				return FileCustody::absent( $path );
+			}
+			$matches = $exact
+				? ( $current === $identity )
+				: (
+					$current['dev'] === $identity['dev']
+					&& $current['ino'] === $identity['ino']
+					&& ( 0 !== $identity['ino'] || $current['ctime'] === $identity['ctime'] )
+				);
+			if ( ! $matches ) {
 				return FileCustody::absent( $path );
 			}
 			if ( FileCustody::delete( $path ) ) {
@@ -424,8 +444,8 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
-	 * Returns a deny-guarded subdirectory under WP_CONTENT_DIR when WordPress's temp directory
-	 * resolves inside WP_CONTENT_DIR, or null when a non-web-served temp directory is active.
+	 * Returns a deny-guarded subdirectory beneath the resolved temporary directory when WordPress's
+	 * temp directory resolves inside WP_CONTENT_DIR, or null when a non-web-served temp directory is active.
 	 */
 	private static function guarded_content_temp_dir(): ?string {
 		if ( ! function_exists( 'get_temp_dir' ) || ! defined( 'WP_CONTENT_DIR' ) || '' === WP_CONTENT_DIR ) {
@@ -440,17 +460,30 @@ final class ReleaseDownloadTransport {
 		$resolved_content = realpath( $content_dir );
 		$norm_temp        = rtrim( str_replace( '\\', '/', false !== $resolved_temp ? $resolved_temp : $temp_dir ), '/' );
 		$norm_content     = rtrim( str_replace( '\\', '/', false !== $resolved_content ? $resolved_content : $content_dir ), '/' );
-		if ( '' === $norm_content || ( $norm_temp !== $norm_content && ! str_starts_with( $norm_temp, $norm_content . '/' ) ) ) {
+		$is_windows       = 'Windows' === PHP_OS_FAMILY;
+		$cmp_temp         = $is_windows ? strtolower( $norm_temp ) : $norm_temp;
+		$cmp_content      = $is_windows ? strtolower( $norm_content ) : $norm_content;
+		if ( '' === $cmp_content || ( $cmp_temp !== $cmp_content && ! str_starts_with( $cmp_temp, $cmp_content . '/' ) ) ) {
 			return null;
 		}
-		$guarded = $norm_content . '/' . self::GUARDED_TEMP_SUBDIR;
+		$suffix  = '/' . self::GUARDED_TEMP_SUBDIR;
+		$guarded = str_ends_with( $cmp_temp, $is_windows ? strtolower( $suffix ) : $suffix )
+			? $norm_temp
+			: $norm_temp . $suffix;
+		clearstatcache( true, $guarded );
+		if ( is_link( $guarded ) ) {
+			throw new RuntimeException( 'The private temporary directory is invalid.' );
+		}
 		if ( ! is_dir( $guarded ) ) {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private deny-guarded temp directory before writing.
 			if ( ! @mkdir( $guarded, 0700, true ) && ! is_dir( $guarded ) ) {
 				throw new RuntimeException( 'A private temporary directory could not be created.' );
 			}
 		}
-		if ( is_link( $guarded ) ) {
+		clearstatcache( true, $guarded );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Confirm guarded temp directory is a real directory, not a symlink.
+		$guarded_stat = @lstat( $guarded );
+		if ( ! is_array( $guarded_stat ) || 0040000 !== ( (int) $guarded_stat['mode'] & 0170000 ) ) {
 			throw new RuntimeException( 'The private temporary directory is invalid.' );
 		}
 		self::write_temp_dir_guards( $guarded );
@@ -465,28 +498,63 @@ final class ReleaseDownloadTransport {
 		);
 		foreach ( $guards as $file => $contents ) {
 			$target = $directory . '/' . $file;
-			if ( file_exists( $target ) ) {
-				continue;
+			clearstatcache( true, $target );
+			if ( is_link( $target ) ) {
+				throw new RuntimeException( 'The private temporary directory guard is invalid.' );
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Probe existing guard entry before reading or rewriting.
+			if ( false !== @lstat( $target ) ) {
+				$stat = RegularFileStat::read( $target );
+				if ( null === $stat ) {
+					throw new RuntimeException( 'The private temporary directory guard is invalid.' );
+				}
+				if ( strlen( $contents ) === $stat['size'] ) {
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify existing guard bytes without failing open.
+					$actual_hash = @hash_file( 'sha256', $target );
+					if ( is_string( $actual_hash ) && hash_equals( hash( 'sha256', $contents ), $actual_hash ) ) {
+						continue;
+					}
+				}
 			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write static web-access deny guard into private temp directory.
-			@file_put_contents( $target, $contents );
+			$written = @file_put_contents( $target, $contents );
+			clearstatcache( true, $target );
+			$final_stat = RegularFileStat::read( $target );
+			if ( strlen( $contents ) !== $written || is_link( $target ) || null === $final_stat || strlen( $contents ) !== $final_stat['size'] ) {
+				throw new RuntimeException( 'The private temporary directory could not be guarded.' );
+			}
 		}
 	}
 
 	/** @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity */
 	private static function track_temp_file( string $path, array $identity ): void {
-		self::$active_temp_files[ $path ] = $identity;
+		self::$active_temp_files[ $path ] = array(
+			'identity' => $identity,
+			'exact'    => false,
+		);
 		if ( self::$shutdown_registered ) {
 			return;
 		}
 		self::$shutdown_registered = true;
 		register_shutdown_function(
 			static function (): void {
-				foreach ( self::$active_temp_files as $tracked_path => $tracked_identity ) {
-					self::remove_temp_file( $tracked_path, $tracked_identity );
+				foreach ( self::$active_temp_files as $tracked_path => $tracked ) {
+					self::remove_temp_file( $tracked_path, $tracked['identity'], $tracked['exact'] );
 				}
 			}
 		);
+	}
+
+	/** @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity */
+	private static function finalize_temp_file_tracking( string $path, array $identity ): void {
+		self::$active_temp_files[ $path ] = array(
+			'identity' => $identity,
+			'exact'    => true,
+		);
+	}
+
+	private static function untrack_temp_file( string $path ): void {
+		unset( self::$active_temp_files[ $path ] );
 	}
 
 	/** Clears any 3xx redirect response bytes written to the stream target before following Location. */

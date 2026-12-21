@@ -3578,6 +3578,23 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				self::assertSame( 'failed', $evict_failed['status'] );
 				self::assertSame( 'unexpected_failure', $evict_failed['reason'] );
 				self::assertFalse( $evict_failed['offered'] );
+
+				// 4. Eviction write failure with an unprojected stale advisory still in ran_wp_release_updater_metadata_offers.
+				$stored = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] ?? null;
+				self::assertInstanceOf( \stdClass::class, $stored );
+				$stored->response                               = array();
+				$stored->ran_wp_release_updater_metadata_offers = array(
+					'package/package.php' => array(
+						'offer'   => (object) array( 'package' => 'stale-metadata-token' ),
+						'checked' => '0.9.0',
+					),
+				);
+				$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = $stored;
+				$evict_meta_failed = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+				self::assertIsArray( $evict_meta_failed );
+				self::assertSame( 'failed', $evict_meta_failed['status'] );
+				self::assertSame( 'unexpected_failure', $evict_meta_failed['reason'] );
+				self::assertFalse( $evict_meta_failed['offered'] );
 			} finally {
 				$GLOBALS['ran_wp_release_updater_test_set_transient_mode'] = 'write';
 			}

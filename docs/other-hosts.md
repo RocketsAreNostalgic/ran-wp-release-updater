@@ -143,7 +143,7 @@ $release_updater->register();
 
 You need this on any host without immutable releases or SHA-256 digests. The risk is that someone could replace a ZIP after you publish it, and sites would install the new file without anyone checking. Limit who can change files on your host.
 
-If your custom host does prevent a published file from being replaced, report that in [`assurance_facts`](#assurance_facts) instead (set both facts to `true`, and return `commit_identity` and `artifact_sha256`).
+If your custom host does prevent a published file from being replaced, report that in [`assurance_facts`](#assurance_facts) instead (set `publication_immutable` to `true`, set `provenance_verified` to `true` only if you verified cryptographic build provenance, and return `commit_identity` and `artifact_sha256`).
 
 ## Custom API provider object (`with_source()`)
 

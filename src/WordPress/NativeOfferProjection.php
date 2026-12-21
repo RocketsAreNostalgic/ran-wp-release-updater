@@ -536,8 +536,10 @@ final class NativeOfferProjection {
 		if ( ! is_object( $stored ) ) {
 			return true;
 		}
+		$cache_property = UpdateTransientMetadataCache::CACHE_PROPERTY;
 		return null === UpdateTransientMetadataCache::cached_entry( $stored, $this->installed_identity )
-			&& ! ( is_array( $stored->no_update ?? null ) && array_key_exists( $this->installed_identity, $stored->no_update ) );
+			&& ! ( is_array( $stored->no_update ?? null ) && array_key_exists( $this->installed_identity, $stored->no_update ) )
+			&& ! ( is_array( $stored->{$cache_property} ?? null ) && array_key_exists( $this->installed_identity, $stored->{$cache_property} ) );
 	}
 
 	public function cached_offer_descriptor( NativeDiscoveryCoordinator $discovery ): ?IdentityDescriptor {

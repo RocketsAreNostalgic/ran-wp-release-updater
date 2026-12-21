@@ -372,10 +372,15 @@ final class GitHubReleaseSource {
 					}
 					if ( $size_index + 1 < count( self::PAGE_SIZES ) ) {
 						++$size_index;
+						if ( $requests >= self::MAX_LIST_REQUESTS ) {
+							$search_exhausted = true;
+							break;
+						}
 						continue;
 					}
 					if ( $request_limit < self::RELEASE_RESPONSE_LIMIT ) {
-						throw $read_error;
+						$search_exhausted = true;
+						break;
 					}
 					++$diagnostics['scanned_count'];
 					++$diagnostics['dropped_count'];

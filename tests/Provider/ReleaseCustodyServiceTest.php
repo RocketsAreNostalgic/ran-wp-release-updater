@@ -1567,6 +1567,122 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		self::assertStringContainsString( 'Require all denied', (string) file_get_contents( $guarded . '/.htaccess' ) );
 		self::assertIsString( $decoded['path'] ?? null );
 		self::assertFileDoesNotExist( $decoded['path'], 'Orphaned temp file must be removed by shutdown cleanup.' );
+
+		// Subprocess 2: Writable nested temp dir beneath read-only WP_CONTENT_DIR succeeds without writing to content root.
+		$ro_content = $this->tmp_dir . '/ro-wp-content';
+		$nested_tmp = $ro_content . '/uploads/tmp';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated nested temp dir under read-only wp-content.
+		mkdir( $nested_tmp, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make wp-content root read-only while leaving nested temp dir writable.
+		chmod( $ro_content, 0555 );
+		try {
+			$nested_script = $this->tmp_dir . '/nested-temp-probe.php';
+			$nested_code   = "<?php\n"
+				. "declare(strict_types=1);\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'define("WP_CONTENT_DIR", ' . var_export( $ro_content, true ) . ");\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'function get_temp_dir(): string { return ' . var_export( $nested_tmp . '/', true ) . "; }\n"
+				. "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false {\n"
+				. "    \$target = rtrim(\$dir !== '' ? \$dir : get_temp_dir(), '/\\\\') . '/' . \$filename;\n"
+				. "    file_put_contents(\$target, '');\n"
+				. "    return \$target;\n"
+				. "}\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+				. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+				. "list(\$path, \$id) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('nested.zip');\n"
+				. "echo json_encode(['path' => \$path], JSON_THROW_ON_ERROR);\n";
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+			file_put_contents( $nested_script, $nested_code );
+			$nested_out    = array();
+			$nested_status = 0;
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $nested_script ) . ' 2>&1', $nested_out, $nested_status );
+			self::assertSame( 0, $nested_status, implode( "\n", $nested_out ) );
+			self::assertDirectoryExists( $nested_tmp . '/ran-wp-release-updater-tmp' );
+			self::assertFileExists( $nested_tmp . '/ran-wp-release-updater-tmp/.htaccess' );
+			self::assertDirectoryDoesNotExist( $ro_content . '/ran-wp-release-updater-tmp' );
+
+			// Subprocess 3: Dangling symlink at guard file throws and does not create or clobber symlink target.
+			$symlink_content = $this->tmp_dir . '/symlink-wp-content';
+			$symlink_guarded = $symlink_content . '/ran-wp-release-updater-tmp';
+			$outside_target  = $this->tmp_dir . '/outside-target.txt';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp dir for symlink guard test.
+			mkdir( $symlink_guarded, 0700, true );
+			symlink( $outside_target, $symlink_guarded . '/.htaccess' );
+			$sym_script = $this->tmp_dir . '/symlink-guard-probe.php';
+			$sym_code   = "<?php\n"
+				. "declare(strict_types=1);\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'define("WP_CONTENT_DIR", ' . var_export( $symlink_content, true ) . ");\n"
+				. "function get_temp_dir(): string { return WP_CONTENT_DIR . '/'; }\n"
+				. "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false { return false; }\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+				. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+				. "try {\n"
+				. "    \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('a.zip');\n"
+				. "    echo 'UNEXPECTED';\n"
+				. "} catch (\\RuntimeException \$e) {\n"
+				. "    echo 'THREW';\n"
+				. "}\n";
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+			file_put_contents( $sym_script, $sym_code );
+			$sym_out    = array();
+			$sym_status = 0;
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $sym_script ) . ' 2>&1', $sym_out, $sym_status );
+			self::assertSame( 0, $sym_status, implode( "\n", $sym_out ) );
+			self::assertSame( 'THREW', trim( implode( "\n", $sym_out ) ) );
+			self::assertFileDoesNotExist( $outside_target );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove dangling symlink before tearDown.
+			unlink( $symlink_guarded . '/.htaccess' );
+
+			// Subprocess 4: Overwritten TemporaryArtifact preserved by both discard() and shutdown cleanup.
+			$custody_script = $this->tmp_dir . '/custody-shutdown-probe.php';
+			$custody_dir    = $this->tmp_dir . '/custody-tmp';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp dir for shutdown custody test.
+			mkdir( $custody_dir, 0700, true );
+			$custody_code = "<?php\n"
+				. "declare(strict_types=1);\n"
+				. "function wp_http_validate_url(string \$url): string { return \$url; }\n"
+				. "function wp_remote_retrieve_response_code(array \$response): int { return (int) (\$response['response']['code'] ?? 0); }\n"
+				. "function wp_remote_retrieve_headers(array \$response): array { return \$response['headers'] ?? []; }\n"
+				. "function wp_remote_retrieve_header(array \$response, string \$header): string { return ''; }\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'function wp_tempnam(string $filename = "", string $dir = ""): string|false { $p = ' . var_export( $custody_dir, true ) . " . '/' . \$filename; file_put_contents(\$p, ''); return \$p; }\n"
+				. "function wp_safe_remote_get(string \$url, array \$args = []): array {\n"
+				. "    file_put_contents(\$args['filename'], 'original-archive-bytes');\n"
+				. "    return ['response' => ['code' => 200], 'headers' => [], 'body' => ''];\n"
+				. "}\n"
+				. "function is_wp_error(mixed \$thing): bool { return false; }\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+				. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+				. "\$artifact = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::download_archive(\n"
+				. "    'pkg.zip', null, null,\n"
+				. "    ['url' => 'https://downloads.example.test/pkg.zip', 'allowed_origins' => ['https://downloads.example.test'], 'redirect_origins' => ['https://downloads.example.test'], 'max_redirects' => 0, 'headers' => [], 'authorize' => null],\n"
+				. "    1024, static function (): void {}, null\n"
+				. ");\n"
+				. "\$path = null;\n"
+				. "\$artifact->inspect(static function (string \$p) use (&\$path): void { \$path = \$p; });\n"
+				. "file_put_contents(\$path, 'mutated-in-place-bytes-longer');\n"
+				. "\$discarded = \$artifact->discard();\n"
+				. "echo json_encode(['path' => \$path, 'discarded' => \$discarded], JSON_THROW_ON_ERROR);\n";
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+			file_put_contents( $custody_script, $custody_code );
+			$custody_out    = array();
+			$custody_status = 0;
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $custody_script ) . ' 2>&1', $custody_out, $custody_status );
+			self::assertSame( 0, $custody_status, implode( "\n", $custody_out ) );
+			$custody_decoded = json_decode( implode( "\n", $custody_out ), true, 512, JSON_THROW_ON_ERROR );
+			self::assertIsArray( $custody_decoded );
+			self::assertFalse( $custody_decoded['discarded'] ?? true );
+			self::assertIsString( $custody_decoded['path'] ?? null );
+			self::assertFileExists( $custody_decoded['path'], 'Shutdown cleanup must not bypass TemporaryArtifact unchanged-file custody checks.' );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable permissions so tearDown can remove fixture tree.
+			chmod( $ro_content, 0700 );
+		}
 	}
 
 	private function remove_tree( string $path ): void {
