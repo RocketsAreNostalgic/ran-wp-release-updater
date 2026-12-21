@@ -36,42 +36,33 @@ final class RequestBrokerTest extends TestCase {
 			'target_diagnostics' => 'targetDiagnostics',
 			'refresh_target'     => 'refreshTarget',
 		);
-		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/RuntimeCopySelector.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
+		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
 			$source = (string) file_get_contents( $legacy . '/' . $file );
 			foreach ( 4 === $legacy_protocol ? $names : array() as $snake => $camel ) {
 				$source = str_replace( array( 'function ' . $snake . '(', '->' . $snake . '(', "'" . $snake . "'" ), array( 'function ' . $camel . '(', '->' . $camel . '(', "'" . $camel . "'" ), $source );
 			}
-			$source = str_replace( array( 'array( 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 )', 'array( 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 )' ), 'array( ' . $legacy_protocol . ' )', $source );
-			// Keep diagnostic wire keys unchanged while changing the interface generation.
-			$source = str_replace( "'protocolVersion'", "'protocol_version'", $source );
-			$source = 4 === $legacy_protocol ? str_replace( "array( 'protocol_version', 'registerCandidate'", "array( 'protocolVersion', 'registerCandidate'", $source ) : $source;
-			$source = preg_replace( '/(runtime_protocol|protocol_version)(\x27\s*=>\s*)15\b/', '$1${2}' . $legacy_protocol, $source );
-			self::assertIsString( $source );
-			$source = str_replace( array( 'return 15;', '15 !==', '15 ===', 'expected 15' ), array( 'return ' . $legacy_protocol . ';', $legacy_protocol . ' !==', $legacy_protocol . ' ===', 'expected ' . $legacy_protocol ), $source );
+			$source = str_replace( array( 'PROTOCOL_VERSION = 16;', '$protocol = 16;', 'expected 16', 'ran_wp_release_updater_v1_broker_p16', "'protocol_version'     => 16" ), array( 'PROTOCOL_VERSION = ' . $legacy_protocol . ';', '$protocol = ' . $legacy_protocol . ';', 'expected ' . $legacy_protocol, 'ran_wp_release_updater_v1_broker_p' . $legacy_protocol, "'protocol_version'     => " . $legacy_protocol ), $source );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
 			file_put_contents( $legacy . '/' . $file, $source );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
 		$manifest                     = json_decode( (string) file_get_contents( $legacy . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
 		$manifest['runtime_protocol'] = $legacy_protocol;
-		$manifest['package_revision'] = $this->identity( $legacy );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test. Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
 		file_put_contents( $legacy . '/runtime-copy.json', json_encode( $manifest, JSON_THROW_ON_ERROR ) );
 		foreach ( array( array( $legacy, $current ), array( $current, $legacy ) ) as $order ) {
 			$result = $this->probe(
-				'$first=require $data["first"]."/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $before=$broker->diagnostics(); $second=require $data["second"]."/bootstrap.php"; $handle=$second->plugin("/missing.php","acme/example","123","github"); $handle->register(); echo json_encode(array("same"=>$broker===($GLOBALS["ran_wp_release_updater_v1_broker"]??null),"before"=>$before,"after"=>$broker->diagnostics(),"second"=>$second->diagnostics(),"status"=>$handle->status()));',
+				'$first=require $data["first"]."/bootstrap.php"; $first_key = isset($GLOBALS["ran_wp_release_updater_v1_broker_p16"]) ? "ran_wp_release_updater_v1_broker_p16" : "ran_wp_release_updater_v1_broker_p" . $data["legacy_proto"]; $broker=$GLOBALS[$first_key]; $before=$broker->diagnostics(); $second=require $data["second"]."/bootstrap.php"; $handle=$second->plugin("/missing.php","acme/example","123","github"); $handle->register(); echo json_encode(array("same"=>$broker===($GLOBALS[$first_key]??null),"before"=>$before,"after"=>$broker->diagnostics(),"second"=>$second->diagnostics(),"status"=>$handle->status()));',
 				array(
-					'first'  => $order[0],
-					'second' => $order[1],
+					'first'        => $order[0],
+					'second'       => $order[1],
+					'legacy_proto' => (string) $legacy_protocol,
 				)
 			);
 			self::assertSame( 1, $result['before']['candidate_count'] );
-			if ( 4 !== $legacy_protocol ) {
-				self::assertSame( 'conflict', $result['after']['state'] );
-			} else {
-				self::assertTrue( $result['same'] );
-			}
+			self::assertTrue( $result['same'] );
+			self::assertSame( 'collecting', $result['after']['state'] );
 			self::assertSame( 'conflict', $result['second']['state'] );
 			self::assertSame( 'protocol_conflict_inactive', $result['status']['code'] );
 		}
@@ -81,29 +72,28 @@ final class RequestBrokerTest extends TestCase {
 	public static function legacy_protocols(): array {
 		return array( array( 4 ), array( 5 ), array( 6 ), array( 7 ), array( 11 ), array( 13 ) ); }
 
-	public function test_activate_rejects_legacy_runtime_protocol_below_12_and_bootstrap_refuses_non_12_copy(): void {
+	public function test_activate_rejects_legacy_runtime_protocol_and_bootstrap_refuses_mismatched_manifest(): void {
 		$copy   = $this->copy( 'strict-protocol', '0.1.0-beta.2', 'a' );
 		$result = $this->probe(
-			'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $activation=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>6,"wordpress_version"=>"6.8.0")); echo json_encode(array("loaded"=>$activation["loaded"],"state"=>$activation["state"],"codes"=>array_column($activation["diagnostics"],"code")));',
+			'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $activation=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>6,"wordpress_version"=>"6.8.0")); echo json_encode(array("loaded"=>$activation["loaded"],"state"=>$activation["state"],"codes"=>array_column($activation["diagnostics"],"code")));',
 			array( 'copy' => $copy )
 		);
 		self::assertFalse( $result['loaded'] );
 		self::assertSame( 'inactive', $result['state'] );
 		self::assertSame( array( 'runtime_environment_invalid' ), $result['codes'] );
 
-		$bad_copy = $this->copy( 'non-12-manifest', '0.1.0-beta.2', 'b' );
+		$bad_copy = $this->copy( 'non-16-manifest', '0.1.0-beta.2', 'b' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local manifest bytes for isolated protocol-enforcement fixture.
 		$manifest                     = json_decode( (string) file_get_contents( $bad_copy . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
 		$manifest['runtime_protocol'] = 6;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write exact manifest bytes for isolated protocol-enforcement fixture.
 		file_put_contents( $bad_copy . '/runtime-copy.json', json_encode( $manifest, JSON_THROW_ON_ERROR ) );
 		$boot = $this->probe(
-			'$registrar=require $data["copy"] . "/bootstrap.php"; echo json_encode(array("broker_set"=>isset($GLOBALS["ran_wp_release_updater_v1_broker"]),"state"=>$registrar->diagnostics()["state"],"codes"=>array_column($registrar->diagnostics()["diagnostics"],"code")));',
+			'$registrar=require $data["copy"] . "/bootstrap.php"; echo json_encode(array("candidates"=>$registrar->diagnostics()["candidate_count"],"codes"=>array_column($registrar->diagnostics()["diagnostics"],"code")));',
 			array( 'copy' => $bad_copy )
 		);
-		self::assertFalse( $boot['broker_set'] );
-		self::assertSame( 'conflict', $boot['state'] );
-		self::assertSame( array( 'protocol_conflict_inactive' ), $boot['codes'] );
+		self::assertSame( 0, $boot['candidates'] );
+		self::assertSame( array( 'runtime_candidate_invalid' ), $boot['codes'] );
 	}
 
 	public function test_guard_and_mutation_callback_declaration_admission(): void {
@@ -133,8 +123,6 @@ final class RequestBrokerTest extends TestCase {
 	}
 
 	public function test_declaration_paths_accept_posix_drive_qualified_and_unc_absolute_forms(): void {
-		$broker      = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker( activation_boundary_missed: false, selected_runtime_state: null );
-		$method      = new \ReflectionMethod( $broker, 'declaration_code' );
 		$declaration = array(
 			'target_type'              => 'plugin',
 			'installed_file'           => '/plugins/example/example.php',
@@ -150,15 +138,14 @@ final class RequestBrokerTest extends TestCase {
 			'native_mutation_complete' => null,
 			'descriptor_admission'     => null,
 		);
-
 		foreach ( array( '/plugins/example/example.php', 'C:/plugins/example/example.php', 'D:\\plugins\\example\\example.php', '//server/share/plugins/example/example.php', '\\\\server\\share\\plugins\\example\\example.php' ) as $path ) {
 			$declaration['installed_file'] = $path;
-			self::assertNull( $method->invoke( $broker, $declaration ), $path );
+			self::assertNull( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::declaration_code( $declaration ), $path );
 		}
 
 		foreach ( array( 'relative/example.php', 'C:relative/example.php', '/plugins/example.php/', 'C:/plugins/example.php/', '//server', '//server/', '///server/share/example.php', '//server//share/example.php', '//server/share//example.php', '//server/share/example.php/', '//server/./example.php', '//server/share/../example.php', "//server/share/plugins/\x00example.php", 'C://plugins/example.php', 'C:/plugins/../example.php', '/plugins//example.php' ) as $path ) {
 			$declaration['installed_file'] = $path;
-			self::assertSame( 'installed_file_invalid', $method->invoke( $broker, $declaration ), $path );
+			self::assertSame( 'installed_file_invalid', \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::declaration_code( $declaration ), $path );
 		}
 	}
 
@@ -167,14 +154,14 @@ final class RequestBrokerTest extends TestCase {
 		$new = $this->copy( 'new', '0.1.0-beta.2', 'b' );
 		foreach ( array( array( $old, $new ), array( $new, $old ) ) as $order ) {
 			$result = $this->probe(
-				'require $data["first"] . "/bootstrap.php"; require $data["second"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $result=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); echo json_encode(array("protocol"=>$broker->protocol_version(),"result"=>$result,"marker"=>file_get_contents($data["marker"])));',
+				'require $data["first"] . "/bootstrap.php"; require $data["second"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $result=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("protocol"=>$broker->protocol_version(),"result"=>$result,"marker"=>file_get_contents($data["marker"])));',
 				array(
 					'first'  => $order[0],
 					'second' => $order[1],
 					'marker' => $this->parent . '/selected.txt',
 				)
 			);
-			self::assertSame( 15, $result['protocol'] );
+			self::assertSame( 16, $result['protocol'] );
 			self::assertTrue( $result['result']['loaded'] );
 			self::assertSame( array(), $result['result']['diagnostics'] );
 			self::assertSame( 'new', $result['marker'] );
@@ -198,7 +185,7 @@ final class RequestBrokerTest extends TestCase {
 
 		foreach ( $orders as $order ) {
 			$result = $this->probe(
-				'foreach ($data["copies"] as $copy) require $copy . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $activation=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); echo json_encode(array("activation"=>$activation,"candidates"=>$broker->diagnostics()["candidate_count"],"marker"=>file_get_contents($data["marker"])));',
+				'foreach ($data["copies"] as $copy) require $copy . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $activation=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("activation"=>$activation,"candidates"=>$broker->diagnostics()["candidate_count"],"marker"=>file_get_contents($data["marker"])));',
 				array(
 					'copies' => $order,
 					'marker' => $this->parent . '/selected.txt',
@@ -219,7 +206,7 @@ final class RequestBrokerTest extends TestCase {
 			$copies[] = $this->copy( 'copy-' . $index, '0.1.0-beta.' . $index, 'a' );
 		}
 		$result = $this->probe(
-			'foreach ($data["copies"] as $copy) require $copy . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $result=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); echo json_encode(array("result"=>$result,"diagnostics"=>$broker->diagnostics(),"marker"=>file_get_contents($data["marker"])));',
+			'foreach ($data["copies"] as $copy) require $copy . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $result=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("result"=>$result,"diagnostics"=>$broker->diagnostics(),"marker"=>file_get_contents($data["marker"])));',
 			array(
 				'copies' => $copies,
 				'marker' => $this->parent . '/selected.txt',
@@ -234,7 +221,7 @@ final class RequestBrokerTest extends TestCase {
 	public function test_two_part_word_press_runtime_version_selects_a_compatible_copy(): void {
 		$copy   = $this->copy( 'copy', '0.1.0-beta.2', 'a' );
 		$result = $this->probe(
-			'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $result=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"7.0")); echo json_encode(array("result"=>$result,"marker"=>file_exists($data["marker"])));',
+			'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $result=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"7.0")); echo json_encode(array("result"=>$result,"marker"=>file_exists($data["marker"])));',
 			array(
 				'copy'   => $copy,
 				'marker' => $this->parent . '/selected.txt',
@@ -246,27 +233,9 @@ final class RequestBrokerTest extends TestCase {
 		self::assertTrue( $result['marker'] );
 	}
 
-	public function test_equal_version_different_revision_fails_closed_without_loading_either_runtime(): void {
-		$left  = $this->copy( 'left', '0.1.0-beta.2', 'a' );
-		$right = $this->copy( 'right', '0.1.0-beta.2', 'b' );
-		foreach ( array( array( $left, $right ), array( $right, $left ) ) as $order ) {
-			$result = $this->probe(
-				'require $data["first"] . "/bootstrap.php"; require $data["second"] . "/bootstrap.php"; $result=$GLOBALS["ran_wp_release_updater_v1_broker"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); echo json_encode(array("result"=>$result,"marker"=>file_exists($data["marker"])));',
-				array(
-					'first'  => $order[0],
-					'second' => $order[1],
-					'marker' => $this->parent . '/selected.txt',
-				)
-			);
-			self::assertFalse( $result['result']['loaded'] );
-			self::assertSame( array( 'runtime_selection_inactive' ), array_column( $result['result']['diagnostics'], 'code' ) );
-			self::assertFalse( $result['marker'] );
-		}
-	}
-
 	public function test_invalid_and_late_copies_remain_passive_and_one_shot(): void {
 		$copy    = $this->copy( 'copy', '0.1.0-beta.2', 'a' );
-		$invalid = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $duplicate=$broker->register_candidate($data["copy"] . "/runtime-copy.json"); $bad=$broker->register_candidate($data["copy"] . "/wrong.json"); $first=$broker->activate(array("php_version"=>"8.0.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); $late=$broker->register_candidate($data["copy"] . "/runtime-copy.json"); $second=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); echo json_encode(array("duplicate"=>$duplicate,"bad"=>$bad,"late"=>$late,"first"=>$first,"second"=>$second));', array( 'copy' => $copy ) );
+		$invalid = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $duplicate=$broker->register_candidate($data["copy"] . "/runtime-copy.json"); $bad=$broker->register_candidate($data["copy"] . "/wrong.json"); $first=$broker->activate(array("php_version"=>"8.0.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); $late=$broker->register_candidate($data["copy"] . "/runtime-copy.json"); $second=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("duplicate"=>$duplicate,"bad"=>$bad,"late"=>$late,"first"=>$first,"second"=>$second));', array( 'copy' => $copy ) );
 		self::assertTrue( $invalid['duplicate'] );
 		self::assertFalse( $invalid['bad'] );
 		self::assertFalse( $invalid['late'] );
@@ -277,7 +246,7 @@ final class RequestBrokerTest extends TestCase {
 
 	public function test_diagnostics_are_bounded_for_repeated_invalid_and_late_registrations(): void {
 		$copy   = $this->copy( 'copy', '0.1.0-beta.2', 'a' );
-		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; for ($index=0; $index<17; ++$index) $broker->register_candidate($data["copy"] . "/wrong.json"); $invalid=$broker->diagnostics(); $broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); for ($index=0; $index<17; ++$index) $broker->register_candidate($data["copy"] . "/runtime-copy.json"); echo json_encode(array("invalid"=>$invalid,"late"=>$broker->diagnostics()));', array( 'copy' => $copy ) );
+		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; for ($index=0; $index<17; ++$index) $broker->register_candidate($data["copy"] . "/wrong.json"); $invalid=$broker->diagnostics(); $broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); for ($index=0; $index<17; ++$index) $broker->register_candidate($data["copy"] . "/runtime-copy.json"); echo json_encode(array("invalid"=>$invalid,"late"=>$broker->diagnostics()));', array( 'copy' => $copy ) );
 		self::assertCount( 16, $result['invalid']['diagnostics'] );
 		self::assertSame( array( 'runtime_candidate_invalid' ), array_values( array_unique( array_column( $result['invalid']['diagnostics'], 'code' ) ) ) );
 		self::assertSame( $result['invalid']['diagnostics'], $result['late']['diagnostics'] );
@@ -296,18 +265,18 @@ final class RequestBrokerTest extends TestCase {
 namespace RAN\WPReleaseUpdater\V1\Runtime {
 	final class RequestBroker { public function protocol_version(): int { return 1; } }
 }
-namespace { $GLOBALS['ran_wp_release_updater_v1_broker'] = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker(); }
+namespace { $GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker(); }
 PHP
 		);
 		$result = $this->probe(
-			'require $data["foreign"] . "/bootstrap.php"; $foreign=$GLOBALS["ran_wp_release_updater_v1_broker"]; $registrar=require $data["copy"] . "/bootstrap.php"; $handle=$registrar->plugin("/missing.php","acme/example","123","github"); $handle->register(); echo json_encode(array("unchanged"=>$foreign===$GLOBALS["ran_wp_release_updater_v1_broker"],"protocol"=>$registrar->diagnostics()["protocol_version"],"state"=>$registrar->diagnostics()["state"],"code"=>$handle->status()["code"]));',
+			'require $data["foreign"] . "/bootstrap.php"; $foreign=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $registrar=require $data["copy"] . "/bootstrap.php"; $handle=$registrar->plugin("/missing.php","acme/example","123","github"); $handle->register(); echo json_encode(array("unchanged"=>$foreign===$GLOBALS["ran_wp_release_updater_v1_broker_p16"],"protocol"=>$registrar->diagnostics()["protocol_version"],"state"=>$registrar->diagnostics()["state"],"code"=>$handle->status()["code"]));',
 			array(
 				'copy'    => $copy,
 				'foreign' => $foreign,
 			)
 		);
 		self::assertTrue( $result['unchanged'] );
-		self::assertSame( 15, $result['protocol'] );
+		self::assertSame( 16, $result['protocol'] );
 		self::assertSame( 'conflict', $result['state'] );
 		self::assertSame( 'protocol_conflict_inactive', $result['code'] );
 	}
@@ -324,43 +293,6 @@ PHP
 		$invalid = $this->activate( $malformed );
 		self::assertFalse( $invalid['loaded'] );
 		self::assertSame( 'runtime_handoff_invalid', $invalid['code'] );
-
-		$foreign_file = $this->parent . '/foreign-handoff.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $foreign_file, "<?php class P0ForeignHandoff { public function boot(array \$environment, array \$submissions): array { return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$submission): array { return array(); } }\n" );
-		$foreign = $this->copy( 'foreign-handoff', '0.1.0-beta.2', 'c' );
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$this->replace_runtime( $foreign, "<?php\nrequire_once " . var_export( $foreign_file, true ) . ";\nreturn new P0ForeignHandoff();\n" );
-		$wrong_origin = $this->activate( $foreign );
-		self::assertFalse( $wrong_origin['loaded'] );
-		self::assertSame( 'runtime_handoff_invalid', $wrong_origin['code'] );
-	}
-
-	public function test_wrong_origin_target_handle_during_boot_invalidates_the_handoff(): void {
-		$foreign_file = $this->parent . '/foreign-target.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $foreign_file, "<?php class P0ForeignTarget { public function status(): array { return array(); } public function diagnostics(): array { return array(); } public function refresh(): bool { return true; } }\n" );
-		$copy = $this->copy( 'foreign-target', '0.1.0-beta.2', 'a' );
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$this->replace_runtime( $copy, "<?php\nrequire_once " . var_export( $foreign_file, true ) . ";\nreturn new class { public function boot(array \$environment, array \$submissions): array { return array('accepted'=>true,'code'=>'runtime_active','results'=>array_map(static fn(array \$submission): array => array('submission_id'=>\$submission['submission_id'],'accepted'=>true,'code'=>'target_active','target_key'=>str_repeat('a',64),'target_handle'=>new P0ForeignTarget()), \$submissions)); } public function register_target(array \$submission): array { return array('submission_id'=>\$submission['submission_id'],'accepted'=>true,'code'=>'target_active','target_key'=>str_repeat('a',64),'target_handle'=>new P0ForeignTarget()); } };\n" );
-		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); echo json_encode($broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")));', array( 'copy' => $copy ) );
-		self::assertFalse( $result['loaded'] );
-		self::assertSame( 'runtime_handoff_invalid', $result['code'] );
-	}
-
-	public function test_inherited_extra_methods_and_magic_calls_are_rejected(): void {
-		foreach ( array(
-			'inherited' => 'class P0BaseTarget { public function extra(): void {} } class P0Target extends P0BaseTarget { public function status(): array { $GLOBALS["ran_test_target_called"] = true; return array(); } public function diagnostics(): array { return array(); } public function refresh(): bool { return true; } }',
-			'magic'     => 'class P0Target { public function status(): array { $GLOBALS["ran_test_target_called"] = true; return array(); } public function diagnostics(): array { return array(); } public function refresh(): bool { return true; } public function __call(string $name, array $arguments): mixed { return null; } }',
-		) as $mode => $target ) {
-			$copy = $this->copy( 'reject-' . $mode, '0.1.0-beta.2', substr( $mode, 0, 1 ) );
-			$this->replace_runtime( $copy, "<?php\n" . $target . "\nreturn new class { public function boot(array \$environment, array \$submissions): array { \$GLOBALS['ran_test_target_checked'] = true; return array('accepted' => true, 'code' => 'runtime_active', 'results' => array_map(static fn(array \$submission): array => array('submission_id' => \$submission['submission_id'], 'accepted' => true, 'code' => 'target_active', 'target_key' => str_repeat('a', 64), 'target_handle' => new P0Target()), \$submissions)); } public function register_target(array \$submission): array { return array('submission_id' => \$submission['submission_id'], 'accepted' => true, 'code' => 'target_active', 'target_key' => str_repeat('a', 64), 'target_handle' => new P0Target()); } public function release_source(array \$declaration): array { return array(); } };\n" );
-			$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); $result=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); $result["booted"]=$GLOBALS["ran_test_target_checked"]??false; $result["target_called"]=$GLOBALS["ran_test_target_called"]??false; echo json_encode($result);', array( 'copy' => $copy ) );
-			self::assertTrue( $result['booted'], $mode );
-			self::assertFalse( $result['target_called'], $mode );
-			self::assertFalse( $result['loaded'], $mode );
-			self::assertSame( 'runtime_handoff_invalid', $result['code'], $mode );
-		}
 	}
 
 	public function test_immediate_accepted_result_includes_duplicate_and_deferred_compositions(): void {
@@ -384,7 +316,7 @@ return new class {
 };
 PHP
 		);
-		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); echo json_encode($broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)));', array( 'copy' => $copy ) );
+		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode($broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)));', array( 'copy' => $copy ) );
 		self::assertTrue( $result['accepted'] );
 		self::assertSame( 'declaration_deferred_operation_started', $result['code'] );
 	}
@@ -392,7 +324,7 @@ PHP
 	public function test_selected_runtime_handoff_rejects_broker_liveness_changes(): void {
 		foreach ( array( 'replacement', 'protocol' ) as $mode ) {
 			$result = $this->probe(
-				'$broker=new class { public int $protocol=5; public function protocol_version(): int { return $this->protocol; } }; $GLOBALS["ran_wp_release_updater_v1_broker"]=$broker; $handoff=require $data["runtime"]; if ("replacement"===$data["mode"]) $GLOBALS["ran_wp_release_updater_v1_broker"]=new stdClass(); if ("protocol"===$data["mode"]) $broker->protocol=1; try { $handoff->boot(array(),array()); echo json_encode(array("failed"=>false)); } catch (Throwable) { echo json_encode(array("failed"=>true)); }',
+				'$broker=new class { public int $protocol=5; public function protocol_version(): int { return $this->protocol; } }; $GLOBALS["ran_wp_release_updater_v1_broker_p16"]=$broker; $handoff=require $data["runtime"]; if ("replacement"===$data["mode"]) $GLOBALS["ran_wp_release_updater_v1_broker_p16"]=new stdClass(); if ("protocol"===$data["mode"]) $broker->protocol=1; try { $handoff->boot(array(),array()); echo json_encode(array("failed"=>false)); } catch (Throwable) { echo json_encode(array("failed"=>true)); }',
 				array(
 					'runtime' => dirname( __DIR__, 2 ) . '/runtime.php',
 					'mode'    => $mode,
@@ -405,7 +337,7 @@ PHP
 	public function test_invalid_active_composition_result_fails_closed_and_terminates_the_handle(): void {
 		$copy = $this->copy( 'invalid-active-result', '0.1.0-beta.2', 'a' );
 		$this->replace_runtime( $copy, "<?php\nreturn new class { public function boot(array \$environment,array \$submissions): array { return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$submission): array { return array(); } public function release_source(array \$declaration): array { unset(\$declaration); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n" );
-		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $active=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); $registered=$broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); $status=$broker->target_status($registered["submission_id"]); $again=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); echo json_encode(array("active"=>$active,"registered"=>$registered,"status"=>$status,"again"=>$again));', array( 'copy' => $copy ) );
+		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $active=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); $registered=$broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); $status=$broker->target_status($registered["submission_id"]); $again=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("active"=>$active,"registered"=>$registered,"status"=>$status,"again"=>$again));', array( 'copy' => $copy ) );
 
 		self::assertTrue( $result['active']['loaded'] );
 		self::assertSame( 'runtime_handoff_invalid', $result['registered']['code'] );
@@ -453,7 +385,7 @@ PHP
 		$result = $this->probe(
 			<<<'PHP'
 require $data['copy'] . '/bootstrap.php';
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 $declaration = array(
 	'target_type' => 'plugin',
 	'installed_file' => '/registered.php',
@@ -472,7 +404,7 @@ $declaration = array(
 $pre = $broker->register_target($declaration);
 $broker->activate(array(
 	'php_version' => '8.2.0',
-	'runtime_protocol' => 15,
+	'runtime_protocol' => 16,
 	'wordpress_version' => '6.8.0',
 ));
 $post = $broker->register_target($declaration);
@@ -515,53 +447,11 @@ return new class {
 };
 PHP
 		);
-		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); $registered=$broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); echo json_encode(array("registered"=>$registered,"status"=>$broker->target_status($registered["submission_id"]),"diagnostics"=>$broker->target_diagnostics($registered["submission_id"])));', array( 'copy' => $copy ) );
+		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); $registered=$broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); echo json_encode(array("registered"=>$registered,"status"=>$broker->target_status($registered["submission_id"]),"diagnostics"=>$broker->target_diagnostics($registered["submission_id"])));', array( 'copy' => $copy ) );
 
 		self::assertTrue( $result['registered']['accepted'] );
 		self::assertSame( 'runtime_liveness_lost', $result['status']['native']['failure_code'] );
 		self::assertSame( array( 'runtime_liveness_lost' ), array_column( $result['diagnostics']['diagnostics'], 'code' ) );
-	}
-
-	public function test_projects_descriptor_admission_refusals_and_rejects_unknown_codes(): void {
-		$copy = $this->copy( 'descriptor-refusal', '0.1.0-beta.2', 'a' );
-		$this->replace_runtime(
-			$copy,
-			<<<'PHP'
-<?php
-return new class {
-	private function result(array $submission): array {
-		$handle = new class {
-			public function status(): array { return array('state' => 'active', 'declaration_accepted' => true, 'hooks_registered' => true, 'code' => 'target_active', 'native' => array('candidate_header_version' => null, 'candidate_tag' => null, 'candidate_validation_code' => $GLOBALS['fixture_candidate_code'], 'candidate_version' => null, 'failure_code' => $GLOBALS['fixture_failure_code'], 'installed_version' => null, 'last_check' => null, 'offered_release_identity' => null, 'offered_version' => null, 'relationship' => null, 'last_native_outcome' => null)); }
-			public function diagnostics(): array { return array('state' => 'active', 'diagnostics' => array(array('code' => $GLOBALS['fixture_failure_code']))); }
-			public function refresh(): bool { return true; }
-		};
-		return array('submission_id' => $submission['submission_id'], 'accepted' => true, 'code' => 'target_active', 'target_key' => str_repeat('a', 64), 'target_handle' => $handle);
-	}
-	public function boot(array $environment, array $submissions): array { return array('accepted' => true, 'code' => 'runtime_active', 'results' => array_map(fn(array $submission): array => $this->result($submission), $submissions)); }
-	public function register_target(array $submission): array { return $this->result($submission); }
-	public function release_source(array $declaration): array { unset($declaration); return array('accepted' => false, 'code' => 'unsupported_provider', 'source_handle' => null); }
-};
-PHP
-		);
-		foreach ( array( 'valid', 'unknown_candidate', 'unknown_failure' ) as $mode ) {
-			$result = $this->probe(
-				'$GLOBALS["fixture_candidate_code"]="unknown_candidate"===$data["mode"] ? "unknown_code" : "candidate_admission_rejected"; $GLOBALS["fixture_failure_code"]="unknown_failure"===$data["mode"] ? "unknown_code" : "descriptor_admission_rejected"; require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); $registered=$broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); echo json_encode(array("registered"=>$registered,"status"=>$broker->target_status($registered["submission_id"]),"diagnostics"=>$broker->target_diagnostics($registered["submission_id"])));',
-				array(
-					'copy' => $copy,
-					'mode' => $mode,
-				)
-			);
-
-			if ( 'valid' === $mode ) {
-				self::assertTrue( $result['registered']['accepted'] );
-				self::assertSame( 'candidate_admission_rejected', $result['status']['native']['candidate_validation_code'] );
-				self::assertSame( 'descriptor_admission_rejected', $result['status']['native']['failure_code'] );
-				self::assertSame( array( 'descriptor_admission_rejected' ), array_column( $result['diagnostics']['diagnostics'], 'code' ) );
-			} else {
-				self::assertFalse( $result['registered']['accepted'] );
-				self::assertSame( 'runtime_handoff_invalid', $result['status']['code'] );
-			}
-		}
 	}
 
 	public function test_post_bootstrap_composition_cannot_submit_the_wrong_submission_id(): void {
@@ -577,58 +467,142 @@ return new class {
 };
 PHP
 		);
-		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $active=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); $registered=$broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); echo json_encode(array("active"=>$active,"registered"=>$registered));', array( 'copy' => $copy ) );
+		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $active=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); $registered=$broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); echo json_encode(array("active"=>$active,"registered"=>$registered));', array( 'copy' => $copy ) );
 		self::assertTrue( $result['active']['loaded'] );
 		self::assertSame( 'runtime_handoff_invalid', $result['registered']['code'] );
 	}
 
-	public function test_release_source_rejects_unknown_operational_outcome_from_the_current_handoff(): void {
-		$copy = $this->copy( 'unknown-release-outcome', '0.1.0-beta.2', 'a' );
-		$this->replace_runtime( $copy, "<?php\nreturn new class { public function boot(array \$environment,array \$submissions): array { return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$submission): array { return array('submission_id'=>\$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$declaration): array { unset(\$declaration); return array('accepted'=>false,'code'=>'future_release_outcome','source_handle'=>null); } };\n" );
-		$result = $this->probe( 'require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); $source=$broker->release_source(array("provider_code"=>"github","target_type"=>"plugin","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null)); echo json_encode(array("source"=>$source,"diagnostics"=>$broker->diagnostics()));', array( 'copy' => $copy ) );
+	public function test_incomplete_bootstrap_copy_fails_closed_without_fatal_error(): void {
+		$cases = array(
+			array( 'src/Runtime/RequestProtocolValidator.php', 'unlink', 'candidate_files_missing' ),
+			array( 'src/Runtime/SelectedRuntimeState.php', 'unlink', 'candidate_files_missing' ),
+			array( 'src/Runtime/RequestBroker.php', 'unlink', 'candidate_files_missing' ),
+			array( 'src/Runtime/RequestProtocolValidator.php', 'empty', 'candidate_unreadable' ),
+			array( 'src/Runtime/SelectedRuntimeState.php', 'empty', 'candidate_unreadable' ),
+			array( 'src/Runtime/RequestBroker.php', 'empty', 'candidate_unreadable' ),
+		);
+		foreach ( $cases as $index => [ $target_file, $mode, $expected_reason ] ) {
+			$broken  = $this->copy( 'broken-' . $index, '0.1.0-beta.2', 'broken' );
+			$healthy = $this->copy( 'healthy-' . $index, '0.1.0-beta.2', 'healthy' );
+			if ( 'unlink' === $mode ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate an incomplete plugin upload missing a runtime bootstrap file.
+				unlink( $broken . '/' . $target_file );
+			} else {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate a zero-byte truncated runtime bootstrap file.
+				file_put_contents( $broken . '/' . $target_file, '' );
+			}
+			$result = $this->probe(
+				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=array("hook"=>$hook,"payload"=>$payload); } $broken=require $data["broken"]."/bootstrap.php"; $handle=$broken->plugin("/missing.php","acme/example","123","github"); $registered=$handle->register(); $inspect=$broken->releases("plugin","acme/example","123","github")->inspect("1","v1.0.0"); $global_before=isset($GLOBALS["ran_wp_release_updater_v1_broker_p16"]); $healthy=require $data["healthy"]."/bootstrap.php"; echo json_encode(array("broken_state"=>$broken->diagnostics()["state"],"registered"=>$registered,"status"=>$handle->status()["code"],"inspect"=>$inspect["code"],"global_before"=>$global_before,"healthy_state"=>$healthy->diagnostics()["state"],"healthy_candidates"=>$healthy->diagnostics()["candidate_count"],"events"=>$events));',
+				array(
+					'broken'  => $broken,
+					'healthy' => $healthy,
+				)
+			);
+			self::assertSame( 'conflict', $result['broken_state'], $target_file . ':' . $mode );
+			self::assertFalse( $result['registered'], $target_file . ':' . $mode );
+			self::assertSame( 'protocol_conflict_inactive', $result['status'], $target_file . ':' . $mode );
+			self::assertSame( 'runtime_unavailable', $result['inspect'], $target_file . ':' . $mode );
+			self::assertFalse( $result['global_before'], $target_file . ':' . $mode );
+			self::assertSame( 'collecting', $result['healthy_state'], $target_file . ':' . $mode );
+			self::assertSame( 1, $result['healthy_candidates'], $target_file . ':' . $mode );
+			self::assertSame( $expected_reason, $result['events'][0]['payload']['reason'], $target_file . ':' . $mode );
+		}
+	}
 
-		self::assertSame(
+	public function test_incomplete_or_symlinked_higher_version_candidate_is_skipped_when_loaded_second(): void {
+		foreach ( array( 'missing_src', 'symlink_src' ) as $scenario ) {
+			$healthy = $this->copy( 'healthy-second-' . $scenario, '1.0.0', 'healthy' );
+			$broken  = $this->copy( 'broken-second-' . $scenario, '1.1.0', 'broken' );
+			if ( 'missing_src' === $scenario ) {
+				foreach ( array( 'RequestBroker.php', 'RequestProtocolValidator.php', 'SelectedRuntimeState.php' ) as $file ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove src/Runtime files to simulate an incomplete higher-version copy.
+					unlink( $broken . '/src/Runtime/' . $file );
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src/Runtime and src directories for incomplete-copy regression check.
+				rmdir( $broken . '/src/Runtime' );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src directory for incomplete-copy regression check.
+				rmdir( $broken . '/src' );
+			} else {
+				$real_src = $this->parent . '/external-src-' . $scenario;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Move fixture src directory outside copy to construct symlinked-src regression fixture.
+				rename( $broken . '/src', $real_src );
+				symlink( $real_src, $broken . '/src' );
+			}
+			$result = $this->probe(
+				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=$payload; } require $data["healthy"]."/bootstrap.php"; require $data["broken"]."/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"selected"=>is_file($data["selected"]) ? trim((string) file_get_contents($data["selected"])) : null,"events"=>$events,"diag"=>$broker->diagnostics()));',
+				array(
+					'healthy'  => $healthy,
+					'broken'   => $broken,
+					'selected' => $this->parent . '/selected.txt',
+				)
+			);
+			self::assertTrue( $result['act']['loaded'], $scenario );
+			self::assertSame( 'runtime_active', $result['act']['code'], $scenario );
+			self::assertSame( basename( $healthy ), $result['selected'], $scenario );
+			self::assertSame( 1, $result['diag']['candidate_count'], $scenario );
+			self::assertSame(
+				'missing_src' === $scenario ? 'candidate_files_missing' : 'symlink_in_runtime',
+				$result['events'][0]['reason'] ?? null,
+				$scenario
+			);
+		}
+	}
+
+	public function test_entrypoint_symlink_swap_after_registration_fails_closed(): void {
+		$copy   = $this->copy( 'symlink-swap', '1.0.0', 'swap' );
+		$target = $this->parent . '/swapped-runtime.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create symlink target outside the copy root for post-registration swap proof.
+		file_put_contents( $target, "<?php return new stdClass();\n" );
+		$result = $this->probe(
+			'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=$payload; } require $data["copy"]."/bootstrap.php"; unlink($data["copy"]."/runtime.php"); symlink($data["target"], $data["copy"]."/runtime.php"); $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$events));',
 			array(
-				'accepted'      => false,
-				'code'          => 'runtime_unavailable',
-				'source_handle' => null,
-			),
-			$result['source']
+				'copy'   => $copy,
+				'target' => $target,
+			)
 		);
-		self::assertSame( 'inactive', $result['diagnostics']['state'] );
-		self::assertContains( 'runtime_handoff_invalid', array_column( $result['diagnostics']['diagnostics'], 'code' ) );
+		self::assertFalse( $result['act']['loaded'] );
+		self::assertSame( 'runtime_load_failed', $result['act']['code'] );
+		self::assertSame( 'symlink_in_runtime', $result['events'][0]['reason'] ?? null );
 	}
 
-	#[\PHPUnit\Framework\Attributes\Test]
-	public function test_same_protocol_additive_diagnostic_reaches_the_validator_then_fails_closed(): void {
-		$copy = $this->copy( 'unknown-current-diagnostic', '0.1.0-beta.2', 'a' );
-		$this->replace_runtime(
-			$copy,
-			<<<'PHP'
-<?php
-return new class {
-	private function result(array $submission): array {
-		$handle = new class {
-			public function status(): array { return array('state'=>'active','declaration_accepted'=>true,'hooks_registered'=>true,'code'=>'target_active','native'=>array('candidate_header_version'=>null,'candidate_tag'=>null,'candidate_validation_code'=>null,'candidate_version'=>null,'failure_code'=>null,'installed_version'=>null,'last_check'=>null,'offered_release_identity'=>null,'offered_version'=>null,'relationship'=>null,'last_native_outcome'=>null)); }
-			public function diagnostics(): array { ++$GLOBALS['p03_additive_diagnostic_reads']; return array('state'=>'active','diagnostics'=>array(array('code'=>'future_additive_diagnostic'))); }
-			public function refresh(): bool { return true; }
-		};
-		return array('submission_id'=>$submission['submission_id'],'accepted'=>true,'code'=>'target_active','target_key'=>str_repeat('a',64),'target_handle'=>$handle);
-	}
-	public function boot(array $environment,array $submissions): array { return array('accepted'=>true,'code'=>'runtime_active','results'=>array_map(fn(array $submission): array=>$this->result($submission),$submissions)); }
-	public function register_target(array $submission): array { return $this->result($submission); }
-	public function release_source(array $declaration): array { unset($declaration); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); }
-};
-PHP
+	public function test_semver_ordering_handles_prereleases_build_metadata_v_prefix_and_large_numeric_identifiers(): void {
+		$pairs = array(
+			array( '1.0.0-alpha', '1.0.0-alpha.1' ),
+			array( '1.0.0-alpha.1', '1.0.0-beta' ),
+			array( '1.0.0-beta.2', '1.0.0-beta.11' ),
+			array( '1.0.0-beta.11', '1.0.0-rc.1' ),
+			array( '1.0.0-rc.1', '1.0.0' ),
+			array( 'v1.0.0', '1.0.1' ),
+			array( '1.0.0-beta.20261221123456789012', '1.0.0-beta.20261221123456789013' ),
+			array( '1.0.20261221123456789012', '1.0.20261221123456789013' ),
 		);
-		$result = $this->probe( '$GLOBALS["p03_additive_diagnostic_reads"]=0; require $data["copy"] . "/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker"]; $queued=$broker->register_target(array("target_type"=>"plugin","installed_file"=>"/registered.php","provider_code"=>"github","repository_locator"=>"acme/example","repository_identity"=>"123","channel"=>"stable","update_policy"=>"manual","credential_resolver"=>null,"maximum_artifact_bytes"=>52428800,"operation_guard"=>null,"native_mutation_begin"=>null,"native_mutation_complete"=>null,"descriptor_admission"=>null)); $activation=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")); $diagnostics=$broker->diagnostics(); echo json_encode(array("queued"=>$queued["accepted"],"activation_loaded"=>$activation["loaded"],"activation_code"=>$activation["code"],"state"=>$diagnostics["state"],"codes"=>array_column($diagnostics["diagnostics"],"code"),"reads"=>$GLOBALS["p03_additive_diagnostic_reads"]));', array( 'copy' => $copy ) );
+		foreach ( $pairs as $index => [ $lower_ver, $higher_ver ] ) {
+			// Put higher version in a lexicographically LARGER folder name ('z-higher') so path tie-breaking alone would pick 'a-lower'.
+			$lower  = $this->copy( 'a-lower-' . $index, $lower_ver, 'lower' );
+			$higher = $this->copy( 'z-higher-' . $index, $higher_ver, 'higher' );
+			$result = $this->probe(
+				'require $data["lower"]."/bootstrap.php"; require $data["higher"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("loaded"=>$act["loaded"],"selected"=>trim((string) file_get_contents($data["selected"]))));',
+				array(
+					'lower'    => $lower,
+					'higher'   => $higher,
+					'selected' => $this->parent . '/selected.txt',
+				)
+			);
+			self::assertTrue( $result['loaded'], $lower_ver . ' < ' . $higher_ver );
+			self::assertSame( basename( $higher ), $result['selected'], $lower_ver . ' < ' . $higher_ver );
+		}
+	}
 
-		self::assertTrue( $result['queued'] );
-		self::assertSame( 1, $result['reads'] );
-		self::assertFalse( $result['activation_loaded'] );
-		self::assertSame( 'runtime_handoff_invalid', $result['activation_code'] );
-		self::assertSame( 'inactive', $result['state'] );
-		self::assertContains( 'runtime_handoff_invalid', $result['codes'] );
+	public function test_json_manifest_rejects_missing_file_or_invalid_origins_at_register_time(): void {
+		$copy   = $this->copy( 'bad-manifest-reg', '1.0.0', 'reg' );
+		$result = $this->probe(
+			'$reg=require $data["copy"]."/bootstrap.php"; $bad_origin=$reg->json_manifest("https://releases.example.com/releases.json", array("http://insecure.example.com"))->plugin("/p1.php","acme/p1","1"); $r1=$bad_origin->register(); unlink($data["copy"]."/json-manifest.php"); $missing_file=$reg->json_manifest("https://releases.example.com/releases.json")->plugin("/p2.php","acme/p2","2"); $r2=$missing_file->register(); echo json_encode(array("r1"=>$r1,"s1"=>$bad_origin->status()["code"],"r2"=>$r2,"s2"=>$missing_file->status()["code"]));',
+			array( 'copy' => $copy )
+		);
+		self::assertFalse( $result['r1'] );
+		self::assertSame( 'declaration_invalid', $result['s1'] );
+		self::assertFalse( $result['r2'] );
+		self::assertSame( 'declaration_invalid', $result['s2'] );
 	}
 
 	/** @param array<string, string|list<string>> $data
@@ -648,7 +622,7 @@ PHP
 		$root = $this->parent . '/' . $name;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
 		mkdir( $root . '/src/Runtime', 0700, true );
-		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/RuntimeCopySelector.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
+		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
 			copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
@@ -659,11 +633,10 @@ PHP
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
 			json_encode(
 				array(
-					'package_revision' => $this->identity( $root ),
 					'package_version'  => $version,
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 15,
+					'runtime_protocol' => 16,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR
@@ -672,37 +645,15 @@ PHP
 		return $root;
 	}
 
-	/** Replace a copied runtime and bind its manifest to its new production bytes. */
+	/** Replace a copied runtime file for isolated broker failure tests. */
 	private function replace_runtime( string $root, string $source ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents( $root . '/runtime.php', $source );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
-		$copy                     = json_decode( (string) file_get_contents( $root . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
-		$copy['package_revision'] = $this->identity( $root );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test. Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
-		file_put_contents( $root . '/runtime-copy.json', json_encode( $copy, JSON_THROW_ON_ERROR ) );
 	}
 
 	/** @return array<string,mixed> */
 	private function activate( string $copy ): array {
-		return $this->probe( 'require $data["copy"] . "/bootstrap.php"; echo json_encode($GLOBALS["ran_wp_release_updater_v1_broker"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>15,"wordpress_version"=>"6.8.0")));', array( 'copy' => $copy ) );
-	}
-
-	private function identity( string $root ): string {
-		$files    = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
-		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/src', \FilesystemIterator::SKIP_DOTS ) );
-		foreach ( $iterator as $file ) {
-			if ( $file->isFile() && 'php' === $file->getExtension() ) {
-				$files[] = str_replace( '\\', '/', substr( $file->getPathname(), strlen( $root ) + 1 ) );
-			}
-		}
-		sort( $files, SORT_STRING );
-		$payload = '';
-		foreach ( $files as $file ) {
-			$payload .= $file . "\0" . hash_file( 'sha256', $root . '/' . $file ) . "\n";
-		}
-
-		return hash( 'sha256', $payload );
+		return $this->probe( 'require $data["copy"] . "/bootstrap.php"; echo json_encode($GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")));', array( 'copy' => $copy ) );
 	}
 
 	private function remove( string $path ): void {

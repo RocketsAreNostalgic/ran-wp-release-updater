@@ -73,9 +73,6 @@ the commands for smaller checks, and what the tests don't prove.
   [`rocketsarenostalgic/updater-support`](https://github.com/RocketsAreNostalgic/ran-updater-support), and
   `composer check` fails if they differ. Change them there, update the version here, and
   run `composer sync:updater-support`.
-- **Update the content fingerprint.** If you change `bootstrap.php`, `runtime.php`, or any
-  PHP in `src/`, run `composer sync:runtime-copy` to update `package_revision` in
-  `runtime-copy.json`. `composer check` fails if it's stale.
 - **Test namespace.** Tests go in `RAN\WPReleaseUpdater\V1\Tests`.
 
 These rules are the same in every RAN Booster package:

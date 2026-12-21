@@ -58,11 +58,11 @@ final class FailureRedactionContractTest extends TestCase {
 		$broker = new RequestBroker( false, $state );
 		$state->bind( $broker );
 		( new \ReflectionProperty( $broker, 'state' ) )->setValue( $broker, 'active' );
-		$previous_broker                             = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
-		$previous_fs_method                          = $GLOBALS['ran_wp_release_updater_test_filesystem_method'] ?? null;
-		$had_previous_broker                         = array_key_exists( 'ran_wp_release_updater_v1_broker', $GLOBALS );
-		$had_previous_fs                             = array_key_exists( 'ran_wp_release_updater_test_filesystem_method', $GLOBALS );
-		$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
+		$previous_broker                                 = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
+		$previous_fs_method                              = $GLOBALS['ran_wp_release_updater_test_filesystem_method'] ?? null;
+		$had_previous_broker                             = array_key_exists( 'ran_wp_release_updater_v1_broker_p16', $GLOBALS );
+		$had_previous_fs                                 = array_key_exists( 'ran_wp_release_updater_test_filesystem_method', $GLOBALS );
+		$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
 		$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'direct';
 
 		try {
@@ -121,9 +121,9 @@ final class FailureRedactionContractTest extends TestCase {
 			}
 		} finally {
 			if ( $had_previous_broker ) {
-				$GLOBALS['ran_wp_release_updater_v1_broker'] = $previous_broker;
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $previous_broker;
 			} else {
-				unset( $GLOBALS['ran_wp_release_updater_v1_broker'] );
+				unset( $GLOBALS['ran_wp_release_updater_v1_broker_p16'] );
 			}
 			if ( $had_previous_fs ) {
 				$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = $previous_fs_method;

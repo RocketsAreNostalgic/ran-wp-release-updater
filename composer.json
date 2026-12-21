@@ -82,7 +82,6 @@
     "test:wordpress-integration": "@php tests/Integration/wordpress-integration.php",
     "test:wordpress-automatic-example": "@php tests/Integration/wordpress-integration.php --scenario=automatic-example",
     "validate:strict": "composer validate --strict --no-check-publish",
-    "sync:runtime-copy": "php scripts/sync-runtime-copy.php",
     "sync:updater-support": "php scripts/sync-updater-support.php",
     "check:updater-support": "php scripts/sync-updater-support.php --check"
   },

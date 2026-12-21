@@ -430,7 +430,7 @@ final class ReadmeExamplesTest extends TestCase {
 		}
 		$body   = $this->plugin_header() . "\n" . $example . "\n"
 			. '$before=readmeSnapshot($registrar);$status=$release_updater->status();$diagnostics=$release_updater->diagnostics();$refresh=$release_updater->refresh();'
-			. 'runAfterSetupTheme();$submissions=(new ReflectionProperty($GLOBALS["ran_wp_release_updater_v1_broker"],"submissions"))->getValue($GLOBALS["ran_wp_release_updater_v1_broker"]);echo json_encode(["before"=>$before,"registered"=>$release_updater->register(),"status"=>$release_updater->status(),"diagnostics"=>$release_updater->diagnostics(),"refresh"=>$refresh,"credential_calls"=>$GLOBALS["readme_credential_calls"],"descriptor_admission"=>is_callable($submissions[1]["declaration"]["descriptor_admission"]??null)]);';
+			. 'runAfterSetupTheme();$submissions=(new ReflectionProperty($GLOBALS["ran_wp_release_updater_v1_broker_p16"],"submissions"))->getValue($GLOBALS["ran_wp_release_updater_v1_broker_p16"]);echo json_encode(["before"=>$before,"registered"=>$release_updater->register(),"status"=>$release_updater->status(),"diagnostics"=>$release_updater->diagnostics(),"refresh"=>$refresh,"credential_calls"=>$GLOBALS["readme_credential_calls"],"descriptor_admission"=>is_callable($submissions[1]["declaration"]["descriptor_admission"]??null)]);';
 		$result = $this->execute_example( 'example-plugin.php', $body, $this->root . '/plugins/example-plugin' );
 		self::assertTrue( $result['registered'] );
 		self::assertSame( 'target_active', $result['status']['code'] );
@@ -503,7 +503,7 @@ final class ReadmeExamplesTest extends TestCase {
 			. 'function doing_action(string $hook):bool{return false;}function did_action(string $hook):int{return 0;}'
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
 			. 'function get_theme_root(string $stylesheet=""):string{return ' . var_export( $this->root . '/themes', true ) . ';}'
-			. 'function readmeSnapshot(object $registrar):array{$broker=$registrar->diagnostics();$submissions=(new ReflectionProperty($GLOBALS["ran_wp_release_updater_v1_broker"],"submissions"))->getValue($GLOBALS["ran_wp_release_updater_v1_broker"]);return ["broker"=>$broker,"schedule"=>array_map(static fn(array $hook):array=>["hook"=>$hook["hook"],"priority"=>$hook["priority"]],$GLOBALS["readme_hooks"]),"declaration"=>$submissions[1]["declaration"]??null];}'
+			. 'function readmeSnapshot(object $registrar):array{$broker=$registrar->diagnostics();$submissions=(new ReflectionProperty($GLOBALS["ran_wp_release_updater_v1_broker_p16"],"submissions"))->getValue($GLOBALS["ran_wp_release_updater_v1_broker_p16"]);return ["broker"=>$broker,"schedule"=>array_map(static fn(array $hook):array=>["hook"=>$hook["hook"],"priority"=>$hook["priority"]],$GLOBALS["readme_hooks"]),"declaration"=>$submissions[1]["declaration"]??null];}'
 			. 'function runAfterSetupTheme():void{foreach($GLOBALS["readme_hooks"] as $registered){if("after_setup_theme"===$registered["hook"]){$registered["callback"]();}}}';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for executable documentation fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents( $file, $prefix . "\n" . $body );

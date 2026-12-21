@@ -18,7 +18,7 @@ require $ran_wp_release_updater_root . '/wp-includes/plugin.php';
 if ( 'runtime_failed' === $ran_wp_release_updater_stage ) {
 	$ran_wp_release_updater_hook    = 'ran_wp_release_updater_runtime_failed_v1';
 	$ran_wp_release_updater_trigger = static function (): void {
-		$GLOBALS['ran_wp_release_updater_v1_broker'] = new stdClass();
+		$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new stdClass();
 		require dirname( __DIR__, 2 ) . '/bootstrap.php';
 	};
 } elseif ( 'operation_failed' === $ran_wp_release_updater_stage ) {

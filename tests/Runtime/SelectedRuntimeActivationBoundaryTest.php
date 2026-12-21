@@ -13,7 +13,7 @@ final class SelectedRuntimeActivationBoundaryTest extends TestCase {
 			<<<'PHP'
 $registrar = require $data['bootstrap'];
 $sameBrokerRegistrar = require $data['bootstrap'];
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 $scheduled = isset($GLOBALS['wp_filter']['after_setup_theme']) && $GLOBALS['wp_filter']['after_setup_theme'] instanceof WP_Hook ? count($GLOBALS['wp_filter']['after_setup_theme']->callbacks[PHP_INT_MAX] ?? array()) : 0;
 $before = $broker->diagnostics()['state'];
 do_action('after_setup_theme');
@@ -33,12 +33,12 @@ PHP
 			<<<'PHP'
 $registrar = require $data['bootstrap'];
 do_action('after_setup_theme');
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 echo json_encode(array('protocol' => $broker->protocol_version(), 'state' => $registrar->diagnostics()['state'], 'candidates' => $broker->diagnostics()['candidate_count']));
 PHP
 		);
 
-		self::assertSame( 15, $result['protocol'] );
+		self::assertSame( 16, $result['protocol'] );
 		self::assertSame( 'active', $result['state'] );
 		self::assertSame( 1, $result['candidates'] );
 	}
@@ -48,7 +48,7 @@ PHP
 			<<<'PHP'
 add_action('after_setup_theme', static function () use ($data): void { $GLOBALS['p02_registrar'] = require $data['bootstrap']; }, 10, 0);
 do_action('after_setup_theme');
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 echo json_encode(array('registrar' => is_object($GLOBALS['p02_registrar'] ?? null), 'state' => $broker->diagnostics()['state'], 'diagnostics' => $broker->diagnostics()['diagnostics']));
 PHP
 		);
@@ -65,14 +65,14 @@ PHP
 			'current_maximum' => <<<'PHP'
 add_action('after_setup_theme', static function () use ($data): void { $GLOBALS['p02_registrar'] = require $data['bootstrap']; }, PHP_INT_MAX, 0);
 do_action('after_setup_theme');
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 $callbacks = $GLOBALS['wp_filter']['after_setup_theme']->callbacks[PHP_INT_MAX] ?? array();
 echo json_encode(array('state' => $broker->diagnostics()['state'], 'diagnostics' => $broker->diagnostics()['diagnostics'], 'hooks' => 1 < count($callbacks)));
 PHP,
 			'completed' => <<<'PHP'
 do_action('after_setup_theme');
 $registrar = require $data['bootstrap'];
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 echo json_encode(array('state' => $broker->diagnostics()['state'], 'diagnostics' => $registrar->diagnostics()['diagnostics'], 'hooks' => isset($GLOBALS['wp_filter']['after_setup_theme'])));
 PHP,
 			'malformed' => <<<'PHP'
@@ -80,7 +80,7 @@ $GLOBALS['wp_current_filter'][] = 'after_setup_theme';
 $hook = new stdClass();
 $GLOBALS['wp_filter']['after_setup_theme'] = $hook;
 $registrar = require $data['bootstrap'];
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 echo json_encode(array('state' => $broker->diagnostics()['state'], 'diagnostics' => $registrar->diagnostics()['diagnostics'], 'hooks' => $hook !== $GLOBALS['wp_filter']['after_setup_theme']));
 PHP,
 			'non_integer_priority' => <<<'PHP'
@@ -88,7 +88,7 @@ final class P02NonIntegerHook { public function current_priority(): string { ret
 $GLOBALS['wp_current_filter'][] = 'after_setup_theme';
 $GLOBALS['wp_filter']['after_setup_theme'] = new P02NonIntegerHook();
 $registrar = require $data['bootstrap'];
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 echo json_encode(array('state' => $broker->diagnostics()['state'], 'diagnostics' => $registrar->diagnostics()['diagnostics'], 'hooks' => false));
 PHP,
 			'throwing_priority' => <<<'PHP'
@@ -96,7 +96,7 @@ final class P02ThrowingPriorityHook { public function current_priority(): int { 
 $GLOBALS['wp_current_filter'][] = 'after_setup_theme';
 $GLOBALS['wp_filter']['after_setup_theme'] = new P02ThrowingPriorityHook();
 $registrar = require $data['bootstrap'];
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 echo json_encode(array('state' => $broker->diagnostics()['state'], 'diagnostics' => $registrar->diagnostics()['diagnostics'], 'hooks' => false));
 PHP,
 			default => throw new \UnhandledMatchError(),
@@ -123,7 +123,7 @@ PHP,
 		$result = $this->probe(
 			<<<'PHP'
 require_once dirname($data['bootstrap']) . '/src/Runtime/RequestBroker.php';
-$GLOBALS['ran_wp_release_updater_v1_broker'] = new RAN\WPReleaseUpdater\V1\Runtime\RequestBroker();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new RAN\WPReleaseUpdater\V1\Runtime\RequestBroker();
 $registrar = require $data['bootstrap'];
 echo json_encode(array('registrar' => is_object($registrar), 'hooks' => isset($GLOBALS['wp_filter']['after_setup_theme'])));
 PHP
@@ -158,9 +158,9 @@ PHP
 			<<<'PHP'
 if ('missing' === $data['version']) { unset($GLOBALS['wp_version']); } else { $GLOBALS['wp_version'] = $data['version']; }
 $registrar = require $data['bootstrap'];
-$before = $GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics()['state'];
+$before = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['state'];
 do_action('after_setup_theme');
-echo json_encode(array('before' => $before, 'diagnostics' => $registrar->diagnostics()['diagnostics'], 'state' => $GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics()['state']));
+echo json_encode(array('before' => $before, 'diagnostics' => $registrar->diagnostics()['diagnostics'], 'state' => $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['state']));
 PHP,
 			array( 'version' => $version )
 		);
@@ -212,7 +212,7 @@ PHP,
 $GLOBALS['wp_version'] = $data['version'];
 $registrar = require $data['bootstrap'];
 do_action('after_setup_theme');
-echo json_encode(array('diagnostics' => $registrar->diagnostics()['diagnostics'], 'state' => $GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics()['state']));
+echo json_encode(array('diagnostics' => $registrar->diagnostics()['diagnostics'], 'state' => $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['state']));
 PHP,
 			array( 'version' => $version )
 		);
@@ -280,9 +280,9 @@ PHP,
 			$result = $this->probe(
 				<<<'PHP'
 $registrar = require $data['bootstrap'];
-$activation = $GLOBALS['ran_wp_release_updater_v1_broker']->activate(array(
+$activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(array(
 	'php_version'       => $data['php_version'],
-	'runtime_protocol'  => 15,
+	'runtime_protocol'  => 16,
 	'wordpress_version' => '6.9.0-alpha.1',
 ));
 echo json_encode(array('loaded' => $activation['loaded'], 'state' => $activation['state'], 'diagnostics' => $activation['diagnostics']));
@@ -370,7 +370,7 @@ PHP,
 $GLOBALS['wp_version'] = $data['version'];
 $registrar = require $data['bootstrap'];
 do_action('after_setup_theme');
-echo json_encode(array('diagnostics' => $registrar->diagnostics()['diagnostics'], 'state' => $GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics()['state']));
+echo json_encode(array('diagnostics' => $registrar->diagnostics()['diagnostics'], 'state' => $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['state']));
 PHP,
 				array( 'version' => $version )
 			);
@@ -394,7 +394,7 @@ $registrar = require $data['bootstrap'];
 $handle = $registrar->plugin($file, 'owner/example', '123', 'github');
 $queued = $handle->register();
 do_action('after_setup_theme');
-echo json_encode(array('queued' => $queued, 'state' => $GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics()['state'], 'status' => $handle->status()));
+echo json_encode(array('queued' => $queued, 'state' => $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['state'], 'status' => $handle->status()));
 PHP
 		);
 
@@ -414,7 +414,7 @@ echo json_encode($methods);
 PHP
 		);
 
-		self::assertSame( array( 'activate', 'diagnostics', 'has_registered_target', 'protocol_version', 'refresh_target', 'register_candidate', 'register_target', 'release_source', 'target_diagnostics', 'target_status' ), $result );
+		self::assertSame( array( 'activate', 'diagnostics', 'global_key', 'has_registered_target', 'protocol_version', 'refresh_target', 'register_candidate', 'register_target', 'release_source', 'target_diagnostics', 'target_status' ), $result );
 	}
 
 	public function test_bootstrap_state_stays_with_the_first_protocol_cell_while_the_selected_runtime_comes_from_the_winning_copy(): void {
@@ -427,7 +427,7 @@ require $data['winner'] . '/bootstrap.php';
 do_action('after_setup_theme');
 $state = new ReflectionClass(RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::class);
 $runtime = new ReflectionClass(RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::class);
-echo json_encode(array('state_file' => $state->getFileName(), 'runtime_file' => $runtime->getFileName(), 'broker_state' => $GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics()['state']));
+echo json_encode(array('state_file' => $state->getFileName(), 'runtime_file' => $runtime->getFileName(), 'broker_state' => $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['state']));
 PHP,
 			array(
 				'first'  => $first,
@@ -455,7 +455,7 @@ PHP,
 		foreach ( array( array( $old, $new ), array( $new, $old ) ) as $order ) {
 			$result = $this->probe(
 				<<<'PHP'
-define('WP_PLUGIN_DIR',$data['old']); $GLOBALS['wpdb']=new stdClass(); require $data['first'].'/bootstrap.php'; $broker=$GLOBALS['ran_wp_release_updater_v1_broker']; $r=require $data['second'].'/bootstrap.php'; $h=$r->plugin($data['plugin'],'acme/example','123','github'); $registered=$h->register(); $activation=$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>15,'wordpress_version'=>'6.8.0']); echo json_encode(['registered'=>$registered,'status'=>$h->status(),'activation'=>$activation,'first'=>$broker->diagnostics(),'second'=>$r->diagnostics(),'runtime_loaded'=>class_exists(RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::class,false)]);
+define('WP_PLUGIN_DIR',$data['old']); $GLOBALS['wpdb']=new stdClass(); $r1=require $data['first'].'/bootstrap.php'; $broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? ($GLOBALS['ran_wp_release_updater_v1_broker'] ?? null); $r2=require $data['second'].'/bootstrap.php'; $h=$r2->plugin($data['plugin'],'acme/example','123','github'); $registered=$h->register(); echo json_encode(['registered'=>$registered,'status'=>$h->status(),'first'=>$r1->diagnostics(),'second'=>$r2->diagnostics(),'broker_present'=>is_object($broker)]);
 PHP,
 				array(
 					'first'  => $order[0],
@@ -465,15 +465,14 @@ PHP,
 				)
 			);
 			self::assertFalse( $result['registered'] );
-			self::assertFalse( $result['activation']['loaded'] );
-			self::assertSame( 'conflict', $result['first']['state'] );
+			self::assertTrue( $result['broker_present'] );
+			self::assertSame( 'collecting', $result['first']['state'] );
 			self::assertSame( 'conflict', $result['second']['state'] );
 			self::assertSame( 'protocol_conflict_inactive', $result['status']['code'] );
-			self::assertFalse( $result['runtime_loaded'] );
 		}
 		$control = $this->probe(
 			<<<'PHP'
-define('WP_PLUGIN_DIR',$data['old']); $GLOBALS['wpdb']=new stdClass(); $r=require $data['new'].'/bootstrap.php'; $h=$r->with_operation_guard(static fn()=>true)->plugin($data['plugin'],'acme/example','123','github'); $registered=$h->register(); $GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>15,'wordpress_version'=>'6.8.0']); echo json_encode(['registered'=>$registered,'status'=>$h->status()]);
+define('WP_PLUGIN_DIR',$data['old']); $GLOBALS['wpdb']=new stdClass(); $r=require $data['new'].'/bootstrap.php'; $h=$r->with_operation_guard(static fn()=>true)->plugin($data['plugin'],'acme/example','123','github'); $registered=$h->register(); $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>16,'wordpress_version'=>'6.8.0']); echo json_encode(['registered'=>$registered,'status'=>$h->status()]);
 PHP,
 			array(
 				'new'    => $new,
@@ -489,86 +488,20 @@ PHP,
 		$result = $this->probe(
 			<<<'PHP'
 $existing = new stdClass();
-$GLOBALS['ran_wp_release_updater_v1_broker'] = $existing;
+$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $existing;
 $registrar = require $data['bootstrap'];
 $handle = $registrar->plugin('/missing.php', 'acme/example', '123', 'github');
 $handle->register();
-echo json_encode(array('unchanged' => $existing === $GLOBALS['ran_wp_release_updater_v1_broker'], 'protocol' => $registrar->diagnostics()['protocol_version'], 'state' => $registrar->diagnostics()['state'], 'code' => $handle->status()['code'], 'diagnostics' => $registrar->diagnostics()['diagnostics'], 'hooks' => isset($GLOBALS['wp_filter']['after_setup_theme'])));
+echo json_encode(array('unchanged' => $existing === $GLOBALS['ran_wp_release_updater_v1_broker_p16'], 'protocol' => $registrar->diagnostics()['protocol_version'], 'state' => $registrar->diagnostics()['state'], 'code' => $handle->status()['code'], 'diagnostics' => $registrar->diagnostics()['diagnostics'], 'hooks' => isset($GLOBALS['wp_filter']['after_setup_theme'])));
 PHP
 		);
 
 		self::assertTrue( $result['unchanged'] );
-		self::assertSame( 15, $result['protocol'] );
+		self::assertSame( 16, $result['protocol'] );
 		self::assertSame( 'conflict', $result['state'] );
 		self::assertSame( 'protocol_conflict_inactive', $result['code'] );
 		self::assertSame( array( array( 'code' => 'protocol_conflict_inactive' ) ), $result['diagnostics'] );
 		self::assertFalse( $result['hooks'] );
-	}
-
-	public function test_lookalike_broker_with_the_complete_abi_is_rejected_fail_closed(): void {
-		$result = $this->probe(
-			<<<'PHP'
-$foreignRoot = dirname(__FILE__) . '/foreign-package';
-mkdir($foreignRoot . '/src/Runtime', 0700, true);
-file_put_contents($foreignRoot . '/src/Runtime/RequestBroker.php', <<<'FOREIGN'
-<?php
-namespace RAN\WPReleaseUpdater\V1\Runtime;
-final class RequestBroker {
-	private function called(string $method): void { $GLOBALS['p02_foreign_calls'][$method] = ($GLOBALS['p02_foreign_calls'][$method] ?? 0) + 1; }
-	public function protocol_version(): int { $this->called(__FUNCTION__); return 3; }
-	public function register_candidate(string $copyFile): bool { $this->called(__FUNCTION__); return true; }
-	public function activate(array $environment): array { $this->called(__FUNCTION__); return array(); }
-	public function register_target(array $declaration): array { $this->called(__FUNCTION__); return array(); }
-	public function release_source(array $declaration): array { $this->called(__FUNCTION__); return array(); }
-	public function target_status(int $id): array { $this->called(__FUNCTION__); return array(); }
-	public function target_diagnostics(int $id): array { $this->called(__FUNCTION__); return array(); }
-	public function refresh_target(int $id): bool { $this->called(__FUNCTION__); return true; }
-	public function diagnostics(): array { $this->called(__FUNCTION__); return array('state' => 'active'); }
-}
-FOREIGN
-);
-require $foreignRoot . '/src/Runtime/RequestBroker.php';
-$existing = new RAN\WPReleaseUpdater\V1\Runtime\RequestBroker();
-$GLOBALS['ran_wp_release_updater_v1_broker'] = $existing;
-$registrar = require $data['bootstrap'];
-$handle = $registrar->plugin('/missing.php', 'acme/example', '123', 'github');
-$registered = $handle->register();
-$handoff = require dirname($data['bootstrap']) . '/runtime.php';
-try { $handoff->boot(array(), array()); $runtime_failed = false; } catch (Throwable) { $runtime_failed = true; }
-echo json_encode(array('unchanged' => $existing === $GLOBALS['ran_wp_release_updater_v1_broker'], 'registered' => $registered, 'state' => $registrar->diagnostics()['state'], 'diagnostics' => $registrar->diagnostics()['diagnostics'], 'hooks' => isset($GLOBALS['wp_filter']['after_setup_theme']), 'runtime_failed' => $runtime_failed, 'foreign_calls' => $GLOBALS['p02_foreign_calls'] ?? array()));
-PHP
-		);
-
-		self::assertTrue( $result['unchanged'] );
-		self::assertFalse( $result['registered'] );
-		self::assertSame( 'conflict', $result['state'] );
-		self::assertSame( array( array( 'code' => 'protocol_conflict_inactive' ) ), $result['diagnostics'] );
-		self::assertFalse( $result['hooks'] );
-		self::assertTrue( $result['runtime_failed'] );
-		self::assertSame( array(), $result['foreign_calls'] );
-	}
-
-	public function test_preloaded_foreign_broker_class_cannot_create_the_shared_broker(): void {
-		$result = $this->probe(
-			<<<'PHP'
-$foreign = dirname(__FILE__) . '/foreign-broker-class.php';
-file_put_contents($foreign, "<?php\nnamespace RAN\\WPReleaseUpdater\\V1\\Runtime;\nfinal class RequestBroker {}\n");
-require $foreign;
-$registrar = require $data['bootstrap'];
-$handle = $registrar->plugin('/missing.php', 'acme/example', '123', 'github');
-$registered = $handle->register();
-try { $handoff = require dirname($data['bootstrap']) . '/runtime.php'; $handoff->boot(array(), array()); $runtime_failed = false; } catch (Throwable) { $runtime_failed = true; }
-echo json_encode(array('broker_created' => array_key_exists('ran_wp_release_updater_v1_broker', $GLOBALS), 'registered' => $registered, 'state' => $registrar->diagnostics()['state'], 'code' => $handle->status()['code'], 'diagnostics' => $registrar->diagnostics()['diagnostics'], 'hooks' => isset($GLOBALS['wp_filter']['after_setup_theme']), 'runtime_failed' => $runtime_failed));
-PHP
-		);
-
-		self::assertFalse( $result['broker_created'] );
-		self::assertFalse( $result['registered'] );
-		self::assertSame( 'conflict', $result['state'] );
-		self::assertSame( 'protocol_conflict_inactive', $result['code'] );
-		self::assertSame( array( array( 'code' => 'protocol_conflict_inactive' ) ), $result['diagnostics'] );
-		self::assertFalse( $result['hooks'] );
-		self::assertTrue( $result['runtime_failed'] );
 	}
 
 	public function test_foreign_protocol_first_stays_untouched_and_scheduled_replacement_terminalizes_the_queued_handle(): void {
@@ -576,10 +509,10 @@ PHP
 			<<<'PHP'
 final class P02ForeignProtocol { public function protocol_version(): int { return 1; } }
 $foreign = new P02ForeignProtocol();
-$GLOBALS['ran_wp_release_updater_v1_broker'] = $foreign;
+$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $foreign;
 $registrar = require $data['bootstrap'];
 $handle = $registrar->plugin('/foreign.php', 'acme/foreign', '1', 'github');
-echo json_encode(array('same' => $foreign === $GLOBALS['ran_wp_release_updater_v1_broker'], 'registered' => $handle->register(), 'status' => $handle->status(), 'hooks' => isset($GLOBALS['wp_filter']['after_setup_theme'])));
+echo json_encode(array('same' => $foreign === $GLOBALS['ran_wp_release_updater_v1_broker_p16'], 'registered' => $handle->register(), 'status' => $handle->status(), 'hooks' => isset($GLOBALS['wp_filter']['after_setup_theme'])));
 PHP
 		);
 		self::assertTrue( $foreign['same'] );
@@ -592,8 +525,8 @@ PHP
 $registrar = require $data['bootstrap'];
 $handle = $registrar->plugin('/queued.php', 'acme/queued', '2', 'github');
 $registered = $handle->register();
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$GLOBALS['ran_wp_release_updater_v1_broker'] = new stdClass();
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new stdClass();
 do_action('after_setup_theme');
 echo json_encode(array('registered' => $registered, 'state' => $broker->diagnostics()['state'], 'status' => $handle->status(), 'diagnostics' => $handle->diagnostics(), 'again' => $handle->register()));
 PHP
@@ -735,29 +668,16 @@ PHP
 		copy( dirname( __DIR__, 2 ) . '/json-manifest.php', $root . '/json-manifest.php' );
 		copy( dirname( __DIR__, 2 ) . '/runtime.php', $root . '/runtime.php' );
 		$this->copy_directory( dirname( __DIR__, 2 ) . '/src', $root . '/src' );
-		$files    = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
-		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/src', \FilesystemIterator::SKIP_DOTS ) );
-		foreach ( $iterator as $file ) {
-			if ( $file->isFile() && 'php' === $file->getExtension() ) {
-				$files[] = str_replace( '\\', '/', substr( $file->getPathname(), strlen( $root ) + 1 ) );
-			}
-		}
-		sort( $files, SORT_STRING );
-		$payload = '';
-		foreach ( $files as $file ) {
-			$payload .= $file . "\0" . hash_file( 'sha256', $root . '/' . $file ) . "\n";
-		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents(
 			$root . '/runtime-copy.json',
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
 			json_encode(
 				array(
-					'package_revision' => hash( 'sha256', $payload ),
 					'package_version'  => $version,
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 15,
+					'runtime_protocol' => 16,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR

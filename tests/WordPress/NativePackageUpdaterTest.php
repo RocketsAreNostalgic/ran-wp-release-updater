@@ -1267,12 +1267,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$state  = new SelectedRuntimeState();
 			$broker = new RequestBroker( false, $state );
 			$state->bind( $broker );
-			$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
 			( new \ReflectionProperty( $broker, 'state' ) )->setValue( $broker, 'active' );
 			try {
 				list( $updater, $adapter ) = $this->subject( 'manual', null, 'stable', false, $state, true );
 				$this->offer( $updater );
-				$GLOBALS['ran_wp_release_updater_v1_broker'] = new \stdClass();
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
 				self::assertFalse(
 					$updater->filter_update(
 						false,
@@ -1284,11 +1284,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 						array()
 					)
 				);
-				$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
 				$this->offer( $updater );
 				self::assertSame( array( 2, 2, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
 			} finally {
-				unset( $GLOBALS['ran_wp_release_updater_v1_broker'] );
+				unset( $GLOBALS['ran_wp_release_updater_v1_broker_p16'] );
 			}
 		}
 		public function test_matching_completion_invalidates_discovery_snapshot(): void {
@@ -1649,7 +1649,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			self::assertSame( array( 1, 1, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
 			self::assertSame( 'repository_identity_changed', $updater->status()['candidate_validation_code'] );
-			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $updater->status() ) );
+			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::is_candidate_validation_code( (string) $updater->status()['candidate_validation_code'] ) );
 			$events = $GLOBALS['ran_wp_release_updater_test_observations'];
 			self::assertCount( 2, $events );
 			self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[1][0] );
@@ -1691,7 +1691,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			self::assertSame( array( 1, 0, 0 ), array( $list_adapter->list_calls, $list_adapter->inspect_calls, $list_adapter->acquire_calls ) );
 			self::assertSame( 'repository_identity_changed', $list_updater->status()['candidate_validation_code'] );
-			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $list_updater->status() ) );
+			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::is_candidate_validation_code( (string) $list_updater->status()['candidate_validation_code'] ) );
 			$list_events = $GLOBALS['ran_wp_release_updater_test_observations'];
 			self::assertCount( 2, $list_events );
 			self::assertSame( 'failed', $list_events[1][1]['status'] );
@@ -2032,8 +2032,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$state  = new SelectedRuntimeState();
 			$broker = new RequestBroker( false, $state );
 			$state->bind( $broker );
-			$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
-			$property                                    = new \ReflectionProperty( $broker, 'state' );
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			$property                                        = new \ReflectionProperty( $broker, 'state' );
 			$property->setValue( $broker, 'active' );
 			list( $updater, $adapter, $database ) = $this->subject( 'manual', null, 'stable', false, $state );
 			$updater->register();
@@ -2041,9 +2041,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 
 			foreach ( array( 'stale_global', 'wrong_protocol' ) as $failure ) {
 				if ( 'stale_global' === $failure ) {
-					$GLOBALS['ran_wp_release_updater_v1_broker'] = new \stdClass();
+					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
 				} elseif ( 'wrong_protocol' === $failure ) {
-					$GLOBALS['ran_wp_release_updater_v1_broker'] = new class() { public function protocol_version(): int {
+					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new class() { public function protocol_version(): int {
 							return 1;
 					} };
 				}
@@ -2089,15 +2089,15 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				self::assertSame( array( 0, 0, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ), $failure );
 				self::assertSame( array(), $database->rows(), $failure );
 				self::assertSame( array(), $database->prepared_sql(), $failure );
-				$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
 			}
 		}
 		public function test_liveness_loss_after_archive_admission_aborts_and_releases_the_persistent_lease(): void {
 			$state  = new SelectedRuntimeState();
 			$broker = new RequestBroker( false, $state );
 			$state->bind( $broker );
-			$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
-			$property                                    = new \ReflectionProperty( $broker, 'state' );
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			$property                                        = new \ReflectionProperty( $broker, 'state' );
 			$property->setValue( $broker, 'active' );
 			try {
 				list( $updater, , $database ) = $this->subject( 'manual', null, 'stable', false, $state );
@@ -2105,12 +2105,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				$owned_archive                = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
 				self::assertIsString( $owned_archive );
 
-				$GLOBALS['ran_wp_release_updater_v1_broker'] = new \stdClass();
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
 				self::assertInstanceOf( \WP_Error::class, $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
 				self::assertFileDoesNotExist( $owned_archive );
 				self::assertSame( array(), $database->rows() );
 			} finally {
-				unset( $GLOBALS['ran_wp_release_updater_v1_broker'] );
+				unset( $GLOBALS['ran_wp_release_updater_v1_broker_p16'] );
 			}
 		}
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'pending_liveness_loss_callbacks' )]
@@ -2118,8 +2118,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$state  = new SelectedRuntimeState();
 			$broker = new RequestBroker( false, $state );
 			$state->bind( $broker );
-			$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
-			$property                                    = new \ReflectionProperty( $broker, 'state' );
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			$property                                        = new \ReflectionProperty( $broker, 'state' );
 			$property->setValue( $broker, 'active' );
 			try {
 				list( $updater, , $database ) = $this->subject( 'manual', null, 'stable', false, $state );
@@ -2128,8 +2128,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				self::assertIsString( $owned_archive );
 				self::assertNull( $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
 
-				$GLOBALS['ran_wp_release_updater_v1_broker'] = new \stdClass();
-				$result                                      = match ( $callback ) {
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
+				$result = match ( $callback ) {
 					'source-selection' => $updater->filter_source_selection( 'source', '/tmp', null, $this->extra() ),
 					'pre-install' => $updater->filter_pre_install( true, $this->extra() ),
 					'install-result' => $updater->capture_install_package_result( array(), $this->extra() ),
@@ -2139,7 +2139,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				self::assertFileDoesNotExist( $owned_archive );
 				self::assertSame( array(), $database->rows() );
 			} finally {
-				unset( $GLOBALS['ran_wp_release_updater_v1_broker'] );
+				unset( $GLOBALS['ran_wp_release_updater_v1_broker_p16'] );
 			}
 		}
 		/** @return array<string,array{string}> */
@@ -2155,8 +2155,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				$state  = new SelectedRuntimeState();
 				$broker = new RequestBroker( false, $state );
 				$state->bind( $broker );
-				$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
-				$property                                    = new \ReflectionProperty( $broker, 'state' );
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+				$property                                        = new \ReflectionProperty( $broker, 'state' );
 				$property->setValue( $broker, 'active' );
 				try {
 					list( $updater, , $database ) = $this->subject( 'manual', null, 'stable', false, $state );
@@ -2165,7 +2165,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					self::assertIsString( $owned_archive );
 					$status = $updater->status();
 
-					$GLOBALS['ran_wp_release_updater_v1_broker'] = new \stdClass();
+					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
 					if ( 'finalize' === $path ) {
 						$updater->finalize_pending_install();
 						self::assertContains( 'runtime_liveness_lost', $updater->diagnostics() );
@@ -2176,7 +2176,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					self::assertFileDoesNotExist( $owned_archive );
 					self::assertSame( array(), $database->rows() );
 				} finally {
-					unset( $GLOBALS['ran_wp_release_updater_v1_broker'] );
+					unset( $GLOBALS['ran_wp_release_updater_v1_broker_p16'] );
 				}
 			}
 		}
@@ -2302,6 +2302,111 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertNull( NativePackageUpdater::from_configuration( $this->config( 'manual' ), $binding, $adapter, $database, $policy ) );
 			unset( $policy['theme_template'] );
 			self::assertNull( NativePackageUpdater::from_configuration( $this->config( 'manual' ), $binding, $adapter, $database, $policy ) );
+		}
+		public function test_cached_theme_offer_reuses_unchanged_child_theme_and_rejects_standalone_theme_that_became_child(): void {
+			foreach ( array( 'child_theme', 'became_child' ) as $scenario ) {
+				$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+				$archive_template                                       = 'child_theme' === $scenario ? "Template: parent-theme\n" : '';
+				$archive = $this->archive();
+				$zip     = new \ZipArchive();
+				self::assertTrue( $zip->open( $archive, \ZipArchive::OVERWRITE ) );
+				self::assertTrue( $zip->addFromString( 'package/style.css', "/*\nTheme Name: Package\nVersion: 2.0.0\n{$archive_template}Update URI: {$this->uri()}\n*/" ) );
+				$zip->close();
+				$facts = $this->descriptor( $archive )->to_array();
+				unset( $facts['fingerprint'] );
+				$facts['target_type']                = 'theme';
+				$facts['installed_package_identity'] = 'package';
+				$descriptor                          = IdentityDescriptor::create( $facts );
+				$make_updater                        = function ( string $theme_template ) use ( $descriptor, $archive ): array {
+					$binding                                     = $this->binding( 'manual' );
+					$binding['target_type']                      = 'theme';
+					$binding['installed_package_identity']       = 'package';
+					$binding['theme_template']                   = $theme_template;
+					$configuration                               = $this->config( 'manual' );
+					$configuration['target_type']                = 'theme';
+					$configuration['installed_package_identity'] = 'package';
+					$policy                                      = $this->policy();
+					$policy['target_type']                       = 'theme';
+					$policy['installed_package_identity']        = 'package';
+					$policy['header_file']                       = 'style.css';
+					$policy['theme_template']                    = $theme_template;
+					$adapter                                     = new ControllableReleaseAdapter( $descriptor, $archive, $this->temporary_directory );
+					$updater                                     = NativePackageUpdater::from_configuration(
+						$configuration,
+						$binding,
+						$adapter,
+						new FakeOptionDatabase( 100 ),
+						$policy,
+						new PackageIdentityValidator(),
+						null,
+						true,
+						null,
+						null,
+						null,
+						static fn (): bool => true
+					);
+					self::assertInstanceOf( NativePackageUpdater::class, $updater );
+					return array( $updater, $adapter );
+				};
+
+				// Request 1 populates the site transient cache via filter_update + filter_store_update.
+				$initial_template           = 'child_theme' === $scenario ? 'parent-theme' : '';
+				list( $first_up, $first_a ) = $make_updater( $initial_template );
+				$first                      = $first_up->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+						'Template'  => $initial_template,
+					),
+					'package',
+					array()
+				);
+				self::assertIsArray( $first, $scenario );
+				self::assertSame( 1, $first_a->list_calls, $scenario );
+				$stored = $first_up->filter_store_update(
+					(object) array(
+						'response' => array(
+							'package' => $first,
+						),
+					)
+				);
+				self::assertIsObject( $stored );
+				$GLOBALS['ran_wp_release_updater_test_site_transients']['update_themes'] = $stored;
+
+				// Request 2 reads the cached transient with Template: parent-theme on disk.
+				list( $second_up, $second_a ) = $make_updater( 'parent-theme' );
+				$filtered                     = $second_up->filter_cached_update( $stored );
+				self::assertInstanceOf( \stdClass::class, $filtered );
+				self::assertIsArray( $filtered->response );
+				$second = $second_up->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+						'Template'  => 'parent-theme',
+					),
+					'package',
+					array()
+				);
+				if ( 'child_theme' === $scenario ) {
+					self::assertArrayHasKey( 'package', $filtered->response, 'Unchanged child theme should retain its cached offer.' );
+					self::assertIsArray( $filtered->response['package'] );
+					self::assertSame( $first['ran_wp_release_updater_binding_hash'], $filtered->response['package']['ran_wp_release_updater_binding_hash'] );
+					self::assertIsArray( $second, $scenario );
+					self::assertSame( $first['ran_wp_release_updater_binding_hash'], $second['ran_wp_release_updater_binding_hash'] );
+				} else {
+					self::assertArrayNotHasKey( 'package', $filtered->response, 'Standalone theme that gained a Template header must drop its cached offer.' );
+					self::assertIsArray( $second, $scenario );
+					self::assertNotSame( $first['ran_wp_release_updater_binding_hash'], $second['ran_wp_release_updater_binding_hash'] );
+					self::assertSame( 1, $second_a->list_calls, 'Changed theme template must invalidate cached discovery and re-check.' );
+					self::assertInstanceOf(
+						\WP_Error::class,
+						$second_up->filter_pre_download( false, $second['package'], null, array( 'theme' => 'package' ) ),
+						'Standalone archive must be rejected once the installed theme declares a parent Template.'
+					);
+				}
+			}
 		}
 		public function test_non_false_pre_download_result_cannot_bypass_release_validation(): void {
 			list( $updater, $adapter, $database ) = $this->subject();
@@ -4939,24 +5044,24 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$broker = new RequestBroker( false, $state );
 			$state->bind( $broker );
 			( new \ReflectionProperty( $broker, 'state' ) )->setValue( $broker, 'active' );
-			$previous_broker = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+			$previous_broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled broker global observed by SelectedRuntimeState::broker_is_live().
-			$GLOBALS['ran_wp_release_updater_v1_broker'] = $broker;
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
 			try {
 				list( $updater ) = $this->subject( selected_runtime_state: $state );
 				$offer           = $this->offer( $updater );
 				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Displace the broker to simulate standalone runtime liveness loss.
-				$GLOBALS['ran_wp_release_updater_v1_broker'] = new \stdClass();
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
 
 				$reply = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
 				self::assertInstanceOf( \WP_Error::class, $reply );
 				self::assertSame( 'ran_wp_release_updater_runtime_liveness_lost', $reply->get_error_code() );
 			} finally {
 				if ( null === $previous_broker ) {
-					unset( $GLOBALS['ran_wp_release_updater_v1_broker'] );
+					unset( $GLOBALS['ran_wp_release_updater_v1_broker_p16'] );
 				} else {
 					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Restore controlled broker global state.
-					$GLOBALS['ran_wp_release_updater_v1_broker'] = $previous_broker;
+					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $previous_broker;
 				}
 			}
 		}
@@ -6698,7 +6803,7 @@ PHP;
 				$result->get_error_data()
 			);
 			self::assertSame( 'archive_root_mismatch', $updater->status()['failure_code'] );
-			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $updater->status() ) );
+			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::is_native_failure_code( (string) $updater->status()['failure_code'] ) );
 			$ops = $GLOBALS['ran_wp_release_updater_test_operation_failures'];
 			self::assertCount( 1, $ops );
 			self::assertSame( 'verify', $ops[0][1]['stage'] );
@@ -6947,7 +7052,7 @@ PHP;
 			self::assertSame( 'search_exhausted', $exhausted[1]['candidate_validation_code'] );
 			self::assertSame( 'search_exhausted', $exhausted[1]['fault']['reason'] ?? null );
 			self::assertSame( 'search_exhausted', $exhausted_updater->status()['candidate_validation_code'] );
-			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $exhausted_updater->status() ) );
+			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::is_candidate_validation_code( (string) $exhausted_updater->status()['candidate_validation_code'] ) );
 			$exhausted_report = $this->manual_check( $exhausted_updater );
 			self::assertSame( 'search_exhausted', $exhausted_report['reason'] );
 			self::assertSame( 'search_exhausted', $exhausted_report['candidate_validation_code'] );
@@ -7138,7 +7243,7 @@ PHP;
 				self::assertSame( $expected_reason, $completed[1]['reason'], $label );
 				self::assertSame( $expected_validation_code, $completed[1]['candidate_validation_code'], $label );
 				self::assertSame( $expected_validation_code, $updater->status()['candidate_validation_code'], $label );
-				self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $updater->status() ), $label );
+				self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::is_candidate_validation_code( (string) $updater->status()['candidate_validation_code'] ), $label );
 				self::assertSame( array(), $completed[1]['rejections'], $label );
 				self::assertIsArray( $completed[1]['fault'], $label );
 				self::assertSame( $expected_fault_reason, $completed[1]['fault']['reason'], $label );

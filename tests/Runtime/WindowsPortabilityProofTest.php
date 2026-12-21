@@ -159,11 +159,10 @@ final class WindowsPortabilityProofTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
 			json_encode(
 				array(
-					'package_revision' => $this->identity( $root ),
 					'package_version'  => $checked_in['package_version'],
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 15,
+					'runtime_protocol' => 16,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR
@@ -173,22 +172,6 @@ final class WindowsPortabilityProofTest extends TestCase {
 		return $root;
 	}
 
-	private function identity( string $root ): string {
-		$files    = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
-		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . DIRECTORY_SEPARATOR . 'src', \FilesystemIterator::SKIP_DOTS ) );
-		foreach ( $iterator as $file ) {
-			if ( $file->isFile() && 'php' === $file->getExtension() ) {
-				$files[] = str_replace( '\\', '/', substr( $file->getPathname(), strlen( $root ) + 1 ) );
-			}
-		}
-		sort( $files, SORT_STRING );
-		$payload = '';
-		foreach ( $files as $file ) {
-			$payload .= $file . "\0" . hash_file( 'sha256', $root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $file ) ) . "\n";
-		}
-
-		return hash( 'sha256', $payload );
-	}
 
 	private function copy_directory( string $source, string $destination ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
@@ -224,8 +207,8 @@ $GLOBALS['wpdb'] = new stdClass();
 $GLOBALS['wp_theme_directories'] = array($data['themes']);
 $GLOBALS['wp_version'] = '6.8.0';
 $registrar = require $data['package'] . '/bootstrap.php';
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0'));
 $plugin = $registrar->plugin($data['plugin'], 'acme/example-plugin', '123456789', 'github');
 $theme = $registrar->theme($data['theme'], 'acme/example-theme', '987654321', 'github');
 $plugin->register();

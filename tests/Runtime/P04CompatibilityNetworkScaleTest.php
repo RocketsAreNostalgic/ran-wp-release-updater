@@ -37,8 +37,8 @@ $first = $registrars[0]->plugin($data['plugin'], 'acme/compatible', '123456789',
 $second = $registrars[1]->plugin($data['plugin'], 'acme/compatible', '123456789', 'github');
 $first->register();
 $second->register();
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '7.0.4'));
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '7.0.4'));
 $selected = (new ReflectionProperty($broker, 'selected_root'))->getValue($broker);
 foreach ($GLOBALS['p04_hooks'] as $entry) {
 	if ('update_plugins_github.com' === $entry['hook']) {
@@ -85,8 +85,8 @@ $main->register();
 $GLOBALS['p04_blog'] = 23;
 $subsite = $registrar->plugin($data['plugin'], 'acme/network', '123456789', 'github');
 $subsite->register();
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '7.0.4'));
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '7.0.4'));
 $mainStatus = $main->status();
 $subsiteStatus = $subsite->status();
 echo json_encode(array(
@@ -137,15 +137,15 @@ foreach ($data['targets'] as $target) {
 	);
 }
 foreach ($handles as $handle) { $handle->register(); }
-$activation = $GLOBALS['ran_wp_release_updater_v1_broker']->activate(array(
-	'php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '7.0.4',
+$activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(array(
+	'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '7.0.4',
 ));
 $statuses = array_map(static fn(object $handle): array => $handle->status(), $handles);
 echo json_encode(array(
 	'elapsed_ns' => hrtime(true) - $started,
 	'peak_memory_delta_bytes' => memory_get_peak_usage(true) - $memory,
 	'hooks' => count($GLOBALS['p04_hooks']),
-	'logical' => $GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics()['logical_target_count'],
+	'logical' => $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['logical_target_count'],
 	'credentials' => $calls, 'http_requests' => 0, 'response_bytes' => 0,
 	'archive_acquisitions' => 0, 'activation' => $activation['code'],
 	'statuses' => array_column($statuses, 'code'),
@@ -238,11 +238,10 @@ PHP,
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
 			json_encode(
 				array(
-					'package_revision' => $this->identity( $copy ),
 					'package_version'  => '0.1.0-beta.99',
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 15,
+					'runtime_protocol' => 16,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR
@@ -270,20 +269,5 @@ PHP,
 		exec( escapeshellarg( PHP_BINARY ) . ' -n -d sys_temp_dir=' . escapeshellarg( $this->root ) . ' ' . escapeshellarg( $file ), $output, $status );
 		self::assertSame( 0, $status, implode( "\n", $output ) );
 		return json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
-	}
-
-	private function identity( string $root ): string {
-		$files = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
-		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root . '/src', FilesystemIterator::SKIP_DOTS ) ) as $file ) {
-			if ( $file->isFile() && 'php' === $file->getExtension() ) {
-				$files[] = str_replace( '\\', '/', substr( $file->getPathname(), strlen( $root ) + 1 ) );
-			}
-		}
-		sort( $files, SORT_STRING );
-		$payload = '';
-		foreach ( $files as $file ) {
-			$payload .= $file . "\0" . hash_file( 'sha256', $root . '/' . $file ) . "\n";
-		}
-		return hash( 'sha256', $payload );
 	}
 }

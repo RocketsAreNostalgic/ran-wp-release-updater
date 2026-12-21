@@ -27,10 +27,10 @@ require_once $expected_source_root . '/bootstrap.php';
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the copied runtime manifest as exact test evidence.
 $ran_wp_release_updater_test_runtime_manifest = json_decode( (string) file_get_contents( $expected_source_root . '/runtime-copy.json' ), true, 64, JSON_THROW_ON_ERROR );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$activation = $GLOBALS['ran_wp_release_updater_v1_broker']->activate(
+$activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(
 	array(
 		'php_version'       => PHP_VERSION,
-		'runtime_protocol'  => 15,
+		'runtime_protocol'  => 16,
 		'wordpress_version' => $GLOBALS['wp_version'],
 	)
 );
@@ -322,7 +322,7 @@ add_action(
 			);
 		$evidence                           = array(
 			'pass'                => $pass,
-			'candidate_revision'  => $ran_wp_release_updater_test_runtime_manifest['package_revision'] ?? null,
+			'candidate_version'   => $ran_wp_release_updater_test_runtime_manifest['package_version'] ?? null,
 			'native_origin'       => $ran_wp_release_updater_test_origin,
 			'type'                => $type,
 			'mode'                => $mode,

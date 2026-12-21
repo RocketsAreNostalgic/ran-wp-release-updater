@@ -156,8 +156,9 @@ exact-candidate Quality dispatch; do not duplicate those controls locally.
 
 Ordinary Quality owns the runtime-copy product contract:
 `runtime-copy.json.package_version` must match the Release Please manifest and
-remain managed through its `extra-files` adapter, while `package_revision` must
-match the exact content identity of `bootstrap.php`, `runtime.php`, and
-production PHP under `src/`. Preserve the existing runtime-copy provenance and
-fail-closed tests. Do not recreate a generic version engine, release classifier,
-local publisher, lifecycle-label reconciliation, or historical recovery system.
+remain managed through its `extra-files` adapter, and `runtime-copy.json` must
+preserve the protocol-16 manifest keys (`package_version`, `php_floor`,
+`runtime_file`, `runtime_protocol`, `wordpress_floor`). Preserve the existing
+fail-closed runtime selection and coexistence tests. Do not recreate a generic
+version engine, release classifier, local publisher, lifecycle-label
+reconciliation, or historical recovery system.

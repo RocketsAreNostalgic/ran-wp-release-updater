@@ -274,7 +274,7 @@ ran_wp_release_updater_test_rs_assert(
 	'Release source registered native hooks.'
 );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$broker_facts = $GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics();
+$broker_facts = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics();
 ran_wp_release_updater_test_rs_assert( 0 === $broker_facts['submission_count'] && 0 === $broker_facts['logical_target_count'], 'Release source bound a native target.' );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $before = $source->list();
@@ -426,7 +426,7 @@ try {
 			$artifact->inspect(
 				static function ( string $path ) use ( $provisional, $acquisition ): void {
 					ran_wp_release_updater_test_rs_copy_verified( $path, $provisional, $acquisition['value']['inspection'] );
-					$GLOBALS['ran_wp_release_updater_v1_broker'] = new stdClass();
+					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new stdClass();
 				}
 			);
 			throw new RuntimeException( 'Expected liveness loss.' );

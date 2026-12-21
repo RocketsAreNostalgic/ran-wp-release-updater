@@ -77,7 +77,7 @@ final class CanonicalUpdateUriRegistrationBoundaryTest extends TestCase {
 				'detail' => $detail,
 			);
 		};
-		$guarded_broker = new RequestBroker( false, null, false, $emit );
+		$guarded_broker = new RequestBroker( false, null, $emit );
 		$refused        = $guarded_broker->release_source( $release_501 );
 		self::assertFalse( $refused['accepted'] );
 		self::assertSame( 'invalid_configuration', $refused['code'] );

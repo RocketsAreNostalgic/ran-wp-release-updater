@@ -120,8 +120,8 @@ $handle = 'plugin' === $data['type']
 	? $registrar->plugin($data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual', $resolver)
 	: $registrar->theme($data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual', $resolver);
 $handle->register();
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
-$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 15, 'wordpress_version' => '6.8.0'));
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0'));
 $handoff = (new ReflectionProperty($broker, 'handoff'))->getValue($broker);
 $targets = (new ReflectionProperty($handoff, 'targets'))->getValue($handoff);
 $conciseHandle = array_values($targets)[0]['handle'];
@@ -246,7 +246,7 @@ $providerCallsBeforeStatus = array($adapter->listCalls, $adapter->inspectCalls, 
 $publicStatus = $handle->status();
 $providerCallsAfterStatus = array($adapter->listCalls, $adapter->inspectCalls, $adapter->acquireCalls);
 if ($data['invalidate']) {
-	$GLOBALS['ran_wp_release_updater_v1_broker'] = new stdClass();
+	$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new stdClass();
 	echo json_encode(array('public_status' => $publicStatus, 'invalidated_status' => $handle->status()), JSON_THROW_ON_ERROR);
 	return;
 }
@@ -335,11 +335,10 @@ PHP;
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
 			json_encode(
 				array(
-					'package_revision' => hash( 'sha256', $payload ),
 					'package_version'  => '0.1.0-beta.3',
 					'php_floor'        => '8.2.0',
 					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 15,
+					'runtime_protocol' => 16,
 					'wordpress_floor'  => '6.5.0',
 				),
 				JSON_THROW_ON_ERROR

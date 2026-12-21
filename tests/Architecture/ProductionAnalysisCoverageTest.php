@@ -341,7 +341,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			array( 'bootstrap.php', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', 'parse_url( "https://example.test/" );' ),
 			array( 'src/WordPress/WordPressUpdaterLock.php', 'WordPress.DB.PreparedSQL.NotPrepared', '$wpdb->query( $unprepared_sql );' ),
 			array( 'src/WordPress/UpdateTransientMetadataCache.php', 'WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode', 'base64_encode( "unrelated" );' ),
-			array( 'src/Runtime/RuntimeCopySelector.php', 'WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents', 'file_get_contents( "/tmp/unrelated" );' ),
+			array( 'src/Runtime/RequestBroker.php', 'WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents', 'file_get_contents( "/tmp/unrelated" );' ),
 		) as list( $path, $diagnostic, $probe ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the actual narrowed annotation without executing fixture code.
 			$source = file_get_contents( dirname( __DIR__, 2 ) . '/' . $path );

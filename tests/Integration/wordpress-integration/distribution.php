@@ -44,7 +44,7 @@ $plugin = $GLOBALS['ran_updater_plugin_handle'] ?? null;
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $theme = $GLOBALS['ran_updater_theme_handle'] ?? null;
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$broker = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
 if ( ! is_object( $plugin ) || ! is_callable( array( $plugin, 'status' ) ) || ! is_object( $theme ) || ! is_callable( array( $theme, 'status' ) ) || ! is_object( $broker ) || ! is_callable( array( $broker, 'diagnostics' ) ) ) {
 	throw new RuntimeException( 'Installed consumer boot did not expose public handles.' );
 }
@@ -112,7 +112,7 @@ $proof = array(
 		&& ran_wp_release_updater_test_archive_manifest( $theme_zip, 'ran-neutral-theme' ) === ran_wp_release_updater_test_directory_manifest( get_theme_root() . '/ran-neutral-theme' )
 		&& is_plugin_active( 'ran-neutral-plugin/ran-neutral-plugin.php' ) && 'ran-neutral-theme' === get_stylesheet()
 		&& 2 === ( $diagnostics['candidate_count'] ?? null ) && 2 === ( $diagnostics['logical_target_count'] ?? null )
-		&& 15 === ( $diagnostics['protocol_version'] ?? null )
+		&& 16 === ( $diagnostics['protocol_version'] ?? null )
 		&& array(
 			'plugin' => 0,
 			'theme'  => 0,

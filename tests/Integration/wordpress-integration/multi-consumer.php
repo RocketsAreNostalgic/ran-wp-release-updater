@@ -93,45 +93,42 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		$handle_statuses[ $slug ] = $status;
 	}
 
-	$broker = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+	$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? ( $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null );
 
-	if ( 'conflict' === $mode ) {
-		$diagnostics      = null;
-		$diagnostic_codes = array();
-		if ( is_object( $broker ) && is_callable( array( $broker, 'diagnostics' ) ) ) {
-			$raw_diag = $broker->diagnostics();
-			if ( is_array( $raw_diag ) ) {
-				$diagnostics = $raw_diag;
-				if ( is_array( $diagnostics['diagnostics'] ?? null ) ) {
-					foreach ( $diagnostics['diagnostics'] as $entry ) {
-						if ( is_array( $entry ) && is_string( $entry['code'] ?? null ) ) {
-							$diagnostic_codes[] = $entry['code'];
-						}
-					}
-				}
+	if ( 'conflict_isolated' === $mode ) {
+		$winner_status = $handle_statuses[ $expected_winner ] ?? array();
+		$others_failed = true;
+		foreach ( $handle_statuses as $slug => $status ) {
+			if ( $slug === $expected_winner ) {
+				continue;
+			}
+			if ( 'protocol_conflict_inactive' !== ( $status['code'] ?? null ) || false !== ( $status['hooks_registered'] ?? null ) ) {
+				$others_failed = false;
 			}
 		}
-		$broker_conflict_ok = null === $broker
-			|| ( is_array( $diagnostics ) && 'conflict' === ( $diagnostics['state'] ?? null ) && in_array( 'protocol_conflict_inactive', $diagnostic_codes, true ) );
-		$all_conflict       = array() !== $expected_slugs;
-		foreach ( $handle_statuses as $status ) {
-			if ( 'protocol_conflict_inactive' !== ( $status['code'] ?? null ) || false !== ( $status['hooks_registered'] ?? null ) ) {
-				$all_conflict = false;
+		$expected_root      = WP_PLUGIN_DIR . '/' . $expected_winner . '/vendor/rocketsarenostalgic/wp-release-updater';
+		$expected_root_real = realpath( $expected_root );
+		$expected_prefix    = ( is_string( $expected_root_real ) ? $expected_root_real : $expected_root ) . '/';
+		$origins_ok         = 1 === count( $origins );
+		foreach ( $origins as $origin ) {
+			$origin_real = realpath( $origin );
+			$normalized  = is_string( $origin_real ) ? $origin_real : $origin;
+			if ( ! str_starts_with( $normalized, $expected_prefix ) ) {
+				$origins_ok = false;
 			}
 		}
 		$events      = $read_events();
 		$event_codes = $extract_event_codes( $events );
 		$checks      = array(
-			'zero_callbacks'     => 0 === count( $callbacks ),
-			'broker_conflict_ok' => $broker_conflict_ok,
-			'all_handles_failed' => $all_conflict,
+			'winner_active'      => 'target_active' === ( $winner_status['code'] ?? null ) && true === ( $winner_status['hooks_registered'] ?? null ),
+			'others_conflicted'  => $others_failed,
+			'winner_callback_ok' => 1 === count( $callbacks ) && $origins_ok,
 			'failure_event_seen' => '' === $expected_failure_code || in_array( $expected_failure_code, $event_codes, true ),
 		);
 		$failed      = $failed_checks( $checks );
 		$proof       = array(
 			'mode'             => $mode,
-			'broker_present'   => null !== $broker,
-			'diagnostics'      => $diagnostics,
+			'expected_winner'  => $expected_winner,
 			'callback_count'   => count( $callbacks ),
 			'handle_statuses'  => $handle_statuses,
 			'runtime_failures' => $events,
@@ -144,7 +141,7 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		return;
 	}
 
-	if ( ! in_array( $mode, array( 'active', 'mid_request_completed_replacement', 'mid_request_missing_broker' ), true ) ) {
+	if ( ! in_array( $mode, array( 'active', 'mid_request_completed_replacement' ), true ) ) {
 		throw new RuntimeException( 'Multi-consumer mode is invalid.' );
 	}
 	if ( ! is_object( $broker ) || ! is_callable( array( $broker, 'diagnostics' ) ) ) {
@@ -202,10 +199,6 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Update disposable fixture manifest to simulate upgraded version on disk.
 		$wrote_manifest      = false !== file_put_contents( $manifest_path, json_encode( $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n", LOCK_EX );
 		$mid_request_mutated = $removed_runtime && $wrote_runtime && $wrote_manifest;
-	} elseif ( 'mid_request_missing_broker' === $mode ) {
-		// Simulate the mid-upgrade window where RequestBroker.php is temporarily absent on disk during a check.
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove winning RequestBroker.php inside disposable fixture to prove fail-closed missing-file window.
-		$mid_request_mutated = unlink( $expected_root . '/src/Runtime/RequestBroker.php' );
 	}
 
 	$completed_checks = array();
@@ -278,53 +271,6 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 
 	$version_match = '' === $expected_version || $expected_version === $winner_manifest_version;
 
-	if ( 'mid_request_missing_broker' === $mode ) {
-		$all_handoff_invalid = array() !== $expected_slugs;
-		foreach ( $after_statuses as $status ) {
-			if ( ! is_array( $status ) || 'runtime_handoff_invalid' !== ( $status['code'] ?? null ) ) {
-				$all_handoff_invalid = false;
-			}
-		}
-		$all_checks_succeeded = count( $expected_slugs ) === count( $completed_checks );
-		foreach ( $completed_checks as $completed ) {
-			if ( 'succeeded' !== $completed['status'] || 'no_candidates' !== $completed['reason'] || null !== $completed['fault'] ) {
-				$all_checks_succeeded = false;
-			}
-		}
-		$checks = array(
-			'protocol_15'          => 15 === ( $diagnostics['protocol_version'] ?? null ),
-			'boot_active'          => 'active' === ( $diagnostics['state'] ?? null ),
-			'candidate_count'      => isset( $diagnostics['candidate_count'] ) && $expected_candidates === $diagnostics['candidate_count'],
-			'origins_match'        => $origins_ok,
-			'winner_version'       => $version_match,
-			'mid_request_mutated'  => $mid_request_mutated,
-			'all_checks_succeeded' => $all_checks_succeeded,
-			'all_handoff_invalid'  => $all_handoff_invalid,
-		);
-		$failed = $failed_checks( $checks );
-		$proof  = array(
-			'mode'                => $mode,
-			'expected_winner'     => $expected_winner,
-			'winner_version'      => $winner_manifest_version,
-			'diagnostics'         => $diagnostics,
-			'after_diagnostics'   => $after_diagnostics,
-			'callback_count'      => count( $callbacks ),
-			'origins'             => $redacted_origins,
-			'credential_calls'    => $credential_calls,
-			'http_calls'          => $http_calls,
-			'completed_checks'    => $completed_checks,
-			'handle_statuses'     => $after_statuses,
-			'runtime_failures'    => $events_after,
-			'mid_request_mutated' => $mid_request_mutated,
-			'checks'              => $checks,
-			'failed_checks'       => $failed,
-			'pass'                => array() === $failed,
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write owned integration evidence file in exact JSON format.
-		file_put_contents( $output, json_encode( $proof, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n" );
-		return;
-	}
-
 	$all_targets_active   = array() !== $expected_slugs;
 	$all_credentials_used = array() !== $expected_slugs;
 	foreach ( $expected_slugs as $slug ) {
@@ -349,7 +295,7 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		: in_array( $expected_failure_code, $event_codes_after, true );
 
 	$checks = array(
-		'protocol_15'          => 15 === ( $diagnostics['protocol_version'] ?? null ),
+		'protocol_16'          => 16 === ( $diagnostics['protocol_version'] ?? null ),
 		'boot_active'          => 'active' === ( $diagnostics['state'] ?? null ),
 		'after_active'         => is_array( $after_diagnostics ) && 'active' === ( $after_diagnostics['state'] ?? null ),
 		'candidate_count'      => isset( $diagnostics['candidate_count'] ) && $expected_candidates === $diagnostics['candidate_count'],

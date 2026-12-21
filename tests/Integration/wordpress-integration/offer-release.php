@@ -32,10 +32,10 @@ foreach ( array( 'file.php', 'misc.php', 'plugin.php', 'theme.php', 'template.ph
 	require_once ABSPATH . 'wp-admin/includes/' . $ran_wp_release_updater_test_file;
 }
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$activation = $GLOBALS['ran_wp_release_updater_v1_broker']->activate(
+$activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(
 	array(
 		'php_version'       => PHP_VERSION,
-		'runtime_protocol'  => 15,
+		'runtime_protocol'  => 16,
 		'wordpress_version' => $GLOBALS['wp_version'],
 	)
 );

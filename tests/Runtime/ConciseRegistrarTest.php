@@ -16,7 +16,7 @@ final class ConciseRegistrarTest extends TestCase {
 $folder=str_repeat('A',$data['length']);$original=dirname($data[$data['type']]);$destination=dirname($original).'/'.$folder;rename($original,$destination);
 $file=$destination.'/'.basename($data[$data['type']]);if($data['type']==='theme')file_put_contents($file,str_replace('Theme Name: Example Theme','Theme Name: Example Theme'."\nTemplate: ".str_repeat('P',$data['length']),file_get_contents($file)));$r=require $data['bootstrap'];
 $h=$r->{$data['type']}($file,$data['type']==='plugin'?'acme/example':'acme/example-theme','123456789','github');$h->register();
-$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>15,'wordpress_version'=>'6.8.0']);
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>16,'wordpress_version'=>'6.8.0']);
 $status=$h->status();if($data['type']==='theme')file_put_contents($file,preg_replace('/\nTemplate: P+/', '', file_get_contents($file)));rename($destination,$original);echo json_encode(['code'=>$status['code']]);
 PHP,
 					array(
@@ -37,7 +37,7 @@ class WP_Error { public function __construct(public string $code, public string 
 $r=require $data['bootstrap'];
 $h=$r->{$data['type']}($data[$data['type']],$data['type']==='plugin' ? 'acme/example' : 'acme/example-theme','123456789','github');
 $h->register();
-$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>15,'wordpress_version'=>'6.8.0']);
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>16,'wordpress_version'=>'6.8.0']);
 file_put_contents(dirname($data[$data['type']]).'/.git','gitdir: metadata');
 $extra=$data['type']==='plugin' ? ['plugin'=>'plugin/plugin.php'] : ['theme'=>'theme'];
 foreach($GLOBALS['p0_1_hooks'] as $hook) { if($hook['hook']==='upgrader_pre_download') { $error=($hook['callback'])(false,'unused',null,$extra); } }
@@ -91,7 +91,7 @@ PHP,
 	public function test_plugin_theme_and_managed_theme_declarations_activate_without_resolving_credentials(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$calls=0;$registrar=require $data['bootstrap'];$plugin=$registrar->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',static function()use(&$calls){++$calls;return 'secret';});$theme=$registrar->theme($data['theme'],'acme/example-theme','234567890','github','prerelease','automatic');$manager=$registrar->theme($data['manager'],'acme/managed-theme','345678901','github','stable','disabled');$forced=$registrar->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','forced-off',static function()use(&$calls){++$calls;return 'secret';});$plugin->register();$theme->register();$manager->register();$forced->register();$activated=$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);echo json_encode(['activation'=>$activated['code'],'plugin'=>$plugin->status()['code'],'theme'=>$theme->status()['code'],'manager'=>$manager->status()['code'],'forced'=>$forced->status()['code'],'credentials'=>$calls]);
+$calls=0;$registrar=require $data['bootstrap'];$plugin=$registrar->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',static function()use(&$calls){++$calls;return 'secret';});$theme=$registrar->theme($data['theme'],'acme/example-theme','234567890','github','prerelease','automatic');$manager=$registrar->theme($data['manager'],'acme/managed-theme','345678901','github','stable','disabled');$forced=$registrar->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','forced-off',static function()use(&$calls){++$calls;return 'secret';});$plugin->register();$theme->register();$manager->register();$forced->register();$activated=$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);echo json_encode(['activation'=>$activated['code'],'plugin'=>$plugin->status()['code'],'theme'=>$theme->status()['code'],'manager'=>$manager->status()['code'],'forced'=>$forced->status()['code'],'credentials'=>$calls]);
 PHP
 		);
 		self::assertSame( 'runtime_active', $result['activation'] );
@@ -105,7 +105,7 @@ PHP
 	public function test_guarded_registrar_clones_and_callback_identity_are_preserved(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$r=require $data['bootstrap'];$guard=static fn()=>true;$begin=static fn()=> 'owner';$complete=static function(){};$g=$r->with_operation_guard($guard)->with_native_mutation_callbacks($begin,$complete);$first=$g->plugin($data['plugin'],'acme/example','123456789','github');$duplicate=$g->plugin($data['plugin'],'acme/example','123456789','github');$conflict=$g->with_operation_guard(static fn()=>true)->plugin($data['plugin'],'acme/example','123456789','github');$incomplete=$r->with_operation_guard($guard)->theme($data['theme'],'acme/example-theme','234567890','github');$standalone=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github');foreach([$first,$duplicate,$conflict,$incomplete,$standalone]as$h){$h->register();}$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>15,'wordpress_version'=>'6.8.0']);echo json_encode(array_map(static fn($h)=>$h->status()['code'],[$first,$duplicate,$conflict,$incomplete,$standalone]));
+$r=require $data['bootstrap'];$guard=static fn()=>true;$begin=static fn()=> 'owner';$complete=static function(){};$g=$r->with_operation_guard($guard)->with_native_mutation_callbacks($begin,$complete);$first=$g->plugin($data['plugin'],'acme/example','123456789','github');$duplicate=$g->plugin($data['plugin'],'acme/example','123456789','github');$conflict=$g->with_operation_guard(static fn()=>true)->plugin($data['plugin'],'acme/example','123456789','github');$incomplete=$r->with_operation_guard($guard)->theme($data['theme'],'acme/example-theme','234567890','github');$standalone=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github');foreach([$first,$duplicate,$conflict,$incomplete,$standalone]as$h){$h->register();}$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>16,'wordpress_version'=>'6.8.0']);echo json_encode(array_map(static fn($h)=>$h->status()['code'],[$first,$duplicate,$conflict,$incomplete,$standalone]));
 PHP
 		);
 		self::assertSame( array( 'target_active', 'target_active', 'target_declaration_conflict', 'target_active', 'target_active' ), $result );
@@ -114,7 +114,7 @@ PHP
 	public function test_theme_directories_retain_values_with_sparse_and_string_keys(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$GLOBALS['wp_theme_directories']=[7=>$data['root'],'ignored'=>null];$registrar=require $data['bootstrap'];$theme=$registrar->theme($data['theme'],'acme/example-theme','234567890','github','stable','automatic');$theme->register();$activated=$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>15,'wordpress_version'=>'6.8.0']);echo json_encode(['activation'=>$activated['code'],'theme'=>$theme->status()['code'],'keys'=>array_keys($GLOBALS['wp_theme_directories'])]);
+$GLOBALS['wp_theme_directories']=[7=>$data['root'],'ignored'=>null];$registrar=require $data['bootstrap'];$theme=$registrar->theme($data['theme'],'acme/example-theme','234567890','github','stable','automatic');$theme->register();$activated=$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>16,'wordpress_version'=>'6.8.0']);echo json_encode(['activation'=>$activated['code'],'theme'=>$theme->status()['code'],'keys'=>array_keys($GLOBALS['wp_theme_directories'])]);
 PHP
 		);
 		self::assertSame( 'runtime_active', $result['activation'] );
@@ -125,7 +125,7 @@ PHP
 	public function test_invalid_and_unsupported_declarations_stay_passive(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$registrar=require $data['bootstrap'];$unsupported=$registrar->plugin($data['plugin'],'acme/example','123456789','gitlab');$missing=$registrar->plugin($data['root'].'/missing.php','acme/example','123456789','github');$missingUnsupported=$registrar->plugin($data['root'].'/missing.php','acme/example','123456789','gitlab');$invalid=$registrar->plugin($data['plugin'],'bad locator','abc','github','stable','nope');$unsupported->register();$missing->register();$missingUnsupported->register();$invalidResult=$invalid->register();$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);echo json_encode(['unsupported'=>$unsupported->status()['code'],'missing'=>$missing->status()['code'],'missingUnsupported'=>$missingUnsupported->status()['code'],'invalid'=>$invalidResult,'hooks'=>count($GLOBALS['p0_1_hooks'])]);
+$registrar=require $data['bootstrap'];$unsupported=$registrar->plugin($data['plugin'],'acme/example','123456789','gitlab');$missing=$registrar->plugin($data['root'].'/missing.php','acme/example','123456789','github');$missingUnsupported=$registrar->plugin($data['root'].'/missing.php','acme/example','123456789','gitlab');$invalid=$registrar->plugin($data['plugin'],'bad locator','abc','github','stable','nope');$unsupported->register();$missing->register();$missingUnsupported->register();$invalidResult=$invalid->register();$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);echo json_encode(['unsupported'=>$unsupported->status()['code'],'missing'=>$missing->status()['code'],'missingUnsupported'=>$missingUnsupported->status()['code'],'invalid'=>$invalidResult,'hooks'=>count($GLOBALS['p0_1_hooks'])]);
 PHP
 		);
 		self::assertSame( 'unsupported_provider', $result['unsupported'] );
@@ -138,7 +138,7 @@ PHP
 	public function test_artifact_limit_is_target_local_and_invalid_values_stay_passive(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$r=require $data['bootstrap'];$first=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',null,83886080);$duplicate=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',null,83886080);$conflict=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',null,104857600);$invalid=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',null,0);$numeric=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',null,'83886080');$fractional=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',null,83886080.5);$boolean=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',null,true);$first->register();$duplicate->register();$conflict->register();$invalid->register();$numeric->register();$fractional->register();$boolean->register();$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);echo json_encode(['first'=>$first->status()['code'],'duplicate'=>$duplicate->status()['code'],'conflict'=>$conflict->status()['code'],'invalid'=>$invalid->status()['code'],'invalid_diagnostics'=>$invalid->diagnostics(),'numeric'=>$numeric->status()['code'],'fractional'=>$fractional->status()['code'],'boolean'=>$boolean->status()['code'],'logical'=>$GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics()['logical_target_count']]);
+$r=require $data['bootstrap'];$first=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',null,83886080);$duplicate=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',null,83886080);$conflict=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',null,104857600);$invalid=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',null,0);$numeric=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',null,'83886080');$fractional=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',null,83886080.5);$boolean=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',null,true);$first->register();$duplicate->register();$conflict->register();$invalid->register();$numeric->register();$fractional->register();$boolean->register();$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);echo json_encode(['first'=>$first->status()['code'],'duplicate'=>$duplicate->status()['code'],'conflict'=>$conflict->status()['code'],'invalid'=>$invalid->status()['code'],'invalid_diagnostics'=>$invalid->diagnostics(),'numeric'=>$numeric->status()['code'],'fractional'=>$fractional->status()['code'],'boolean'=>$boolean->status()['code'],'logical'=>$GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['logical_target_count']]);
 PHP
 		);
 
@@ -162,7 +162,7 @@ PHP
 	public function test_canonical_duplicate_shares_one_target_and_conflict_leaves_it_authoritative(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$calls=0;$credentials=static function()use(&$calls){++$calls;return 'secret';};$registrar=require $data['bootstrap'];$first=$registrar->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$credentials);$duplicate=$registrar->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$credentials);$conflict=$registrar->plugin($data['plugin'],'acme/example','123456789','gitlab','stable','manual');$first->register();$duplicate->register();$conflict->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);echo json_encode(['first'=>$first->status(),'duplicate'=>$duplicate->status(),'conflict'=>$conflict->status(),'logical'=>$broker->diagnostics()['logical_target_count'],'hooks'=>count($GLOBALS['p0_1_hooks']),'calls'=>$calls]);
+$calls=0;$credentials=static function()use(&$calls){++$calls;return 'secret';};$registrar=require $data['bootstrap'];$first=$registrar->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$credentials);$duplicate=$registrar->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$credentials);$conflict=$registrar->plugin($data['plugin'],'acme/example','123456789','gitlab','stable','manual');$first->register();$duplicate->register();$conflict->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);echo json_encode(['first'=>$first->status(),'duplicate'=>$duplicate->status(),'conflict'=>$conflict->status(),'logical'=>$broker->diagnostics()['logical_target_count'],'hooks'=>count($GLOBALS['p0_1_hooks']),'calls'=>$calls]);
 PHP
 		);
 		self::assertSame( 'target_active', $result['first']['code'] );
@@ -176,7 +176,7 @@ PHP
 	public function test_operation_cutoff_defers_only_new_same_type_targets_and_keeps_the_other_type_open(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$calls=0;$resolver=static function()use(&$calls){++$calls;return 'secret';};$r=require $data['bootstrap'];$before=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$resolver);$before->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);foreach($GLOBALS['p0_1_hooks'] as $registered){if('upgrader_package_options'===$registered['hook']){($registered['callback'])(['hook_extra'=>['plugin'=>'plugin/plugin.php','action'=>'update','type'=>'plugin']]);}}$during=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',$resolver);$duplicate=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',$resolver);$conflict=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','automatic',$resolver);$theme=$r->theme($data['manager'],'acme/managed-theme','345678901','github','stable','manual',$resolver);$during->register();$duplicate->register();$conflict->register();$theme->register();echo json_encode(['before'=>$before->status(),'during'=>$during->status(),'duplicate'=>$duplicate->status(),'conflict'=>$conflict->status(),'theme'=>$theme->status(),'deferred_refresh'=>$during->refresh(),'logical'=>$broker->diagnostics()['logical_target_count'],'hooks'=>count($GLOBALS['p0_1_hooks']),'calls'=>$calls,'during_diagnostics'=>$during->diagnostics()]);
+$calls=0;$resolver=static function()use(&$calls){++$calls;return 'secret';};$r=require $data['bootstrap'];$before=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$resolver);$before->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);foreach($GLOBALS['p0_1_hooks'] as $registered){if('upgrader_package_options'===$registered['hook']){($registered['callback'])(['hook_extra'=>['plugin'=>'plugin/plugin.php','action'=>'update','type'=>'plugin']]);}}$during=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',$resolver);$duplicate=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','manual',$resolver);$conflict=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','automatic',$resolver);$theme=$r->theme($data['manager'],'acme/managed-theme','345678901','github','stable','manual',$resolver);$during->register();$duplicate->register();$conflict->register();$theme->register();echo json_encode(['before'=>$before->status(),'during'=>$during->status(),'duplicate'=>$duplicate->status(),'conflict'=>$conflict->status(),'theme'=>$theme->status(),'deferred_refresh'=>$during->refresh(),'logical'=>$broker->diagnostics()['logical_target_count'],'hooks'=>count($GLOBALS['p0_1_hooks']),'calls'=>$calls,'during_diagnostics'=>$during->diagnostics()]);
 PHP
 		);
 
@@ -203,7 +203,7 @@ PHP
 	public function test_c01_two_pre_admitted_plugins_continue_through_the_same_type_cutoff(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$r=require $data['bootstrap'];$first=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','disabled');$second=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','disabled');$first->register();$second->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);foreach($GLOBALS['p0_1_hooks'] as $registered){if('update_plugins_github.com'===$registered['hook']){($registered['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'plugin/plugin.php',[]);($registered['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/forced-plugin'],'forced-plugin/main.php',[]);}}$late=$r->plugin($data['late'],'acme/late-plugin','567890123','github','stable','disabled');$late->register();echo json_encode(['first'=>$first->status(),'second'=>$second->status(),'late'=>$late->status(),'hooks'=>count($GLOBALS['p0_1_hooks']),'logical'=>$broker->diagnostics()['logical_target_count']]);
+$r=require $data['bootstrap'];$first=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','disabled');$second=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','stable','disabled');$first->register();$second->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);foreach($GLOBALS['p0_1_hooks'] as $registered){if('update_plugins_github.com'===$registered['hook']){($registered['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'plugin/plugin.php',[]);($registered['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/forced-plugin'],'forced-plugin/main.php',[]);}}$late=$r->plugin($data['late'],'acme/late-plugin','567890123','github','stable','disabled');$late->register();echo json_encode(['first'=>$first->status(),'second'=>$second->status(),'late'=>$late->status(),'hooks'=>count($GLOBALS['p0_1_hooks']),'logical'=>$broker->diagnostics()['logical_target_count']]);
 PHP
 		);
 
@@ -217,7 +217,7 @@ PHP
 	public function test_c02_declaration_reentered_by_the_first_target_filter_is_deferred_and_does_not_join_later_callbacks(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$r=require $data['bootstrap'];$first=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','disabled');$first->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);$late=null;$runs=0;foreach($GLOBALS['p0_1_hooks'] as $registered){if('update_plugins_github.com'===$registered['hook']){($registered['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'plugin/plugin.php',[]);$late=$r->plugin($data['late'],'acme/late-plugin','567890123','github','stable','disabled');$late->register();($registered['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'plugin/plugin.php',[]);++$runs;}}echo json_encode(['first'=>$first->status(),'late'=>$late->status(),'late_diagnostics'=>$late->diagnostics(),'runs'=>$runs,'hooks'=>count($GLOBALS['p0_1_hooks'])]);
+$r=require $data['bootstrap'];$first=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','disabled');$first->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);$late=null;$runs=0;foreach($GLOBALS['p0_1_hooks'] as $registered){if('update_plugins_github.com'===$registered['hook']){($registered['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'plugin/plugin.php',[]);$late=$r->plugin($data['late'],'acme/late-plugin','567890123','github','stable','disabled');$late->register();($registered['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'plugin/plugin.php',[]);++$runs;}}echo json_encode(['first'=>$first->status(),'late'=>$late->status(),'late_diagnostics'=>$late->diagnostics(),'runs'=>$runs,'hooks'=>count($GLOBALS['p0_1_hooks'])]);
 PHP
 		);
 
@@ -239,7 +239,7 @@ PHP
 	public function test_c03_declaration_after_the_installer_cutoff_is_deferred_even_when_core_fails_early(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$r=require $data['bootstrap'];$first=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','disabled');$first->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);foreach($GLOBALS['p0_1_hooks'] as $registered){if('upgrader_package_options'===$registered['hook']){($registered['callback'])(['hook_extra'=>['plugin'=>'plugin/plugin.php','action'=>'update','type'=>'plugin']]);}}$late=$r->plugin($data['late'],'acme/late-plugin','567890123','github','stable','disabled');$late->register();echo json_encode(['late'=>$late->status(),'diagnostics'=>$late->diagnostics(),'hooks'=>count($GLOBALS['p0_1_hooks'])]);
+$r=require $data['bootstrap'];$first=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','disabled');$first->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);foreach($GLOBALS['p0_1_hooks'] as $registered){if('upgrader_package_options'===$registered['hook']){($registered['callback'])(['hook_extra'=>['plugin'=>'plugin/plugin.php','action'=>'update','type'=>'plugin']]);}}$late=$r->plugin($data['late'],'acme/late-plugin','567890123','github','stable','disabled');$late->register();echo json_encode(['late'=>$late->status(),'diagnostics'=>$late->diagnostics(),'hooks'=>count($GLOBALS['p0_1_hooks'])]);
 PHP
 		);
 
@@ -258,12 +258,12 @@ PHP
 	public function test_c04_fresh_request_declaration_is_not_deferred_by_a_prior_request_cutoff(): void {
 		$first = $this->probe(
 			<<<'PHP'
-$r=require $data['bootstrap'];$h=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','disabled');$h->register();$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);foreach($GLOBALS['p0_1_hooks'] as $registered){if('update_plugins_github.com'===$registered['hook']){($registered['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'plugin/plugin.php',[]);}}echo json_encode($h->status());
+$r=require $data['bootstrap'];$h=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','disabled');$h->register();$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);foreach($GLOBALS['p0_1_hooks'] as $registered){if('update_plugins_github.com'===$registered['hook']){($registered['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'plugin/plugin.php',[]);}}echo json_encode($h->status());
 PHP
 		);
 		$fresh = $this->probe(
 			<<<'PHP'
-$r=require $data['bootstrap'];$h=$r->plugin($data['late'],'acme/late-plugin','567890123','github','stable','disabled');$h->register();$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);echo json_encode($h->status());
+$r=require $data['bootstrap'];$h=$r->plugin($data['late'],'acme/late-plugin','567890123','github','stable','disabled');$h->register();$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);echo json_encode($h->status());
 PHP
 		);
 
@@ -275,7 +275,7 @@ PHP
 	public function test_canonical_equivalent_installed_uri_activates_and_mismatch_fails_closed_on_check(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$r=require $data['bootstrap'];$equal=$r->plugin($data['canonical'],'acme/example','123456789','github','stable','disabled');$different=$r->plugin($data['mismatch'],'acme/example','123456789','github','stable','disabled');$equal->register();$different->register();$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);foreach($GLOBALS['p0_1_hooks'] as $hook){if('update_plugins_github.com'===$hook['hook']){($hook['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'canonical/plugin.php',[]);($hook['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'mismatch/plugin.php',[]);}}echo json_encode(['equal'=>$equal->status()['code'],'equal_failure'=>$equal->status()['native']['failure_code'],'different'=>$different->status()['code'],'different_failure'=>$different->status()['native']['failure_code']]);
+$r=require $data['bootstrap'];$equal=$r->plugin($data['canonical'],'acme/example','123456789','github','stable','disabled');$different=$r->plugin($data['mismatch'],'acme/example','123456789','github','stable','disabled');$equal->register();$different->register();$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);foreach($GLOBALS['p0_1_hooks'] as $hook){if('update_plugins_github.com'===$hook['hook']){($hook['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'canonical/plugin.php',[]);($hook['callback'])(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'mismatch/plugin.php',[]);}}echo json_encode(['equal'=>$equal->status()['code'],'equal_failure'=>$equal->status()['native']['failure_code'],'different'=>$different->status()['code'],'different_failure'=>$different->status()['native']['failure_code']]);
 PHP
 		);
 		self::assertSame( 'target_active', $result['equal'] );
@@ -287,7 +287,7 @@ PHP
 	public function test_dot_repository_names_are_rejected_before_composition(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$r=require $data['bootstrap'];$dot=$r->plugin($data['plugin'],'acme/.','123456789','github');$dotdot=$r->plugin($data['plugin'],'acme/..','123456789','github');$dot->register();$dotdot->register();$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);echo json_encode(['dot'=>$dot->status()['code'],'dotdot'=>$dotdot->status()['code'],'hooks'=>count($GLOBALS['p0_1_hooks'])]);
+$r=require $data['bootstrap'];$dot=$r->plugin($data['plugin'],'acme/.','123456789','github');$dotdot=$r->plugin($data['plugin'],'acme/..','123456789','github');$dot->register();$dotdot->register();$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);echo json_encode(['dot'=>$dot->status()['code'],'dotdot'=>$dotdot->status()['code'],'hooks'=>count($GLOBALS['p0_1_hooks'])]);
 PHP
 		);
 		self::assertSame( 'repository_locator_invalid', $result['dot'] );
@@ -298,7 +298,7 @@ PHP
 	public function test_every_declaration_fact_and_resolver_identity_conflicts_without_invocation(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$calls=0;$firstResolver=static function()use(&$calls){++$calls;return 'first';};$otherResolver=static function()use(&$calls){++$calls;return 'other';};$r=require $data['bootstrap'];$first=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$firstResolver);$first->register();$conflicts=[];foreach([['gitlab','acme/example','123456789','stable','manual',$firstResolver],['github','acme/other','123456789','stable','manual',$firstResolver],['github','acme/example','987654321','stable','manual',$firstResolver],['github','acme/example','123456789','prerelease','manual',$firstResolver],['github','acme/example','123456789','stable','automatic',$firstResolver],['github','acme/example','123456789','stable','manual',$otherResolver]] as $facts){$h=$r->plugin($data['plugin'],$facts[1],$facts[2],$facts[0],$facts[3],$facts[4],$facts[5]);$h->register();$conflicts[]=$h;}$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$activation=$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);echo json_encode(['activation'=>$activation['code'],'first'=>$first->status()['code'],'conflicts'=>array_map(static fn($h)=>$h->status()['code'],$conflicts),'logical'=>$broker->diagnostics()['logical_target_count'],'hooks'=>count($GLOBALS['p0_1_hooks']),'calls'=>$calls]);
+$calls=0;$firstResolver=static function()use(&$calls){++$calls;return 'first';};$otherResolver=static function()use(&$calls){++$calls;return 'other';};$r=require $data['bootstrap'];$first=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$firstResolver);$first->register();$conflicts=[];foreach([['gitlab','acme/example','123456789','stable','manual',$firstResolver],['github','acme/other','123456789','stable','manual',$firstResolver],['github','acme/example','987654321','stable','manual',$firstResolver],['github','acme/example','123456789','prerelease','manual',$firstResolver],['github','acme/example','123456789','stable','automatic',$firstResolver],['github','acme/example','123456789','stable','manual',$otherResolver]] as $facts){$h=$r->plugin($data['plugin'],$facts[1],$facts[2],$facts[0],$facts[3],$facts[4],$facts[5]);$h->register();$conflicts[]=$h;}$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$activation=$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);echo json_encode(['activation'=>$activation['code'],'first'=>$first->status()['code'],'conflicts'=>array_map(static fn($h)=>$h->status()['code'],$conflicts),'logical'=>$broker->diagnostics()['logical_target_count'],'hooks'=>count($GLOBALS['p0_1_hooks']),'calls'=>$calls]);
 PHP
 		);
 
@@ -316,7 +316,7 @@ PHP
 final class P01InvokableResolver { public function __construct(private int &$calls) {} public function __invoke(): string { ++$this->calls; return 'secret'; } }
 final class P01StaticResolver { public static int $calls = 0; public static function resolve(): string { ++self::$calls; return 'secret'; } }
 final class P01ArrayResolver { public int $calls = 0; public function resolve(): string { ++$this->calls; return 'secret'; } }
-$calls=0;$same=new P01InvokableResolver($calls);$different=new P01InvokableResolver($calls);$array=new P01ArrayResolver();$static=[P01StaticResolver::class,'resolve'];$staticString=P01StaticResolver::class.'::resolve';$freshA=static function()use(&$calls):string{++$calls;return 'same';};$freshB=static function()use(&$calls):string{++$calls;return 'same';};foreach(['null','invokable','static','static-string','array','fresh'] as $name){mkdir($data['root'].'/'.$name,0700,true);file_put_contents($data['root'].'/'.$name.'/main.php',"<?php\n/*\nPlugin Name: {$name}\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example\n*/\n");}$r=require $data['bootstrap'];$handles=[];foreach([['null',null],['null',null],['invokable',$same],['invokable',$same],['invokable',$different],['static',$static],['static',$static],['static-string',$staticString],['static-string',$staticString],['array',[$array,'resolve']],['array',[$array,'resolve']],['fresh',$freshA],['fresh',$freshB]] as [$name,$resolver]){$h=$r->plugin($data['root'].'/'.$name.'/main.php','acme/example','123456789','github','stable','manual',$resolver);$h->register();$handles[]=$h;}$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$activation=$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);echo json_encode(['activation'=>$activation['code'],'codes'=>array_map(static fn($h)=>$h->status()['code'],$handles),'logical'=>$broker->diagnostics()['logical_target_count'],'calls'=>$calls,'static'=>P01StaticResolver::$calls,'array'=>$array->calls,'hooks'=>count($GLOBALS['p0_1_hooks'])]);
+$calls=0;$same=new P01InvokableResolver($calls);$different=new P01InvokableResolver($calls);$array=new P01ArrayResolver();$static=[P01StaticResolver::class,'resolve'];$staticString=P01StaticResolver::class.'::resolve';$freshA=static function()use(&$calls):string{++$calls;return 'same';};$freshB=static function()use(&$calls):string{++$calls;return 'same';};foreach(['null','invokable','static','static-string','array','fresh'] as $name){mkdir($data['root'].'/'.$name,0700,true);file_put_contents($data['root'].'/'.$name.'/main.php',"<?php\n/*\nPlugin Name: {$name}\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example\n*/\n");}$r=require $data['bootstrap'];$handles=[];foreach([['null',null],['null',null],['invokable',$same],['invokable',$same],['invokable',$different],['static',$static],['static',$static],['static-string',$staticString],['static-string',$staticString],['array',[$array,'resolve']],['array',[$array,'resolve']],['fresh',$freshA],['fresh',$freshB]] as [$name,$resolver]){$h=$r->plugin($data['root'].'/'.$name.'/main.php','acme/example','123456789','github','stable','manual',$resolver);$h->register();$handles[]=$h;}$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$activation=$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);echo json_encode(['activation'=>$activation['code'],'codes'=>array_map(static fn($h)=>$h->status()['code'],$handles),'logical'=>$broker->diagnostics()['logical_target_count'],'calls'=>$calls,'static'=>P01StaticResolver::$calls,'array'=>$array->calls,'hooks'=>count($GLOBALS['p0_1_hooks'])]);
 PHP
 		);
 
@@ -342,7 +342,7 @@ PHP
 		) as $name => $network ) {
 			$result = $this->probe(
 				<<<'PHP'
-$calls=0;if (null !== $data['network']) { function get_current_network_id(): mixed { ++$GLOBALS['p0_network_calls']; if ('throw' === $GLOBALS['p0_network_value']) throw new RuntimeException('network'); return $GLOBALS['p0_network_value']; } } function get_current_blog_id(): int { return 999; } $GLOBALS['p0_network_calls']=0;$GLOBALS['p0_network_value']=$data['network'];$r=require $data['bootstrap'];$h=$r->plugin($data['plugin'],'acme/example','123456789','github');$h->register();$activation=$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);$h->status();echo json_encode(['activation'=>$activation['code'],'target'=>$h->status()['code'],'calls'=>$GLOBALS['p0_network_calls'],'hooks'=>count($GLOBALS['p0_1_hooks'])]);
+$calls=0;if (null !== $data['network']) { function get_current_network_id(): mixed { ++$GLOBALS['p0_network_calls']; if ('throw' === $GLOBALS['p0_network_value']) throw new RuntimeException('network'); return $GLOBALS['p0_network_value']; } } function get_current_blog_id(): int { return 999; } $GLOBALS['p0_network_calls']=0;$GLOBALS['p0_network_value']=$data['network'];$r=require $data['bootstrap'];$h=$r->plugin($data['plugin'],'acme/example','123456789','github');$h->register();$activation=$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);$h->status();echo json_encode(['activation'=>$activation['code'],'target'=>$h->status()['code'],'calls'=>$GLOBALS['p0_network_calls'],'hooks'=>count($GLOBALS['p0_1_hooks'])]);
 PHP,
 				array( 'network' => $network )
 			);
@@ -357,7 +357,7 @@ PHP,
 		$result = $this->probe(
 			<<<'PHP'
 function get_current_network_id(): int { ++$GLOBALS['p0_network_calls']; return $GLOBALS['p0_network_value']; }
-$GLOBALS['p0_network_calls']=0;$GLOBALS['p0_network_value']=17;$r=require $data['bootstrap'];$h=$r->plugin($data['plugin'],'acme/example','123456789','github');$h->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>15,'wordpress_version'=>'6.8.0']);$before=array_keys((new ReflectionProperty($broker,'target_handles'))->getValue($broker));$GLOBALS['p0_network_value']=23;$duplicate=$r->plugin($data['plugin'],'acme/example','123456789','github');$duplicate->register();$after=array_keys((new ReflectionProperty($broker,'target_handles'))->getValue($broker));echo json_encode(['before'=>$before,'after'=>$after,'status'=>$h->status()['code'],'duplicate'=>$duplicate->status()['code'],'calls'=>$GLOBALS['p0_network_calls'],'hooks'=>count($GLOBALS['p0_1_hooks'])]);
+$GLOBALS['p0_network_calls']=0;$GLOBALS['p0_network_value']=17;$r=require $data['bootstrap'];$h=$r->plugin($data['plugin'],'acme/example','123456789','github');$h->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>16,'wordpress_version'=>'6.8.0']);$before=array_keys((new ReflectionProperty($broker,'target_handles'))->getValue($broker));$GLOBALS['p0_network_value']=23;$duplicate=$r->plugin($data['plugin'],'acme/example','123456789','github');$duplicate->register();$after=array_keys((new ReflectionProperty($broker,'target_handles'))->getValue($broker));echo json_encode(['before'=>$before,'after'=>$after,'status'=>$h->status()['code'],'duplicate'=>$duplicate->status()['code'],'calls'=>$GLOBALS['p0_network_calls'],'hooks'=>count($GLOBALS['p0_1_hooks'])]);
 PHP
 		);
 		self::assertCount( 1, $result['before'] );
@@ -371,7 +371,7 @@ PHP
 	public function test_logical_and_real_installed_aliases_share_one_target_handle_and_hook_set(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$actual=$data['root'].'-actual/alias';$logical=$data['root'].'/alias';mkdir($actual,0700,true);file_put_contents($actual.'/main.php',"<?php\n/*\nPlugin Name: Alias\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example\n*/\n");symlink($actual,$logical);$GLOBALS['wp_plugin_paths']=[$logical=>$actual];$r=require $data['bootstrap'];$first=$r->plugin($logical.'/main.php','acme/example','123456789','github');$second=$r->plugin($actual.'/main.php','acme/example','123456789','github');$first->register();$second->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);$targets=(new ReflectionProperty($broker,'target_handles'))->getValue($broker);echo json_encode(['first'=>$first->status()['code'],'second'=>$second->status()['code'],'logical'=>$broker->diagnostics()['logical_target_count'],'hooks'=>count($GLOBALS['p0_1_hooks']),'one_handle'=>1===count($targets)]);
+$actual=$data['root'].'-actual/alias';$logical=$data['root'].'/alias';mkdir($actual,0700,true);file_put_contents($actual.'/main.php',"<?php\n/*\nPlugin Name: Alias\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example\n*/\n");symlink($actual,$logical);$GLOBALS['wp_plugin_paths']=[$logical=>$actual];$r=require $data['bootstrap'];$first=$r->plugin($logical.'/main.php','acme/example','123456789','github');$second=$r->plugin($actual.'/main.php','acme/example','123456789','github');$first->register();$second->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);$targets=(new ReflectionProperty($broker,'target_handles'))->getValue($broker);echo json_encode(['first'=>$first->status()['code'],'second'=>$second->status()['code'],'logical'=>$broker->diagnostics()['logical_target_count'],'hooks'=>count($GLOBALS['p0_1_hooks']),'one_handle'=>1===count($targets)]);
 PHP
 		);
 
@@ -385,7 +385,7 @@ PHP
 	public function test_rejected_declaration_does_not_reserve_its_canonical_target(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$calls=0;$resolver=static function()use(&$calls){++$calls;return 'secret';};$r=require $data['bootstrap'];$rejected=$r->plugin($data['plugin'],'not a locator','123456789','github','stable','manual',$resolver);$accepted=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$resolver);$rejected->register();$accepted->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);echo json_encode(['rejected'=>$rejected->status()['code'],'accepted'=>$accepted->status()['code'],'logical'=>$broker->diagnostics()['logical_target_count'],'hooks'=>count($GLOBALS['p0_1_hooks']),'calls'=>$calls]);
+$calls=0;$resolver=static function()use(&$calls){++$calls;return 'secret';};$r=require $data['bootstrap'];$rejected=$r->plugin($data['plugin'],'not a locator','123456789','github','stable','manual',$resolver);$accepted=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$resolver);$rejected->register();$accepted->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);echo json_encode(['rejected'=>$rejected->status()['code'],'accepted'=>$accepted->status()['code'],'logical'=>$broker->diagnostics()['logical_target_count'],'hooks'=>count($GLOBALS['p0_1_hooks']),'calls'=>$calls]);
 PHP
 		);
 
@@ -399,7 +399,7 @@ PHP
 	public function test_selected_handle_refresh_fails_closed_when_the_broker_identity_changes(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$registrar=require $data['bootstrap'];$plugin=$registrar->plugin($data['plugin'],'acme/example','123456789','github');$plugin->register();$GLOBALS['ran_wp_release_updater_v1_broker']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);$GLOBALS['ran_wp_release_updater_v1_broker']=new stdClass();echo json_encode(['refresh'=>$plugin->refresh(),'status'=>$plugin->status(),'diagnostics'=>$plugin->diagnostics()]);
+$registrar=require $data['bootstrap'];$plugin=$registrar->plugin($data['plugin'],'acme/example','123456789','github');$plugin->register();$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);$GLOBALS['ran_wp_release_updater_v1_broker_p16']=new stdClass();echo json_encode(['refresh'=>$plugin->refresh(),'status'=>$plugin->status(),'diagnostics'=>$plugin->diagnostics()]);
 PHP
 		);
 		self::assertFalse( $result['refresh'] );
@@ -412,9 +412,9 @@ PHP
 		foreach ( array( 'stale_global', 'wrong_protocol' ) as $fault ) {
 			$result = $this->probe(
 				<<<'PHP'
-$calls=0;$resolver=static function()use(&$calls){++$calls;return 'secret';};$registrar=require $data['bootstrap'];$handle=$registrar->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$resolver);$handle->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);
-if ('stale_global' === $data['fault']) {$GLOBALS['ran_wp_release_updater_v1_broker']=new stdClass();}
-if ('wrong_protocol' === $data['fault']) {$GLOBALS['ran_wp_release_updater_v1_broker']=new class { public function protocol_version(): int { return 1; } };}
+$calls=0;$resolver=static function()use(&$calls){++$calls;return 'secret';};$registrar=require $data['bootstrap'];$handle=$registrar->plugin($data['plugin'],'acme/example','123456789','github','stable','manual',$resolver);$handle->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);
+if ('stale_global' === $data['fault']) {$GLOBALS['ran_wp_release_updater_v1_broker_p16']=new stdClass();}
+if ('wrong_protocol' === $data['fault']) {$GLOBALS['ran_wp_release_updater_v1_broker_p16']=new class { public function protocol_version(): int { return 1; } };}
 $answers=[];$native=null;foreach($GLOBALS['p0_1_hooks'] as $registered){$hook=$registered['hook'];$callback=$registered['callback'];$native=$callback[0];if('update_plugins_github.com'===$hook)$answers[$hook]=$callback(false,['Version'=>'1.0.0','UpdateURI'=>'https://github.com/acme/example'],'plugin/plugin.php',[]);if('plugins_api'===$hook)$answers[$hook]=$callback('info','plugin_information',(object)['slug'=>'ran-wp-release-updater-'.substr(hash('sha256',"plugin\0plugin/plugin.php"),0,24)]);if('auto_update_plugin'===$hook)$answers[$hook]=$callback(true,(object)['plugin'=>'plugin/plugin.php','package'=>'sentinel']);if('upgrader_package_options'===$hook)$answers[$hook]=$callback(['hook_extra'=>['plugin'=>'plugin/plugin.php','action'=>'update','type'=>'plugin']]);if('upgrader_pre_download'===$hook)$answers[$hook]=$callback('reply','sentinel',null,['plugin'=>'plugin/plugin.php','action'=>'update','type'=>'plugin']);if('upgrader_pre_install'===$hook)$answers[$hook]=$callback('install',['plugin'=>'plugin/plugin.php','action'=>'update','type'=>'plugin']);if('pre_unzip_file'===$hook)$answers[$hook]=$callback('unzip','sentinel','destination',[],0.0);if('upgrader_source_selection'===$hook)$answers[$hook]=$callback('source','remote',null,['plugin'=>'plugin/plugin.php','action'=>'update','type'=>'plugin']);if('upgrader_install_package_result'===$hook)$answers[$hook]=$callback('result',['plugin'=>'plugin/plugin.php','action'=>'update','type'=>'plugin']);if('upgrader_process_complete'===$hook)$callback(null,['action'=>'update','type'=>'plugin','plugins'=>['plugin/plugin.php']]);}$native->finalize_pending_install();echo json_encode(['answers'=>$answers,'calls'=>$calls,'status'=>$handle->status(),'diagnostics'=>$handle->diagnostics(),'hooks'=>count($GLOBALS['p0_1_hooks'])]);
 PHP,
 				array( 'fault' => $fault )
@@ -460,7 +460,7 @@ PHP,
 	public function test_native_refresh_false_is_nonterminal_for_an_otherwise_active_handle(): void {
 		$result = $this->probe(
 			<<<'PHP'
-$registrar=require $data['bootstrap'];$handle=$registrar->plugin($data['plugin'],'acme/example','123456789','github');$handle->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 15,'wordpress_version'=>'6.8.0']);$submissions=(new ReflectionProperty($broker,'submissions'))->getValue($broker);$target=$submissions[1]['handle'];(new ReflectionProperty($target,'native'))->setValue($target,new class { public function refresh(): bool{return false;} public function status(): array{return ['candidate_header_version'=>null,'candidate_tag'=>null,'candidate_validation_code'=>null,'candidate_version'=>null,'failure_code'=>null,'installed_version'=>null,'last_check'=>null,'offered_release_identity'=>null,'offered_version'=>null,'relationship'=>null,'last_native_outcome'=>null];} public function diagnostics(): array{return ['state'=>'active','diagnostics'=>[]];} });echo json_encode(['refresh'=>$handle->refresh(),'status'=>$handle->status(),'broker'=>$broker->diagnostics()]);
+$registrar=require $data['bootstrap'];$handle=$registrar->plugin($data['plugin'],'acme/example','123456789','github');$handle->register();$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol' => 16,'wordpress_version'=>'6.8.0']);$submissions=(new ReflectionProperty($broker,'submissions'))->getValue($broker);$target=$submissions[1]['handle'];(new ReflectionProperty($target,'native'))->setValue($target,new class { public function refresh(): bool{return false;} public function status(): array{return ['candidate_header_version'=>null,'candidate_tag'=>null,'candidate_validation_code'=>null,'candidate_version'=>null,'failure_code'=>null,'installed_version'=>null,'last_check'=>null,'offered_release_identity'=>null,'offered_version'=>null,'relationship'=>null,'last_native_outcome'=>null];} public function diagnostics(): array{return ['state'=>'active','diagnostics'=>[]];} });echo json_encode(['refresh'=>$handle->refresh(),'status'=>$handle->status(),'broker'=>$broker->diagnostics()]);
 PHP
 		);
 
@@ -468,32 +468,6 @@ PHP
 		self::assertSame( 'target_active', $result['status']['code'] );
 		self::assertSame( 'active', $result['broker']['state'] );
 		self::assertSame( array(), $result['broker']['diagnostics'] );
-	}
-
-	public function test_native_offer_identity_must_be_bounded_and_present_exactly_with_the_offer_version(): void {
-		$status = array(
-			'candidate_header_version'  => null,
-			'candidate_tag'             => null,
-			'candidate_validation_code' => null,
-			'candidate_version'         => null,
-			'failure_code'              => null,
-			'installed_version'         => null,
-			'last_check'                => null,
-			'offered_release_identity'  => 'release:42',
-			'offered_version'           => '2.0.0',
-			'relationship'              => null,
-			'last_native_outcome'       => null,
-		);
-		self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $status ) );
-		$status['offered_release_identity'] = str_repeat( 'x', 192 );
-		self::assertFalse( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $status ) );
-		$status['offered_release_identity'] = 'release:42';
-		$status['offered_version']          = null;
-		self::assertFalse( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $status ) );
-		$status['offered_release_identity'] = null;
-		$status['failure_code']             = 'policy_blocked';
-		self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_native_status( $status ) );
-		self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::valid_diagnostic_code( 'policy_blocked' ) );
 	}
 
 	public function test_policy_blocked_pre_download_preserves_broker_and_sibling_targets(): void {
@@ -506,8 +480,8 @@ $blocked=$r->plugin($data['forced'],'acme/forced-plugin','456789012','github','s
 $sibling=$r->plugin($data['plugin'],'acme/example','123456789','github','stable','manual');
 $blocked->register();
 $sibling->register();
-$broker=$GLOBALS['ran_wp_release_updater_v1_broker'];
-$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>15,'wordpress_version'=>'6.8.0']);
+$broker=$GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$broker->activate(['php_version'=>PHP_VERSION,'runtime_protocol'=>16,'wordpress_version'=>'6.8.0']);
 $error=null;
 foreach($GLOBALS['p0_1_hooks'] as $hook) {
 	if($hook['hook']==='upgrader_pre_download') {

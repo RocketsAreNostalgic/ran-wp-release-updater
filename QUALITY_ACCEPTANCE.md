@@ -53,7 +53,7 @@ local product requirements, not shared-standard exemptions.
 | Native JSON | Protocol hashes and canonical bytes require native `json_encode` flags and `JSON_THROW_ON_ERROR`, including before WordPress helpers exist. JSON/hash regression tests remain. |
 | Native URL parsing | Provider-neutral canonicalization/bootstrap cannot require WordPress URL helpers. Canonical URI and redirect rejection tests remain. |
 | Native filesystem and local warning suppression | Archive/custody, installed identity, atomic persistence and cleanup require native identity/permission/rename checks. The six affected production files and two tools use occurrence-local diagnostic annotations; test-fixture native and process operations likewise use exact occurrence-local annotations after the refinement below. Checked failure, observed deletion/retry and best-effort cleanup retain their distinct behavior. Archive, symlink, cleanup, Windows and no-dev proofs remain. |
-| Trusted local metadata reads | Bootstrap and RuntimeCopySelector read verified local metadata. Only their native file-read diagnostic is excepted; runtime content identity/provenance and selection/refusal tests remain. |
+| Trusted local metadata reads | Bootstrap and RequestBroker read verified local metadata. Only their native file-read diagnostic is excepted; runtime selection and refusal tests remain. |
 | Prepared SQL identifier/lock boundary | WordPressUpdaterLock validates the options-table identifier and prepares every identifier (`%i`) and value (`%s`). Only the actual SQL parser false-positive occurrences are excepted; neighboring queries remain checked. MySQL lock and setup-failure proofs remain required. |
 | Bounded base64 operation tokens | NativePackageUpdater uses URL-safe base64 for opaque operation tokens, not executable code. Only its encode/decode rules and test fixtures are excepted. |
 | Native `ZipArchive::$numFiles` | Two line-local property-name ignores cover three reads of the external extension property. Owned members remain enforced. |
@@ -149,10 +149,7 @@ Two architecture regressions run the actual locked checker on each affected path
 and future archive/tool paths: an unrelated native read and an unrelated silenced
 expression must independently report their exact diagnostics. These probes do not
 execute the supplied paths. The generated helper, dependency lock, public API,
-level-8 analysis and separate fixture exceptions are unchanged. Production comment
-bytes change the canonical runtime identity, so `runtime-copy.json.package_revision`
-is regenerated using the existing sorted-path/content-hash algorithm. Package
-version and runtime protocol remain unchanged.
+level-8 analysis and separate fixture exceptions are unchanged.
 
 ## Provider test naming cohort
 
@@ -566,7 +563,7 @@ acceptance; independent candidate review must disposition these groups:
   projections remain protected by the existing runtime tests.
 - The options-table identifier is validated and data values are prepared before
   each retained SQL operation. The allowance does not apply to other queries.
-- Metadata reads remain local and provenance-checked. URL-safe base64 remains an
+- Metadata reads remain local. URL-safe base64 remains an
   opaque operation-token boundary. Parser subprocesses retain blocking statuses,
   and diagnostic output remains a CLI-only channel.
 
@@ -587,10 +584,7 @@ harness/script exception spans. Owned inherited-method enforcement is exercised
 without a command-line sniff override, including actual rule-removal mutation.
 
 All executable PHP token sequences and inline HTML outside the two changed guard
-test classes are unchanged. Production annotation bytes necessarily change the
-content-addressed `runtime-copy.json.package_revision`; its deterministic refresh
-preserves package version, runtime protocol and every runtime capability. The
-generated dependency bytes and locked tooling remain unchanged. This candidate
+test classes are unchanged. The generated dependency bytes and locked tooling remain unchanged. This candidate
 requires exact-head independent review and native CI; it does not authorize merge,
 release, consumer adoption or ecosystem-wide acceptance.
 
@@ -622,7 +616,7 @@ coverage guard to reject both. Existing exact inline contract exceptions remain
 unchanged. No runtime bytes, dependencies or analysis levels change.
 
 
-### Replacement runtime candidate
+### Replacement runtime candidate (historical protocol 7 record)
 
 Runtime protocol 7 adds a closed nullable `descriptor_admission` declaration
 alongside operation/native callbacks. A configured callable receives the verified
@@ -630,12 +624,14 @@ immutable `IdentityDescriptor`; only literal `true` admits it, and false,
 non-bool results or throws fail closed. The registrar exposes it through
 `with_descriptor_admission(callable): object`. This is a
 hard family boundary, not a legacy adapter. Prior behavior refused an incompatible
-new registrar but could leave the first broker operational. Replacement safety
-requires both runtime families to stop: a new bootstrap invalidates only an
-incompatible broker with verified package provenance; a new broker also latches
-loss of its bootstrap provenance, including removal by a protocol-5 bootstrap.
-Unverified foreign brokers remain untouched. Both physical load orders must be
-qualified with the final tuple. No merge/release or manual acceptance is implied.
+new registrar but could leave the first broker operational. In protocol 7,
+replacement safety required both runtime families to stop: a new bootstrap
+invalidated only an incompatible broker with verified package provenance; a new
+broker also latched loss of its bootstrap provenance, including removal by a
+protocol-5 bootstrap. Unverified foreign brokers remained untouched. Protocol 16
+replaces this: each protocol has its own broker global, and no bootstrap removes
+another's. Both physical load orders must be qualified with the final tuple. No
+merge/release or manual acceptance is implied.
 
 
 ## Working-copy refusal runtime boundary
@@ -669,7 +665,7 @@ generic `package_incompatible` code. Protocol 14 retires the `rejection_reasons`
 and includes `rejections` unconditionally in every six-key release-source envelope. The bootstrap validates only the shape of a
 declared `rejection` (identifier-shaped reason, printable-ASCII detail up to 120
 characters), so reasons may be added without a protocol change, while the closed
-list itself is enforced by the runtime. `package_revision` changes with the bytes.
+list itself is enforced by the runtime.
 
 Detail screening is the shared `FailureText::strict( $detail, 120 )` of
 `ran/updater-support` v1.0.0-beta.6, generated into `src/Dependency/FailureText.php`

@@ -12,7 +12,6 @@ final class RuntimeClassMapTest extends TestCase {
 	private const BOOTSTRAP_LOADED = array(
 		'src/Runtime/RequestBroker.php',
 		'src/Runtime/RequestProtocolValidator.php',
-		'src/Runtime/RuntimeCopySelector.php',
 		'src/Runtime/SelectedRuntimeState.php',
 	);
 

@@ -44,7 +44,7 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 	}
 
 	public function test_thirty_plugins_mixed_versions_oldest_first_and_newest_first_elect_same_winner(): void {
-		$older = $this->extract_baseline_fixture( $this->root . '/copy-older' );
+		$older = $this->copy_current_runtime( $this->root . '/copy-older', '1.0.0-beta.34', '8.2.0' );
 		$newer = $this->copy_current_runtime( $this->root . '/copy-newer', '1.2.0', '8.2.0' );
 
 		foreach ( array( 'oldest_first', 'newest_first' ) as $order ) {
@@ -75,7 +75,7 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 
 				$codes  = array_map(static fn (object $h): string => $h->status()['code'], $handles);
 				$active = count(array_filter($codes, static fn (string $c): bool => 'target_active' === $c));
-				$broker = $GLOBALS['ran_wp_release_updater_v1_broker'];
+				$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 				$diag   = $broker->diagnostics();
 				echo json_encode([
 					'active' => $active,
@@ -98,7 +98,7 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 	}
 
 	public function test_older_copy_wins_election_via_php_floor_and_serves_newer_with_source_and_json_manifest(): void {
-		$older = $this->extract_baseline_fixture( $this->root . '/floor-older' );
+		$older = $this->copy_current_runtime( $this->root . '/floor-older', '1.0.0-beta.34', '8.2.0' );
 		$newer = $this->copy_current_runtime( $this->root . '/floor-newer', '1.2.0', '99.0.0' );
 
 		$result = $this->run_subprocess(
@@ -275,15 +275,15 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 
 			do_action('after_setup_theme');
 
-			$pref_broker_key = 'ran_wp_release_updater_v1_broker_' . hash('sha256', 'Acme\\Vendor\\RAN\\WPReleaseUpdater\\V1\\Runtime\\RequestBroker');
+			$pref_broker_key = 'ran_wp_release_updater_v1_broker_p16_' . hash('sha256', 'Acme\\Vendor\\RAN\\WPReleaseUpdater\\V1\\Runtime\\RequestBroker');
 			$pref_insp       = $r_pref->json_manifest('https://releases.example.com/acme/prefixed-plugin/releases.json')
 				->releases('plugin', 'acme/prefixed-plugin', 'pkg-prefixed')
 				->inspect('pref-200', 'v2.0.0');
 
 			echo json_encode([
-				'plain_broker_set' => isset($GLOBALS['ran_wp_release_updater_v1_broker']),
+				'plain_broker_set' => isset($GLOBALS['ran_wp_release_updater_v1_broker_p16']),
 				'pref_broker_set' => isset($GLOBALS[$pref_broker_key]),
-				'distinct_brokers' => ($GLOBALS['ran_wp_release_updater_v1_broker'] ?? null) !== ($GLOBALS[$pref_broker_key] ?? null),
+				'distinct_brokers' => ($GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null) !== ($GLOBALS[$pref_broker_key] ?? null),
 				'plain_status' => $h_plain->status()['code'],
 				'pref_status' => $h_pref->status()['code'],
 				'plain_diag_state' => $r_plain->diagnostics()['state'],
@@ -306,7 +306,7 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 	}
 
 	public function test_thirty_concurrent_mixed_targets_active_simultaneously_with_zero_cross_contamination(): void {
-		$older = $this->extract_baseline_fixture( $this->root . '/mix-older' );
+		$older = $this->copy_current_runtime( $this->root . '/mix-older', '1.0.0-beta.34', '8.2.0' );
 		$newer = $this->copy_current_runtime( $this->root . '/mix-newer', '1.2.0', '8.2.0' );
 
 		$result = $this->run_subprocess(
@@ -468,7 +468,7 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 			$active_count = count(array_filter($handles, static fn (object $h): bool => 'target_active' === $h->status()['code']));
 			echo json_encode([
 				'active_count' => $active_count,
-				'logical_targets' => $GLOBALS['ran_wp_release_updater_v1_broker']->diagnostics()['logical_target_count'],
+				'logical_targets' => $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['logical_target_count'],
 				'offers' => $offers,
 				'seen_tokens' => $GLOBALS['seen_tokens'],
 				'manager_checks' => $manager_checks,
@@ -582,27 +582,72 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write simulated prefixed PHP copy.
 			file_put_contents( $path, $src );
 		}
-		// Recompute package_revision for the prefixed copy so runtime integrity matches real prefixed builds.
-		$hash_files = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
-		$src_it     = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $dest . '/src', FilesystemIterator::SKIP_DOTS ) );
-		foreach ( $src_it as $file ) {
-			if ( $file instanceof SplFileInfo && $file->isFile() && str_ends_with( $file->getFilename(), '.php' ) ) {
-				$hash_files[] = str_replace( DIRECTORY_SEPARATOR, '/', substr( $file->getPathname(), strlen( $dest ) + 1 ) );
-			}
-		}
-		sort( $hash_files, SORT_STRING );
-		$ctx = hash_init( 'sha256' );
-		foreach ( $hash_files as $rel ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Hash prefixed copy files deterministically matching scripts/sync-runtime-copy.php.
-			$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) file_get_contents( $dest . '/' . $rel ) );
-			hash_update( $ctx, $rel . "\n" . hash( 'sha256', $normalized ) . "\n" );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Update prefixed copy manifest revision.
-		$manifest                     = json_decode( (string) file_get_contents( $dest . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
-		$manifest['package_revision'] = hash_final( $ctx );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write updated prefixed manifest.
-		file_put_contents( $dest . '/runtime-copy.json', json_encode( $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n" );
 		return $dest;
+	}
+
+	public function test_protocol_15_and_16_coexistence_preserves_first_loaded_broker_in_both_load_orders(): void {
+		$p15 = $this->extract_baseline_fixture( $this->root . '/cross-p15' );
+		$p16 = $this->copy_current_runtime( $this->root . '/cross-p16', '1.2.0', '8.2.0' );
+
+		foreach ( array( 'p15_first', 'p16_first' ) as $order ) {
+			$result = $this->run_subprocess(
+				array(
+					'P15'   => $p15,
+					'P16'   => $p16,
+					'ORDER' => $order,
+				),
+				<<<'PHP'
+				$f15 = $make_plugin('plugin-p15', '1.0.0', 'https://github.com/acme/plugin-p15');
+				$f16 = $make_plugin('plugin-p16', '1.0.0', 'https://github.com/acme/plugin-p16');
+				if ('p15_first' === $ORDER) {
+					$r15 = require $P15 . '/bootstrap.php';
+					$h15 = $r15->plugin($f15, 'acme/plugin-p15', '9001');
+					$h15->register();
+					$r16 = require $P16 . '/bootstrap.php';
+					$h16 = $r16->plugin($f16, 'acme/plugin-p16', '9002');
+					$h16->register();
+				} else {
+					$r16 = require $P16 . '/bootstrap.php';
+					$h16 = $r16->plugin($f16, 'acme/plugin-p16', '9002');
+					$h16->register();
+					$r15 = require $P15 . '/bootstrap.php';
+					$h15 = $r15->plugin($f15, 'acme/plugin-p15', '9001');
+					$h15->register();
+				}
+				do_action('after_setup_theme');
+
+				echo json_encode([
+					'p15_status'    => $h15->status()['code'],
+					'p16_status'    => $h16->status()['code'],
+					'p15_state'     => $r15->diagnostics()['state'],
+					'p16_state'     => $r16->diagnostics()['state'],
+					'p15_broker'    => isset($GLOBALS['ran_wp_release_updater_v1_broker']),
+					'p16_broker'    => isset($GLOBALS['ran_wp_release_updater_v1_broker_p16']),
+					'failure_codes' => array_values(array_map(static fn (array $e): string => (string) ($e['code'] ?? ''), $GLOBALS['runtime_failures'])),
+					'failures'      => $GLOBALS['runtime_failures'],
+				], JSON_THROW_ON_ERROR);
+				PHP
+			);
+
+			if ( 'p15_first' === $order ) {
+				self::assertTrue( $result['p15_broker'], $order );
+				self::assertSame( 'active', $result['p15_state'], $order );
+				self::assertSame( 'target_active', $result['p15_status'], $order );
+				self::assertSame( 'conflict', $result['p16_state'], $order );
+				self::assertSame( 'protocol_conflict_inactive', $result['p16_status'], $order );
+				self::assertSame( 'runtime_protocol_mismatch', $result['failures'][0]['reason'] ?? null, $order );
+				self::assertSame( 'protocol 15, expected 16', $result['failures'][0]['detail'] ?? null, $order );
+				self::assertSame( '1.2.0', $result['failures'][0]['copy_version'] ?? null, $order );
+			} else {
+				self::assertTrue( $result['p16_broker'], $order );
+				self::assertSame( 'active', $result['p16_state'], $order );
+				self::assertSame( 'target_active', $result['p16_status'], $order );
+				self::assertSame( 'conflict', $result['p15_state'], $order );
+				self::assertSame( 'protocol_conflict_inactive', $result['p15_status'], $order );
+				self::assertSame( 'broker_origin_invalid', $result['failures'][0]['reason'] ?? null, $order );
+			}
+			self::assertContains( 'protocol_conflict_inactive', $result['failure_codes'], $order );
+		}
 	}
 
 	/**
