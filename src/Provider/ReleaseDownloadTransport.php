@@ -338,7 +338,7 @@ final class ReleaseDownloadTransport {
 	 * WordPress gives the same answer for an unsafe URL and a failed DNS lookup. When the host resolves after a refusal,
 	 * WordPress is asked once more, so a brief DNS failure doesn't stop the release. WordPress always decides.
 	 *
-	 * @internal
+	 * @internal Other copies' `json-manifest.php` also calls this; keep it compatible across `1.x`.
 	 */
 	public static function wordpress_url_refusal( #[\SensitiveParameter] string $url ): ?string {
 		if ( ! function_exists( 'wp_http_validate_url' ) ) {

@@ -93,7 +93,7 @@ Every operation returns these seven keys:
 | `retry_after` | Integer `1`–`86400` seconds or `null` on `rate_limited`; always `null` otherwise. |
 | `cleanup_status` | `not_applicable`, `complete`, `retained`, or `failed`. |
 | `rejections` | `null` except on `package_incompatible` in `inspect()` or `acquire()`, where it holds up to 16 `['reason' => string, 'detail' => ?string]` items in check order. |
-| `fault` | `null`, or what is known about a failed request: `reason`, `detail`, `http_status`, `retry_after`, `reset_at`, `remaining` and `credential_present`. Any value except `reason` can be `null`. See [Transport and provider fault reasons](failure-codes.md#transport-and-provider-fault-reasons). |
+| `fault` | `null`, or what is known about the failure: `reason`, `detail`, `http_status`, `retry_after`, `reset_at`, `remaining` and `credential_present`. Any value except `reason` can be `null`. See [Transport and provider fault reasons](failure-codes.md#transport-and-provider-fault-reasons). |
 
 Asset problems found before the download are listed together, and so are header problems found in the ZIP. An error that stops the later checks, such as a draft release or an unreadable ZIP, is listed on its own. Each `detail` is screened printable ASCII (up to 120 bytes) or `null`—it comes from publisher tags or headers, so escape it on output. Treat any unknown `reason` as `package_incompatible`. See [Rejection reasons](failure-codes.md#rejection-reasons) for all 31 reasons.
 
