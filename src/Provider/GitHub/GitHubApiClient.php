@@ -160,7 +160,7 @@ final class GitHubApiClient {
 		);
 		if ( is_wp_error( $response ) || ! is_array( $response ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
-			throw new GitHubReleaseReadUnavailable( 'The GitHub request failed.', 0, null, ReleaseDownloadTransport::classify_transport_error( $response ) );
+			throw new GitHubReleaseReadUnavailable( 'The GitHub request failed.', 0, null, ReleaseDownloadTransport::classify_transport_error( $response, $url ) );
 		}
 		self::response_code( $response );
 		self::response_body( $response, $limit );

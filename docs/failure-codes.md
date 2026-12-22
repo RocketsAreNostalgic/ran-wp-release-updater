@@ -212,7 +212,7 @@ Success codes: `releases_listed`, `releases_not_modified`, `release_inspected`, 
 | `package_incompatible` | Release or ZIP violated the package contract. | Read `$result['rejections']` for the exact reasons, listed below. |
 | `rate_limited` | Release host rate-limited the request (`retry_after`: `1`–`86400` seconds or `null`). | Wait before retrying; pass conditional headers when listing. |
 | `plan_feature_unavailable` | Release host returned HTTP `402`. | Check your release host plan. |
-| `operation_failed` | Network, malformed response, server error, or unclassified failure. | Retry with backoff or inspect host response. |
+| `operation_failed` | Network, malformed response, server error, or unclassified failure. | Read `$result['fault']['reason']` for the cause, listed below, then retry with backoff. |
 | `release_changed` | `acquire()` found the release no longer matches `$expected_fingerprint`. | Re-run `inspect()` and review the changed release. |
 | `cleanup_failed` | Primary work finished, but the updater couldn't remove its temporary file. | Check temp directory permissions. |
 
@@ -262,7 +262,7 @@ Found in `$listing['value']['diagnostics']['drops'][*]['reason']`:
 
 ### Transport and provider fault reasons
 
-Found in `fault['reason']` on `check_completed_v1` and `operation_failed_v1`:
+Found in `fault['reason']` on `check_completed_v1` and `operation_failed_v1`, and in `$result['fault']['reason']` from `list()`, `inspect()` and `acquire()`:
 
 | Category | Reasons | What to do |
 | --- | --- | --- |

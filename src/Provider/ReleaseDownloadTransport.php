@@ -296,8 +296,12 @@ final class ReleaseDownloadTransport {
 		throw $failure;
 	}
 
-	/** Classifies a WordPress HTTP error into a closed transport fault reason. */
-	public static function classify_transport_error( mixed $response ): string {
+	/**
+	 * Classifies a WordPress HTTP error into a closed transport fault reason.
+	 *
+	 * WordPress reports a host it could not look up as an invalid URL, so pass the requested URL to name that cause.
+	 */
+	public static function classify_transport_error( mixed $response, #[\SensitiveParameter] ?string $url = null ): string {
 		if ( ! $response instanceof \WP_Error ) {
 			return 'transport_other';
 		}
@@ -325,7 +329,39 @@ final class ReleaseDownloadTransport {
 		) {
 			return 'tls_failed';
 		}
-		return 'transport_other';
+		return null !== $url && 'dns_failed' === self::wordpress_url_refusal( $url ) ? 'dns_failed' : 'transport_other';
+	}
+
+	/**
+	 * Why WordPress refuses a URL, or null when it accepts it.
+	 *
+	 * WordPress gives the same answer for an unsafe URL and a failed DNS lookup. When the host resolves after a refusal,
+	 * WordPress is asked once more, so a brief DNS failure doesn't stop the release. WordPress always decides.
+	 *
+	 * @internal
+	 */
+	public static function wordpress_url_refusal( #[\SensitiveParameter] string $url ): ?string {
+		if ( ! function_exists( 'wp_http_validate_url' ) ) {
+			return 'redirect_blocked';
+		}
+		if ( self::wordpress_accepts_url( $url ) ) {
+			return null;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Callers have already checked the origin, so the host is a plain name.
+		$host = (string) parse_url( $url, PHP_URL_HOST );
+		if ( gethostbyname( $host ) === $host ) {
+			return 'dns_failed';
+		}
+		return self::wordpress_accepts_url( $url ) ? null : 'redirect_blocked';
+	}
+
+	/**
+	 * Asks WordPress about a URL. It looks the host up each time, so the answer can change.
+	 *
+	 * @phpstan-impure
+	 */
+	private static function wordpress_accepts_url( #[\SensitiveParameter] string $url ): bool {
+		return false !== wp_http_validate_url( $url );
 	}
 
 	/** Checks standard Azure/S3/generic signed download URL expiry parameters. */
@@ -858,7 +894,7 @@ final class ReleaseDownloadTransport {
 			)
 		);
 		if ( is_wp_error( $response ) || ! is_array( $response ) ) {
-			$failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => self::classify_transport_error( $response ) ) );
+			$failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => self::classify_transport_error( $response, $url ) ) );
 			throw $failure;
 		}
 		self::response_code( $response );
@@ -871,12 +907,12 @@ final class ReleaseDownloadTransport {
 	 */
 	public static function validated_https_url( #[\SensitiveParameter] ?string $url, array $allowed_origins, ?string &$reason = null, bool $require_wp_safe_url = true ): ?string {
 		$reason = null;
-		if (
-			null === $url
-			|| ! HttpTransferPolicy::origin_allowed( $url, $allowed_origins )
-			|| ( $require_wp_safe_url && ( ! function_exists( 'wp_http_validate_url' ) || false === wp_http_validate_url( $url ) ) )
-		) {
+		if ( null === $url || ! HttpTransferPolicy::origin_allowed( $url, $allowed_origins ) ) {
 			$reason = 'redirect_blocked';
+			return null;
+		}
+		$reason = $require_wp_safe_url ? self::wordpress_url_refusal( $url ) : null;
+		if ( null !== $reason ) {
 			return null;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Extract query string after strict HTTPS origin validation.

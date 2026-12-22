@@ -407,6 +407,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					'retry_after'    => null,
 					'cleanup_status' => 'not_applicable',
 					'rejections'     => null,
+					'fault'          => null,
 				),
 				$result
 			);
@@ -427,9 +428,24 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					'retry_after'    => 12,
 					'cleanup_status' => 'not_applicable',
 					'rejections'     => null,
+					'fault'          => array(
+						'reason'             => 'rate_limited',
+						'detail'             => null,
+						'http_status'        => 429,
+						'retry_after'        => 12,
+						'reset_at'           => null,
+						'remaining'          => null,
+						'credential_present' => false,
+					),
 				),
 				$limited
 			);
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses'] = array( new \WP_Error( 'http_request_failed', 'cURL error 6: Could not resolve host: api.github.com' ) );
+			$dns_failure                     = $source->list();
+			self::assertSame( 'operation_failed', $dns_failure['code'] );
+			self::assertSame( 'dns_failed', $dns_failure['fault']['reason'] ?? null );
+			self::assertNull( $dns_failure['fault']['detail'] );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 403, null, array( 'retry-after' => '8' ) ) );
 			self::assertSame( 8, $source->list()['retry_after'] );
@@ -467,7 +483,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$failure = $private->list();
 			self::assertSame( 'credential_unavailable', $failure['code'] );
 			self::assertSame( 1, $calls );
-			self::assertCount( 10, $GLOBALS['ran_github_requests'] );
+			self::assertCount( 11, $GLOBALS['ran_github_requests'] );
 		}
 
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -2750,6 +2766,15 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					'retry_after'    => null,
 					'cleanup_status' => 'not_applicable',
 					'rejections'     => null,
+					'fault'          => array(
+						'reason'             => 'repository_identity_changed',
+						'detail'             => null,
+						'http_status'        => null,
+						'retry_after'        => null,
+						'reset_at'           => null,
+						'remaining'          => null,
+						'credential_present' => null,
+					),
 				),
 				$inspect_mismatch
 			);
@@ -2766,6 +2791,15 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					'retry_after'    => null,
 					'cleanup_status' => 'not_applicable',
 					'rejections'     => null,
+					'fault'          => array(
+						'reason'             => 'repository_identity_changed',
+						'detail'             => null,
+						'http_status'        => null,
+						'retry_after'        => null,
+						'reset_at'           => null,
+						'remaining'          => null,
+						'credential_present' => null,
+					),
 				),
 				$acquire_mismatch
 			);
@@ -4008,7 +4042,7 @@ PHP;
 			self::assertFalse( $result['ok'] );
 			self::assertSame( 'package_incompatible', $result['code'] );
 			self::assertNull( $result['value'] );
-			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections' ), array_keys( $result ) );
+			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections', 'fault' ), array_keys( $result ) );
 			self::assertSame(
 				array(
 					array(
@@ -4282,7 +4316,7 @@ PHP;
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $case['responses'];
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', $case['expected'] ) );
-			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections' ), array_keys( $result ) );
+			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections', 'fault' ), array_keys( $result ) );
 			self::assertSame( 'package_incompatible', $result['code'] );
 			self::assertIsArray( $result['rejections'] );
 			self::assertSame( 'multiple_package_zips', $result['rejections'][0]['reason'] ?? null );

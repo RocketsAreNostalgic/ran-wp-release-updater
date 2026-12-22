@@ -112,7 +112,7 @@ To get a default, leave the field out. Don't set it to `null`: a release with `n
 | Behavior | Rule |
 | --- | --- |
 | Timeout and size limit | 10-second timeout and 1 MiB (1,048,576 bytes) cap. A response over 1 MiB (by `Content-Length` or body size) fails with `operation_failed` (`response_too_large`). |
-| Redirects and blocked URLs | Manifest fetches don't follow redirects (`redirection => 0`); any `301`, `302`, `303`, `307`, or `308` fails with `operation_failed` (`redirect_blocked`). A `$manifest_url` rejected by WordPress's `wp_http_validate_url()` also fails with `redirect_blocked`. |
+| Redirects and blocked URLs | Manifest fetches don't follow redirects (`redirection => 0`); any `301`, `302`, `303`, `307`, or `308` fails with `operation_failed` (`redirect_blocked`). A `$manifest_url` rejected by WordPress's `wp_http_validate_url()` also fails with `redirect_blocked`, or with `dns_failed` when the site can't look up the host. |
 | HTTP error codes | `401`, `403`, and `404` return `repository_access_unavailable`. `429` returns `rate_limited` (reading `Retry-After` if present). `5xx` returns `operation_failed` (`http_5xx`). Anything else that isn't `200` or an expected `304` returns `operation_failed` (`response_invalid`). |
 | Conditional requests (`304`) | Listing sends `If-None-Match` and `If-Modified-Since` when you pass saved conditional headers, and treats `304` as unchanged only when at least one of those headers was sent. WordPress update checks save and send the `ETag` themselves, and don't save `Last-Modified`. Within one PHP request, after a `200` fetch, resolving a release sends the saved `ETag` or `Last-Modified` back to the manifest host and reuses the parsed manifest from memory if the server replies `304`. |
 
