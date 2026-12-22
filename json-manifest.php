@@ -139,8 +139,9 @@ return static function (
 			|| ! function_exists( 'wp_remote_retrieve_body' ) || ! function_exists( 'wp_remote_retrieve_header' ) || ! function_exists( 'is_wp_error' ) ) {
 			return $err( 'operation_failed', 'transport_other' );
 		}
-		if ( function_exists( 'wp_http_validate_url' ) && false === wp_http_validate_url( $manifest_url ) ) {
-			return $err( 'operation_failed', 'redirect_blocked' );
+		$refusal = function_exists( 'wp_http_validate_url' ) ? ReleaseDownloadTransport::wordpress_url_refusal( $manifest_url ) : null;
+		if ( null !== $refusal ) {
+			return $err( 'operation_failed', $refusal );
 		}
 		$headers = array(
 			'Accept'     => 'application/json',
@@ -178,7 +179,7 @@ return static function (
 			)
 		);
 		if ( is_wp_error( $response ) ) {
-			return $err( 'operation_failed', ReleaseDownloadTransport::classify_transport_error( $response ) );
+			return $err( 'operation_failed', ReleaseDownloadTransport::classify_transport_error( $response, $manifest_url ) );
 		}
 		$status  = (int) wp_remote_retrieve_response_code( $response );
 		$raw_et  = wp_remote_retrieve_header( $response, 'etag' );

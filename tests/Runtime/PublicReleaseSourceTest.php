@@ -185,6 +185,7 @@ PHP
 
 		self::assertNotSame( 'runtime_unavailable', $result['first']['code'] );
 		self::assertSame( 'runtime_unavailable', $result['lost']['code'] );
+		self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections', 'fault' ), array_keys( $result['restored'] ) );
 		self::assertSame( 'runtime_unavailable', $result['restored']['code'] );
 		self::assertSame( 0, $result['filesystem_gate_calls'] );
 	}

@@ -84,6 +84,7 @@ final class ReleaseSource {
 				'retry_after'    => null,
 				'cleanup_status' => $cleanup,
 				'rejections'     => null,
+				'fault'          => null,
 			);
 		} catch ( \Throwable $error ) {
 			if ( null !== $artifact ) {
@@ -125,6 +126,7 @@ final class ReleaseSource {
 			'retry_after'    => $retry,
 			'cleanup_status' => $cleanup,
 			'rejections'     => $code === $failure->release_code && array() !== $failure->rejections ? $failure->rejections : null,
+			'fault'          => $failure->fault,
 		);
 	}
 
