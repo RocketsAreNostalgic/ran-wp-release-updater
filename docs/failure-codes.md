@@ -212,7 +212,7 @@ Success codes: `releases_listed`, `releases_not_modified`, `release_inspected`, 
 | `package_incompatible` | Release or ZIP violated the package contract. | Read `$result['rejections']` for the exact reasons, listed below. |
 | `rate_limited` | Release host rate-limited the request (`retry_after`: `1`–`86400` seconds or `null`). | Wait before retrying; pass conditional headers when listing. |
 | `plan_feature_unavailable` | Release host returned HTTP `402`. | Check your release host plan. |
-| `operation_failed` | Network, malformed response, server error, or unclassified failure. | Retry with backoff or inspect host response. |
+| `operation_failed` | Network, malformed response, server error, or unclassified failure. | Read `$result['fault']['reason'] ?? null` for the cause, listed below, then retry with backoff. |
 | `release_changed` | `acquire()` found the release no longer matches `$expected_fingerprint`. | Re-run `inspect()` and review the changed release. |
 | `cleanup_failed` | Primary work finished, but the updater couldn't remove its temporary file. | Check temp directory permissions. |
 
@@ -262,11 +262,11 @@ Found in `$listing['value']['diagnostics']['drops'][*]['reason']`:
 
 ### Transport and provider fault reasons
 
-Found in `fault['reason']` on `check_completed_v1` and `operation_failed_v1`:
+Found in `fault['reason']` on `check_completed_v1` and `operation_failed_v1`, and in `$result['fault']['reason']` from `list()`, `inspect()` and `acquire()`:
 
 | Category | Reasons | What to do |
 | --- | --- | --- |
-| Transport & redirects | `http_timeout`, `dns_failed`, `tls_failed`, `transport_other`, `redirect_blocked`, `signed_url_expired` | Check connectivity, TLS certs, allowed origins, redirect count (<=5 for downloads; JSON manifests don't follow redirects and block URLs rejected by `wp_http_validate_url()`), and signed URL TTL. |
+| Transport & redirects | `http_timeout`, `dns_failed`, `tls_failed`, `transport_other`, `redirect_blocked`, `signed_url_expired` | Check connectivity, TLS certs, allowed origins, redirect count (<=5 for downloads; JSON manifests don't follow redirects and block URLs rejected by `wp_http_validate_url()`), and signed URL TTL. For `dns_failed`, check the site's DNS: it couldn't look up the host. WordPress looks for IPv4 addresses only, so an IPv6-only host fails this way too. |
 | HTTP & rate limits | `http_401`, `http_403`, `http_404`, `http_422`, `http_5xx`, `plan_feature_unavailable`, `rate_limited`, `rate_limited_secondary` | Check credentials, repository access, host plan, and `retry_after` / `reset_at`. |
 | Credentials & responses | `credential_resolver_failed`, `credential_format_invalid`, `response_invalid`, `response_too_large`, `repository_identity_changed` | Fix credential callback, host JSON response (JSON manifests are capped at 1 MiB), or repository ID binding. |
 | Runtime & listing states | `runtime_unavailable`, `operation_failed`, `search_exhausted`, `not_modified`, `temp_unwritable` | Inspect runtime state, pagination limits, conditional cache hit, or temporary directory permissions. |

@@ -439,7 +439,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 					}
 					return is_array( $result ) ? $result : $this->failure( 'runtime_unavailable' );
 				}
-				/** @return array{ok:false,code:string,value:null,retry_after:null,cleanup_status:string,rejections:null} */
+				/** @return array{ok:false,code:string,value:null,retry_after:null,cleanup_status:string,rejections:null,fault:null} */
 				private function failure( string $code ): array {
 					return array(
 						'ok'             => false,
@@ -448,6 +448,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 						'retry_after'    => null,
 						'cleanup_status' => 'not_applicable',
 						'rejections'     => null,
+						'fault'          => null,
 					);
 				}
 			};
