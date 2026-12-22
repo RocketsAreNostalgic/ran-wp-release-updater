@@ -1,0 +1,57 @@
+# RAN package updates. The master copy and the rules are in
+# https://github.com/RocketsAreNostalgic/.github/blob/main/docs/quality/PACKAGE_UPDATES.md
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build(deps)
+    ignore:
+      # A person chooses major updates. This doesn't hold back security fixes.
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      npm:
+        applies-to: version-updates
+        patterns: ['*']
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
+
+  - package-ecosystem: composer
+    directory: /
+    # Stay inside the ranges in composer.json. Some, such as the WordPress stubs,
+    # hold a package at the oldest version we support.
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build(deps)
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      composer:
+        applies-to: version-updates
+        patterns: ['*']
+      composer-security:
+        applies-to: security-updates
+        patterns: ['*']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build(deps)
+    ignore:
+      # The shared workflow pins are updated separately.
+      - dependency-name: 'RocketsAreNostalgic/*'
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns: ['*']
