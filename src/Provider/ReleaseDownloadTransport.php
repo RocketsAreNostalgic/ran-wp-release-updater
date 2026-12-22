@@ -300,6 +300,7 @@ final class ReleaseDownloadTransport {
 	 * Classifies a WordPress HTTP error into a closed transport fault reason.
 	 *
 	 * WordPress reports a host it could not look up as an invalid URL, so pass the requested URL to name that cause.
+	 * The host is looked up after the failure, so DNS may have changed since the request.
 	 */
 	public static function classify_transport_error( mixed $response, #[\SensitiveParameter] ?string $url = null ): string {
 		if ( ! $response instanceof \WP_Error ) {
@@ -337,6 +338,7 @@ final class ReleaseDownloadTransport {
 	 *
 	 * WordPress gives the same answer for an unsafe URL and a failed DNS lookup. When the host resolves after a refusal,
 	 * WordPress is asked once more, so a brief DNS failure doesn't stop the release. WordPress always decides.
+	 * Both lookups are IPv4-only, so an IPv6-only host counts as a failed lookup.
 	 *
 	 * @internal Other copies' `json-manifest.php` also calls this; keep it compatible across `1.x`.
 	 */

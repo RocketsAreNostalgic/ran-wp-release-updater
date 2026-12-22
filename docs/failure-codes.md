@@ -266,7 +266,7 @@ Found in `fault['reason']` on `check_completed_v1` and `operation_failed_v1`, an
 
 | Category | Reasons | What to do |
 | --- | --- | --- |
-| Transport & redirects | `http_timeout`, `dns_failed`, `tls_failed`, `transport_other`, `redirect_blocked`, `signed_url_expired` | Check connectivity, TLS certs, allowed origins, redirect count (<=5 for downloads; JSON manifests don't follow redirects and block URLs rejected by `wp_http_validate_url()`), and signed URL TTL. |
+| Transport & redirects | `http_timeout`, `dns_failed`, `tls_failed`, `transport_other`, `redirect_blocked`, `signed_url_expired` | Check connectivity, TLS certs, allowed origins, redirect count (<=5 for downloads; JSON manifests don't follow redirects and block URLs rejected by `wp_http_validate_url()`), and signed URL TTL. For `dns_failed`, check the site's DNS: it couldn't look up the host. WordPress looks for IPv4 addresses only, so an IPv6-only host fails this way too. |
 | HTTP & rate limits | `http_401`, `http_403`, `http_404`, `http_422`, `http_5xx`, `plan_feature_unavailable`, `rate_limited`, `rate_limited_secondary` | Check credentials, repository access, host plan, and `retry_after` / `reset_at`. |
 | Credentials & responses | `credential_resolver_failed`, `credential_format_invalid`, `response_invalid`, `response_too_large`, `repository_identity_changed` | Fix credential callback, host JSON response (JSON manifests are capped at 1 MiB), or repository ID binding. |
 | Runtime & listing states | `runtime_unavailable`, `operation_failed`, `search_exhausted`, `not_modified`, `temp_unwritable` | Inspect runtime state, pagination limits, conditional cache hit, or temporary directory permissions. |
