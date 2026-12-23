@@ -263,7 +263,7 @@ $release_updater = $registrar
     ->plugin(
         plugin_file: __FILE__,
         repository: 'acme/example-plugin',
-        repository_id: 'pkg-example-plugin'
+        repository_id: 'example-plugin'
     );
 
 $release_updater->register();

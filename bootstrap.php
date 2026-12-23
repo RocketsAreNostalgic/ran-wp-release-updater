@@ -256,6 +256,8 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 					PHP_INT_MAX,
 					0
 				);
+			} elseif ( $missed ) {
+				$register_conflict_health( 'activation_boundary_missed', false );
 			}
 		} else {
 			$conflict_ver    = $read_copy_ver();

@@ -34,8 +34,8 @@
 	<rule ref="WordPress.PHP.YodaConditions"/>
 
 	<rule ref="WordPress.NamingConventions.PrefixAllGlobals">
-		<exclude-pattern>/tests/</exclude-pattern>
-		<exclude-pattern>/scripts/</exclude-pattern>
+		<exclude-pattern>^(?!*/src/)*/tests/(?!*(?:/src/|/(?:bootstrap|runtime|json-manifest)\.php$))</exclude-pattern>
+		<exclude-pattern>^(?!*/src/)*/scripts/(?!*(?:/src/|/(?:bootstrap|runtime|json-manifest)\.php$))</exclude-pattern>
 		<properties>
 			<property name="prefixes" type="array">
 				<element value="ran_wp_release_updater"/>

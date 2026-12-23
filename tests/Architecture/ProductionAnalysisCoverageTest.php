@@ -302,7 +302,12 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			$allowed_rule_exclusions[] = $node->getAttribute( 'type' ) . ':' . trim( $node->textContent );
 		}
 		sort( $allowed_rule_exclusions );
-		if ( array( ':/scripts/', ':/tests/' ) !== $allowed_rule_exclusions ) {
+		if (
+			array(
+				':^(?!*/src/)*/scripts/(?!*(?:/src/|/(?:bootstrap|runtime|json-manifest)\\.php$))',
+				':^(?!*/src/)*/tests/(?!*(?:/src/|/(?:bootstrap|runtime|json-manifest)\\.php$))',
+			) !== $allowed_rule_exclusions
+		) {
 			return true;
 		}
 		$severity_nodes = $xpath->query( '//severity' );
@@ -369,16 +374,32 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		}
 	}
 
+	public function test_prefix_all_globals_stays_enforced_under_src_tests_and_ancestor_tests_directories(): void {
+		$unprefixed = "<?php\nfunction unprefixed_production_helper(): void {}\n";
+		self::assertContains(
+			'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound',
+			$this->inspect_standard( $unprefixed, null, 'src/tests/Production.php' )
+		);
+		self::assertContains(
+			'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound',
+			$this->inspect_standard( $unprefixed, null, 'tests/checkout/src/Production.php' )
+		);
+		self::assertNotContains(
+			'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound',
+			$this->inspect_standard( $unprefixed, null, 'tests/ExampleFixtureTest.php' )
+		);
+	}
+
 	/** @return list<string> */
-	private function inspect_standard( string $source, ?string $ruleset = null ): array {
+	private function inspect_standard( string $source, ?string $ruleset = null, string $relative_path = 'standards/probe.php' ): array {
 		$root = dirname( __DIR__, 2 );
-		$this->write_fixture( 'standards/probe.php', $source );
+		$this->write_fixture( $relative_path, $source );
 		$standard = $root . '/.phpcs.xml';
 		if ( null !== $ruleset ) {
 			$this->write_fixture( 'standards/probe.xml', $ruleset );
 			$standard = $this->fixture . '/standards/probe.xml';
 		}
-		$result  = $this->run_command( array( PHP_BINARY, $root . '/vendor/bin/phpcs', '--standard=' . $standard, '--report=json', '--no-colors', '--parallel=1', '-q', $this->fixture . '/standards/probe.php' ), $root );
+		$result  = $this->run_command( array( PHP_BINARY, $root . '/vendor/bin/phpcs', '--standard=' . $standard, '--report=json', '--no-colors', '--parallel=1', '-q', $this->fixture . '/' . $relative_path ), $root );
 		$report  = json_decode( $result['output'], true, 512, JSON_THROW_ON_ERROR );
 		$sources = array();
 		foreach ( $report['files'] as $file ) {

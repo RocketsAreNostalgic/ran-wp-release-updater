@@ -72,9 +72,9 @@ final class ReadmeExamplesTest extends TestCase {
 		$this->assert_custom_plugin( $other_hosts[0], 'https://releases.example.com/acme/example-plugin', true, false, 'manifest', true );
 		self::assertStringContainsString( 'with_allow_mutable_automatic_updates( true )', $other_hosts[1] );
 		self::assertStringContainsString( "update_policy: 'automatic'", $other_hosts[1] );
-		$this->assert_custom_plugin( "\$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';\n" . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true, 'manifest', false, 'example-plugin' );
+		$this->assert_custom_plugin( "\$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';\n" . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true, 'manifest', false );
 		self::assertStringContainsString( 'with_source(', $other_hosts[2] );
-		$this->assert_custom_plugin( $other_hosts[2], 'https://releases.example.com/acme/example-plugin', true, false, 'object', false, 'pkg-example-plugin' );
+		$this->assert_custom_plugin( $other_hosts[2], 'https://releases.example.com/acme/example-plugin', true, false, 'object', false );
 
 		$controlling = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/controlling-updates.md' );
 		self::assertCount( 7, $controlling, 'Controlling-updates guide examples changed without updating their executable proof.' );
@@ -168,7 +168,7 @@ final class ReadmeExamplesTest extends TestCase {
 		return $match[1];
 	}
 
-	private function assert_custom_plugin( string $example, string $update_uri, bool $run_full_flow, bool $automatic = false, string $kind = 'manifest', bool $inferred_repo = false, string $manifest_package_id = 'example-plugin' ): void {
+	private function assert_custom_plugin( string $example, string $update_uri, bool $run_full_flow, bool $automatic = false, string $kind = 'manifest', bool $inferred_repo = false ): void {
 		$header = '/* Plugin Name: Example Plugin' . "\n" . 'Version: 1.2.3' . "\n" . 'Update URI: ' . $update_uri . "\n" . '*/';
 		$stubs  = 'final class WP_Error {}'
 			. 'function is_wp_error(mixed $v): bool { return $v instanceof WP_Error; }'
@@ -193,15 +193,14 @@ final class ReadmeExamplesTest extends TestCase {
 		$tail   = '$before = readmeSnapshot($registrar); runAfterSetupTheme();';
 		if ( $run_full_flow ) {
 			$release_source_expr = 'object' === $kind
-				? '$registrar->with_source($source)->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "' . $manifest_package_id . '")'
-				: '$registrar->json_manifest(manifest_url: "https://releases.example.com/acme/example-plugin/releases.json", allowed_download_origins: ["https://cdn.example.com"])->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "' . $manifest_package_id . '")';
+				? '$registrar->with_source($source)->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "example-plugin")'
+				: '$registrar->json_manifest(manifest_url: "https://releases.example.com/acme/example-plugin/releases.json", allowed_download_origins: ["https://cdn.example.com"])->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "example-plugin")';
 			$tail               .= '$zip_path = sys_get_temp_dir() . "/custom-release.zip";'
 				. '$zip = new ZipArchive(); $zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE);'
 				. '$zip->addFromString("example-plugin/example-plugin.php", "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 2.0.0\nUpdate URI: https://releases.example.com/acme/example-plugin\nRequires at least: 6.5\nRequires PHP: 8.2\n*/");'
 				. '$zip->close(); $GLOBALS["oh_zip_bytes"] = file_get_contents($zip_path); unlink($zip_path);'
 				. '$sha = hash("sha256", $GLOBALS["oh_zip_bytes"]);'
 				. '$manifest = json_decode(' . "<<<'JSON'\n" . $this->json_fence( dirname( __DIR__, 2 ) . '/docs/other-hosts.md' ) . "JSON\n" . ', true, 512, JSON_THROW_ON_ERROR);'
-				. '$manifest["package_id"] = "' . $manifest_package_id . '";'
 				. '$manifest["releases"][0]["size"] = strlen($GLOBALS["oh_zip_bytes"]); $manifest["releases"][0]["sha256"] = $sha;'
 				. '$GLOBALS["oh_manifest"] = json_encode($manifest, JSON_THROW_ON_ERROR);'
 				. 'putenv("EXAMPLE_RELEASE_TOKEN=test-bearer-token");'
