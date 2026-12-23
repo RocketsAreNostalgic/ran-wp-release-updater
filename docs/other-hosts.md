@@ -105,6 +105,7 @@ To get a default, leave the field out. Don't set it to `null`: a release with `n
 - **`repository_id` rule:** `repository_id` is required for every source except `json_manifest()` (including GitHub, `with_source()`, and `with_release_source()`).
 - **Allowed download hosts:** The manifest's own host is always allowed for ZIP downloads. List any extra download or redirect target hosts (such as a CDN) in `allowed_download_origins`, up to 8 unique HTTPS origins in total; redirects to unlisted origins fail with `redirect_blocked`.
 - **Where your token goes:** If you pass `credentials`, the updater sends `Authorization: Bearer <token>` when fetching `$manifest_url`. For a ZIP, it sends the token **only** when `zip_url` is on the same host as `$manifest_url`, has no port, and isn't a presigned link (one with `X-Amz-*`, `X-Goog-*`, `se`, `Expires`, `Signature`, `sig`, or `AWSAccessKeyId` in its query). The token stays with a redirect to the same host. It's dropped when a redirect goes anywhere else, so it's never sent to a CDN or another host.
+- **Use a read-only token:** Limit it to the files or repository this package needs, and give it an expiry date if your host allows it. The updater can't check what a token is allowed to do.
 - **Default `provider` and automatic updates:** `provider` defaults to `'json_manifest'`. Static manifests never claim immutable releases or verified build provenance, so automatic updates require the opt-in below.
 
 #### Manifest fetches, limits, and `304` caching
