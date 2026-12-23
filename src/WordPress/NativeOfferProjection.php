@@ -842,10 +842,10 @@ final class NativeOfferProjection {
 				);
 			} else {
 				$is_fail   = 'failed' === $facts['status'];
-				$fail_code = $is_fail ? FailureText::strict( $effective_reason, 64 ) : null;
-				$val_code  = is_string( $facts['candidate_validation_code'] ) ? FailureText::strict( $facts['candidate_validation_code'], 64 ) : null;
+				$fail_code = $is_fail ? self::safe_diagnostic_code( $effective_reason ) : null;
+				$val_code  = is_string( $facts['candidate_validation_code'] ) ? self::safe_diagnostic_code( $facts['candidate_validation_code'] ) : null;
 				if ( null === $val_code && 'rejected' === $facts['status'] ) {
-					$val_code = FailureText::strict( $effective_reason, 64 );
+					$val_code = self::safe_diagnostic_code( $effective_reason );
 				}
 				$entry = array(
 					'installed_version'         => is_string( $facts['installed_version'] ) ? FailureText::strict( $facts['installed_version'], 64 ) : ( is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null ),
@@ -866,7 +866,7 @@ final class NativeOfferProjection {
 		if ( ! function_exists( 'get_site_option' ) || ! function_exists( 'update_site_option' ) ) {
 			return;
 		}
-		$safe_code = FailureText::strict( $code, 64 );
+		$safe_code = self::safe_diagnostic_code( $code );
 		if ( null === $safe_code ) {
 			return;
 		}
@@ -905,12 +905,16 @@ final class NativeOfferProjection {
 			return array(
 				'installed_version'         => is_string( $entry['installed_version'] ?? null ) ? FailureText::strict( $entry['installed_version'], 64 ) : null,
 				'offered_version'           => is_string( $entry['offered_version'] ?? null ) ? FailureText::strict( $entry['offered_version'], 64 ) : null,
-				'failure_code'              => is_string( $entry['failure_code'] ?? null ) ? FailureText::strict( $entry['failure_code'], 64 ) : null,
-				'candidate_validation_code' => is_string( $entry['candidate_validation_code'] ?? null ) ? FailureText::strict( $entry['candidate_validation_code'], 64 ) : null,
+				'failure_code'              => is_string( $entry['failure_code'] ?? null ) ? self::safe_diagnostic_code( $entry['failure_code'] ) : null,
+				'candidate_validation_code' => is_string( $entry['candidate_validation_code'] ?? null ) ? self::safe_diagnostic_code( $entry['candidate_validation_code'] ) : null,
 			);
 		} catch ( \Throwable ) {
 			return null;
 		}
+	}
+
+	private static function safe_diagnostic_code( string $value ): ?string {
+		return 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $value ) ? $value : null;
 	}
 
 	/**

@@ -53,6 +53,7 @@ final class WordPressAdminChrome {
 			if ( function_exists( 'add_action' ) ) {
 				add_action( 'admin_post_' . self::ACTION_CHECK, array( $this, 'handle_check_for_updates_action' ), 10, 0 );
 				add_action( 'admin_notices', array( $this, 'render_check_notice' ), 10, 0 );
+				add_action( 'network_admin_notices', array( $this, 'render_check_notice' ), 10, 0 );
 			}
 		}
 		if ( defined( 'WP_CLI' ) && true === constant( 'WP_CLI' ) && class_exists( '\\WP_CLI' ) ) {
@@ -101,7 +102,7 @@ final class WordPressAdminChrome {
 			if ( is_array( $diag['diagnostics'] ?? null ) && array() !== $diag['diagnostics'] ) {
 				$first = $diag['diagnostics'][0] ?? null;
 				if ( is_array( $first ) && is_string( $first['code'] ?? null ) ) {
-					$code = FailureText::strict( $first['code'], 64 ) ?? 'runtime_inactive';
+					$code = self::safe_code( $first['code'] ) ?? 'runtime_inactive';
 				}
 			}
 			$issues[] = 'Runtime status: ' . $state . ' (' . $code . ')';
@@ -109,20 +110,20 @@ final class WordPressAdminChrome {
 
 		foreach ( $summaries as $target ) {
 			$label = FailureText::strict( $target['slug'] ?? ( $target['target_type'] ?? 'package' ), 64 ) ?? 'package';
-			$code  = FailureText::strict( $target['code'], 64 ) ?? 'inactive';
+			$code  = self::safe_code( $target['code'] ) ?? 'inactive';
 			if ( 'active' !== $target['state'] ) {
 				$issues[] = $label . ': ' . $target['state'] . ' (' . $code . ')';
 				continue;
 			}
 			$failure = $target['failure_code'];
 			if ( null !== $failure ) {
-				$safe_fail = FailureText::strict( $failure, 64 ) ?? 'update_failed';
+				$safe_fail = self::safe_code( $failure ) ?? 'update_failed';
 				$issues[]  = $label . ': last update error (' . $safe_fail . ')';
 				continue;
 			}
 			$validation = $target['candidate_validation_code'];
 			if ( null !== $validation && ! in_array( $validation, array( 'candidate_not_newer', 'archive_identity_verified' ), true ) ) {
-				$safe_val = FailureText::strict( $validation, 64 ) ?? 'check_failed';
+				$safe_val = self::safe_code( $validation ) ?? 'check_failed';
 				$issues[] = $label . ': last check issue (' . $safe_val . ')';
 			}
 		}
@@ -179,7 +180,8 @@ final class WordPressAdminChrome {
 			return $links;
 		}
 		$nonce   = (string) wp_create_nonce( self::ACTION_CHECK . '_' . $plugin_file );
-		$url     = admin_url( 'admin-post.php?action=' . self::ACTION_CHECK . '&target=' . rawurlencode( $plugin_file ) . '&_wpnonce=' . rawurlencode( $nonce ) );
+		$network = function_exists( 'is_network_admin' ) && is_network_admin() ? '&network=1' : '';
+		$url     = admin_url( 'admin-post.php?action=' . self::ACTION_CHECK . '&target=' . rawurlencode( $plugin_file ) . $network . '&_wpnonce=' . rawurlencode( $nonce ) );
 		$href    = function_exists( 'esc_url' ) ? esc_url( $url ) : self::esc_attr( $url );
 		$links[] = '<a href="' . $href . '">Check for updates</a>';
 		return $links;
@@ -241,11 +243,15 @@ final class WordPressAdminChrome {
 			'not_modified' === $reason => 'unchanged',
 			default => 'failed',
 		};
-		$safe_reason = FailureText::strict( $reason, 64 ) ?? 'unexpected_failure';
+		$safe_reason = self::safe_code( $reason ) ?? 'unexpected_failure';
 		$safe_target = FailureText::strict( dirname( $target ), 64 ) ?? 'plugin';
 		$nonce       = function_exists( 'wp_create_nonce' ) ? (string) wp_create_nonce( self::NOTICE_NONCE_KEY ) : '';
-		$base        = function_exists( 'self_admin_url' ) ? (string) self_admin_url( 'plugins.php' ) : 'plugins.php';
-		$query       = http_build_query(
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Nonce already verified via check_admin_referer() above; strictly matched to '1'.
+		$from_net = isset( $_GET['network'] ) && '1' === $_GET['network'] && function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' );
+		$base     = $from_net
+			? (string) network_admin_url( 'plugins.php' )
+			: ( function_exists( 'self_admin_url' ) ? (string) self_admin_url( 'plugins.php' ) : 'plugins.php' );
+		$query    = http_build_query(
 			array(
 				self::NOTICE_RESULT    => $result,
 				self::NOTICE_REASON    => $safe_reason,
@@ -256,7 +262,7 @@ final class WordPressAdminChrome {
 			'&',
 			PHP_QUERY_RFC3986
 		);
-		$redirect    = $base . ( str_contains( $base, '?' ) ? '&' : '?' ) . $query;
+		$redirect = $base . ( str_contains( $base, '?' ) ? '&' : '?' ) . $query;
 		if ( function_exists( 'wp_safe_redirect' ) ) {
 			wp_safe_redirect( $redirect );
 			if ( $terminate ) {
@@ -287,10 +293,10 @@ final class WordPressAdminChrome {
 		$result = (string) ( function_exists( 'wp_unslash' ) ? wp_unslash( $_GET[ self::NOTICE_RESULT ] ) : $_GET[ self::NOTICE_RESULT ] );
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Screened strictly through FailureText::strict() immediately below.
 		$raw_target = isset( $_GET[ self::NOTICE_TARGET ] ) && is_string( $_GET[ self::NOTICE_TARGET ] ) ? ( function_exists( 'wp_unslash' ) ? wp_unslash( $_GET[ self::NOTICE_TARGET ] ) : $_GET[ self::NOTICE_TARGET ] ) : 'plugin';
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Screened strictly through FailureText::strict() immediately below.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Matched against closed snake_case diagnostic identifier format below.
 		$raw_reason = isset( $_GET[ self::NOTICE_REASON ] ) && is_string( $_GET[ self::NOTICE_REASON ] ) ? ( function_exists( 'wp_unslash' ) ? wp_unslash( $_GET[ self::NOTICE_REASON ] ) : $_GET[ self::NOTICE_REASON ] ) : 'unexpected_failure';
 		$target     = FailureText::strict( (string) $raw_target, 64 ) ?? 'plugin';
-		$reason     = FailureText::strict( (string) $raw_reason, 64 ) ?? 'unexpected_failure';
+		$reason     = self::safe_code( (string) $raw_reason ) ?? 'unexpected_failure';
 
 		$class   = 'failed' === $result ? 'notice-warning' : 'notice-info';
 		$message = match ( $result ) {
@@ -381,6 +387,11 @@ final class WordPressAdminChrome {
 			}
 		}
 		return $summaries;
+	}
+
+	/** Validates closed snake_case diagnostic codes without dropping documented codes such as credential_unavailable. */
+	private static function safe_code( ?string $value ): ?string {
+		return is_string( $value ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $value ) ? $value : null;
 	}
 
 	private static function esc_html( string $value ): string {

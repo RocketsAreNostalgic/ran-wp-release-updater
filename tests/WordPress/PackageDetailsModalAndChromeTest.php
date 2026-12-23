@@ -352,6 +352,27 @@ PHP;
 			$warn = $chrome->site_health_test();
 			self::assertSame( 'recommended', $warn['status'] );
 			self::assertStringContainsString( 'repository_identity_invalid', $warn['description'] );
+
+			// Documented codes containing "credential" (e.g. credential_unavailable) must be preserved, not stripped by prose screening.
+			$cred_chrome = new WordPressAdminChrome(
+				$broker,
+				$state,
+				static fn (): array => array(
+					array(
+						'target_type'               => 'plugin',
+						'slug'                      => 'private-plugin',
+						'state'                     => 'active',
+						'code'                      => 'target_active',
+						'installed_version'         => '1.0.0',
+						'offered_version'           => null,
+						'failure_code'              => null,
+						'candidate_validation_code' => 'credential_unavailable',
+					),
+				)
+			);
+			$cred_health = $cred_chrome->site_health_test();
+			self::assertSame( 'recommended', $cred_health['status'] );
+			self::assertStringContainsString( 'credential_unavailable', $cred_health['description'] );
 		} finally {
 			if ( $had_prior_state ) {
 				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore prior broker slot in test teardown.

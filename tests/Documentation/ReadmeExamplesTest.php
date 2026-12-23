@@ -72,7 +72,7 @@ final class ReadmeExamplesTest extends TestCase {
 		$this->assert_custom_plugin( $other_hosts[0], 'https://releases.example.com/acme/example-plugin', true, false, 'manifest', true );
 		self::assertStringContainsString( 'with_allow_mutable_automatic_updates( true )', $other_hosts[1] );
 		self::assertStringContainsString( "update_policy: 'automatic'", $other_hosts[1] );
-		$this->assert_custom_plugin( "\$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';\n" . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true, 'manifest', false, 'pkg-example-plugin' );
+		$this->assert_custom_plugin( "\$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';\n" . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true, 'manifest', false, 'example-plugin' );
 		self::assertStringContainsString( 'with_source(', $other_hosts[2] );
 		$this->assert_custom_plugin( $other_hosts[2], 'https://releases.example.com/acme/example-plugin', true, false, 'object', false, 'pkg-example-plugin' );
 

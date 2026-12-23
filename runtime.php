@@ -354,8 +354,8 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				'handle'      => $handle,
 				'identity'    => $identity,
 			);
+			$this->admin_chrome?->register();
 			if ( 'plugin' === $type ) {
-				$this->admin_chrome?->register();
 				$this->admin_chrome?->register_plugin_target( $identity, ! isset( $raw_d['show_check_link'] ) || true === $raw_d['show_check_link'] );
 			}
 			return $this->accepted( $id, 'target_active', $key, $handle );
