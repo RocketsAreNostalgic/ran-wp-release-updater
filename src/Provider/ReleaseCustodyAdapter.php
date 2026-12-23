@@ -169,6 +169,13 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 				'code'   => 'target_composition_failed',
 			);
 		}
+		$details_assets = array();
+		if ( is_array( $declaration['icons'] ?? null ) ) {
+			$details_assets['icons'] = $declaration['icons'];
+		}
+		if ( is_array( $declaration['banners'] ?? null ) ) {
+			$details_assets['banners'] = $declaration['banners'];
+		}
 		$updater = NativePackageUpdater::from_configuration(
 			$configuration,
 			$target_binding,
@@ -182,7 +189,8 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			native_mutation_begin: $declaration['native_mutation_begin'],
 			native_mutation_complete: $declaration['native_mutation_complete'],
 			descriptor_admission: $declaration['descriptor_admission'],
-			header_loader: $header_loader
+			header_loader: $header_loader,
+			details_assets: $details_assets
 		);
 		if ( $updater instanceof NativePackageUpdater ) {
 			$updater->register();
@@ -244,5 +252,13 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 	public function acquire( IdentityDescriptor $descriptor ): TemporaryArtifact {
 		NativePackageUpdater::assert_descriptor_binding( $descriptor, $this->target_binding );
 		return $this->service->acquire_installed( $descriptor );
+	}
+
+	/**
+	 * @internal Returns optional non-blocking display metadata for the plugins_api modal.
+	 * @return array{notes:?string,changelog_html:?string,published_at:?string,release_url:?string}
+	 */
+	public function release_display_metadata( string $release_identity ): array {
+		return $this->service->release_display_metadata( $release_identity );
 	}
 }

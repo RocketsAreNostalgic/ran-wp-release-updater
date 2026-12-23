@@ -15,17 +15,13 @@ final class RAN_WP_RELEASE_UPDATER_Test_Integration_Skin extends WP_Upgrader_Ski
 	public function footer(): void {}
 }
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $plugin_zip = ran_wp_release_updater_test_required_input( 'RAN_UPDATER_PLUGIN_ZIP' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$theme_zip = ran_wp_release_updater_test_required_input( 'RAN_UPDATER_THEME_ZIP' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$output = ran_wp_release_updater_test_required_input( 'RAN_UPDATER_OUTPUT' );
+$theme_zip  = ran_wp_release_updater_test_required_input( 'RAN_UPDATER_THEME_ZIP' );
+$output     = ran_wp_release_updater_test_required_input( 'RAN_UPDATER_OUTPUT' );
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This CLI/eval-file fixture variable is local scenario/process state, not a WordPress request global override.
 $mode = ran_wp_release_updater_test_required_input( 'RAN_UPDATER_DISTRIBUTION_MODE' );
 
 if ( 'install' === $mode ) {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$skin = new RAN_WP_RELEASE_UPDATER_Test_Integration_Skin();
 	if ( ! ( new Plugin_Upgrader( $skin ) )->install( $plugin_zip ) ) {
 		throw new RuntimeException( 'Plugin_Upgrader could not install the exact consumer ZIP.' );
@@ -41,33 +37,24 @@ if ( 'observe' !== $mode ) {
 
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed the controlled WordPress global state observed by this fixture and its native callbacks.
 $plugin = $GLOBALS['ran_updater_plugin_handle'] ?? null;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$theme = $GLOBALS['ran_updater_theme_handle'] ?? null;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$theme  = $GLOBALS['ran_updater_theme_handle'] ?? null;
 $broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
 if ( ! is_object( $plugin ) || ! is_callable( array( $plugin, 'status' ) ) || ! is_object( $theme ) || ! is_callable( array( $theme, 'status' ) ) || ! is_object( $broker ) || ! is_callable( array( $broker, 'diagnostics' ) ) ) {
 	throw new RuntimeException( 'Installed consumer boot did not expose public handles.' );
 }
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $credentials_at_boot = $GLOBALS['ran_updater_credential_calls'] ?? null;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$http_at_boot = (int) ( $GLOBALS['ran_updater_http_calls'] ?? 0 );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$plugin_callbacks = ran_wp_release_updater_test_native_callbacks( 'update_plugins_github.com' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$theme_callbacks = ran_wp_release_updater_test_native_callbacks( 'update_themes_github.com' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$runtime_root = WP_PLUGIN_DIR . '/ran-neutral-plugin/vendor/rocketsarenostalgic/wp-release-updater';
+$http_at_boot        = (int) ( $GLOBALS['ran_updater_http_calls'] ?? 0 );
+$plugin_callbacks    = ran_wp_release_updater_test_native_callbacks( 'update_plugins_github.com' );
+$theme_callbacks     = ran_wp_release_updater_test_native_callbacks( 'update_themes_github.com' );
+$runtime_root        = WP_PLUGIN_DIR . '/ran-neutral-plugin/vendor/rocketsarenostalgic/wp-release-updater';
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$plugin_data = get_plugin_data( WP_PLUGIN_DIR . '/ran-neutral-plugin/ran-neutral-plugin.php', false, false );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$plugin_data  = get_plugin_data( WP_PLUGIN_DIR . '/ran-neutral-plugin/ran-neutral-plugin.php', false, false );
 $theme_object = wp_get_theme( 'ran-neutral-theme' );
-// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The native WordPress update hook includes the hostname github.com. Exercise the native WordPress hostname-specific update hook; its foreign identifier must stay exact.
+// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- The native WordPress update hook includes the hostname github.com. Exercise the native WordPress hostname-specific update hook; its foreign identifier must stay exact.
 apply_filters( 'update_plugins_github.com', false, $plugin_data, 'ran-neutral-plugin/ran-neutral-plugin.php', array() );
 apply_filters(
-	// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The native WordPress update hook includes the hostname github.com. Exercise the native WordPress hostname-specific update hook; its foreign identifier must stay exact.
+	// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- The native WordPress update hook includes the hostname github.com. Exercise the native WordPress hostname-specific update hook; its foreign identifier must stay exact.
 	'update_themes_github.com',
 	false,
 	array(
@@ -81,14 +68,10 @@ apply_filters(
 	array()
 );
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $credentials_after = $GLOBALS['ran_updater_credential_calls'] ?? null;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$http_after = (int) ( $GLOBALS['ran_updater_http_calls'] ?? 0 );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$diagnostics = $broker->diagnostics();
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$proof = array(
+$http_after        = (int) ( $GLOBALS['ran_updater_http_calls'] ?? 0 );
+$diagnostics       = $broker->diagnostics();
+$proof             = array(
 	'boot'                 => array(
 		'candidate_count'      => $diagnostics['candidate_count'] ?? null,
 		'logical_target_count' => $diagnostics['logical_target_count'] ?? null,

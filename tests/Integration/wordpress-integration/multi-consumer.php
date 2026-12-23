@@ -254,7 +254,7 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	foreach ( $expected_slugs as $slug ) {
 		$plugin_file = WP_PLUGIN_DIR . '/' . $slug . '/' . $slug . '.php';
 		$plugin_data = get_plugin_data( $plugin_file, false, false );
-		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise native WordPress hostname-specific update hook; exact identifier required.
+		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Exercise native WordPress hostname-specific update hook; exact identifier required.
 		apply_filters( 'update_plugins_github.com', false, $plugin_data, $slug . '/' . $slug . '.php', array() );
 	}
 

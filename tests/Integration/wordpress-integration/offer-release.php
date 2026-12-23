@@ -10,9 +10,7 @@ use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Tests\Support\ControllableReleaseAdapter;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $marker_file = (string) getenv( 'RAN_WP_RELEASE_UPDATER_MARKER_FILE' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $source_root = dirname( $marker_file ) . '/site/wp-content/plugins/ran-wp-release-updater';
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for the disposable integration fixture without requiring WordPress filesystem initialization.
 if ( ! is_file( $marker_file ) || is_link( $marker_file ) || "RAN_WP_RELEASE_UPDATER_OFFER_RELEASE\n" !== file_get_contents( $marker_file ) || realpath( ABSPATH ) !== realpath( dirname( $marker_file ) . '/site' ) || ! is_file( $source_root . '/bootstrap.php' ) ) {
@@ -31,7 +29,6 @@ require_once $source_root . '/bootstrap.php';
 foreach ( array( 'file.php', 'misc.php', 'plugin.php', 'theme.php', 'template.php', 'class-wp-upgrader.php', 'class-plugin-upgrader.php', 'class-theme-upgrader.php', 'class-bulk-upgrader-skin.php', 'class-bulk-plugin-upgrader-skin.php' ) as $ran_wp_release_updater_test_file ) {
 	require_once ABSPATH . 'wp-admin/includes/' . $ran_wp_release_updater_test_file;
 }
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(
 	array(
 		'php_version'       => PHP_VERSION,

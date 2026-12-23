@@ -1,12 +1,8 @@
 <?php
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$source_root = getenv( 'RAN_WP_RELEASE_UPDATER_SOURCE_ROOT' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$marker_file = getenv( 'RAN_WP_RELEASE_UPDATER_MARKER_FILE' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$marker_root = $marker_file ? realpath( dirname( $marker_file ) ) : false;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$source_root          = getenv( 'RAN_WP_RELEASE_UPDATER_SOURCE_ROOT' );
+$marker_file          = getenv( 'RAN_WP_RELEASE_UPDATER_MARKER_FILE' );
+$marker_root          = $marker_file ? realpath( dirname( $marker_file ) ) : false;
 $expected_source_root = is_string( $marker_root ) ? $marker_root . '/site/wp-content/plugins/ran-wp-release-updater' : '';
 if ( ! is_string( $source_root ) || realpath( $source_root ) !== $expected_source_root || ! is_file( $expected_source_root . '/bootstrap.php' ) || ! is_file( $expected_source_root . '/runtime.php' ) ) {
 	throw new RuntimeException( 'Harness source must be the copied disposable updater source.' );
@@ -38,7 +34,6 @@ remove_action( 'upgrader_process_complete', 'wp_version_check' );
 remove_action( 'upgrader_process_complete', 'wp_update_plugins' );
 remove_action( 'upgrader_process_complete', 'wp_update_themes' );
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $phase24_vcs_checkout = array(
 	'calls'    => 0,
 	'contexts' => array(),
@@ -55,7 +50,6 @@ add_filter(
 	2
 );
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $mail_attempts = 0;
 add_filter(
 	'pre_wp_mail',
@@ -68,43 +62,28 @@ add_filter(
 	2
 );
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$source_root = getenv( 'RAN_WP_RELEASE_UPDATER_SOURCE_ROOT' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$output_path = getenv( 'RAN_WP_RELEASE_UPDATER_OUTPUT' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$plugin_id = getenv( 'RAN_WP_RELEASE_UPDATER_PLUGIN_ID' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$theme_id = getenv( 'RAN_WP_RELEASE_UPDATER_THEME_ID' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$source_root      = getenv( 'RAN_WP_RELEASE_UPDATER_SOURCE_ROOT' );
+$output_path      = getenv( 'RAN_WP_RELEASE_UPDATER_OUTPUT' );
+$plugin_id        = getenv( 'RAN_WP_RELEASE_UPDATER_PLUGIN_ID' );
+$theme_id         = getenv( 'RAN_WP_RELEASE_UPDATER_THEME_ID' );
 $manager_theme_id = getenv( 'RAN_WP_RELEASE_UPDATER_MANAGER_THEME_ID' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$plugin_uri = getenv( 'RAN_WP_RELEASE_UPDATER_PLUGIN_URI' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$theme_uri = getenv( 'RAN_WP_RELEASE_UPDATER_THEME_URI' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$archive = getenv( 'RAN_WP_RELEASE_UPDATER_ARCHIVE' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$marker = getenv( 'RAN_WP_RELEASE_UPDATER_PHASE24' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$marker_file = getenv( 'RAN_WP_RELEASE_UPDATER_MARKER_FILE' );
+$plugin_uri       = getenv( 'RAN_WP_RELEASE_UPDATER_PLUGIN_URI' );
+$theme_uri        = getenv( 'RAN_WP_RELEASE_UPDATER_THEME_URI' );
+$archive          = getenv( 'RAN_WP_RELEASE_UPDATER_ARCHIVE' );
+$marker           = getenv( 'RAN_WP_RELEASE_UPDATER_PHASE24' );
+$marker_file      = getenv( 'RAN_WP_RELEASE_UPDATER_MARKER_FILE' );
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This CLI/eval-file fixture variable is local scenario/process state, not a WordPress request global override.
-$mode = getenv( 'RAN_WP_RELEASE_UPDATER_MODE' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$mode          = getenv( 'RAN_WP_RELEASE_UPDATER_MODE' );
 $failure_stage = getenv( 'RAN_WP_RELEASE_UPDATER_FAILURE_STAGE' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$target_type = getenv( 'RAN_WP_RELEASE_UPDATER_TARGET_TYPE' );
+$target_type   = getenv( 'RAN_WP_RELEASE_UPDATER_TARGET_TYPE' );
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$marker_root = $marker_file ? realpath( dirname( $marker_file ) ) : false;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$marker_root    = $marker_file ? realpath( dirname( $marker_file ) ) : false;
 $workspace_root = $marker_root ? realpath( dirname( $marker_root ) ) : false;
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for the disposable integration fixture without requiring WordPress filesystem initialization.
 if ( 'RAN_WP_RELEASE_UPDATER_PHASE24' !== $marker || ! $marker_file || ! is_file( $marker_file ) || is_link( $marker_file ) || file_get_contents( $marker_file ) !== $marker . "\n" || false === $marker_root || false === $workspace_root || ! str_ends_with( str_replace( '\\', '/', $workspace_root ), '/.workspaces/p0.4' ) || ! in_array( $mode, array( 'success', 'download', 'validation', 'install' ), true ) || ! in_array( $failure_stage, array( 'success', 'download', 'validation', 'install' ), true ) || ! in_array( $target_type, array( 'plugin', 'theme' ), true ) || ! is_string( $plugin_id ) || ! is_string( $theme_id ) || ! is_string( $manager_theme_id ) || ! is_string( $plugin_uri ) || ! is_string( $theme_uri ) || ! is_string( $output_path ) || ! is_string( $archive ) || ! is_file( $archive ) ) {
 	throw new RuntimeException( 'Guarded phase-2.4 harness missing required marker/env settings.' );
 }
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $http_requests = array(
 	'allowed'           => 0,
 	'blocked'           => 0,
@@ -145,22 +124,16 @@ add_filter(
 	PHP_INT_MIN,
 	3
 );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$network_probe = wp_remote_get( 'https://phase24-network-guard.invalid/probe', array( 'timeout' => 1 ) );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$network_probe        = wp_remote_get( 'https://phase24-network-guard.invalid/probe', array( 'timeout' => 1 ) );
 $network_guard_proved = is_wp_error( $network_probe ) && 'phase24_network_forbidden' === $network_probe->get_error_code();
 if ( ! $network_guard_proved ) {
 	throw new RuntimeException( 'Disposable network guard did not fail closed.' );
 }
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $identity = 'plugin' === $target_type ? $plugin_id : $theme_id;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$uri = 'plugin' === $target_type ? $plugin_uri : $theme_uri;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$target = ran_wp_release_updater_test_build_target( $target_type, $identity, $uri, $archive, 'success' === $mode ? '1.0.0' : '2.0.0' );
+$uri      = 'plugin' === $target_type ? $plugin_uri : $theme_uri;
+$target   = ran_wp_release_updater_test_build_target( $target_type, $identity, $uri, $archive, 'success' === $mode ? '1.0.0' : '2.0.0' );
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $evidence = array(
 	'marker'                          => $marker,
 	'sourceRoot'                      => $source_root,
@@ -174,7 +147,6 @@ $evidence = array(
 	'registration'                    => $target['registration'],
 	'sanity'                          => $target['sanity'],
 	'database_readback'               => array(
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$identity => ran_wp_release_updater_test_readback_options( $target ),
 	),
 );
@@ -244,7 +216,7 @@ function ran_wp_release_updater_test_build_target( string $type, string $identit
 	);
 
 	$offer = apply_filters(
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound, WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Exercise the native WordPress hostname-specific update hook; its foreign identifier must stay exact. Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Exercise the native WordPress hostname-specific update hook; its foreign identifier must stay exact. Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
 		'update_' . ( 'plugin' === $type ? 'plugins_' : 'themes_' ) . parse_url( $uri, PHP_URL_HOST ),
 		false,
 		array(

@@ -5,7 +5,7 @@ declare(strict_types=1);
 // phpcs:ignore Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden, Universal.Namespaces.DisallowDeclarationWithoutName.Forbidden -- Keep global WordPress stubs and namespaced test code in the same isolated fixture. WordPress stubs must be declared in the global namespace used by production calls.
 namespace {
 	if ( ! class_exists( 'WP_Error' ) ) {
-		// phpcs:ignore Generic.Classes.DuplicateClassName.Found, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound -- Conditional WP_Error stubs model the same foreign class without redeclaring it when already loaded. This stub must occupy the WordPress global class identity used by production calls.
+		// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- Conditional WP_Error stubs model the same foreign class without redeclaring it when already loaded. This stub must occupy the WordPress global class identity used by production calls.
 		final class WP_Error {
 			public function __construct( public string $code, public string $message ) {}
 			public function get_error_code(): string {
@@ -14,17 +14,15 @@ namespace {
 		}
 	}
 	if ( ! function_exists( 'add_filter' ) ) {
-		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
+		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
 		function add_filter( string $hook, mixed $callback, int $priority, int $arguments ): void {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'filter', $hook, $callback, $priority, $arguments ); }
 	}
 	if ( ! function_exists( 'add_action' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function add_action( string $hook, mixed $callback, int $priority, int $arguments ): void {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'action', $hook, $callback, $priority, $arguments ); }
 	}
 	if ( ! function_exists( 'get_filesystem_method' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function get_filesystem_method(): string {
 			return $GLOBALS['ran_wp_release_updater_test_filesystem_method'] ?? 'direct'; }
 	}

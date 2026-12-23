@@ -12,21 +12,59 @@ final class SelectedRuntimeState {
 	private const VERSION_SERIAL    = '(?:\.?((?:0|[1-9][0-9]*)))?';
 	private const PHP_BUILD         = '(?!-(?:dev|alpha|beta|rc)(?=[0-9.+_~-]|\z))[-+][A-Za-z0-9]+(?:[.+_~-][A-Za-z0-9]+)*';
 
-	private ?self $parent       = null;
-	private ?string $target_key = null;
+	private ?self $parent            = null;
+	private ?string $target_key      = null;
+	private ?string $runtime_version = null;
 	/** @var array<string,true> */
 	private array $scoped_targets = array();
 	/** @var array<string,true> */
 	private array $contained_targets = array();
 	/** @var array<string,true> */
 	private array $operations = array();
+	/** @var list<array{target_type:?string,slug:?string,code:string}> */
+	private array $rejected_targets = array();
 
 	public function __construct( private ?RequestBroker $broker = null ) {}
+
+	/** @internal Records a pre-activation declaration rejection for Site Health / WP-CLI diagnostics. */
+	public function record_rejected_target( ?string $target_type, ?string $slug, string $code ): void {
+		$owner = $this->parent ?? $this;
+		if ( 32 <= count( $owner->rejected_targets ) ) {
+			return;
+		}
+		$owner->rejected_targets[] = array(
+			'target_type' => $target_type,
+			'slug'        => $slug,
+			'code'        => $code,
+		);
+	}
+
+	/**
+	 * @internal Returns recorded pre-activation rejected targets.
+	 * @return list<array{target_type:?string,slug:?string,code:string}>
+	 */
+	public function rejected_targets(): array {
+		$owner = $this->parent ?? $this;
+		return $owner->rejected_targets;
+	}
 
 	public function bind( RequestBroker $broker ): void {
 		if ( null === $this->parent ) {
 			$this->broker = $broker;
 		}
+	}
+
+	/** @internal Records the elected runtime copy version once selection completes. */
+	public function set_runtime_version( string $version ): void {
+		if ( null === $this->parent && '' !== $version ) {
+			$this->runtime_version = $version;
+		}
+	}
+
+	/** @internal Returns the elected runtime copy version when known. */
+	public function runtime_version(): ?string {
+		$owner = $this->parent ?? $this;
+		return $owner->runtime_version;
 	}
 
 	/** @internal Marks one logical target key contained and returns false when never scoped via for_target(). */

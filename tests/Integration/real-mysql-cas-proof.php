@@ -16,20 +16,13 @@ if ( '--worker' === ( $argv[1] ?? null ) ) {
 	exit( 0 );
 }
 
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$root = null;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$server = null;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$root         = null;
+$server       = null;
 $original_cwd = getcwd();
 try {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$root = ran_wp_release_updater_test_create_isolated_root();
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$data = $root . '/data';
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$pid = $root . '/mysqld.pid';
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+	$root   = ran_wp_release_updater_test_create_isolated_root();
+	$data   = $root . '/data';
+	$pid    = $root . '/mysqld.pid';
 	$mysqld = ran_wp_release_updater_test_resolve_mysqld();
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for the disposable integration fixture with the specified permissions.
 	if ( ! mkdir( $data, 0700, true ) ) {
@@ -39,7 +32,7 @@ try {
 		throw new RuntimeException( 'Could not enter isolated MySQL data directory.' );
 	}
 	ran_wp_release_updater_test_run( array( $mysqld, '--no-defaults', '--initialize-insecure', '--datadir=' . $data, '--socket=mysql.sock', '--tmpdir=' . $root, '--skip-mysqlx' ), $data );
-	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Start the dedicated mysqld child with explicit argv and fixture paths; the harness owns its shutdown. Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Start the dedicated mysqld child with explicit argv and fixture paths; the harness owns its shutdown. Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$server = proc_open(
 		array(
 			$mysqld,
@@ -63,23 +56,19 @@ try {
 	if ( ! is_resource( $server ) ) {
 		throw new RuntimeException( 'Could not start isolated MySQL.' );
 	}
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$mysqli = ran_wp_release_updater_test_attest_server( $server, $data );
 	$mysqli->query( 'CREATE DATABASE proof' );
 	$mysqli->select_db( 'proof' );
 	$mysqli->query( 'CREATE TABLE options (option_name varchar(191) NOT NULL PRIMARY KEY, option_value longtext NOT NULL, autoload varchar(20) NOT NULL) ENGINE=InnoDB' );
 
 	// 1. Cold concurrent acquire race: exactly one winner, zero 1062 errors, 'off' autoload, fractional token.
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$cold = ran_wp_release_updater_test_workers( 'cold', $data );
 	ran_wp_release_updater_test_assert_one_winner( $cold, 'cold acquire' );
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$winner                             = ran_wp_release_updater_test_winner( $cold );
 	$ran_wp_release_updater_rows_result = $mysqli->query( 'SELECT option_name, option_value, autoload FROM options ORDER BY option_name' );
 	if ( ! $ran_wp_release_updater_rows_result instanceof mysqli_result ) {
 		throw new RuntimeException( 'MySQL option observation did not return rows.' );
 	}
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$rows = $ran_wp_release_updater_rows_result->fetch_all( MYSQLI_ASSOC );
 	if (
 		1 !== count( $rows )
@@ -93,10 +82,8 @@ try {
 
 	// 2. Corrupt lock row must fail closed without overwriting.
 	$mysqli->query( "UPDATE options SET option_value = 'corrupt-lock-value' WHERE option_name = 'auto_updater.lock'" );
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$database = new MysqliOptionDatabase( ran_wp_release_updater_test_connect_proof(), 'options' );
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$lock = new WordPressUpdaterLock( $database );
+	$lock     = new WordPressUpdaterLock( $database );
 	if ( null !== $lock->acquire() || null !== $lock->current_token() ) {
 		throw new RuntimeException( 'Corrupt lock row did not fail closed.' );
 	}
@@ -104,10 +91,8 @@ try {
 	// 3. Stale expiry takeover race (>3600s): exactly one winner, zero deprecated BINARY warnings.
 	$ran_wp_release_updater_stale_timestamp = (string) ( time() - WordPressUpdaterLock::STALE_SECONDS - 10 );
 	$mysqli->query( "UPDATE options SET option_value = '" . $mysqli->real_escape_string( $ran_wp_release_updater_stale_timestamp ) . "' WHERE option_name = 'auto_updater.lock'" );
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$takeover = ran_wp_release_updater_test_workers( 'takeover', $data );
 	ran_wp_release_updater_test_assert_one_winner( $takeover, 'expired takeover' );
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$new = ran_wp_release_updater_test_winner( $takeover );
 	if ( $winner['token'] === $new['token'] ) {
 		throw new RuntimeException( 'Takeover did not install a distinct lock token.' );

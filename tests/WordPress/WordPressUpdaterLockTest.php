@@ -5,7 +5,7 @@ declare(strict_types=1);
 // phpcs:ignore Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden, Universal.Namespaces.DisallowDeclarationWithoutName.Forbidden -- Keep global WordPress cache stub and namespaced test code in the same isolated fixture.
 namespace {
 	if ( ! function_exists( 'wp_cache_delete' ) ) {
-		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress exposes object-cache invalidation through this global function name.
+		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- WordPress exposes object-cache invalidation through this global function name.
 		function wp_cache_delete( string $key, string $group = '' ): bool {
 			$GLOBALS['ran_wp_release_updater_test_cache_deletes'][] = array( $key, $group );
 			$GLOBALS['ran_wp_release_updater_test_cache_events'][]  = array(
@@ -18,25 +18,21 @@ namespace {
 		}
 	}
 	if ( ! function_exists( 'is_multisite' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress exposes multisite detection through this global function name.
 		function is_multisite(): bool {
 			return true === ( $GLOBALS['ran_wp_release_updater_test_multisite'] ?? false );
 		}
 	}
 	if ( ! function_exists( 'get_current_blog_id' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress exposes the current site ID through this global function name.
 		function get_current_blog_id(): int {
 			return is_int( $GLOBALS['ran_wp_release_updater_test_blog_id'] ?? null ) ? $GLOBALS['ran_wp_release_updater_test_blog_id'] : 1;
 		}
 	}
 	if ( ! function_exists( 'get_main_site_id' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress exposes the main site ID through this global function name.
 		function get_main_site_id(): int {
 			return is_int( $GLOBALS['ran_wp_release_updater_test_main_site_id'] ?? null ) ? $GLOBALS['ran_wp_release_updater_test_main_site_id'] : 1;
 		}
 	}
 	if ( ! function_exists( 'wp_cache_switch_to_blog' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress exposes object-cache blog switching through this global function name.
 		function wp_cache_switch_to_blog( int $blog_id ): void {
 			$GLOBALS['ran_wp_release_updater_test_cache_blog_id']  = $blog_id;
 			$GLOBALS['ran_wp_release_updater_test_cache_events'][] = array( 'switch', $blog_id );

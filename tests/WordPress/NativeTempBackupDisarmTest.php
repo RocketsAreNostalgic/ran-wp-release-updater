@@ -53,7 +53,6 @@ final class NativeTempBackupDisarmTest extends TestCase {
 			self::assertSame( array(), $this->read_temp_restores( $upgrader ), $type );
 			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_tbd_hooks']['shutdown'][10] ?? array(), $type );
 			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_tbd_hooks']['shutdown'][100] ?? array(), $type );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise WordPress Core shutdown hook dispatch.
 			do_action( 'shutdown' );
 			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_tbd_restored'], $type );
 		}
@@ -90,7 +89,6 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		);
 
 		self::assertSame( array( $backup_a ), $this->read_temp_restores( $upgrader ) );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise WordPress Core shutdown hook dispatch.
 		do_action( 'shutdown' );
 		self::assertSame( array( $backup_a ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
 		self::assertSame( array( $backup_a ), $GLOBALS['ran_wp_release_updater_test_tbd_deleted'] );
@@ -125,7 +123,6 @@ final class NativeTempBackupDisarmTest extends TestCase {
 
 		$this->queue_failed_restore( $upgrader, $backup );
 		// Exercise the shutdown priority 9 backstop without calling observe_completion().
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise WordPress Core shutdown hook dispatch.
 		do_action( 'shutdown' );
 		self::assertSame( $moved_by_core ? array( $backup ) : array(), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
 	}
@@ -149,7 +146,6 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		add_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ), 100, 0 ); // @phpstan-ignore return.void (Mirror WordPress Core WP_Upgrader::run() shutdown hook registration.)
 
 		self::assertSame( array(), $this->read_temp_restores( $upgrader ) );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise WordPress Core shutdown hook dispatch.
 		do_action( 'shutdown' );
 		self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
 		self::assertSame( array( $backup ), $GLOBALS['ran_wp_release_updater_test_tbd_deleted'] );
@@ -172,7 +168,6 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$GLOBALS['ran_wp_release_updater_test_tbd_doing'] = null;
 
 		self::assertSame( array(), $this->read_temp_restores( $upgrader ) );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise WordPress Core shutdown hook dispatch.
 		do_action( 'shutdown' );
 		self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
 	}

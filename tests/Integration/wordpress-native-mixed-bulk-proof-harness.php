@@ -4,13 +4,9 @@ use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$source_root = getenv( 'RAN_WP_RELEASE_UPDATER_SOURCE_ROOT' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$marker_file = getenv( 'RAN_WP_RELEASE_UPDATER_MARKER_FILE' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$marker_root = is_string( $marker_file ) ? realpath( dirname( $marker_file ) ) : false;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$source_root          = getenv( 'RAN_WP_RELEASE_UPDATER_SOURCE_ROOT' );
+$marker_file          = getenv( 'RAN_WP_RELEASE_UPDATER_MARKER_FILE' );
+$marker_root          = is_string( $marker_file ) ? realpath( dirname( $marker_file ) ) : false;
 $expected_source_root = is_string( $marker_root ) ? $marker_root . '/site/wp-content/plugins/ran-wp-release-updater' : '';
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for the disposable integration fixture without requiring WordPress filesystem initialization.
 if ( 'RAN_WP_RELEASE_UPDATER_MIXED_BULK' !== getenv( 'RAN_WP_RELEASE_UPDATER_MIXED_BULK' ) || ! is_string( $source_root ) || realpath( $source_root ) !== $expected_source_root || ! is_file( (string) $marker_file ) || is_link( (string) $marker_file ) || "RAN_WP_RELEASE_UPDATER_MIXED_BULK\n" !== file_get_contents( (string) $marker_file ) ) {
@@ -26,8 +22,7 @@ if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! in_array( $mode,
 require_once $expected_source_root . '/bootstrap.php';
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the copied runtime manifest as exact test evidence.
 $ran_wp_release_updater_test_runtime_manifest = json_decode( (string) file_get_contents( $expected_source_root . '/runtime-copy.json' ), true, 64, JSON_THROW_ON_ERROR );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(
+$activation                                   = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(
 	array(
 		'php_version'       => PHP_VERSION,
 		'runtime_protocol'  => 16,
@@ -37,7 +32,6 @@ $activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(
 if ( true !== ( $activation['loaded'] ?? null ) || 'runtime_active' !== ( $activation['code'] ?? null ) ) {
 	throw new RuntimeException( 'The copied updater runtime could not be activated.' );
 }
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 foreach ( array( 'file.php', 'misc.php', 'plugin.php', 'template.php', 'class-wp-upgrader.php', 'class-plugin-upgrader.php', 'class-theme-upgrader.php', 'class-bulk-upgrader-skin.php', 'class-bulk-plugin-upgrader-skin.php', 'class-bulk-theme-upgrader-skin.php' ) as $file ) {
 	require_once ABSPATH . 'wp-admin/includes/' . $file;
 }
@@ -111,7 +105,6 @@ add_filter( 'filesystem_method', static fn (): string => 'direct' );
 remove_action( 'upgrader_process_complete', 'wp_version_check' );
 remove_action( 'upgrader_process_complete', 'wp_update_plugins' );
 remove_action( 'upgrader_process_complete', 'wp_update_themes' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $network_calls = 0;
 add_filter(
 	'pre_http_request',
@@ -122,29 +115,21 @@ add_filter(
 	PHP_INT_MIN,
 	0
 );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$ids = 'plugin' === $type ? array( 'managed-a/managed-a.php', 'ordinary/ordinary.php', 'managed-b/managed-b.php' ) : array( 'managed-a', 'ordinary', 'managed-b' );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$archives = array(
+$ids                        = 'plugin' === $type ? array( 'managed-a/managed-a.php', 'ordinary/ordinary.php', 'managed-b/managed-b.php' ) : array( 'managed-a', 'ordinary', 'managed-b' );
+$archives                   = array(
 	'managed-a' => (string) getenv( 'RAN_WP_RELEASE_UPDATER_MANAGED_A_ARCHIVE' ),
 	'ordinary'  => (string) getenv( 'RAN_WP_RELEASE_UPDATER_ORDINARY_ARCHIVE' ),
 	'managed-b' => (string) getenv( 'RAN_WP_RELEASE_UPDATER_MANAGED_B_ARCHIVE' ),
 );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $expected_archive_manifests = array(
 	'managed-a' => ran_wp_release_updater_test_archive_file_manifest( $archives['managed-a'], 'managed-a' ),
 	'managed-b' => ran_wp_release_updater_test_archive_file_manifest( $archives['managed-b'], 'managed-b' ),
 );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$before_owned_directories = glob( rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-wp-release-updater-*', GLOB_ONLYDIR );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$before_owned_directories = $before_owned_directories ? $before_owned_directories : array();
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$managed_a = ran_wp_release_updater_test_build_mixed_bulk_target( $type, 'managed-a', 'Managed A', $archives['managed-a'] );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$managed_b = ran_wp_release_updater_test_build_mixed_bulk_target( $type, 'managed-b', 'Managed B', $archives['managed-b'] );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$observations = array_fill_keys( $ids, array() );
+$before_owned_directories   = glob( rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-wp-release-updater-*', GLOB_ONLYDIR );
+$before_owned_directories   = $before_owned_directories ? $before_owned_directories : array();
+$managed_a                  = ran_wp_release_updater_test_build_mixed_bulk_target( $type, 'managed-a', 'Managed A', $archives['managed-a'] );
+$managed_b                  = ran_wp_release_updater_test_build_mixed_bulk_target( $type, 'managed-b', 'Managed B', $archives['managed-b'] );
+$observations               = array_fill_keys( $ids, array() );
 add_filter(
 	'upgrader_pre_download',
 	static function ( mixed $reply, string $package, mixed $upgrader, array $extra ) use ( $type, &$observations ): mixed {
@@ -160,17 +145,12 @@ add_filter(
 	4
 );
 ran_wp_release_updater_test_prime_mixed_bulk_transient( $type, $ids, $managed_a, $managed_b, $archives['ordinary'] );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $before_bytes = array();
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 foreach ( $ids as $identity ) {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 	$before_bytes[ $identity ] = ran_wp_release_updater_test_target_bytes( $type, $identity );
 }
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $active_before = ran_wp_release_updater_test_active_states( $type, $ids );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$injected = array(
+$injected      = array(
 	'post_copy_seen'    => false,
 	'destination_bytes' => null,
 	'backup_present'    => false,
@@ -193,24 +173,15 @@ if ( 'failure' === $mode ) {
 		3
 	);
 }
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$upgrader = 'plugin' === $type ? new Plugin_Upgrader( new Bulk_Plugin_Upgrader_Skin() ) : new Theme_Upgrader( new Bulk_Theme_Upgrader_Skin() );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$raw_results = $upgrader->bulk_upgrade( $ids, array( 'clear_update_cache' => false ) );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-$results = array();
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+$upgrader     = 'plugin' === $type ? new Plugin_Upgrader( new Bulk_Plugin_Upgrader_Skin() ) : new Theme_Upgrader( new Bulk_Theme_Upgrader_Skin() );
+$raw_results  = $upgrader->bulk_upgrade( $ids, array( 'clear_update_cache' => false ) );
+$results      = array();
 $result_codes = array();
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 foreach ( $ids as $identity ) {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$one = is_array( $raw_results ) ? ( $raw_results[ $identity ] ?? false ) : false;
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-	$results[ $identity ] = false !== $one && ! is_wp_error( $one );
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+	$one                       = is_array( $raw_results ) ? ( $raw_results[ $identity ] ?? false ) : false;
+	$results[ $identity ]      = false !== $one && ! is_wp_error( $one );
 	$result_codes[ $identity ] = is_wp_error( $one ) ? $one->get_error_code() : null;
 }
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 $output_path = (string) getenv( 'RAN_WP_RELEASE_UPDATER_MIXED_BULK_OUTPUT' );
 add_action(
 	'shutdown',
@@ -449,7 +420,7 @@ function ran_wp_release_updater_test_build_mixed_bulk_target( string $type, stri
 	}
 	$updater->register();
 	$offer = apply_filters(
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound, WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Select the native WordPress plugin/theme update hook for the controlled fixture URI. Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Select the native WordPress plugin/theme update hook for the controlled fixture URI. Native URL parsing preserves provider and bootstrap validation semantics independently of WordPress helpers.
 		( 'plugin' === $type ? 'update_plugins_' : 'update_themes_' ) . parse_url( $uri, PHP_URL_HOST ),
 		false,
 		array(

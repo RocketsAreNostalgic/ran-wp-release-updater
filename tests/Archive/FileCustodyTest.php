@@ -138,6 +138,28 @@ PHP
 		self::assertFileExists( $target );
 	}
 
+	public function test_probe_classifies_non_sensitive_os_warning_categories(): void {
+		$probe = new \ReflectionMethod( FileCustody::class, 'probe' );
+		foreach ( array(
+			'No space left on device' => 'disk_full',
+			'Permission denied'       => 'permission_denied',
+			'Input/output error'      => 'io_error',
+		) as $message => $expected_category ) {
+			$probe->invoke(
+				null,
+				static function () use ( $message ): bool {
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_trigger_error, WordPress.Security.EscapeOutput.OutputNotEscaped -- Simulate OS warning for custody probe categorization test.
+					trigger_error( 'unlink(/secret/path): ' . $message, E_USER_WARNING );
+					return false;
+				}
+			);
+			self::assertSame( $expected_category, FileCustody::last_error_category() );
+		}
+		// Verify real E_WARNING from filesystem probe (missing file unlink) does not leak and resets category cleanly.
+		FileCustody::delete( $this->directory . '/inside/never-existed.zip' );
+		self::assertNull( FileCustody::last_error_category() );
+	}
+
 	private function absent_for( string $path, bool $windows ): bool {
 		$result = ( new \ReflectionMethod( FileCustody::class, 'absent_for' ) )->invoke( null, $path, $windows );
 		self::assertIsBool( $result );

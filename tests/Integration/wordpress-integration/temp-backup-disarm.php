@@ -113,10 +113,10 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 			'UpdateURI' => 'https://github.com/tbd-fixture/' . $slug,
 			'Version'   => '1.0.0',
 		);
-		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise native WordPress hostname-specific theme update hook.
+		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Exercise native WordPress hostname-specific theme update hook.
 		$offer = apply_filters( 'update_themes_github.com', false, $theme_headers, $identity, array() );
 	} else {
-		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise native WordPress hostname-specific plugin update hook.
+		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Exercise native WordPress hostname-specific plugin update hook.
 		$offer = apply_filters( 'update_plugins_github.com', false, get_plugin_data( $live, false, false ), $identity, array() );
 	}
 	if ( ! is_array( $offer ) || ! is_string( $offer['package'] ?? null ) ) {
@@ -284,7 +284,6 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 						'item'   => $item,
 						'result' => $result,
 					);
-					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise WordPress Core automatic_updates_complete hook.
 					do_action( 'automatic_updates_complete', array( 'plugin' => array( $auto_entry ) ) );
 				} finally {
 					ob_end_clean();
@@ -293,9 +292,18 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 			10,
 			0
 		);
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise WordPress Core wp_maybe_auto_update context.
 		do_action( 'wp_maybe_auto_update' );
 		WP_Upgrader::release_lock( 'auto_updater' );
+	} elseif ( 'post-move-managed-restore' === $mode ) {
+		set_site_transient( 'update_plugins', (object) array( 'response' => array( $identity => (object) array_merge( $offer, array( 'plugin' => $identity ) ) ) ) );
+		$upgrader = new Plugin_Upgrader( $skin );
+		ob_start();
+		try {
+			$upgrader->bulk_upgrade( array( $identity ) );
+		} finally {
+			ob_end_clean();
+		}
+		$state->upgrader = $upgrader;
 	} else {
 		set_site_transient( 'update_plugins', (object) array( 'response' => array( $identity => (object) array_merge( $offer, array( 'plugin' => $identity ) ) ) ) );
 		$upgrader = new Plugin_Upgrader( $skin );
@@ -315,9 +323,10 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	// Verify final on-disk state after Core's shutdown priority 10 (restore) and 100 (delete) have executed.
 	add_action(
 		'shutdown',
-		static function () use ( $mode, $output, $live, $live_before, $sibling, $sibling_before, $state, $read_bytes ): void {
+		static function () use ( $mode, $output, $live, $live_before, $sibling, $sibling_before, $state, $read_bytes, $updater ): void {
 			$live_after    = $read_bytes( $live );
 			$sibling_after = $read_bytes( $sibling );
+			$outcome       = $updater->status()['last_native_outcome'] ?? null;
 			$checks        = array(
 				'live_intact'             => $live_after === $live_before,
 				'stale_not_restored'      => ! str_contains( $live_after, 'STALE_BACKUP_SENTINEL' ),
@@ -327,6 +336,7 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 					: false === $state->restore_hook_after_run,
 				'native_refusal_observed' => 'single-plugin' !== $mode || 'ran_wp_release_updater_staged_package_identity_invalid' === $state->observed_raw_error_code,
 				'raw_move_error_observed' => 'fs-temp-backup-move' !== $mode || 'fs_temp_backup_move' === $state->observed_raw_error_code,
+				'post_move_outcome'       => 'post-move-managed-restore' !== $mode || ( is_array( $outcome ) && 'verified_success' !== ( $outcome['outcome'] ?? null ) ),
 			);
 			$proof         = array(
 				'mode'                    => $mode,
@@ -334,6 +344,7 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 				'checks'                  => $checks,
 				'restore_hook_after_run'  => $state->restore_hook_after_run,
 				'observed_raw_error_code' => $state->observed_raw_error_code,
+				'last_native_outcome'     => $outcome,
 			);
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Emit bounded machine-readable proof JSON after shutdown.
 			file_put_contents( $output, json_encode( $proof, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n" );

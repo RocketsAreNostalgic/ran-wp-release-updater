@@ -6,7 +6,10 @@ namespace RAN\WPReleaseUpdater\V1\WordPress;
 
 use RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
+use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
+use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
 /**
  * Owns update-transient metadata caching, opaque token encoding/parsing, conditional ETag sidecar,
@@ -19,6 +22,7 @@ final class NativeOfferProjection {
 
 	public const CACHE_PROPERTY        = 'ran_wp_release_updater_metadata_offers';
 	public const CONDITIONAL_PROPERTY  = 'ran_wp_release_updater_conditional';
+	public const LAST_CHECK_OPTION     = 'ran_wp_release_updater_last_check_v1';
 	public const LEGACY_TOKEN_PREFIX   = 'ran-wp-release-updater:v1:';
 	public const METADATA_TOKEN_PREFIX = 'ran-wp-release-updater:metadata:v1:';
 	public const EXACT_TOKEN_PREFIX    = 'ran-wp-release-updater:exact:v1:';
@@ -33,7 +37,7 @@ final class NativeOfferProjection {
 	private ?array $displaced_ordinary_offer = null;
 	/** @var array<string,array{Author:string,Description:string,Name:string,PluginURI:string,RequiresPHP:string,RequiresWP:string}> Validated candidate headers keyed by descriptor fingerprint. */
 	private array $candidate_headers = array();
-	/** @var array{etag:string,binding_hash:string,installed:string,offer_fingerprint:?string}|null Conditional ETag staged for persistence on the next transient write. */
+	/** @var array{etag:string,binding_hash:string,installed:string,offer_fingerprint:?string,runtime_version:string}|null Conditional ETag staged for persistence on the next transient write. */
 	private ?array $pending_etag = null;
 	private bool $evict_etag     = false;
 
@@ -184,8 +188,8 @@ final class NativeOfferProjection {
 		$this->evict_etag               = false;
 	}
 
-	public function stage_etag( mixed $etag, string $binding_hash, string $normalized_installed, ?string $offer_fingerprint ): void {
-		if ( ! ReleaseCustodyService::valid_etag( $etag ) || ( null !== $offer_fingerprint && '' === $offer_fingerprint ) ) {
+	public function stage_etag( mixed $etag, string $binding_hash, string $normalized_installed, ?string $offer_fingerprint, string $runtime_version ): void {
+		if ( ! ReleaseCustodyService::valid_etag( $etag ) || '' === $runtime_version || ( null !== $offer_fingerprint && '' === $offer_fingerprint ) ) {
 			return;
 		}
 		/** @var string $etag */
@@ -194,6 +198,7 @@ final class NativeOfferProjection {
 			'binding_hash'      => $binding_hash,
 			'installed'         => $normalized_installed,
 			'offer_fingerprint' => $offer_fingerprint,
+			'runtime_version'   => $runtime_version,
 		);
 		$this->evict_etag   = false;
 	}
@@ -206,12 +211,12 @@ final class NativeOfferProjection {
 	}
 
 	/**
-	 * Reads a validated conditional ETag and expected offer fingerprint bound to this target.
+	 * Reads a validated conditional ETag and expected offer fingerprint bound to this target and runtime version.
 	 *
 	 * @return array{etag:string,offer_fingerprint:?string}|null
 	 */
-	public function stored_conditional( string $target_type, string $binding_hash, string $normalized_installed ): ?array {
-		if ( ! function_exists( 'get_site_transient' ) ) {
+	public function stored_conditional( string $target_type, string $binding_hash, string $normalized_installed, string $runtime_version ): ?array {
+		if ( ! function_exists( 'get_site_transient' ) || '' === $runtime_version ) {
 			return null;
 		}
 		$transient = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
@@ -221,9 +226,19 @@ final class NativeOfferProjection {
 		}
 		$entry             = $transient->{$property}[ $this->installed_identity ] ?? null;
 		$offer_fingerprint = is_array( $entry ) && array_key_exists( 'offer_fingerprint', $entry ) ? $entry['offer_fingerprint'] : false;
+		if ( ! is_array( $entry ) ) {
+			return null;
+		}
 		if (
-			! is_array( $entry )
-			|| ! ReleaseCustodyService::valid_etag( $entry['etag'] ?? null )
+			! is_string( $entry['runtime_version'] ?? null )
+			|| '' === $entry['runtime_version']
+			|| ! hash_equals( $runtime_version, $entry['runtime_version'] )
+		) {
+			$this->evict_stored_etag( $target_type );
+			return null;
+		}
+		if (
+			! ReleaseCustodyService::valid_etag( $entry['etag'] ?? null )
 			|| ! is_string( $entry['binding_hash'] ?? null )
 			|| ! is_string( $entry['installed'] ?? null )
 			|| ( null !== $offer_fingerprint && ( ! is_string( $offer_fingerprint ) || '' === $offer_fingerprint ) )
@@ -241,8 +256,8 @@ final class NativeOfferProjection {
 	}
 
 	/** Persists a refreshed ETag on an existing site transient without altering cached update offers. */
-	public function persist_etag_only( string $target_type, string $etag, string $binding_hash, string $normalized_installed, ?string $offer_fingerprint ): void {
-		if ( ! ReleaseCustodyService::valid_etag( $etag ) || ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
+	public function persist_etag_only( string $target_type, string $etag, string $binding_hash, string $normalized_installed, ?string $offer_fingerprint, string $runtime_version ): void {
+		if ( ! ReleaseCustodyService::valid_etag( $etag ) || '' === $runtime_version || ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return;
 		}
 		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
@@ -250,7 +265,7 @@ final class NativeOfferProjection {
 		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) ) {
 			return;
 		}
-		$this->stage_etag( $etag, $binding_hash, $normalized_installed, $offer_fingerprint );
+		$this->stage_etag( $etag, $binding_hash, $normalized_installed, $offer_fingerprint, $runtime_version );
 		$this->apply_etag_sidecar( $transient );
 		set_site_transient( $name, $transient );
 	}
@@ -498,22 +513,13 @@ final class NativeOfferProjection {
 				self::set_transient_property( $transient, 'no_update', $no_update_map );
 				if ( null === $entry ) {
 					$this->displaced_ordinary_offer = null;
-					$stored                         = $this->store_metadata_advisory( $transient, $no_update, $no_update_token, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
-					if ( ! $stored ) {
-						$this->clear_pending_etag( true );
-						$this->forget_etag( $transient );
-					}
-					$this->apply_etag_sidecar( $transient );
-					return false;
+					return $this->finish_metadata_storage( $transient, $no_update, $no_update_token, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
 				}
 			}
 		}
 		if ( ! is_array( $transient->response ?? null ) ) {
 			$this->displaced_ordinary_offer = null;
-			if ( null !== $this->pending_etag && ( null !== $this->pending_etag['offer_fingerprint'] || ! $can_store_metadata ) ) {
-				$this->clear_pending_etag( true );
-			}
-			$this->apply_etag_sidecar( $transient );
+			$this->apply_non_offer_etag( $transient, $can_store_metadata );
 			return true;
 		}
 		$package = self::entry_package( $entry );
@@ -522,13 +528,7 @@ final class NativeOfferProjection {
 			unset( $response_map[ $this->installed_identity ] );
 			self::set_transient_property( $transient, 'response', $response_map );
 			$this->displaced_ordinary_offer = null;
-			$stored                         = $this->store_metadata_advisory( $transient, $entry, $package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
-			if ( ! $stored ) {
-				$this->clear_pending_etag( true );
-				$this->forget_etag( $transient );
-			}
-			$this->apply_etag_sidecar( $transient );
-			return false;
+			return $this->finish_metadata_storage( $transient, $entry, $package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
 		}
 		$is_exact      = is_string( $package ) && str_starts_with( $package, self::EXACT_TOKEN_PREFIX );
 		$is_authorized = ! $is_exact && $this->is_authorized_package( $package, $binding_hash, $target_binding );
@@ -553,34 +553,47 @@ final class NativeOfferProjection {
 						self::set_transient_property( $transient, 'checked', $checked_map );
 					}
 					if ( is_string( $restored_package ) && str_starts_with( $restored_package, self::METADATA_TOKEN_PREFIX ) ) {
-						$stored = $this->store_metadata_advisory( $transient, $restored_entry, $restored_package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
-						if ( ! $stored ) {
-							$this->clear_pending_etag( true );
-							$this->forget_etag( $transient );
-						}
-						$this->apply_etag_sidecar( $transient );
-						return false;
+						return $this->finish_metadata_storage( $transient, $restored_entry, $restored_package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
 					}
 					$response_map[ $this->installed_identity ] = $restored_entry;
 					self::set_transient_property( $transient, 'response', $response_map );
 				}
-				if ( null !== $this->pending_etag && ( null !== $this->pending_etag['offer_fingerprint'] || ! $can_store_metadata ) ) {
-					$this->clear_pending_etag( true );
-				}
-				$this->apply_etag_sidecar( $transient );
+				$this->apply_non_offer_etag( $transient, $can_store_metadata );
 				return true;
 			}
 		}
 		$this->displaced_ordinary_offer = null;
-		if ( null !== $this->pending_etag && ( null !== $this->pending_etag['offer_fingerprint'] || ! $can_store_metadata ) ) {
-			$this->clear_pending_etag( true );
-		}
-		$this->apply_etag_sidecar( $transient );
+		$this->apply_non_offer_etag( $transient, $can_store_metadata );
 		if ( null !== $entry ) {
 			$this->forget_metadata( $transient );
 			return false;
 		}
 		return true;
+	}
+
+	/** @param TargetBinding $target_binding */
+	private function finish_metadata_storage(
+		object $transient,
+		mixed $entry,
+		string $token,
+		string $binding_hash,
+		array $target_binding,
+		string $installed_version,
+		bool $can_store_metadata
+	): false {
+		if ( ! $this->store_metadata_advisory( $transient, $entry, $token, $binding_hash, $target_binding, $installed_version, $can_store_metadata ) ) {
+			$this->clear_pending_etag( true );
+			$this->forget_etag( $transient );
+		}
+		$this->apply_etag_sidecar( $transient );
+		return false;
+	}
+
+	private function apply_non_offer_etag( object $transient, bool $can_store_metadata ): void {
+		if ( null !== $this->pending_etag && ( null !== $this->pending_etag['offer_fingerprint'] || ! $can_store_metadata ) ) {
+			$this->clear_pending_etag( true );
+		}
+		$this->apply_etag_sidecar( $transient );
 	}
 
 	/** @param TargetBinding $target_binding */
@@ -793,5 +806,150 @@ final class NativeOfferProjection {
 		}
 		$this->forget_metadata( $transient );
 		return false;
+	}
+
+	/** @internal Resolves the elected runtime copy version safely across older and newer protocol-16 copies. */
+	public static function runtime_version( ?SelectedRuntimeState $state ): string {
+		$elected = null !== $state && in_array( 'runtime_version', get_class_methods( $state ), true )
+			? $state->runtime_version()
+			: null;
+		return is_string( $elected ) && '' !== $elected ? $elected : self::packaged_runtime_version();
+	}
+
+	/**
+	 * @internal Persists a bounded, non-sensitive last-check summary per target for cross-request Site Health and WP-CLI reads.
+	 *
+	 * @param array{status:string,reason:string,installed_version:?string,offered_version:?string,candidate_validation_code:?string} $facts
+	 */
+	public static function record_check_outcome( string $target_type, string $installed_identity, array $facts, string $effective_reason ): void {
+		if ( ! function_exists( 'get_site_option' ) || ! function_exists( 'update_site_option' ) ) {
+			return;
+		}
+		$key = $target_type . ':' . $installed_identity;
+		try {
+			$all = get_site_option( self::LAST_CHECK_OPTION, array() );
+			$map = is_array( $all ) ? $all : array();
+			$old = is_array( $map[ $key ] ?? null ) ? $map[ $key ] : array();
+			$now = time();
+
+			if ( 'not_modified' === $effective_reason ) {
+				$entry = array(
+					'installed_version'         => is_string( $facts['installed_version'] ) ? FailureText::strict( $facts['installed_version'], 64 ) : ( is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null ),
+					'offered_version'           => is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : ( is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null ),
+					'failure_code'              => null,
+					'candidate_validation_code' => null,
+					'checked_at'                => $now,
+				);
+			} else {
+				$is_fail   = 'failed' === $facts['status'];
+				$fail_code = $is_fail ? self::safe_diagnostic_code( $effective_reason ) : null;
+				$val_code  = is_string( $facts['candidate_validation_code'] ) ? self::safe_diagnostic_code( $facts['candidate_validation_code'] ) : null;
+				if ( null === $val_code && 'rejected' === $facts['status'] ) {
+					$val_code = self::safe_diagnostic_code( $effective_reason );
+				}
+				$entry = array(
+					'installed_version'         => is_string( $facts['installed_version'] ) ? FailureText::strict( $facts['installed_version'], 64 ) : ( is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null ),
+					'offered_version'           => is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : null,
+					'failure_code'              => $fail_code,
+					'candidate_validation_code' => $val_code,
+					'checked_at'                => $now,
+				);
+			}
+			self::persist_last_check_entry( $map, $key, $old, $entry );
+		} catch ( \Throwable ) {
+			return;
+		}
+	}
+
+	/** @internal Records a non-sensitive operation failure code for cross-request Site Health and WP-CLI diagnostics. */
+	public static function record_operation_failure( string $target_type, string $installed_identity, string $code ): void {
+		if ( ! function_exists( 'get_site_option' ) || ! function_exists( 'update_site_option' ) ) {
+			return;
+		}
+		$safe_code = self::safe_diagnostic_code( $code );
+		if ( null === $safe_code ) {
+			return;
+		}
+		$key = $target_type . ':' . $installed_identity;
+		try {
+			$all   = get_site_option( self::LAST_CHECK_OPTION, array() );
+			$map   = is_array( $all ) ? $all : array();
+			$old   = is_array( $map[ $key ] ?? null ) ? $map[ $key ] : array();
+			$entry = array(
+				'installed_version'         => is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null,
+				'offered_version'           => is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null,
+				'failure_code'              => $safe_code,
+				'candidate_validation_code' => is_string( $old['candidate_validation_code'] ?? null ) ? $old['candidate_validation_code'] : null,
+				'checked_at'                => time(),
+			);
+			self::persist_last_check_entry( $map, $key, $old, $entry );
+		} catch ( \Throwable ) {
+			return;
+		}
+	}
+
+	/**
+	 * @internal Reads the last persisted check/failure summary for one target across requests.
+	 * @return array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string}|null
+	 */
+	public static function read_check_outcome( string $target_type, string $installed_identity ): ?array {
+		if ( ! function_exists( 'get_site_option' ) ) {
+			return null;
+		}
+		try {
+			$all   = get_site_option( self::LAST_CHECK_OPTION, array() );
+			$entry = is_array( $all ) ? ( $all[ $target_type . ':' . $installed_identity ] ?? null ) : null;
+			if ( ! is_array( $entry ) ) {
+				return null;
+			}
+			return array(
+				'installed_version'         => is_string( $entry['installed_version'] ?? null ) ? FailureText::strict( $entry['installed_version'], 64 ) : null,
+				'offered_version'           => is_string( $entry['offered_version'] ?? null ) ? FailureText::strict( $entry['offered_version'], 64 ) : null,
+				'failure_code'              => is_string( $entry['failure_code'] ?? null ) ? self::safe_diagnostic_code( $entry['failure_code'] ) : null,
+				'candidate_validation_code' => is_string( $entry['candidate_validation_code'] ?? null ) ? self::safe_diagnostic_code( $entry['candidate_validation_code'] ) : null,
+			);
+		} catch ( \Throwable ) {
+			return null;
+		}
+	}
+
+	private static function safe_diagnostic_code( string $value ): ?string {
+		return 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $value ) ? $value : null;
+	}
+
+	/**
+	 * @param array<mixed> $map
+	 * @param array<mixed> $old
+	 * @param array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int} $entry
+	 */
+	private static function persist_last_check_entry( array $map, string $key, array $old, array $entry ): void {
+		$same_fields = ( $old['installed_version'] ?? null ) === $entry['installed_version']
+			&& ( $old['offered_version'] ?? null ) === $entry['offered_version']
+			&& ( $old['failure_code'] ?? null ) === $entry['failure_code']
+			&& ( $old['candidate_validation_code'] ?? null ) === $entry['candidate_validation_code'];
+		if ( $same_fields && is_int( $old['checked_at'] ?? null ) && 300 > abs( $entry['checked_at'] - $old['checked_at'] ) ) {
+			return;
+		}
+		$map[ $key ] = $entry;
+		if ( 64 < count( $map ) ) {
+			$map = array_slice( $map, -64, 64, true );
+		}
+		update_site_option( self::LAST_CHECK_OPTION, $map );
+	}
+
+	/** @internal Returns this selected runtime copy's packaged version from runtime-copy.json (cached once per process). */
+	public static function packaged_runtime_version(): string {
+		static $packaged = null;
+		if ( null === $packaged ) {
+			$path = dirname( __DIR__, 2 ) . '/runtime-copy.json';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local runtime-copy.json version for ETag sidecar binding and diagnostics.
+			$raw      = is_file( $path ) && ! is_link( $path ) ? file_get_contents( $path ) : false;
+			$decoded  = is_string( $raw ) ? json_decode( $raw, true ) : null;
+			$ver      = is_array( $decoded ) && is_string( $decoded['package_version'] ?? null ) && class_exists( RequestProtocolValidator::class, false )
+				? RequestProtocolValidator::screen_copy_version( $decoded['package_version'] )
+				: null;
+			$packaged = $ver ?? 'unknown';
+		}
+		return $packaged;
 	}
 }

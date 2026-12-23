@@ -285,7 +285,29 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		}
 		$local_overrides = $xpath->query( '//rule/exclude | //rule/exclude-pattern | //rule/include-pattern | //*[@phpcs-only or @phpcbf-only]' );
 		self::assertInstanceOf( \DOMNodeList::class, $local_overrides );
-		if ( 0 !== $local_overrides->length ) {
+		$allowed_rule_exclusions = array();
+		foreach ( $local_overrides as $node ) {
+			self::assertInstanceOf( \DOMElement::class, $node );
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes native parentNode and nodeName.
+			$parent = $node->parentNode;
+			if (
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes native nodeName.
+				'exclude-pattern' !== $node->nodeName
+				|| ! $parent instanceof \DOMElement
+				|| 'WordPress.NamingConventions.PrefixAllGlobals' !== $parent->getAttribute( 'ref' )
+			) {
+				return true;
+			}
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes native textContent.
+			$allowed_rule_exclusions[] = $node->getAttribute( 'type' ) . ':' . trim( $node->textContent );
+		}
+		sort( $allowed_rule_exclusions );
+		if (
+			array(
+				':^(?!*/src/)*/scripts/(?!*(?:/src/|/(?:bootstrap|runtime|json-manifest)\\.php$))',
+				':^(?!*/src/)*/tests/(?!*(?:/src/|/(?:bootstrap|runtime|json-manifest)\\.php$))',
+			) !== $allowed_rule_exclusions
+		) {
 			return true;
 		}
 		$severity_nodes = $xpath->query( '//severity' );
@@ -335,7 +357,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 
 	public function test_real_occurrence_exceptions_leave_immediate_neighbors_checked(): void {
 		foreach ( array(
-			array( 'tests/Integration/wordpress-integration.php', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound', '$unrelated_new_global = true;' ),
+			array( 'bootstrap.php', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound', '$unrelated_new_global = true;' ),
 			array( 'src/Provider/GitHub/GitHubReleaseSource.php', 'WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'throw new \\RuntimeException( $unreviewed_message );' ),
 			array( 'src/WordPress/NativeOfferProjection.php', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode', 'json_encode( array() );' ),
 			array( 'bootstrap.php', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', 'parse_url( "https://example.test/" );' ),
@@ -352,16 +374,32 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		}
 	}
 
+	public function test_prefix_all_globals_stays_enforced_under_src_tests_and_ancestor_tests_directories(): void {
+		$unprefixed = "<?php\nfunction unprefixed_production_helper(): void {}\n";
+		self::assertContains(
+			'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound',
+			$this->inspect_standard( $unprefixed, null, 'src/tests/Production.php' )
+		);
+		self::assertContains(
+			'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound',
+			$this->inspect_standard( $unprefixed, null, 'tests/checkout/src/Production.php' )
+		);
+		self::assertNotContains(
+			'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound',
+			$this->inspect_standard( $unprefixed, null, 'tests/ExampleFixtureTest.php' )
+		);
+	}
+
 	/** @return list<string> */
-	private function inspect_standard( string $source, ?string $ruleset = null ): array {
+	private function inspect_standard( string $source, ?string $ruleset = null, string $relative_path = 'standards/probe.php' ): array {
 		$root = dirname( __DIR__, 2 );
-		$this->write_fixture( 'standards/probe.php', $source );
+		$this->write_fixture( $relative_path, $source );
 		$standard = $root . '/.phpcs.xml';
 		if ( null !== $ruleset ) {
 			$this->write_fixture( 'standards/probe.xml', $ruleset );
 			$standard = $this->fixture . '/standards/probe.xml';
 		}
-		$result  = $this->run_command( array( PHP_BINARY, $root . '/vendor/bin/phpcs', '--standard=' . $standard, '--report=json', '--no-colors', '--parallel=1', '-q', $this->fixture . '/standards/probe.php' ), $root );
+		$result  = $this->run_command( array( PHP_BINARY, $root . '/vendor/bin/phpcs', '--standard=' . $standard, '--report=json', '--no-colors', '--parallel=1', '-q', $this->fixture . '/' . $relative_path ), $root );
 		$report  = json_decode( $result['output'], true, 512, JSON_THROW_ON_ERROR );
 		$sources = array();
 		foreach ( $report['files'] as $file ) {

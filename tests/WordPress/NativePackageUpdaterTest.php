@@ -3,7 +3,7 @@ declare(strict_types=1);
 // phpcs:ignore Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden, Universal.Namespaces.DisallowDeclarationWithoutName.Forbidden -- Keep global WordPress stubs and namespaced test code in the same isolated fixture. WordPress stubs must be declared in the global namespace used by production calls.
 namespace {
 	if ( ! class_exists( 'WP_Error' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound, Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
+		// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
 		final class WP_Error {
 			public function __construct( public string $code, public string $message, public mixed $data = '' ) {}
 			public function get_error_code(): string {
@@ -18,13 +18,13 @@ namespace {
 		}
 	}
 	if ( ! class_exists( 'Theme_Upgrader_Skin' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound, Generic.Classes.DuplicateClassName.Found, Generic.Files.OneObjectStructurePerFile.MultipleFound -- This stub occupies the exact Core skin identity required by the bounded compatibility bridge.
+		// phpcs:ignore Generic.Classes.DuplicateClassName.Found, Generic.Files.OneObjectStructurePerFile.MultipleFound -- This stub occupies the exact Core skin identity required by the bounded compatibility bridge.
 		class Theme_Upgrader_Skin {
 			public mixed $result = null;
 		}
 	}
 	if ( ! class_exists( 'Theme_Upgrader' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound, Generic.Classes.DuplicateClassName.Found, Generic.Files.OneObjectStructurePerFile.MultipleFound -- This stub occupies the exact Core upgrader identity required by the bounded compatibility bridge.
+		// phpcs:ignore Generic.Classes.DuplicateClassName.Found, Generic.Files.OneObjectStructurePerFile.MultipleFound -- This stub occupies the exact Core upgrader identity required by the bounded compatibility bridge.
 		class Theme_Upgrader {
 			public mixed $result = null;
 			public Theme_Upgrader_Skin $skin;
@@ -34,40 +34,35 @@ namespace {
 		}
 	}
 	if ( ! function_exists( 'add_filter' ) ) {
-		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
+		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
 		function add_filter( string $hook, mixed $callback, int $priority, int $arguments ): void {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'filter', $hook, $callback, $priority, $arguments );
 		}
 	}
 	if ( ! function_exists( 'add_action' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function add_action( string $hook, mixed $callback, int $priority, int $arguments ): void {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'action', $hook, $callback, $priority, $arguments );
 		}
 	}
 	if ( ! function_exists( 'remove_action' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function remove_action( string $hook, mixed $callback, int $priority = 10 ): bool {
 			$GLOBALS['ran_wp_release_updater_test_removed_hooks'][] = array( 'action', $hook, $callback, $priority );
 			return true;
 		}
 	}
 	if ( ! function_exists( 'remove_filter' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function remove_filter( string $hook, mixed $callback, int $priority = 10 ): bool {
 			$GLOBALS['ran_wp_release_updater_test_removed_hooks'][] = array( 'filter', $hook, $callback, $priority );
 			return true;
 		}
 	}
 	if ( ! function_exists( 'get_current_blog_id' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress site identity seam.
 		function get_current_blog_id(): int {
 			return is_int( $GLOBALS['ran_wp_release_updater_test_blog_id'] ?? null ) ? $GLOBALS['ran_wp_release_updater_test_blog_id'] : 1;
 		}
 	}
 	require_once dirname( __DIR__ ) . '/Support/WordPressTransientStubs.php';
 	if ( ! function_exists( 'do_action' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress observation seam.
 		function do_action( string $hook, mixed ...$arguments ): void {
 			if ( 'ran_wp_release_updater_operation_failed_v1' === $hook ) {
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'][] = array( $hook, ...$arguments );
@@ -83,7 +78,6 @@ namespace {
 		}
 	}
 	if ( ! function_exists( 'doing_action' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the exact Core automatic-update action gate.
 		function doing_action( string $hook ): bool {
 			return ( $GLOBALS['ran_wp_release_updater_test_doing_action'] ?? null ) === $hook;
 		}
@@ -4698,7 +4692,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$updater                        = NativePackageUpdater::from_configuration( $config, $binding, $adapter, new FakeOptionDatabase( 100 ), $this->policy() );
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reset controlled hook capture state used by this fixture.
 			$GLOBALS['ran_wp_release_updater_test_hooks'] = array();
 			$updater->register();
 			$hooks = array_column( $GLOBALS['ran_wp_release_updater_test_hooks'], 1 );
@@ -4741,7 +4734,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reset controlled hook capture state used by this fixture.
 			$GLOBALS['ran_wp_release_updater_test_hooks'] = array();
 			$updater->register();
 			self::assertSame( 0, $loader_calls );
@@ -4807,9 +4799,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reset controlled hook capture state used by this fixture.
-			$GLOBALS['ran_wp_release_updater_test_hooks'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reset controlled hook removal state used by this fixture.
+			$GLOBALS['ran_wp_release_updater_test_hooks']         = array();
 			$GLOBALS['ran_wp_release_updater_test_removed_hooks'] = array();
 			$updater->register();
 			$updater->prepare_update_check_routing( array( 'en_US' ) );
@@ -4866,7 +4856,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reset controlled hook capture state used by this fixture.
 			$GLOBALS['ran_wp_release_updater_test_hooks'] = array();
 			$updater->register();
 			self::assertSame( array( 'en_US' ), $updater->prepare_update_check_routing( array( 'en_US' ) ) );
@@ -5002,13 +4991,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$broker = new RequestBroker( false, $state );
 			$state->bind( $broker );
 			( new \ReflectionProperty( $broker, 'state' ) )->setValue( $broker, 'active' );
-			$previous_broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled broker global observed by SelectedRuntimeState::broker_is_live().
+			$previous_broker                                 = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
 			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
 			try {
 				list( $updater ) = $this->subject( selected_runtime_state: $state );
 				$offer           = $this->offer( $updater );
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Displace the broker to simulate standalone runtime liveness loss.
 				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
 
 				$reply = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
@@ -5018,7 +5005,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				if ( null === $previous_broker ) {
 					unset( $GLOBALS['ran_wp_release_updater_v1_broker_p16'] );
 				} else {
-					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Restore controlled broker global state.
 					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $previous_broker;
 				}
 			}
@@ -5858,7 +5844,6 @@ PHP;
 				$adapter->on_inspect       = static function () use ( &$live ): void {
 					$live = false;
 				};
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reset controlled observation capture state used by this fixture.
 				$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 				$report = 'check' === $mode
 					? $updater->filter_check_releases( null, 'plugin', 'package/package.php' )
