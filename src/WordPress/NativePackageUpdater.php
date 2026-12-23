@@ -1404,7 +1404,7 @@ final class NativePackageUpdater {
 			} elseif ( null !== $received_etag && $received_etag !== $sent_etag ) {
 				$normalized_installed = ReleaseVersion::normalize_header( $installed );
 				if ( is_string( $normalized_installed ) ) {
-					$this->offer_projection->persist_etag_only( $this->target_type, $received_etag, $this->binding_hash, $normalized_installed, $sent_offer_fingerprint, $this->runtime_version() );
+					$this->offer_projection->persist_etag_only( $this->target_type, $received_etag, $this->binding_hash, $normalized_installed, $sent_offer_fingerprint, NativeOfferProjection::runtime_version( $this->selected_runtime_state ) );
 				}
 			} else {
 				$this->offer_projection->clear_pending_etag();
@@ -1523,12 +1523,13 @@ final class NativePackageUpdater {
 	 * @param CheckFault|null        $check_fault
 	 */
 	private function complete_check_observation( ?string $check_id, string $reason, ?array $newest_rejection = null, ?array $check_fault = null ): void {
+		$facts = NativeFailureCatalog::check_facts( $this->status, $reason, $newest_rejection );
+		$fault = ( 'failed' === $facts['status'] || 'not_modified' === $facts['reason'] ) ? $check_fault : null;
+		NativeOfferProjection::record_check_outcome( $this->target_type, $this->installed_identity, $facts, null !== $fault ? $fault['code'] : $facts['reason'] );
 		if ( null === $check_id ) {
 			return;
 		}
-		$facts      = NativeFailureCatalog::check_facts( $this->status, $reason, $newest_rejection );
 		$rejections = 'rejected' === $facts['status'] && null !== $newest_rejection ? $newest_rejection['reasons'] : array();
-		$fault      = ( 'failed' === $facts['status'] || 'not_modified' === $facts['reason'] ) ? $check_fault : null;
 		self::observe_check(
 			'completed',
 			array(
@@ -1588,7 +1589,7 @@ final class NativePackageUpdater {
 		$this->clear_discovery_snapshot();
 		$discovery_epoch = $this->discovery_epoch;
 		$conditional     = array();
-		$runtime_version = $this->runtime_version();
+		$runtime_version = NativeOfferProjection::runtime_version( $this->selected_runtime_state );
 		if ( $use_conditional ) {
 			$stored_conditional = $this->offer_projection->stored_conditional( $this->target_type, $this->binding_hash, $normalized_installed, $runtime_version );
 			if ( null !== $stored_conditional ) {
@@ -3025,6 +3026,7 @@ final class NativePackageUpdater {
 		?array $fault = null,
 		?string $wordpress_code = null
 	): void {
+		NativeOfferProjection::record_operation_failure( $this->target_type, $this->installed_identity, $code );
 		if ( ! function_exists( 'do_action' ) ) {
 			return;
 		}
@@ -3074,12 +3076,5 @@ final class NativePackageUpdater {
 			return RequestProtocolValidator::is_observer_error( $error );
 		}
 		return null !== self::$fallback_observer_error && self::$fallback_observer_error->get() === $error;
-	}
-
-	private function runtime_version(): string {
-		$elected = null !== $this->selected_runtime_state && in_array( 'runtime_version', get_class_methods( $this->selected_runtime_state ), true )
-			? $this->selected_runtime_state->runtime_version()
-			: null;
-		return is_string( $elected ) && '' !== $elected ? $elected : NativeOfferProjection::packaged_runtime_version();
 	}
 }

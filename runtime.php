@@ -123,7 +123,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		$emit_runtime_failure,
 		$broker_key,
 	) {
-		/** @var array<string,array{declaration:array<string,mixed>,handle:object}> */
+		/** @var array<string,array{declaration:array<string,mixed>,handle:object,identity:string}> */
 		private array $targets = array();
 		/** @var list<array{target_type:?string,slug:?string,code:string}> */
 		private array $failed_targets = array();
@@ -262,6 +262,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 						$this->targets[ $key ] = array(
 							'declaration' => $raw_d,
 							'handle'      => $handle,
+							'identity'    => $identity,
 						);
 						return $this->accepted( $id, 'declaration_deferred_operation_started', $key, $handle );
 				}
@@ -351,6 +352,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			$this->targets[ $key ] = array(
 				'declaration' => $raw_d,
 				'handle'      => $handle,
+				'identity'    => $identity,
 			);
 			if ( 'plugin' === $type ) {
 				$this->admin_chrome?->register();
@@ -728,15 +730,19 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				$status      = is_array( $status ) ? $status : array();
 				$native      = is_array( $status['native'] ?? null ) ? $status['native'] : array();
 				$raw_file    = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
+				$target_type = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
+				$persisted   = null !== $target_type
+					? \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( $target_type, $entry['identity'] )
+					: null;
 				$summaries[] = array(
-					'target_type'               => in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null,
+					'target_type'               => $target_type,
 					'slug'                      => null !== $raw_file ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
 					'state'                     => is_string( $status['state'] ?? null ) ? $status['state'] : 'inactive',
 					'code'                      => is_string( $status['code'] ?? null ) ? $status['code'] : 'declaration_invalid',
-					'installed_version'         => is_string( $native['installed_version'] ?? null ) ? $native['installed_version'] : null,
-					'offered_version'           => is_string( $native['offered_version'] ?? null ) ? $native['offered_version'] : null,
-					'failure_code'              => is_string( $native['failure_code'] ?? null ) ? $native['failure_code'] : null,
-					'candidate_validation_code' => is_string( $native['candidate_validation_code'] ?? null ) ? $native['candidate_validation_code'] : null,
+					'installed_version'         => is_string( $native['installed_version'] ?? null ) ? $native['installed_version'] : ( $persisted['installed_version'] ?? null ),
+					'offered_version'           => is_string( $native['offered_version'] ?? null ) ? $native['offered_version'] : ( $persisted['offered_version'] ?? null ),
+					'failure_code'              => is_string( $native['failure_code'] ?? null ) ? $native['failure_code'] : ( $persisted['failure_code'] ?? null ),
+					'candidate_validation_code' => is_string( $native['candidate_validation_code'] ?? null ) ? $native['candidate_validation_code'] : ( $persisted['candidate_validation_code'] ?? null ),
 				);
 			}
 			return $summaries;

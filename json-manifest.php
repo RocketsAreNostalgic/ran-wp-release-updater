@@ -24,13 +24,52 @@ return static function (
 	/** @var WeakMap<Closure,array<string,array{identity:string,web_origin:string,list_releases:Closure,resolve_release:Closure}>>|null $private_cache */
 	static $private_cache = null;
 
-	$validated_origins = ReleaseCustodyService::manifest_origins( $manifest_url, $allowed_download_origins );
-	if ( null === $validated_origins ) {
+	if ( '' === $manifest_url || 2048 < strlen( $manifest_url ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $manifest_url ) || str_contains( $manifest_url, '\\' ) ) {
 		return null;
 	}
-	$manifest_host   = $validated_origins['host'];
-	$manifest_origin = $validated_origins['origin'];
-	$origins         = $validated_origins['origins'];
+	$valid_host = static function ( string $raw ): ?string {
+		$host = strtolower( $raw );
+		if ( strlen( $host ) > 253 || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' )
+			|| 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host ) ) {
+			return null;
+		}
+		foreach ( explode( '.', $host ) as $label ) {
+			if ( str_starts_with( $label, 'xn--' ) || 1 !== preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label ) ) {
+				return null;
+			}
+		}
+		return $host;
+	};
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Self-contained manifest URL validation without cross-copy runtime dependencies.
+	$parts = parse_url( $manifest_url );
+	if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
+		|| ! is_string( $parts['host'] ?? null ) || ! is_string( $parts['path'] ?? null ) || '' === $parts['path']
+		|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) || isset( $parts['fragment'] ) ) {
+		return null;
+	}
+	$manifest_host = $valid_host( $parts['host'] );
+	if ( null === $manifest_host || ! array_is_list( $allowed_download_origins ) ) {
+		return null;
+	}
+	$manifest_origin = 'https://' . $manifest_host;
+	$origins_map     = array( $manifest_origin => true );
+	foreach ( $allowed_download_origins as $raw_origin ) {
+		if ( ! is_string( $raw_origin ) || '' === $raw_origin || 261 < strlen( $raw_origin )
+			|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $raw_origin ) || str_contains( $raw_origin, '\\' )
+			|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di', $raw_origin, $match ) ) {
+			return null;
+		}
+		$host = $valid_host( $match['host'] );
+		if ( null === $host ) {
+			return null;
+		}
+		$origins_map[ 'https://' . $host ] = true;
+	}
+	$origins = array_keys( $origins_map );
+	sort( $origins, SORT_STRING );
+	if ( 8 < count( $origins ) ) {
+		return null;
+	}
 
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Canonical memoization key for duplicate registration identity.
 	$cache_key = hash( 'sha256', json_encode( array( $manifest_url, $origins, $repository_id, $effective_details_url ), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES ) );

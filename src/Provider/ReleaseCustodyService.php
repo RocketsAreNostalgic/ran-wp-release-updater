@@ -1083,64 +1083,6 @@ final class ReleaseCustodyService {
 			&& 1 === preg_match( '/\A(?:W\/)?"[\x21\x23-\x7E]*"\z/D', $value );
 	}
 
-	/**
-	 * @internal Validates a JSON manifest URL and optional download origin allowlist inside the selected runtime.
-	 *
-	 * @param array<mixed> $allowed_download_origins
-	 * @return array{host:string,origin:string,origins:list<string>}|null
-	 */
-	public static function manifest_origins( #[\SensitiveParameter] string $manifest_url, array $allowed_download_origins ): ?array {
-		if ( '' === $manifest_url || 2048 < strlen( $manifest_url ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $manifest_url ) || str_contains( $manifest_url, '\\' ) ) {
-			return null;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate manifest URL without WordPress helpers.
-		$parts = parse_url( $manifest_url );
-		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
-			|| ! is_string( $parts['host'] ?? null ) || ! is_string( $parts['path'] ?? null ) || '' === $parts['path']
-			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) || isset( $parts['fragment'] ) ) {
-			return null;
-		}
-		$manifest_host = self::valid_manifest_host( $parts['host'] );
-		if ( null === $manifest_host || ! array_is_list( $allowed_download_origins ) ) {
-			return null;
-		}
-		$manifest_origin = 'https://' . $manifest_host;
-		$origins_map     = array( $manifest_origin => true );
-		foreach ( $allowed_download_origins as $raw_origin ) {
-			if ( ! is_string( $raw_origin ) || '' === $raw_origin || 261 < strlen( $raw_origin )
-				|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $raw_origin ) || str_contains( $raw_origin, '\\' )
-				|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di', $raw_origin, $match ) ) {
-				return null;
-			}
-			$host = self::valid_manifest_host( $match['host'] );
-			if ( null === $host ) {
-				return null;
-			}
-			$origins_map[ 'https://' . $host ] = true;
-		}
-		$origins = array_keys( $origins_map );
-		sort( $origins, SORT_STRING );
-		return 8 < count( $origins ) ? null : array(
-			'host'    => $manifest_host,
-			'origin'  => $manifest_origin,
-			'origins' => $origins,
-		);
-	}
-
-	private static function valid_manifest_host( string $raw ): ?string {
-		$host = strtolower( $raw );
-		if ( strlen( $host ) > 253 || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' )
-			|| 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host ) ) {
-			return null;
-		}
-		foreach ( explode( '.', $host ) as $label ) {
-			if ( str_starts_with( $label, 'xn--' ) || 1 !== preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label ) ) {
-				return null;
-			}
-		}
-		return $host;
-	}
-
 	/** @internal Shared HTTP IMF-fixdate Last-Modified validator. */
 	public static function valid_last_modified( mixed $value ): bool {
 		return is_string( $value )

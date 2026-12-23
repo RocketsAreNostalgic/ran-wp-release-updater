@@ -100,12 +100,9 @@ final class PackageDetailsModal {
 		$info->requires_php  = $candidate_headers['RequiresPHP'] ?? '';
 		$info->download_link = $download_token;
 		$info->external      = true;
-		$tested              = $candidate_headers['TestedWP'] ?? $loaded_headers['TestedWP'] ?? '';
-		if ( '' !== $tested ) {
-			$info->tested = $tested;
-		}
-		if ( is_string( $display['published_at'] ?? null ) && '' !== trim( $display['published_at'] ) ) {
-			$info->last_updated = substr( trim( $display['published_at'] ), 0, 64 );
+		$published_at        = is_string( $display['published_at'] ?? null ) ? trim( $display['published_at'] ) : '';
+		if ( 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?\z/', $published_at ) ) {
+			$info->last_updated = $published_at;
 		}
 		$info->sections = array(
 			'description' => self::sanitize_html( (string) ( $candidate_headers['Description'] ?? $loaded_headers['Description'] ?? '' ), false ),
@@ -234,23 +231,44 @@ final class PackageDetailsModal {
 	public static function sanitize_html( string $html, bool $allow_images ): string {
 		$allowed = $allow_images ? self::FILTER_ALLOWED_HTML : self::REMOTE_ALLOWED_HTML;
 		if ( function_exists( 'wp_kses' ) ) {
-			$html = wp_kses( $html, $allowed );
+			$html = $allow_images
+				? wp_kses( $html, $allowed )
+				: wp_kses( $html, $allowed, array( 'https' ) );
 		} else {
 			$html = self::fallback_strip_disallowed( $html, $allowed );
 		}
-		// Enforce https:// on all <a> links (with rel="noopener noreferrer") and strict image URL rules on <img>.
-		$html = (string) preg_replace_callback(
-			'#<a\b([^>]*)>(.*?)</a>#is',
-			static function ( array $m ): string {
-				$href = self::extract_attr( $m[1], 'href' );
-				$safe = self::valid_https_url( $href );
-				if ( null === $safe ) {
-					return $m[2];
+		// Enforce https:// individually on every opening <a> tag (including unclosed or nested anchors) and strip non-href attributes.
+		$anchor_stack = array();
+		$kept_depth   = 0;
+		$html         = (string) preg_replace_callback(
+			'#<(/?)a\b([^>]*)>#i',
+			static function ( array $m ) use ( &$anchor_stack, &$kept_depth ): string {
+				if ( '/' === $m[1] ) {
+					$was_kept = array_pop( $anchor_stack );
+					if ( true === $was_kept ) {
+						--$kept_depth;
+						return '</a>';
+					}
+					return '';
 				}
-				return '<a href="' . self::esc_attr( $safe ) . '" rel="noopener noreferrer">' . $m[2] . '</a>';
+				if ( 0 < $kept_depth ) {
+					$anchor_stack[] = false;
+					return '';
+				}
+				$safe = self::valid_https_url( self::extract_attr( $m[2], 'href' ) );
+				if ( null === $safe ) {
+					$anchor_stack[] = false;
+					return '';
+				}
+				$anchor_stack[] = true;
+				++$kept_depth;
+				return '<a href="' . self::esc_attr( $safe ) . '" rel="noopener noreferrer">';
 			},
 			$html
 		);
+		if ( 0 < $kept_depth ) {
+			$html .= str_repeat( '</a>', $kept_depth );
+		}
 		if ( ! $allow_images ) {
 			return (string) preg_replace( '#<img\b[^>]*>#i', '', $html );
 		}

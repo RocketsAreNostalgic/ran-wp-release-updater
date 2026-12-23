@@ -352,10 +352,7 @@ final class WordPressAdminChrome {
 	}
 
 	private function selected_runtime_version(): string {
-		$elected = null !== $this->selected_state && in_array( 'runtime_version', get_class_methods( $this->selected_state ), true )
-			? $this->selected_state->runtime_version()
-			: null;
-		return is_string( $elected ) && '' !== $elected ? $elected : NativeOfferProjection::packaged_runtime_version();
+		return NativeOfferProjection::runtime_version( $this->selected_state );
 	}
 
 	/**

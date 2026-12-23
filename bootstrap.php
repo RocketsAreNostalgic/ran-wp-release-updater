@@ -169,6 +169,56 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			}
 		}
 	}
+	$register_conflict_health = static function ( string $code, bool $critical ): void {
+		$flag = 'ran_wp_release_updater_conflict_health_registered';
+		if ( true === ( $GLOBALS[ $flag ] ?? false ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Key is prefixed ran_wp_release_updater_conflict_health_registered.
+		$GLOBALS[ $flag ] = true;
+		$safe_code        = 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $code ) ? $code : 'runtime_inactive';
+		if ( function_exists( 'is_admin' ) && is_admin() && function_exists( 'add_filter' ) ) {
+			add_filter(
+				'site_status_tests',
+				static function ( mixed $tests ) use ( $safe_code, $critical ): mixed {
+					if ( ! is_array( $tests ) ) {
+						return $tests;
+					}
+					if ( ! isset( $tests['direct'] ) || ! is_array( $tests['direct'] ) ) {
+						$tests['direct'] = array();
+					}
+					if ( isset( $tests['direct']['ran_wp_release_updater_status'] ) ) {
+						return $tests;
+					}
+					$tests['direct']['ran_wp_release_updater_status'] = array(
+						'label' => 'RAN WP Release Updater status',
+						'test'  => static fn (): array => array(
+							'label'       => $critical ? 'Release updater runtime conflict detected' : 'Release updater runtime is inactive',
+							'status'      => $critical ? 'critical' : 'recommended',
+							'badge'       => array(
+								'label' => 'Updates',
+								'color' => $critical ? 'red' : 'orange',
+							),
+							'description' => '<p>The release updater could not activate (' . htmlspecialchars( $safe_code, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . ').</p>',
+							'actions'     => '',
+							'test'        => 'ran_wp_release_updater_status',
+						),
+					);
+					return $tests;
+				},
+				10,
+				1
+			);
+		}
+		if ( defined( 'WP_CLI' ) && true === constant( 'WP_CLI' ) && class_exists( '\\WP_CLI' ) ) {
+			\WP_CLI::add_command(
+				'ran-release-updater status',
+				static function () use ( $safe_code, $critical ): void {
+					\WP_CLI::log( sprintf( 'Runtime: inactive (state: %s, code: %s)', $critical ? 'conflict' : 'inactive', $safe_code ) );
+				}
+			);
+		}
+	};
 	if ( null === $existing ) {
 		$broker_loaded = $v16
 			&& ( class_exists( SelectedRuntimeState::class, false ) || $load_file( 'src/Runtime/SelectedRuntimeState.php', SelectedRuntimeState::class ) )
@@ -195,8 +245,13 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			if ( $can_schedule ) {
 				add_action(
 					'after_setup_theme',
-					static function () use ( $selected_state ): void {
-						$selected_state->activate();
+					static function () use ( $selected_state, $register_conflict_health ): void {
+						$res = $selected_state->activate();
+						if ( true !== ( $res['loaded'] ?? false ) ) {
+							$code     = is_string( $res['code'] ?? null ) ? $res['code'] : 'runtime_selection_inactive';
+							$critical = 'conflict' === ( $res['state'] ?? null ) || 'protocol_conflict_inactive' === $code;
+							$register_conflict_health( $code, $critical );
+						}
 					},
 					PHP_INT_MAX,
 					0
@@ -208,6 +263,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				? 'protocol ' . $loaded_protocol . ', expected ' . $protocol
 				: null;
 			$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $load_fail ?? 'runtime_protocol_mismatch', $conflict_detail, null, null, $slug, $conflict_ver );
+			$register_conflict_health( 'protocol_conflict_inactive', true );
 		}
 	} elseif ( $v16 && $existing instanceof RequestBroker && is_callable( array( $existing, 'protocol_version' ) ) && $protocol === $existing->protocol_version() ) {
 		$broker = $existing;
@@ -219,6 +275,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			$reported = $loaded_protocol;
 		}
 		$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $load_fail ?? ( is_int( $reported ) ? 'runtime_protocol_mismatch' : 'broker_origin_invalid' ), is_int( $reported ) ? 'protocol ' . $reported . ', expected ' . $protocol : null, null, null, $slug, $conflict_ver );
+		$register_conflict_health( 'protocol_conflict_inactive', true );
 	}
 	if ( $broker instanceof RequestBroker ) {
 		$broker->register_candidate( __DIR__ . '/runtime-copy.json' );

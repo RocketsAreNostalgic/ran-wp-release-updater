@@ -85,6 +85,34 @@ final class PackageDetailsModalAndChromeTest extends TestCase {
 		self::assertStringNotContainsString( '<img', $info->sections['description'] );
 		self::assertStringNotContainsString( '<script', $info->sections['changelog'] );
 		self::assertStringNotContainsString( 'javascript:', $info->sections['changelog'] );
+
+		// Verify unclosed, nested, non-HTTPS, and relative links are stripped along with disallowed anchor attributes.
+		$malformed_links = '<p><a href="http://evil.test/">unclosed</p>'
+			. '<a href="https://ok.test/"><a href="http://evil.test/" target="_top">nested</a></a>'
+			. '<a href="mailto:user@example.com">mail'
+			. '<a href="/wp-admin/plugins.php">admin'
+			. '<a href="https://docs.example.com/" target="_top">valid</a>';
+		foreach ( array( false, true ) as $allow_images ) {
+			$clean_links = PackageDetailsModal::sanitize_html( $malformed_links, $allow_images );
+			self::assertStringNotContainsString( 'http://evil.test', $clean_links );
+			self::assertStringNotContainsString( 'mailto:', $clean_links );
+			self::assertStringNotContainsString( '/wp-admin/', $clean_links );
+			self::assertStringNotContainsString( 'target=', $clean_links );
+			self::assertStringContainsString( '<a href="https://ok.test/" rel="noopener noreferrer">nested</a>', $clean_links );
+			self::assertStringContainsString( '<a href="https://docs.example.com/" rel="noopener noreferrer">valid</a>', $clean_links );
+		}
+
+		// Invalid published_at is ignored rather than passed through to WordPress.
+		$bad_date = PackageDetailsModal::build(
+			$descriptor,
+			'plugin',
+			'acme-plugin/acme-plugin.php',
+			'tok',
+			array( 'Name' => 'Acme Plugin' ),
+			null,
+			array( 'published_at' => 'not-a-valid-date' )
+		);
+		self::assertFalse( isset( $bad_date->last_updated ) );
 	}
 
 	public function test_package_details_filter_image_rules_immutable_locks_and_package_file_guard(): void {

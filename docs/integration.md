@@ -232,7 +232,7 @@ To check that it worked, open the release on GitHub and confirm that one `exampl
 
 ### Default View details modal
 
-When an administrator clicks **View version details** for a registered plugin (`plugins_api`), the updater populates the modal with plugin headers, `last_updated`, `tested` (when present), optional `icons`/`banners`, and a formatted `sections['changelog']` with zero external dependencies:
+When an administrator clicks **View version details** for a registered plugin (`plugins_api`), the updater populates the modal with plugin headers, `last_updated`, optional `icons`/`banners`, and a formatted `sections['changelog']` with zero external dependencies:
 
 - **Supported Markdown subset:** `##`, `###`, and `####` headings, `-` and `*` bullet lists, paragraphs, inline `` `code` ``, `**bold**`, and `https://` links (`[text](https://...)` with `rel="noopener noreferrer"`).
 - **Unsupported syntax and raw HTML:** Escaped as literal plain text.

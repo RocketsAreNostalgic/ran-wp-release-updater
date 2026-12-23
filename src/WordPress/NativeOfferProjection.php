@@ -6,8 +6,10 @@ namespace RAN\WPReleaseUpdater\V1\WordPress;
 
 use RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
+use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
 /**
  * Owns update-transient metadata caching, opaque token encoding/parsing, conditional ETag sidecar,
@@ -20,6 +22,7 @@ final class NativeOfferProjection {
 
 	public const CACHE_PROPERTY        = 'ran_wp_release_updater_metadata_offers';
 	public const CONDITIONAL_PROPERTY  = 'ran_wp_release_updater_conditional';
+	public const LAST_CHECK_OPTION     = 'ran_wp_release_updater_last_check_v1';
 	public const LEGACY_TOKEN_PREFIX   = 'ran-wp-release-updater:v1:';
 	public const METADATA_TOKEN_PREFIX = 'ran-wp-release-updater:metadata:v1:';
 	public const EXACT_TOKEN_PREFIX    = 'ran-wp-release-updater:exact:v1:';
@@ -803,6 +806,131 @@ final class NativeOfferProjection {
 		}
 		$this->forget_metadata( $transient );
 		return false;
+	}
+
+	/** @internal Resolves the elected runtime copy version safely across older and newer protocol-16 copies. */
+	public static function runtime_version( ?SelectedRuntimeState $state ): string {
+		$elected = null !== $state && in_array( 'runtime_version', get_class_methods( $state ), true )
+			? $state->runtime_version()
+			: null;
+		return is_string( $elected ) && '' !== $elected ? $elected : self::packaged_runtime_version();
+	}
+
+	/**
+	 * @internal Persists a bounded, non-sensitive last-check summary per target for cross-request Site Health and WP-CLI reads.
+	 *
+	 * @param array{status:string,reason:string,installed_version:?string,offered_version:?string,candidate_validation_code:?string} $facts
+	 */
+	public static function record_check_outcome( string $target_type, string $installed_identity, array $facts, string $effective_reason ): void {
+		if ( ! function_exists( 'get_site_option' ) || ! function_exists( 'update_site_option' ) ) {
+			return;
+		}
+		$key = $target_type . ':' . $installed_identity;
+		try {
+			$all = get_site_option( self::LAST_CHECK_OPTION, array() );
+			$map = is_array( $all ) ? $all : array();
+			$old = is_array( $map[ $key ] ?? null ) ? $map[ $key ] : array();
+			$now = time();
+
+			if ( 'not_modified' === $effective_reason ) {
+				$entry = array(
+					'installed_version'         => is_string( $facts['installed_version'] ) ? FailureText::strict( $facts['installed_version'], 64 ) : ( is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null ),
+					'offered_version'           => is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : ( is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null ),
+					'failure_code'              => null,
+					'candidate_validation_code' => null,
+					'checked_at'                => $now,
+				);
+			} else {
+				$is_fail   = 'failed' === $facts['status'];
+				$fail_code = $is_fail ? FailureText::strict( $effective_reason, 64 ) : null;
+				$val_code  = is_string( $facts['candidate_validation_code'] ) ? FailureText::strict( $facts['candidate_validation_code'], 64 ) : null;
+				if ( null === $val_code && 'rejected' === $facts['status'] ) {
+					$val_code = FailureText::strict( $effective_reason, 64 );
+				}
+				$entry = array(
+					'installed_version'         => is_string( $facts['installed_version'] ) ? FailureText::strict( $facts['installed_version'], 64 ) : ( is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null ),
+					'offered_version'           => is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : null,
+					'failure_code'              => $fail_code,
+					'candidate_validation_code' => $val_code,
+					'checked_at'                => $now,
+				);
+			}
+			self::persist_last_check_entry( $map, $key, $old, $entry );
+		} catch ( \Throwable ) {
+			return;
+		}
+	}
+
+	/** @internal Records a non-sensitive operation failure code for cross-request Site Health and WP-CLI diagnostics. */
+	public static function record_operation_failure( string $target_type, string $installed_identity, string $code ): void {
+		if ( ! function_exists( 'get_site_option' ) || ! function_exists( 'update_site_option' ) ) {
+			return;
+		}
+		$safe_code = FailureText::strict( $code, 64 );
+		if ( null === $safe_code ) {
+			return;
+		}
+		$key = $target_type . ':' . $installed_identity;
+		try {
+			$all   = get_site_option( self::LAST_CHECK_OPTION, array() );
+			$map   = is_array( $all ) ? $all : array();
+			$old   = is_array( $map[ $key ] ?? null ) ? $map[ $key ] : array();
+			$entry = array(
+				'installed_version'         => is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null,
+				'offered_version'           => is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null,
+				'failure_code'              => $safe_code,
+				'candidate_validation_code' => is_string( $old['candidate_validation_code'] ?? null ) ? $old['candidate_validation_code'] : null,
+				'checked_at'                => time(),
+			);
+			self::persist_last_check_entry( $map, $key, $old, $entry );
+		} catch ( \Throwable ) {
+			return;
+		}
+	}
+
+	/**
+	 * @internal Reads the last persisted check/failure summary for one target across requests.
+	 * @return array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string}|null
+	 */
+	public static function read_check_outcome( string $target_type, string $installed_identity ): ?array {
+		if ( ! function_exists( 'get_site_option' ) ) {
+			return null;
+		}
+		try {
+			$all   = get_site_option( self::LAST_CHECK_OPTION, array() );
+			$entry = is_array( $all ) ? ( $all[ $target_type . ':' . $installed_identity ] ?? null ) : null;
+			if ( ! is_array( $entry ) ) {
+				return null;
+			}
+			return array(
+				'installed_version'         => is_string( $entry['installed_version'] ?? null ) ? FailureText::strict( $entry['installed_version'], 64 ) : null,
+				'offered_version'           => is_string( $entry['offered_version'] ?? null ) ? FailureText::strict( $entry['offered_version'], 64 ) : null,
+				'failure_code'              => is_string( $entry['failure_code'] ?? null ) ? FailureText::strict( $entry['failure_code'], 64 ) : null,
+				'candidate_validation_code' => is_string( $entry['candidate_validation_code'] ?? null ) ? FailureText::strict( $entry['candidate_validation_code'], 64 ) : null,
+			);
+		} catch ( \Throwable ) {
+			return null;
+		}
+	}
+
+	/**
+	 * @param array<mixed> $map
+	 * @param array<mixed> $old
+	 * @param array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int} $entry
+	 */
+	private static function persist_last_check_entry( array $map, string $key, array $old, array $entry ): void {
+		$same_fields = ( $old['installed_version'] ?? null ) === $entry['installed_version']
+			&& ( $old['offered_version'] ?? null ) === $entry['offered_version']
+			&& ( $old['failure_code'] ?? null ) === $entry['failure_code']
+			&& ( $old['candidate_validation_code'] ?? null ) === $entry['candidate_validation_code'];
+		if ( $same_fields && is_int( $old['checked_at'] ?? null ) && 300 > abs( $entry['checked_at'] - $old['checked_at'] ) ) {
+			return;
+		}
+		$map[ $key ] = $entry;
+		if ( 64 < count( $map ) ) {
+			$map = array_slice( $map, -64, 64, true );
+		}
+		update_site_option( self::LAST_CHECK_OPTION, $map );
 	}
 
 	/** @internal Returns this selected runtime copy's packaged version from runtime-copy.json (cached once per process). */

@@ -7,7 +7,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Verifies the refined plugin()/theme() API defaults and all Docs Lead pre-flight invariants (A, B, 1–7).
+ * Verifies the refined plugin()/theme() API defaults, Update URI inference,
+ * duplicate deduplication, and non-manifest repository_id invariants.
  */
 final class RefinedRegistrarApiTest extends TestCase {
 
@@ -251,6 +252,137 @@ PHP
 		self::assertTrue( $res['ok'] );
 		self::assertSame( 'target_active', $res['code'] );
 		self::assertSame( 'good', $res['health_status'] );
+	}
+
+	public function test_protocol_conflict_and_failed_check_persist_to_site_health_and_wp_cli(): void {
+		$this->write_plugin( 'example-plugin', 'https://releases.example.com/acme/example-plugin' );
+
+		// 1. Protocol conflict (e.g. foreign/older-protocol broker already in global slot) surfaces critical Site Health.
+		$conflict = $this->run_probe(
+			<<<'PHP'
+$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new class {
+	public function protocol_version(): int { return 15; }
+};
+$r = require $data['bootstrap'];
+$tests = [];
+foreach ( $GLOBALS['ran_test_hooks']['site_status_tests'] ?? [] as $cb ) {
+	$tests = $cb( $tests );
+}
+$health = isset( $tests['direct']['ran_wp_release_updater_status']['test'] )
+	? ( $tests['direct']['ran_wp_release_updater_status']['test'] )()
+	: null;
+echo json_encode( [ 'health' => $health ] );
+PHP
+		);
+		self::assertSame( 'critical', $conflict['health']['status'] ?? null );
+		self::assertStringContainsString( 'protocol_conflict_inactive', (string) ( $conflict['health']['description'] ?? '' ) );
+
+		// 2. Cross-request failure persistence: a failed check in Request 1 surfaces in Site Health and WP-CLI in Request 2, and clears after Request 3 succeeds.
+		$store_file = $this->root . '/site-options.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Initialize cross-request fake site option store.
+		file_put_contents( $store_file, '{}' );
+
+		$opt_helpers = <<<'PHP'
+function get_site_option( string $name, mixed $default = false ): mixed {
+	$all = json_decode( (string) file_get_contents( $GLOBALS['ran_store_file'] ), true );
+	return is_array( $all ) && array_key_exists( $name, $all ) ? $all[ $name ] : $default;
+}
+function update_site_option( string $name, mixed $value ): bool {
+	$all = json_decode( (string) file_get_contents( $GLOBALS['ran_store_file'] ), true );
+	$all = is_array( $all ) ? $all : [];
+	$all[ $name ] = $value;
+	file_put_contents( $GLOBALS['ran_store_file'], json_encode( $all, JSON_THROW_ON_ERROR ) );
+	return true;
+}
+function apply_filters( string $tag, mixed $value, mixed ...$args ): mixed {
+	foreach ( $GLOBALS['ran_test_hooks'][ $tag ] ?? [] as $cb ) {
+		$value = $cb( $value, ...$args );
+	}
+	return $value;
+}
+function get_site_transient( string $name ): mixed { unset( $name ); return false; }
+function set_site_transient( string $name, mixed $value, int $exp = 0 ): bool { unset( $name, $value, $exp ); return true; }
+function get_current_blog_id(): int { return 1; }
+function do_action( string $tag, mixed ...$args ): void { unset( $tag, $args ); }
+PHP;
+
+		// Request 1: check fails with repository_access_unavailable.
+		$req1 = $this->run_probe(
+			"\$GLOBALS['ran_store_file'] = \$data['store'];\n" . $opt_helpers . <<<'PHP'
+$r = require $data['bootstrap'];
+$h = $r->with_release_source(
+	'custom',
+	'https://releases.example.com',
+	static fn ( array $c ): array => [ 'ok' => false, 'code' => 'repository_access_unavailable' ],
+	static fn ( string $id ): array => [ 'ok' => false, 'code' => 'release_unavailable' ]
+)->plugin( plugin_file: $data['plugin'], repository: 'acme/example-plugin', repository_id: 'example-plugin' );
+$h->register();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+$report = apply_filters( 'ran_wp_release_updater_refresh_target_v1', null, 'plugin', 'example-plugin/example-plugin.php' );
+echo json_encode( [ 'report' => $report ] );
+PHP
+			,
+			array( 'store' => $store_file )
+		);
+		self::assertSame( 'failed', $req1['report']['status'] ?? null );
+
+		// Request 2 (cold process, NO check executed): Site Health and WP-CLI still see the persisted failure.
+		$req2 = $this->run_probe(
+			"\$GLOBALS['ran_store_file'] = \$data['store'];\n" . $opt_helpers . <<<'PHP'
+define( 'WP_CLI', true );
+class WP_CLI {
+	public static array $commands = [];
+	public static array $logs     = [];
+	public static function add_command( string $name, callable $cb ): void { self::$commands[ $name ] = $cb; }
+	public static function log( string $msg ): void { self::$logs[] = $msg; }
+}
+$r = require $data['bootstrap'];
+$h = $r->with_release_source(
+	'custom',
+	'https://releases.example.com',
+	static fn ( array $c ): array => [ 'ok' => true, 'candidates' => [] ],
+	static fn ( string $id ): array => [ 'ok' => false, 'code' => 'release_unavailable' ]
+)->plugin( plugin_file: $data['plugin'], repository: 'acme/example-plugin', repository_id: 'example-plugin' );
+$h->register();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+$tests = [];
+foreach ( $GLOBALS['ran_test_hooks']['site_status_tests'] ?? [] as $cb ) {
+	$tests = $cb( $tests );
+}
+$health = ( $tests['direct']['ran_wp_release_updater_status']['test'] )();
+( WP_CLI::$commands['ran-release-updater status'] )();
+echo json_encode( [ 'health' => $health, 'cli' => WP_CLI::$logs ] );
+PHP
+			,
+			array( 'store' => $store_file )
+		);
+		self::assertSame( 'recommended', $req2['health']['status'] ?? null );
+		self::assertStringContainsString( 'repository_access_unavailable', (string) ( $req2['health']['description'] ?? '' ) );
+		self::assertStringContainsString( 'repository_access_unavailable', implode( "\n", $req2['cli'] ) );
+
+		// Request 3: healthy check clears the persisted failure so Site Health returns to good.
+		$req3 = $this->run_probe(
+			"\$GLOBALS['ran_store_file'] = \$data['store'];\n" . $opt_helpers . <<<'PHP'
+$r = require $data['bootstrap'];
+$h = $r->with_release_source(
+	'custom',
+	'https://releases.example.com',
+	static fn ( array $c ): array => [ 'ok' => true, 'candidates' => [] ],
+	static fn ( string $id ): array => [ 'ok' => false, 'code' => 'release_unavailable' ]
+)->plugin( plugin_file: $data['plugin'], repository: 'acme/example-plugin', repository_id: 'example-plugin' );
+$h->register();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+apply_filters( 'ran_wp_release_updater_refresh_target_v1', null, 'plugin', 'example-plugin/example-plugin.php' );
+$tests = [];
+foreach ( $GLOBALS['ran_test_hooks']['site_status_tests'] ?? [] as $cb ) {
+	$tests = $cb( $tests );
+}
+echo json_encode( [ 'health' => ( $tests['direct']['ran_wp_release_updater_status']['test'] )() ] );
+PHP
+			,
+			array( 'store' => $store_file )
+		);
+		self::assertSame( 'good', $req3['health']['status'] ?? null );
 	}
 
 	private function write_plugin( string $slug, string $update_uri ): void {
