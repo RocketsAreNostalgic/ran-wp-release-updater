@@ -45,9 +45,13 @@ final class WordPressAdminChrome {
 			return;
 		}
 		$this->registered = true;
-		if ( function_exists( 'is_admin' ) && is_admin() ) {
+		$is_admin         = function_exists( 'is_admin' ) && is_admin();
+		$is_cron          = defined( 'DOING_CRON' ) && true === constant( 'DOING_CRON' );
+		if ( ( $is_admin || $is_cron ) && function_exists( 'add_filter' ) ) {
+			add_filter( 'site_status_tests', array( $this, 'filter_site_status_tests' ), 10, 1 );
+		}
+		if ( $is_admin ) {
 			if ( function_exists( 'add_filter' ) ) {
-				add_filter( 'site_status_tests', array( $this, 'filter_site_status_tests' ), 10, 1 );
 				add_filter( 'plugin_row_meta', array( $this, 'filter_plugin_row_meta' ), 10, 2 );
 			}
 			if ( function_exists( 'add_action' ) ) {
@@ -366,7 +370,8 @@ final class WordPressAdminChrome {
 	 */
 	private function collect_target_summaries(): array {
 		$summaries = array();
-		$rejected  = null !== $this->selected_state && in_array( 'rejected_targets', get_class_methods( $this->selected_state ), true )
+		// @phpstan-ignore function.alreadyNarrowedType (Older protocol-16 SelectedRuntimeState copies may not define rejected_targets().)
+		$rejected = null !== $this->selected_state && method_exists( $this->selected_state, 'rejected_targets' )
 			? $this->selected_state->rejected_targets()
 			: array();
 		foreach ( $rejected as $entry ) {

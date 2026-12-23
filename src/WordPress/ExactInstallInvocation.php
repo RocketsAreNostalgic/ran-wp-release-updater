@@ -29,6 +29,8 @@ final class ExactInstallInvocation {
 	public bool $wordpress_started       = false;
 	public bool $ready_to_commit         = false;
 	public bool $artifact_cleanup_failed = false;
+	public bool $restore_executed        = false;
+	public bool $restore_failed          = false;
 	public ?string $download_failure     = null;
 	/** @var Finalization|null */
 	public ?array $finalization = null;
@@ -92,6 +94,7 @@ final class ExactInstallInvocation {
 		add_filter( 'async_update_translation', $defer_translations, PHP_INT_MAX, 0 );
 		add_filter( 'upgrader_source_selection', $observe_source, PHP_INT_MAX, 3 );
 		add_filter( 'upgrader_install_package_result', $observe_result, PHP_INT_MIN, 2 );
+		$threw = false;
 		ob_start();
 		try {
 			if ( $upgrader instanceof \Plugin_Upgrader ) {
@@ -100,15 +103,45 @@ final class ExactInstallInvocation {
 			}
 			$upgrade = $upgrader->upgrade( $identity );
 			return true === $upgrade ? $upgrader->result : $upgrade;
+		} catch ( \Throwable $error ) {
+			$threw = true;
+			throw $error;
 		} finally {
 			remove_filter( 'async_update_translation', $defer_translations, PHP_INT_MAX );
 			remove_filter( 'upgrader_source_selection', $observe_source, PHP_INT_MAX );
 			remove_filter( 'upgrader_install_package_result', $observe_result, PHP_INT_MIN );
+			$restore_scheduled = false !== has_action( 'shutdown', array( $upgrader, 'restore_temp_backup' ) );
+			$delete_scheduled  = false !== has_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ) );
+			remove_action( 'shutdown', array( $upgrader, 'restore_temp_backup' ), 10 );
+			remove_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ), 100 );
 			$backup_move_skipped = ! $source_admitted
 				|| in_array( $install_package_error, array( 'fs_no_content_dir', 'fs_temp_backup_mkdir', 'fs_temp_backup_move' ), true );
-			if ( $backup_move_skipped ) {
-				remove_action( 'shutdown', array( $upgrader, 'restore_temp_backup' ), 10 );
-				remove_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ), 100 );
+			if ( ! $backup_move_skipped ) {
+				// @phpstan-ignore instanceof.alwaysTrue (Guard against minimal upgrader stubs that do not extend WP_Upgrader.)
+				if ( $threw && ! $restore_scheduled && $upgrader instanceof \WP_Upgrader ) {
+					$restored = self::restore_unscheduled_temp_backups( $upgrader );
+					if ( false === $restored ) {
+						$this->restore_failed = true;
+					} elseif ( true === $restored ) {
+						$this->restore_executed = true;
+					}
+				} elseif ( $restore_scheduled ) {
+					$this->restore_executed = true;
+					try {
+						$restored_result = $upgrader->restore_temp_backup();
+						if ( $restored_result instanceof \WP_Error ) {
+							$this->restore_failed = true;
+						}
+					} catch ( \Throwable ) {
+						$this->restore_failed = true;
+					}
+				}
+				if ( $delete_scheduled && ! $this->restore_failed ) {
+					try {
+						$upgrader->delete_temp_backup();
+					} catch ( \Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Do not mask the primary result if backup directory removal throws.
+					}
+				}
 			}
 			$this->remove_upgrade_filters( $theme_cache_args );
 			if ( ob_get_level() === $level + 1 ) {
@@ -140,6 +173,60 @@ final class ExactInstallInvocation {
 		$hook = $GLOBALS['wp_filter']['upgrader_process_complete'] ?? null;
 		// Check the precise priority slot used by Theme_Upgrader. The callback can have other priorities.
 		return $hook instanceof \WP_Hook ? ( $hook->callbacks[9]['wp_clean_themes_cache']['accepted_args'] ?? null ) : null;
+	}
+
+	/**
+	 * Restores moved WordPress Core temp backups that Core has not already scheduled in `$temp_restores`.
+	 *
+	 * When `$only_backup` is provided, only that exact backup entry is eligible so sibling items on a
+	 * shared bulk upgrader are never rolled back or double-restored.
+	 *
+	 * @param array<string,mixed>|null $only_backup
+	 * @return bool|null Null when no matching unscheduled backups were moved, true on restore success, false on failure.
+	 */
+	public static function restore_unscheduled_temp_backups( \WP_Upgrader $upgrader, ?array $only_backup = null ): ?bool {
+		// @phpstan-ignore function.alreadyNarrowedType (Guard against minimal upgrader stubs that omit restore_temp_backup().)
+		if ( ! method_exists( $upgrader, 'restore_temp_backup' ) ) {
+			return null;
+		}
+		try {
+			$backups_prop  = new \ReflectionProperty( \WP_Upgrader::class, 'temp_backups' );
+			$restores_prop = new \ReflectionProperty( \WP_Upgrader::class, 'temp_restores' );
+			$moved         = $backups_prop->getValue( $upgrader );
+			if ( ! is_array( $moved ) ) {
+				return false;
+			}
+			$existing = $restores_prop->getValue( $upgrader );
+			if ( ! is_array( $existing ) ) {
+				return false;
+			}
+			$to_restore = array();
+			foreach ( $moved as $entry ) {
+				if ( ! is_array( $entry ) ) {
+					continue;
+				}
+				if ( null !== $only_backup && $entry !== $only_backup ) {
+					continue;
+				}
+				if ( in_array( $entry, $existing, true ) || in_array( $entry, $to_restore, true ) ) {
+					continue;
+				}
+				$to_restore[] = $entry;
+			}
+			if ( array() === $to_restore ) {
+				return null;
+			}
+			// Temporarily scope $temp_restores so both WP 6.5 (0-arg) and WP 6.6+ restore only $to_restore.
+			$restores_prop->setValue( $upgrader, $to_restore );
+			try {
+				$restored = $upgrader->restore_temp_backup();
+			} finally {
+				$restores_prop->setValue( $upgrader, $existing );
+			}
+			return false !== $restored && ! ( $restored instanceof \WP_Error );
+		} catch ( \Throwable ) {
+			return false;
+		}
 	}
 
 	/** @phpstan-impure The Core hook graph can change during filesystem cleanup. */

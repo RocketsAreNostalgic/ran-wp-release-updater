@@ -233,32 +233,31 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 		'exact-refuse'                => 'release_older',
 		'exact-listed-change'         => 'candidate_descriptor_mismatch',
 		'exact-changed'               => 'release_changed',
-		'exact-failure'               => 'backup_restore_pending',
-		'exact-alternate-destination', 'exact-credentials-refused', 'exact-early-refusal', 'exact-backup-move-fail' => 'unverified_install_result',
+		'exact-failure', 'exact-alternate-destination', 'exact-credentials-refused', 'exact-early-refusal', 'exact-backup-move-fail' => 'unverified_install_result',
 		'exact-interrupted'           => 'unexpected_failure',
 		'exact-early-lease-fail', 'exact-lease-fail' => 'lease_release_failed',
 		'exact-archive-fail'          => 'cleanup_failed',
 		'exact-host-fail'             => 'host_completion_failed',
 		default                       => throw new RuntimeException( 'Invalid exact-install scenario.' ),
 	};
-	$pending                  = in_array( $mode, array( 'exact-failure', 'exact-interrupted', 'exact-alternate-destination', 'exact-backup-move-fail' ), true );
+	$settled_failure          = in_array( $mode, array( 'exact-failure', 'exact-interrupted' ), true );
+	$pending                  = in_array( $mode, array( 'exact-alternate-destination', 'exact-backup-move-fail' ), true );
 	$refused                  = in_array( $mode, array( 'exact-refuse', 'exact-listed-change' ), true );
 	$changed                  = 'exact-changed' === $mode;
-	$finalized                = ! $pending && ! $refused && ! $changed && ! $early_refusal && ! $credentials_refused;
+	$finalized                = ! $pending && ! $settled_failure && ! $refused && ! $changed && ! $early_refusal && ! $credentials_refused;
 	$finalization             = $pending ? null : array(
 		'commit'          => $finalized ? 'completed' : 'not_attempted',
-		'host_completion' => 'exact-host-fail' === $mode ? 'failed' : ( $finalized && ! $standalone_lock_fault ? 'completed' : 'not_applicable' ),
+		'host_completion' => 'exact-host-fail' === $mode ? 'failed' : ( ( $finalized || $settled_failure ) && ! $standalone_lock_fault ? 'completed' : 'not_applicable' ),
 		'lease'           => $standalone_lock_fault ? 'failed' : 'not_held',
 		'archive_cleanup' => 'exact-archive-fail' === $mode ? 'failed' : 'clean',
 	);
 	$success                  = in_array( $mode, array( 'exact-success', 'exact-theme-cache', 'exact-pending-translation', 'exact-cache-file' ), true );
-	$host_completed           = $finalized && ! $standalone_lock_fault ? array(
-		array( 'exact-install-proof', $type, $identity, 'exact-archive-fail' === $mode ? 'uncertain' : 'verified_success' ),
+	$host_completed           = ( $finalized || $settled_failure ) && ! $standalone_lock_fault ? array(
+		array( 'exact-install-proof', $type, $identity, ( $settled_failure || 'exact-archive-fail' === $mode ) ? 'uncertain' : 'verified_success' ),
 	) : array();
-	$core_restoring           = 'exact-failure' === $mode;
-	$restoring                = 'exact-failure' === $mode;
-	$backup_moved             = ( $finalized || $pending ) && ! $backup_move_failed;
-	$keeps_old_bytes          = $refused || $changed || $early_refusal || $credentials_refused || $backup_move_failed;
+	$restoring                = $settled_failure;
+	$backup_moved             = ( $finalized || $settled_failure || $pending ) && ! $backup_move_failed;
+	$keeps_old_bytes          = $refused || $changed || $early_refusal || $credentials_refused || $backup_move_failed || $restoring;
 	$expected_installed_bytes = $keeps_old_bytes ? $before : $release;
 	$expected_status          = $success ? 'installed' : ( $pending ? 'pending' : ( $refused ? 'refused' : 'failed' ) );
 	$checks                   = array(
@@ -279,8 +278,8 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 		'quiet_response'              => $buffer_preserved && '' === $output && 0 === $observed->stdout_bytes,
 		'bytes_before'                => $before_shutdown === $expected_installed_bytes && ( $keeps_old_bytes || $before !== $before_shutdown ),
 		'commit_before'               => $completions_before === $host_completed && ( $success ? 'verified_success' === ( $native_record['outcome'] ?? null ) : 'verified_success' !== ( $native_record['outcome'] ?? null ) ),
-		'shutdown_ownership'          => $pending === $owns_finalizer && $core_restoring === $owns_restore_hook && $backup_moved === $owns_backup_hook && 0 === $deletions_before,
-		'backup_present_before'       => ( $backup_moved || $stale_seeded ) === $backup_present,
+		'shutdown_ownership'          => $pending === $owns_finalizer && ! $owns_restore_hook && ! $owns_backup_hook && ( $backup_moved ? 1 : 0 ) === $deletions_before,
+		'backup_present_before'       => $stale_seeded === $backup_present,
 		'stale_backup_before'         => ! $stale_seeded || ( is_file( $stale_file ) && $read_bytes( $stale_file ) === $stale_bytes ),
 		'private_custody'             => ( $pending || 'exact-archive-fail' === $mode ) ? is_array( $private_before ) && 1 === count( $private_before ) : array() === $private_before,
 	);

@@ -6,13 +6,6 @@ namespace RAN\WPReleaseUpdater\V1\Runtime;
 
 use Throwable;
 
-if ( ! class_exists( SelectedRuntimeState::class, false ) ) {
-	require_once __DIR__ . '/SelectedRuntimeState.php';
-}
-if ( ! class_exists( RequestProtocolValidator::class, false ) ) {
-	require_once __DIR__ . '/RequestProtocolValidator.php';
-}
-
 /** Request-local deferred copy election and target intake broker (protocol 16). */
 final class RequestBroker {
 
@@ -43,13 +36,20 @@ final class RequestBroker {
 	private ?string $terminal_code = null;
 	/** @var (\Closure(string,string,string,?string,?string,?int,?string,?string):void)|null */
 	private ?\Closure $failure_observer = null;
+	private bool $bound_global          = false;
+	/** @var (\Closure(string):?string)|null */
+	private ?\Closure $copy_slug_resolver = null;
 
 	public function __construct(
 		private bool $activation_boundary_missed = false,
 		private ?SelectedRuntimeState $selected_runtime_state = null,
-		?callable $failure_observer = null
+		?callable $failure_observer = null,
+		bool $bound_global = false,
+		?callable $copy_slug_resolver = null
 	) {
-		$this->failure_observer = null === $failure_observer ? null : \Closure::fromCallable( $failure_observer );
+		$this->failure_observer   = null === $failure_observer ? null : \Closure::fromCallable( $failure_observer );
+		$this->bound_global       = $bound_global || null !== $selected_runtime_state;
+		$this->copy_slug_resolver = null === $copy_slug_resolver ? null : \Closure::fromCallable( $copy_slug_resolver );
 	}
 
 	/** Prefix-safe global key isolating Strauss/PHP-Scoper copies from unprefixed V1 copies. */
@@ -74,14 +74,14 @@ final class RequestBroker {
 		}
 		if ( 'collecting' !== $this->state ) {
 			$this->diagnose( 'late_candidate_rejected', true );
-			$this->emit_failure( 'candidate_registration', 'late_candidate_rejected', 'late_candidate_rejected', null, null, null, RequestProtocolValidator::copy_slug_from_path( dirname( $copy_file ) ) );
+			$this->emit_failure( 'candidate_registration', 'late_candidate_rejected', 'late_candidate_rejected', null, null, null, $this->resolve_copy_slug( dirname( $copy_file ) ) );
 			return false;
 		}
 		$error     = null;
 		$candidate = $this->read_candidate( $copy_file, $error );
 		if ( null === $candidate ) {
 			$this->diagnose( 'runtime_candidate_invalid' );
-			$this->emit_failure( 'candidate_registration', 'runtime_candidate_invalid', $error['reason'] ?? 'runtime_candidate_invalid', $error['detail'] ?? null, null, null, RequestProtocolValidator::copy_slug_from_path( dirname( $copy_file ) ) );
+			$this->emit_failure( 'candidate_registration', 'runtime_candidate_invalid', $error['reason'] ?? 'runtime_candidate_invalid', $error['detail'] ?? null, null, null, $this->resolve_copy_slug( dirname( $copy_file ) ) );
 			return false;
 		}
 		if ( isset( $this->candidate_roots[ $candidate['source_root'] ] ) ) {
@@ -91,7 +91,7 @@ final class RequestBroker {
 		$this->candidates[]                                 = $candidate;
 		if ( $this->activation_boundary_missed ) {
 			$this->activation_attempted = true;
-			$this->disable( 'activation_boundary_missed', 'candidate_registration', 'activation_boundary_missed', null, RequestProtocolValidator::copy_slug_from_path( $candidate['source_root'] ), RequestProtocolValidator::screen_copy_version( $candidate['package_version'] ) );
+			$this->disable( 'activation_boundary_missed', 'candidate_registration', 'activation_boundary_missed', null, $this->resolve_copy_slug( $candidate['source_root'] ), $candidate['package_version'] );
 		}
 		return true;
 	}
@@ -124,7 +124,7 @@ final class RequestBroker {
 				$this->diagnose( 'runtime_handoff_invalid' );
 				$this->terminal_code       = 'runtime_handoff_invalid';
 				$this->state               = 'inactive';
-				$this->failing_copy_slug ??= null !== $this->selected_root ? RequestProtocolValidator::copy_slug_from_path( $this->selected_root ) : null;
+				$this->failing_copy_slug ??= null !== $this->selected_root ? $this->resolve_copy_slug( $this->selected_root ) : null;
 				$this->failing_copy_ver  ??= $this->selected_copy_ver;
 			}
 		}
@@ -149,21 +149,25 @@ final class RequestBroker {
 				'code'          => $this->terminal_code ?? 'runtime_selection_inactive',
 			);
 		}
-		$code = RequestProtocolValidator::declaration_code( $declaration );
-		if ( null !== $code ) {
-			if ( null !== $this->selected_runtime_state && in_array( 'record_rejected_target', get_class_methods( $this->selected_runtime_state ), true ) ) {
-				$raw_file = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
-				$this->selected_runtime_state->record_rejected_target(
-					in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null,
-					null !== $raw_file ? RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
-					$code
+		// Defer declaration validation until the winning copy's RequestProtocolValidator loads at activation.
+		if ( ! ( 'collecting' === $this->state && $this->bound_global && ! class_exists( RequestProtocolValidator::class, false ) ) ) {
+			$code = RequestProtocolValidator::declaration_code( $declaration );
+			if ( null !== $code ) {
+				// @phpstan-ignore function.alreadyNarrowedType (Older protocol-16 SelectedRuntimeState copies may not define record_rejected_target().)
+				if ( null !== $this->selected_runtime_state && method_exists( $this->selected_runtime_state, 'record_rejected_target' ) ) {
+					$raw_file = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
+					$this->selected_runtime_state->record_rejected_target(
+						in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null,
+						null !== $raw_file ? RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
+						$code
+					);
+				}
+				return array(
+					'accepted'      => false,
+					'submission_id' => 0,
+					'code'          => $code,
 				);
 			}
-			return array(
-				'accepted'      => false,
-				'submission_id' => 0,
-				'code'          => $code,
-			);
 		}
 		$id                       = $this->next_submission_id++;
 		$this->submissions[ $id ] = array( 'declaration' => $declaration );
@@ -191,14 +195,16 @@ final class RequestBroker {
 				'source_handle' => null,
 			);
 		}
-		$field = RequestProtocolValidator::release_declaration_field( $declaration );
-		if ( null !== $field ) {
-			$this->emit_failure( 'release_source', 'invalid_configuration', 'release_declaration_invalid', $field, $type );
-			return array(
-				'accepted'      => false,
-				'code'          => 'invalid_configuration',
-				'source_handle' => null,
-			);
+		if ( ! $this->bound_global || class_exists( RequestProtocolValidator::class, false ) ) {
+			$field = RequestProtocolValidator::release_declaration_field( $declaration );
+			if ( null !== $field ) {
+				$this->emit_failure( 'release_source', 'invalid_configuration', 'release_declaration_invalid', $field, $type );
+				return array(
+					'accepted'      => false,
+					'code'          => 'invalid_configuration',
+					'source_handle' => null,
+				);
+			}
 		}
 		if ( 'active' !== $this->state || ! is_object( $this->handoff ) ) {
 			$this->emit_failure( 'release_source', 'runtime_not_ready', 'runtime_not_ready', null, $type );
@@ -341,8 +347,8 @@ final class RequestBroker {
 	 * @return array{loaded:bool,state:string,code:string,diagnostics:list<array{code:string}>}
 	 */
 	private function run_activation( array $environment ): array {
-		$php = is_string( $environment['php_version'] ?? null ) ? SelectedRuntimeState::normalize_php_version( $environment['php_version'] ) : null;
-		$wp  = is_string( $environment['wordpress_version'] ?? null ) ? SelectedRuntimeState::normalize_word_press_version( $environment['wordpress_version'] ) : null;
+		$php = self::normalize_runtime_version( $environment['php_version'] ?? null, true );
+		$wp  = self::normalize_runtime_version( $environment['wordpress_version'] ?? null, false );
 		if ( array_keys( $environment ) !== array( 'php_version', 'runtime_protocol', 'wordpress_version' ) ) {
 			return $this->disable( 'runtime_environment_invalid', 'runtime_selection', 'environment_keys_invalid' );
 		}
@@ -356,9 +362,43 @@ final class RequestBroker {
 		if ( null === $selected ) {
 			return $this->disable( 'runtime_selection_inactive', 'runtime_selection', $sel_error['reason'] ?? 'runtime_selection_inactive', $sel_error['detail'] ?? null );
 		}
-		$this->selected_root     = $selected['source_root'];
+		$this->selected_root = $selected['source_root'];
+		// Load RequestProtocolValidator and SelectedRuntimeState exclusively from the elected winning copy.
+		foreach (
+			array(
+				RequestProtocolValidator::class => 'src/Runtime/RequestProtocolValidator.php',
+				SelectedRuntimeState::class     => 'src/Runtime/SelectedRuntimeState.php',
+			) as $runtime_class => $relative
+		) {
+			$file     = $selected['source_root'] . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
+			$resolved = realpath( $file );
+			if ( is_link( $file ) || ( is_string( $resolved ) && ! hash_equals( $file, $resolved ) ) ) {
+				return $this->disable( 'runtime_load_failed', 'runtime_load', 'symlink_in_runtime' );
+			}
+			if ( ! is_file( $file ) || ! is_string( $resolved ) ) {
+				return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
+			}
+			if ( ! class_exists( $runtime_class, false ) ) {
+				try {
+					require_once $resolved;
+				} catch ( Throwable $error ) {
+					$reason = $error instanceof \ParseError ? 'runtime_parse_error' : ( $error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' );
+					return $this->disable( 'runtime_load_failed', 'runtime_load', $reason );
+				}
+			}
+			if ( ! class_exists( $runtime_class, false ) ) {
+				return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
+			}
+		}
+		if ( ! defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) || constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) !== self::PROTOCOL_VERSION ) {
+			return $this->disable( 'protocol_conflict_inactive', 'runtime_load', 'runtime_protocol_mismatch' );
+		}
 		$this->selected_copy_ver = RequestProtocolValidator::screen_copy_version( $selected['package_version'] );
-		if ( null !== $this->selected_runtime_state && null !== $this->selected_copy_ver && in_array( 'set_runtime_version', get_class_methods( $this->selected_runtime_state ), true ) ) {
+		if ( null === $this->selected_runtime_state ) {
+			$this->selected_runtime_state = new SelectedRuntimeState( $this );
+		}
+		// @phpstan-ignore function.alreadyNarrowedType (Older protocol-16 SelectedRuntimeState copies may not define set_runtime_version().)
+		if ( null !== $this->selected_copy_ver && method_exists( $this->selected_runtime_state, 'set_runtime_version' ) ) {
 			$this->selected_runtime_state->set_runtime_version( $this->selected_copy_ver );
 		}
 		$entrypoint = $selected['runtime_file'];
@@ -386,7 +426,24 @@ final class RequestBroker {
 		}
 		$this->handoff = $handoff;
 		$batch         = array();
+		$drained       = array();
 		foreach ( $this->submissions as $id => $sub ) {
+			$post_code = RequestProtocolValidator::declaration_code( $sub['declaration'] );
+			if ( null !== $post_code ) {
+				$this->submissions[ $id ]['accepted']      = false;
+				$this->submissions[ $id ]['terminal_code'] = $post_code;
+				$drained[ $id ]                            = true;
+				// @phpstan-ignore function.alreadyNarrowedType (Older protocol-16 SelectedRuntimeState copies may not define record_rejected_target().)
+				if ( method_exists( $this->selected_runtime_state, 'record_rejected_target' ) ) {
+					$raw_file = is_string( $sub['declaration']['installed_file'] ?? null ) ? $sub['declaration']['installed_file'] : null;
+					$this->selected_runtime_state->record_rejected_target(
+						in_array( $sub['declaration']['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $sub['declaration']['target_type'] : null,
+						null !== $raw_file ? RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
+						$post_code
+					);
+				}
+				continue;
+			}
 			$batch[] = array(
 				'submission_id' => $id,
 				'declaration'   => $sub['declaration'],
@@ -403,7 +460,6 @@ final class RequestBroker {
 		if ( ! is_array( $result ) || true !== ( $result['accepted'] ?? null ) || ! is_array( $result['results'] ?? null ) || count( $batch ) !== count( $result['results'] ) ) {
 			return $this->disable( 'runtime_handoff_invalid', 'runtime_handoff', 'boot_result_invalid' );
 		}
-		$drained = array();
 		foreach ( $result['results'] as $index => $item ) {
 			$id = $batch[ $index ]['submission_id'];
 			if ( ! is_array( $item ) || ! $this->apply_composition( $id, $item ) ) {
@@ -782,7 +838,7 @@ final class RequestBroker {
 		if ( 'inactive' === $this->state ) {
 			return true;
 		}
-		$conflict = null !== $this->selected_runtime_state && ( $GLOBALS[ self::global_key() ] ?? null ) !== $this;
+		$conflict = $this->bound_global && ( $GLOBALS[ self::global_key() ] ?? null ) !== $this;
 		if ( $conflict && 'protocol_conflict_inactive' !== $this->terminal_code ) {
 			$this->disable( 'protocol_conflict_inactive', 'runtime_handoff', 'broker_replaced', null, null, null, false );
 		}
@@ -794,22 +850,59 @@ final class RequestBroker {
 		$this->diagnose( $code );
 		$this->terminal_code     = $code;
 		$this->state             = 'protocol_conflict_inactive' === $code ? 'conflict' : 'inactive';
-		$this->failing_copy_slug = RequestProtocolValidator::screen_copy_slug( $copy_slug ?? ( $attribute_selected ? RequestProtocolValidator::copy_slug_from_path( $this->selected_root ) : null ) );
-		$this->failing_copy_ver  = RequestProtocolValidator::screen_copy_version( $copy_version ?? ( $attribute_selected ? $this->selected_copy_ver : null ) );
-		$this->emit_failure( $stage, $code, $reason ?? $code, $detail, null, null, $this->failing_copy_slug, $this->failing_copy_ver );
+		$v_loaded                = class_exists( RequestProtocolValidator::class, false );
+		$raw_slug                = $copy_slug ?? ( $attribute_selected ? $this->resolve_copy_slug( $this->selected_root ) : null );
+		$raw_ver                 = $copy_version ?? ( $attribute_selected ? $this->selected_copy_ver : null );
+		$this->failing_copy_slug = $v_loaded ? RequestProtocolValidator::screen_copy_slug( $raw_slug ) : $raw_slug;
+		$this->failing_copy_ver  = $v_loaded ? RequestProtocolValidator::screen_copy_version( $raw_ver ) : null;
+		$this->emit_failure( $stage, $code, $reason ?? $code, $detail, null, null, $this->failing_copy_slug, $this->failing_copy_ver ?? $raw_ver );
 		return $this->result( false, $code );
 	}
 
 	private function emit_failure( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null, ?string $copy_slug = null, ?string $copy_version = null ): null {
 		if ( null !== $this->failure_observer ) {
+			$v_loaded = class_exists( RequestProtocolValidator::class, false );
 			try {
-				( $this->failure_observer )( $stage, $code, $reason, RequestProtocolValidator::screen_runtime_detail( $detail ), $target_type, $submission_id, RequestProtocolValidator::screen_copy_slug( $copy_slug ), RequestProtocolValidator::screen_copy_version( $copy_version ) );
+				( $this->failure_observer )(
+					$stage,
+					$code,
+					$reason,
+					$v_loaded ? RequestProtocolValidator::screen_runtime_detail( $detail ) : $detail,
+					$target_type,
+					$submission_id,
+					$v_loaded ? RequestProtocolValidator::screen_copy_slug( $copy_slug ) : $copy_slug,
+					$v_loaded ? RequestProtocolValidator::screen_copy_version( $copy_version ) : $copy_version
+				);
 			} catch ( Throwable $error ) {
-				RequestProtocolValidator::mark_observer_error( $error );
+				if ( $v_loaded ) {
+					RequestProtocolValidator::mark_observer_error( $error );
+				}
 				throw $error;
 			}
 		}
 		return null;
+	}
+
+	private function resolve_copy_slug( ?string $dir ): ?string {
+		if ( class_exists( RequestProtocolValidator::class, false ) ) {
+			return RequestProtocolValidator::copy_slug_from_path( $dir );
+		}
+		return null !== $this->copy_slug_resolver && null !== $dir ? ( $this->copy_slug_resolver )( $dir ) : null;
+	}
+
+	private static function normalize_runtime_version( mixed $value, bool $is_php ): ?string {
+		if ( class_exists( SelectedRuntimeState::class, false ) ) {
+			return $is_php ? SelectedRuntimeState::normalize_php_version( $value ) : SelectedRuntimeState::normalize_word_press_version( $value );
+		}
+		$pattern = $is_php
+			? '/\A((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:\.((?:0|[1-9][0-9]*)))?(?:[-~]?(dev|alpha|beta|rc)(?:\.?((?:0|[1-9][0-9]*)))?)?(?:(?!-(?:dev|alpha|beta|rc)(?=[0-9.+_~-]|\z))[-+][A-Za-z0-9]+(?:[.+_~-][A-Za-z0-9]+)*)?\z/i'
+			: '/\A((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:\.((?:0|[1-9][0-9]*)))?(?:-(?:(alpha|beta|rc)(?:\.?((?:0|[1-9][0-9]*)))?(?:-[1-9][0-9]*)?(?:-src)?|(src)))?\z/i';
+		if ( ! is_string( $value ) || 100 < strlen( $value ) || 1 !== preg_match( $pattern, $value, $m, PREG_UNMATCHED_AS_NULL ) ) {
+			return null;
+		}
+		$stage = $is_php ? $m[3] : ( $m[3] ?? $m[5] ?? null );
+		$core  = $m[1] . '.' . ( $m[2] ?? '0' ) . ( null !== $stage ? '-' . strtolower( $stage ) . ( 'src' === strtolower( $stage ) ? '' : '.' . ( $m[4] ?? '0' ) ) : '' );
+		return 100 >= strlen( $core ) ? $core : null;
 	}
 
 	private function call( object $target, string $method, mixed ...$args ): mixed {

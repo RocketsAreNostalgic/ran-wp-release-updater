@@ -73,7 +73,7 @@ jobs:
           tools: composer:v2
 
       - name: Install locked Composer dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
+        run: composer install --no-interaction --no-progress
 
       - name: Prove isolated MySQL CAS lifecycle
         shell: bash
@@ -119,7 +119,7 @@ jobs:
           tools: composer:v2
 
       - name: Install locked Composer dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
+        run: composer install --no-interaction --no-progress
 
       - run: composer lint:syntax
       - run: php vendor/bin/phpunit --configuration phpunit.xml tests/Runtime/WindowsPortabilityProofTest.php
@@ -176,7 +176,7 @@ jobs:
           cp "$system_mysqld" "$mysqld_binary"
           cmp "$system_mysqld" "$mysqld_binary"
           php -d "sys_temp_dir=$php_tmp" "$wp_cli" core download --version=${{ matrix.wordpress }} --skip-content --path="$wp_root"
-          composer install --no-interaction --prefer-dist --no-progress
+          composer install --no-interaction --no-progress
           export RAN_UPDATER_WP_ROOT="$wp_root"
           php tests/Integration/wordpress-observation-dispatch.php started
           php tests/Integration/wordpress-observation-dispatch.php completed
@@ -264,7 +264,7 @@ jobs:
           cp "$system_mysqld" "$mysqld_binary"
           cmp "$system_mysqld" "$mysqld_binary"
           php -d "sys_temp_dir=$php_tmp" "$wp_cli" core download --version=${{ matrix.wordpress }} --skip-content --path="$wp_root"
-          composer install --no-interaction --prefer-dist --no-progress
+          composer install --no-interaction --no-progress
           export RAN_UPDATER_WP_CLI="$wp_cli"
           export RAN_UPDATER_MYSQLD_BIN="$mysqld_binary"
           export RAN_UPDATER_WP_ROOT="$wp_root"

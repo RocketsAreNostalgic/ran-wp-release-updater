@@ -114,7 +114,7 @@ final class HttpTransferPolicyDelegationTest extends TestCase {
 		$origins = array( 'https://objects.githubusercontent.com' );
 		$reason  = null;
 		$expired = ReleaseDownloadTransport::validated_https_url(
-			'https://objects.githubusercontent.com/asset.zip?X-Amz-Date=20200101T000000Z&X-Amz-Expires=60',
+			'https://objects.githubusercontent.com/asset.zip?X-Amz-Date=20200101T000000Z&X-Amz-Expires=60&X-Amz-Signature=deadbeef',
 			$origins,
 			$reason,
 			false
@@ -122,14 +122,50 @@ final class HttpTransferPolicyDelegationTest extends TestCase {
 		self::assertNull( $expired );
 		self::assertSame( 'signed_url_expired', $reason );
 
+		// Unsigned query strings with coincidental se/expires parameters are not treated as expired signed URLs.
+		foreach ( array(
+			'https://objects.githubusercontent.com/asset.zip?se=1',
+			'https://objects.githubusercontent.com/asset.zip?expires=never',
+			'https://objects.githubusercontent.com/asset.zip?session=1&se=en',
+		) as $unsigned_url ) {
+			$reason = null;
+			self::assertSame(
+				$unsigned_url,
+				ReleaseDownloadTransport::validated_https_url( $unsigned_url, $origins, $reason, false ),
+				$unsigned_url
+			);
+			self::assertNull( $reason, $unsigned_url );
+		}
+
 		$reason = null;
 		$valid  = ReleaseDownloadTransport::validated_https_url(
-			'https://objects.githubusercontent.com/asset.zip?X-Amz-Date=' . gmdate( 'Ymd\THis\Z', time() + 600 ) . '&X-Amz-Expires=300',
+			'https://objects.githubusercontent.com/asset.zip?X-Amz-Date=' . gmdate( 'Ymd\THis\Z', time() + 600 ) . '&X-Amz-Expires=300&X-Amz-Signature=deadbeef',
 			$origins,
 			$reason,
 			false
 		);
 		self::assertIsString( $valid );
+		self::assertNull( $reason );
+
+		// GCS V4 signed URLs use X-Goog-Date + X-Goog-Expires + X-Goog-Signature.
+		$reason      = null;
+		$gcs_expired = ReleaseDownloadTransport::validated_https_url(
+			'https://objects.githubusercontent.com/asset.zip?X-Goog-Date=20200101T000000Z&X-Goog-Expires=60&X-Goog-Signature=deadbeef',
+			$origins,
+			$reason,
+			false
+		);
+		self::assertNull( $gcs_expired );
+		self::assertSame( 'signed_url_expired', $reason );
+
+		$reason    = null;
+		$gcs_valid = ReleaseDownloadTransport::validated_https_url(
+			'https://objects.githubusercontent.com/asset.zip?X-Goog-Date=' . gmdate( 'Ymd\THis\Z', time() + 600 ) . '&X-Goog-Expires=300&X-Goog-Signature=deadbeef',
+			$origins,
+			$reason,
+			false
+		);
+		self::assertIsString( $gcs_valid );
 		self::assertNull( $reason );
 
 		$reason = null;

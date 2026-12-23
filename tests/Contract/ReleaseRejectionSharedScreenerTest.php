@@ -14,7 +14,7 @@ final class ReleaseRejectionSharedScreenerTest extends TestCase {
 	/** @return array<string,array<string,string>> */
 	public static function corpus(): array {
 		$path = dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/updater-support/tests/fixtures/failure-text-corpus.php';
-		self::assertFileExists( $path, 'The locked rocketsarenostalgic/updater-support dist must carry the shared failure-text corpus.' );
+		self::assertFileExists( $path, 'The locked rocketsarenostalgic/updater-support dev source install must carry the shared failure-text corpus.' );
 		$corpus = require $path;
 		self::assertIsArray( $corpus );
 		/** @var array<string,array<string,string>> $corpus */

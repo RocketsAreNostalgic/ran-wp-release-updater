@@ -1340,6 +1340,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 
 			list( $fs_updater, $fs_adapter )                          = $this->subject( 'manual' );
 			$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'ssh2';
+			\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::reset_direct_filesystem_cache();
 			try {
 				self::assertFalse(
 					$fs_updater->filter_update(
@@ -1356,6 +1357,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				self::assertSame( 0, $fs_adapter->list_calls );
 			} finally {
 				$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'direct';
+				\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::reset_direct_filesystem_cache();
 			}
 
 			list( $uri_updater, $uri_adapter ) = $this->subject( 'manual' );
@@ -1374,19 +1376,56 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 0, $uri_adapter->list_calls );
 		}
 		public function test_refresh_drops_the_update_check_cache_so_wordpress_asks_the_provider_again(): void {
-			$GLOBALS['ran_wp_release_updater_test_deleted_transients'] = array();
+			$GLOBALS['ran_wp_release_updater_test_deleted_transients']                = array();
+			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array(
+				'checked'  => array(
+					'package/package.php' => '1.0.0',
+					'peer/peer.php'       => '2.0.0',
+				),
+				'response' => array(
+					'package/package.php' => (object) array( 'new_version' => '2.0.0' ),
+					'peer/peer.php'       => (object) array( 'new_version' => '2.1.0' ),
+				),
+				\RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::CONDITIONAL_PROPERTY => array(
+					'package/package.php' => array( 'etag' => '"target-etag"' ),
+					'peer/peer.php'       => array( 'etag' => '"peer-etag"' ),
+				),
+			);
 			list( $updater ) = $this->subject();
 
 			self::assertTrue( $updater->refresh() );
-			self::assertSame( array( 'update_plugins' ), $GLOBALS['ran_wp_release_updater_test_deleted_transients'] );
+			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_deleted_transients'] );
+			$stored = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
+			self::assertArrayNotHasKey( 'package/package.php', $stored->checked );
+			self::assertArrayNotHasKey( 'package/package.php', $stored->response );
+			self::assertSame( '2.0.0', $stored->checked['peer/peer.php'] );
+			self::assertSame( '2.1.0', $stored->response['peer/peer.php']->new_version );
+			$etags = $stored->{\RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::CONDITIONAL_PROPERTY};
+			self::assertArrayNotHasKey( 'package/package.php', $etags );
+			self::assertSame( '"peer-etag"', $etags['peer/peer.php']['etag'] );
 		}
 		public function test_a_theme_target_drops_the_theme_update_check_cache(): void {
-			$GLOBALS['ran_wp_release_updater_test_deleted_transients'] = array();
+			$GLOBALS['ran_wp_release_updater_test_deleted_transients']               = array();
+			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_themes'] = (object) array(
+				'checked'  => array(
+					'package/package.php' => '1.0.0',
+					'peer-theme'          => '1.5.0',
+				),
+				'response' => array(
+					'package/package.php' => array( 'new_version' => '2.0.0' ),
+					'peer-theme'          => array( 'new_version' => '1.6.0' ),
+				),
+			);
 			list( $updater ) = $this->subject();
 			( new \ReflectionProperty( NativePackageUpdater::class, 'target_type' ) )->setValue( $updater, 'theme' );
 
 			self::assertTrue( $updater->refresh() );
-			self::assertSame( array( 'update_themes' ), $GLOBALS['ran_wp_release_updater_test_deleted_transients'] );
+			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_deleted_transients'] );
+			$stored = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_themes'];
+			self::assertArrayNotHasKey( 'package/package.php', $stored->checked );
+			self::assertArrayNotHasKey( 'package/package.php', $stored->response );
+			self::assertSame( '1.5.0', $stored->checked['peer-theme'] );
+			self::assertSame( '1.6.0', $stored->response['peer-theme']['new_version'] );
 		}
 		public function test_a_refused_refresh_leaves_the_update_check_cache_alone(): void {
 			$GLOBALS['ran_wp_release_updater_test_deleted_transients'] = array();
@@ -3697,6 +3736,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					$adapter->list_failure = new ReleaseFailure( 'rate_limited', 60 );
 				} elseif ( 'filesystem_unsupported' === $case ) {
 					$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'ssh2';
+					\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::reset_direct_filesystem_cache();
 				} elseif ( 'runtime_liveness_lost' === $case ) {
 					$adapter->on_inspect = static function () use ( &$live ): void {
 						$live = false;
@@ -3707,6 +3747,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					$report = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 				} finally {
 					unset( $GLOBALS['ran_wp_release_updater_test_filesystem_method'] );
+					\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::reset_direct_filesystem_cache();
 				}
 				self::assertIsArray( $report );
 				self::assertFalse( $report['offered'], $case );
@@ -4394,10 +4435,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$stored                    = $this->stored_advisory( $updater );
 			self::assertNotSame( $stored, $updater->filter_cached_update( $stored ) );
 			$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = 'ssh2';
+			\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::reset_direct_filesystem_cache();
 			try {
 				self::assertSame( $stored, $updater->filter_cached_update( $stored ) );
 			} finally {
 				unset( $GLOBALS['ran_wp_release_updater_test_filesystem_method'] );
+				\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::reset_direct_filesystem_cache();
 			}
 			self::assertArrayNotHasKey( 'package/package.php', $stored->response );
 			self::assertArrayNotHasKey( 'package/package.php', $stored->checked );
@@ -5164,8 +5207,12 @@ class Theme_Upgrader_Skin extends WP_Upgrader_Skin {
 	public function feedback( $feedback, ...$args ): void { unset( $feedback, $args ); }
 }
 class WP_Upgrader {
-	public mixed $result = null;
+	public mixed $result     = null;
+	public int $restore_calls = 0;
+	public int $delete_calls  = 0;
 	public function __construct( public WP_Upgrader_Skin $skin ) {}
+	public function restore_temp_backup(): bool { ++$this->restore_calls; return true; }
+	public function delete_temp_backup(): bool { ++$this->delete_calls; return true; }
 }
 class Plugin_Upgrader extends WP_Upgrader {}
 class Theme_Upgrader extends WP_Upgrader {}
@@ -5274,8 +5321,12 @@ class Theme_Upgrader_Skin extends WP_Upgrader_Skin {
 	public function feedback( $feedback, ...$args ): void { unset( $feedback, $args ); }
 }
 class WP_Upgrader {
-	public mixed $result = null;
+	public mixed $result     = null;
+	public int $restore_calls = 0;
+	public int $delete_calls  = 0;
 	public function __construct( public WP_Upgrader_Skin $skin ) {}
+	public function restore_temp_backup(): bool { ++$this->restore_calls; return true; }
+	public function delete_temp_backup(): bool { ++$this->delete_calls; return true; }
 	/** @param array<string,string> $hook_extra */
 	protected function simulate_run( string $scenario, array $hook_extra ): mixed {
 		if ( 'source-rejected' === $scenario ) {
@@ -5346,10 +5397,13 @@ foreach ( array( 'plugin', 'theme' ) as $type ) {
 		$invocation = \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::create( $type, 'token', '1.0.0' );
 		$invocation->run( $identity );
 		$summary[ $type . ':' . $scenario ] = array(
-			'restore_pending'    => $invocation->restore_pending(),
-			'delete_pending'     => false !== has_action( 'shutdown', array( $invocation->upgrader, 'delete_temp_backup' ) ),
-			'source_hook'        => has_action( 'upgrader_source_selection' ),
-			'result_min_hook'    => isset( $GLOBALS['ran_hooks']['upgrader_install_package_result'][ PHP_INT_MIN ] ),
+			'restore_pending'  => $invocation->restore_pending(),
+			'delete_pending'   => false !== has_action( 'shutdown', array( $invocation->upgrader, 'delete_temp_backup' ) ),
+			'restore_executed' => $invocation->restore_executed,
+			'restore_calls'    => $invocation->upgrader->restore_calls,
+			'delete_calls'     => $invocation->upgrader->delete_calls,
+			'source_hook'      => has_action( 'upgrader_source_selection' ),
+			'result_min_hook'  => isset( $GLOBALS['ran_hooks']['upgrader_install_package_result'][ PHP_INT_MIN ] ),
 		);
 	}
 }
@@ -5371,10 +5425,13 @@ PHP;
 				foreach ( array( 'pre-install-refused', 'source-rejected', 'mkdir-failed', 'no-content-dir', 'move-failed' ) as $skipped ) {
 					self::assertSame(
 						array(
-							'restore_pending' => false,
-							'delete_pending'  => false,
-							'source_hook'     => false,
-							'result_min_hook' => false,
+							'restore_pending'  => false,
+							'delete_pending'   => false,
+							'restore_executed' => false,
+							'restore_calls'    => 0,
+							'delete_calls'     => 0,
+							'source_hook'      => false,
+							'result_min_hook'  => false,
 						),
 						$actual[ $type . ':' . $skipped ] ?? null,
 						$type . ':' . $skipped
@@ -5382,10 +5439,13 @@ PHP;
 				}
 				self::assertSame(
 					array(
-						'restore_pending' => true,
-						'delete_pending'  => true,
-						'source_hook'     => false,
-						'result_min_hook' => false,
+						'restore_pending'  => false,
+						'delete_pending'   => false,
+						'restore_executed' => true,
+						'restore_calls'    => 1,
+						'delete_calls'     => 1,
+						'source_hook'      => false,
+						'result_min_hook'  => false,
 					),
 					$actual[ $type . ':post-move-failure' ] ?? null,
 					$type . ':post-move-failure'
@@ -6807,16 +6867,18 @@ PHP;
 				'download_version_not_admitted' => array( $valid_token, 'direct', true, '2.0.0' ),
 			);
 			foreach ( $pre_cases as $expected_reason => list( $package, $fs_method, $admit, $installed_ver ) ) {
-				list( $case_updater )                                      = $this->subject(
+				list( $case_updater )                                     = $this->subject(
 					descriptor_admission: static fn (): bool => $admit,
 					installed_version: $installed_ver
 				);
-				$GLOBALS['ran_wp_release_updater_test_filesystem_method']  = $fs_method;
+				$GLOBALS['ran_wp_release_updater_test_filesystem_method'] = $fs_method;
+				\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::reset_direct_filesystem_cache();
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
 				try {
 					$err = $case_updater->filter_pre_download( false, $package, null, $this->extra() );
 				} finally {
 					unset( $GLOBALS['ran_wp_release_updater_test_filesystem_method'] );
+					\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::reset_direct_filesystem_cache();
 				}
 				self::assertInstanceOf( \WP_Error::class, $err, $expected_reason );
 				self::assertSame( 'ran_wp_release_updater_unverified_pre_download', $err->get_error_code(), $expected_reason );

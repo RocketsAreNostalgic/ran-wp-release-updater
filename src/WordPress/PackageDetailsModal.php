@@ -137,12 +137,41 @@ final class PackageDetailsModal {
 		$info->version       = $version;
 		$info->download_link = $download_token;
 		$info->external      = true;
-		$info->homepage      = self::valid_https_url( is_string( $info->homepage ?? null ) ? $info->homepage : null ) ?? '';
+		$info->name          = self::sanitize_plain_text( $info->name ?? null, 255 );
+		$info->requires      = self::sanitize_plain_text( $info->requires ?? null, 64 );
+		$info->requires_php  = self::sanitize_plain_text( $info->requires_php ?? null, 64 );
+		if ( isset( $info->tested ) ) {
+			$tested = self::sanitize_plain_text( $info->tested, 64 );
+			if ( '' === $tested ) {
+				unset( $info->tested );
+			} else {
+				$info->tested = $tested;
+			}
+		}
+		$info->author   = self::sanitize_html( is_string( $info->author ?? null ) ? $info->author : '', false );
+		$info->homepage = self::valid_https_url( is_string( $info->homepage ?? null ) ? $info->homepage : null ) ?? '';
+		if ( isset( $info->last_updated ) ) {
+			$updated = is_string( $info->last_updated ) ? trim( $info->last_updated ) : '';
+			if ( 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?\z/', $updated ) ) {
+				$info->last_updated = $updated;
+			} else {
+				unset( $info->last_updated );
+			}
+		}
+		if ( isset( $info->donate_link ) ) {
+			$donate = self::valid_https_url( $info->donate_link );
+			if ( null === $donate ) {
+				unset( $info->donate_link );
+			} else {
+				$info->donate_link = $donate;
+			}
+		}
+		unset( $info->contributors, $info->ratings );
 
 		$clean_sections = array();
 		if ( is_array( $info->sections ?? null ) ) {
 			foreach ( $info->sections as $key => $html ) {
-				if ( is_string( $key ) && '' !== $key && is_string( $html ) ) {
+				if ( is_string( $key ) && 1 === preg_match( '/\A[a-z0-9_-]{1,64}\z/i', $key ) && is_string( $html ) ) {
 					$clean_sections[ $key ] = self::sanitize_html( $html, true );
 				}
 			}
@@ -291,15 +320,14 @@ final class PackageDetailsModal {
 		);
 	}
 
-	/** Validates an image URL: allows https:// or same host+port as plugins_url()/content_url() (including http:// for local dev sites). */
+	/** Validates an image URL: allows https:// or same host+port as plugins_url()/content_url() (including http:// for local dev sites), and blocks CSS url() breakout characters. */
 	public static function valid_image_url( mixed $url ): ?string {
-		$https = self::valid_https_url( $url );
-		if ( null !== $https ) {
-			return $https;
-		}
-		$parsed = self::parse_web_url( $url );
-		if ( null === $parsed || 'http' !== $parsed['scheme'] ) {
+		$parsed = self::parse_web_url( $url, true );
+		if ( null === $parsed ) {
 			return null;
+		}
+		if ( 'https' === $parsed['scheme'] ) {
+			return $parsed['url'];
 		}
 		foreach ( self::site_asset_authorities() as $authority ) {
 			if ( $authority['host'] === $parsed['host'] && $authority['port'] === $parsed['port'] ) {
@@ -309,19 +337,25 @@ final class PackageDetailsModal {
 		return null;
 	}
 
-	/** Validates a strict https:// URL (used for homepage and release links). */
+	/** Validates a strict https:// URL (used for homepage, donate_link, release links, and anchors). */
 	public static function valid_https_url( mixed $url ): ?string {
-		$parsed = self::parse_web_url( $url );
+		$parsed = self::parse_web_url( $url, false );
 		return null !== $parsed && 'https' === $parsed['scheme'] ? $parsed['url'] : null;
 	}
 
 	/** @return array{url:string,scheme:'http'|'https',host:string,port:int}|null */
-	private static function parse_web_url( mixed $url ): ?array {
+	private static function parse_web_url( mixed $url, bool $css_safe = false ): ?array {
 		if ( ! is_string( $url ) ) {
 			return null;
 		}
 		$trimmed = trim( $url );
-		if ( '' === $trimmed || 2048 < strlen( $trimmed ) || 1 === preg_match( '/[\x00-\x1F\x7F]/', $trimmed ) || str_contains( $trimmed, '\\' ) ) {
+		$pattern = $css_safe ? '/[\x00-\x1F\x7F()\'";{}<>\s]/' : '/[\x00-\x1F\x7F"<>\s]/';
+		if (
+			'' === $trimmed
+			|| 2048 < strlen( $trimmed )
+			|| 1 === preg_match( $pattern, $trimmed )
+			|| str_contains( $trimmed, '\\' )
+		) {
 			return null;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL scheme, host, and port without relying on WordPress helpers.
@@ -450,6 +484,15 @@ final class PackageDetailsModal {
 			$cut = substr( $cut, 0, -1 );
 		}
 		return $cut;
+	}
+
+	private static function sanitize_plain_text( mixed $value, int $max_bytes ): string {
+		if ( ! is_string( $value ) ) {
+			return '';
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Strip markup before escaping plain-text fields that WordPress Core echoes unescaped.
+		$plain = trim( (string) preg_replace( '/[\x00-\x1F\x7F]+/', ' ', strip_tags( $value ) ) );
+		return '' === $plain ? '' : htmlspecialchars( self::truncate_utf8( $plain, $max_bytes ), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', false );
 	}
 
 	private static function esc_attr( string $value ): string {

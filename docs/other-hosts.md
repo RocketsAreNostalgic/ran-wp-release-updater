@@ -12,7 +12,7 @@ Choose the option that fits your host:
 2. **Write a small PHP class (`with_source()`):** For another host's API (such as GitLab, Bitbucket, Gitea, or a private registry) when you want a reusable provider class. It's a plain PHP class with four public methods and no imports from this library.
 3. **Pass two functions (`with_release_source()`):** The same as a class, without writing one. One function lists your releases, and one describes a single release.
 
-With all three, the updater handles downloading, stripping credentials on redirects to another host, SHA-256 verification, ZIP safety checks, header matching, and temporary-file cleanup.
+With all three, the updater handles downloading, stripping credentials on redirects to another host, SHA-256 verification when a digest is supplied, ZIP safety checks, header matching, and temporary-file cleanup.
 
 ## Static JSON manifest (`json_manifest()`)
 
@@ -91,7 +91,7 @@ Each object in `releases` uses these fields:
 | `details_url` | No | HTTPS page on the manifest's host. Defaults to the target's `Update URI` when omitted. |
 | `asset_id` | No | Stable asset ID. Defaults to `'manifest:' . hash('sha256', "$id\0$filename")` when omitted. |
 | `size` | No | Expected ZIP size in bytes, or `null`. A whole number above 0, up to `maximum_artifact_bytes`. |
-| `sha256` | No | 64 lowercase hex characters, or `null`. |
+| `sha256` | No | 64 lowercase hex characters, or `null`. Without `sha256`, a manual install relies on HTTPS and the ZIP and header checks. `package_id` catches mix-ups between packages. It doesn't protect you if the host is compromised. |
 | `commit_identity` | No | Optional commit ID string, or `null`. |
 | `draft` | No | Boolean. Defaults to `false`; `true` skips the release. |
 | `notes` | No | Optional Markdown release notes (max 16 KiB rendered through the safe subset; no `<img>`). |
@@ -402,7 +402,7 @@ Automatic updates need `publication_immutable`, `commit_identity`, and `artifact
 
 | Key | Rules |
 | --- | --- |
-| `url` | Required HTTPS URL on port 443 (max 4,096 bytes), no userinfo, fragment, control chars, or `\`; origin in `allowed_origins`. Expired signed URLs (`se`, `expires`, `x-amz-date`/`x-amz-expires`) fail with `operation_failed`, and the fault reason is `signed_url_expired`. |
+| `url` | Required HTTPS URL on port 443 (max 4,096 bytes), no userinfo, fragment, control chars, or `\`; origin in `allowed_origins`. When the URL also carries a signature query parameter (`sig`, `signature`, `x-amz-signature`, or `x-goog-signature`), expired timestamps (`se`, `expires`, `x-amz-date`/`x-amz-expires`, or `x-goog-date`/`x-goog-expires`) fail with `operation_failed` (`signed_url_expired`). |
 | `allowed_origins` | Required list of 1–8 canonical `https://<host>` origins for the first request. |
 | `redirect_origins` | Optional list of 1–8 `https://<host>` origins that redirects may go to. Defaults to `allowed_origins` when omitted; wildcard `null` is not permitted. Include the first host if it redirects to itself. |
 | `max_redirects` | Optional integer `0`–`5` (default `5`) capping redirect hops (for example `1` when an API redirects once to a signed object URL). |

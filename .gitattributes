@@ -14,6 +14,7 @@
 /.prettierignore export-ignore
 /.release-please-manifest.json export-ignore
 /AGENTS.md export-ignore
+/CONTRIBUTING.md export-ignore
 /QUALITY_ACCEPTANCE.md export-ignore
 /composer.lock export-ignore
 /eslint.config.mjs export-ignore

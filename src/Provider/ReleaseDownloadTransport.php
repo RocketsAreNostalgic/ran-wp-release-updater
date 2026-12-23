@@ -366,51 +366,69 @@ final class ReleaseDownloadTransport {
 		return false !== wp_http_validate_url( $url );
 	}
 
-	/** Checks standard Azure/S3/generic signed download URL expiry parameters. */
+	/** Checks standard Azure/S3/GCS/generic signed download URL expiry parameters when a signature parameter is present. */
 	public static function signed_url_expired( #[\SensitiveParameter] string $query ): bool {
 		if ( '' === $query ) {
 			return false;
 		}
-		$values = array();
+		$has_signature = false;
+		$values        = array();
 		foreach ( explode( '&', $query ) as $pair ) {
 			list( $raw_key, $raw_value ) = array_pad( explode( '=', $pair, 2 ), 2, '' );
 			$key                         = strtolower( rawurldecode( $raw_key ) );
-			if ( ! in_array( $key, array( 'se', 'expires', 'x-amz-date', 'x-amz-expires' ), true ) ) {
+			if ( in_array( $key, array( 'sig', 'signature', 'x-amz-signature', 'x-goog-signature' ), true ) ) {
+				$has_signature = true;
+				continue;
+			}
+			if ( ! in_array( $key, array( 'se', 'expires', 'x-amz-date', 'x-amz-expires', 'x-goog-date', 'x-goog-expires' ), true ) ) {
 				continue;
 			}
 			if ( array_key_exists( $key, $values ) ) {
-				return true;
+				$values[ $key ] = null;
+				continue;
 			}
 			$values[ $key ] = rawurldecode( $raw_value );
 		}
-		if ( array() === $values ) {
+		if ( ! $has_signature || array() === $values ) {
 			return false;
 		}
+		foreach ( $values as $v ) {
+			if ( null === $v ) {
+				return true;
+			}
+		}
+		$has_amz  = array_key_exists( 'x-amz-date', $values ) || array_key_exists( 'x-amz-expires', $values );
+		$has_goog = array_key_exists( 'x-goog-date', $values ) || array_key_exists( 'x-goog-expires', $values );
 		$families = ( array_key_exists( 'se', $values ) ? 1 : 0 )
 			+ ( array_key_exists( 'expires', $values ) ? 1 : 0 )
-			+ ( ( array_key_exists( 'x-amz-date', $values ) || array_key_exists( 'x-amz-expires', $values ) ) ? 1 : 0 );
+			+ ( $has_amz ? 1 : 0 )
+			+ ( $has_goog ? 1 : 0 );
 		if ( 1 !== $families ) {
 			return true;
 		}
 		if ( array_key_exists( 'se', $values ) ) {
-			if ( 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z\z/D', $values['se'] ) ) {
+			$se = $values['se'];
+			if ( ! is_string( $se ) || 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z\z/D', $se ) ) {
 				return true;
 			}
-			$expires_at = self::exact_utc_date( '!Y-m-d\TH:i:s\Z', substr( $values['se'], 0, 19 ) . 'Z' );
+			$expires_at = self::exact_utc_date( '!Y-m-d\TH:i:s\Z', substr( $se, 0, 19 ) . 'Z' );
 			return null === $expires_at || $expires_at <= time();
 		}
 		if ( array_key_exists( 'expires', $values ) ) {
-			return 1 !== preg_match( '/\A\d{1,12}\z/D', $values['expires'] ) || (int) $values['expires'] <= time();
+			$expires = $values['expires'];
+			return ! is_string( $expires ) || 1 !== preg_match( '/\A\d{1,12}\z/D', $expires ) || (int) $expires <= time();
 		}
+		$date_key    = $has_goog ? 'x-goog-date' : 'x-amz-date';
+		$expires_key = $has_goog ? 'x-goog-expires' : 'x-amz-expires';
 		if (
-			! isset( $values['x-amz-date'], $values['x-amz-expires'] )
-			|| 1 !== preg_match( '/\A\d{8}T\d{6}Z\z/D', $values['x-amz-date'] )
-			|| 1 !== preg_match( '/\A\d{1,7}\z/D', $values['x-amz-expires'] )
+			! isset( $values[ $date_key ], $values[ $expires_key ] )
+			|| 1 !== preg_match( '/\A\d{8}T\d{6}Z\z/D', $values[ $date_key ] )
+			|| 1 !== preg_match( '/\A\d{1,7}\z/D', $values[ $expires_key ] )
 		) {
 			return true;
 		}
-		$issued_at = self::exact_utc_date( '!Ymd\THis\Z', $values['x-amz-date'] );
-		return null === $issued_at || $issued_at + (int) $values['x-amz-expires'] <= time();
+		$issued_at = self::exact_utc_date( '!Ymd\THis\Z', $values[ $date_key ] );
+		return null === $issued_at || $issued_at + (int) $values[ $expires_key ] <= time();
 	}
 
 	/**
