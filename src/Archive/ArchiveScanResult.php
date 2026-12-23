@@ -7,7 +7,7 @@ namespace RAN\WPReleaseUpdater\V1\Archive;
 /** Immutable result of one bounded ZIP inventory scan. */
 final readonly class ArchiveScanResult {
 
-	/** @param list<array{name:string,path:string,directory:bool,size:int,compressed_size:int}> $entries */
+	/** @param list<array{name:string,path:string,directory:bool,size:int,compressed_size:int,index?:int,crc?:int}> $entries */
 	private function __construct(
 		private ?string $failure_code,
 		private ?string $root,
@@ -19,7 +19,7 @@ final readonly class ArchiveScanResult {
 		return new self( $failure_code, null, array(), $failure_reason );
 	}
 
-	/** @param list<array{name:string,path:string,directory:bool,size:int,compressed_size:int}> $entries */
+	/** @param list<array{name:string,path:string,directory:bool,size:int,compressed_size:int,index?:int,crc?:int}> $entries */
 	public static function ready( string $root, array $entries ): self {
 		return new self( null, $root, $entries );
 	}
@@ -41,7 +41,7 @@ final readonly class ArchiveScanResult {
 		return $this->root;
 	}
 
-	/** @return list<array{name:string,path:string,directory:bool,size:int,compressed_size:int}> */
+	/** @return list<array{name:string,path:string,directory:bool,size:int,compressed_size:int,index?:int,crc?:int}> */
 	public function entries(): array {
 		return $this->entries;
 	}

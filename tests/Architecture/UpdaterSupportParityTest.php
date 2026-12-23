@@ -5,9 +5,14 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Tests\Architecture;
 
 use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\WordPress\DiscoveryResult;
+use RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt;
 use RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection;
 use ReflectionClass;
+use ReflectionIntersectionType;
 use ReflectionNamedType;
+use ReflectionType;
+use ReflectionUnionType;
 
 final class UpdaterSupportParityTest extends TestCase {
 
@@ -23,6 +28,10 @@ final class UpdaterSupportParityTest extends TestCase {
 		'WordPressHeaders',
 		'RuntimeVersion',
 		'PluginFileIdentifier',
+		'WordPressDirectFilesystem',
+		'WordPressUpdaterLockException',
+		'WordPressUpdaterLock',
+		'ZipArchiveInspector',
 	);
 
 	public function test_synced_dependencies_match_upstream_source_manifest_byte_for_byte(): void {
@@ -72,20 +81,37 @@ final class UpdaterSupportParityTest extends TestCase {
 			self::assertStringContainsString( "'src/Dependency/" . $class_name . ".php'", $runtime, $class_name );
 		}
 
-		foreach ( array( 'NativeArchiveHandoff', 'NativeDiscoveryCoordinator', 'UpdateTransientMetadataCache' ) as $retired ) {
+		foreach ( array( 'NativeArchiveHandoff', 'NativeDiscoveryCoordinator', 'OwnedArchiveStore', 'PendingInstallState', 'UpdateTransientMetadataCache' ) as $retired ) {
 			self::assertFileDoesNotExist( $root . '/src/WordPress/' . $retired . '.php' );
 			self::assertStringNotContainsString( $retired, $runtime );
 		}
 	}
 
-	public function test_native_offer_projection_holds_zero_callback_parameters(): void {
-		$reflection = new ReflectionClass( NativeOfferProjection::class );
-		foreach ( $reflection->getMethods() as $method ) {
-			foreach ( $method->getParameters() as $parameter ) {
-				$type = $parameter->getType();
-				if ( $type instanceof ReflectionNamedType ) {
-					self::assertNotSame( 'callable', $type->getName(), $method->getName() . '::$' . $parameter->getName() );
-					self::assertNotSame( \Closure::class, $type->getName(), $method->getName() . '::$' . $parameter->getName() );
+	public function test_extracted_wordpress_state_objects_hold_zero_callback_parameters(): void {
+		$assert_no_callback = static function ( ?ReflectionType $type, string $label ): void {
+			if ( null === $type ) {
+				return;
+			}
+			$named = match ( true ) {
+				$type instanceof ReflectionNamedType => array( $type ),
+				$type instanceof ReflectionUnionType, $type instanceof ReflectionIntersectionType => $type->getTypes(),
+				default => array(),
+			};
+			foreach ( $named as $candidate ) {
+				if ( $candidate instanceof ReflectionNamedType ) {
+					self::assertNotSame( 'callable', $candidate->getName(), $label );
+					self::assertNotSame( \Closure::class, $candidate->getName(), $label );
+				}
+			}
+		};
+		foreach ( array( NativeOfferProjection::class, InstallAttempt::class, DiscoveryResult::class ) as $class_name ) {
+			$reflection = new ReflectionClass( $class_name );
+			foreach ( $reflection->getProperties() as $property ) {
+				$assert_no_callback( $property->getType(), $class_name . '::$' . $property->getName() );
+			}
+			foreach ( $reflection->getMethods() as $method ) {
+				foreach ( $method->getParameters() as $parameter ) {
+					$assert_no_callback( $parameter->getType(), $class_name . '::' . $method->getName() . '::$' . $parameter->getName() );
 				}
 			}
 		}

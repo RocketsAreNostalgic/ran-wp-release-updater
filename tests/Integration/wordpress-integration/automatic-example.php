@@ -44,7 +44,9 @@ $ran_wp_release_updater_test_automatic_cleanup     = array(
 	'maintenance_absent'        => ! file_exists( ABSPATH . '.maintenance' ),
 	'legacy_target_rows_absent' => 0 === $ran_wp_release_updater_test_automatic_legacy_rows,
 	'backup_absent'             => ! is_dir( WP_CONTENT_DIR . '/upgrade-temp-backup/plugins/' . $ran_wp_release_updater_test_automatic_slug ),
-	'owned_downloads_absent'    => array() === glob( rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-wp-release-updater-*', GLOB_NOSORT ),
+	'owned_downloads_absent'    => in_array( glob( rtrim( get_temp_dir(), '/\\' ) . '/ran-ru-*.tmp', GLOB_NOSORT ), array( false, array() ), true )
+		&& in_array( glob( rtrim( WP_CONTENT_DIR, '/\\' ) . '/ran-wp-release-updater-tmp*/ran-ru-*.tmp', GLOB_NOSORT ), array( false, array() ), true )
+		&& in_array( glob( rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-wp-release-updater-*', GLOB_NOSORT ), array( false, array() ), true ),
 );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- The installed runtime copy is exact fixture evidence, not a WordPress-managed file.
 $ran_wp_release_updater_test_automatic_runtime_copy = json_decode( (string) file_get_contents( $ran_wp_release_updater_test_automatic_runtime . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );

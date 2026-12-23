@@ -110,45 +110,6 @@ final class NativeFailureCatalog {
 		return array( 'code' => $code ) + ( $failure->fault ?? ReleaseFailure::normalize_fault( array(), $code, $failure->retry_after ) );
 	}
 
-	/** Maps detailed failure codes to protocol-11 fallback diagnostic codes when an older broker elected this runtime. */
-	public static function diagnostic_fallback( string $code ): string {
-		return match ( $code ) {
-			'archive_encrypted',
-			'archive_entry_limit',
-			'archive_entry_unreadable',
-			'archive_file_identity_mismatch',
-			'archive_header_duplicate',
-			'archive_header_missing',
-			'archive_header_unreadable',
-			'archive_metadata_identity_mismatch',
-			'archive_path_duplicate',
-			'archive_path_unsafe',
-			'archive_php_requirement_incompatible',
-			'archive_root_mismatch',
-			'archive_size_limit',
-			'archive_target_policy_invalid',
-			'archive_unreadable',
-			'archive_update_uri_mismatch',
-			'archive_version_mismatch',
-			'archive_wordpress_requirement_incompatible',
-			'archive_zip_extension_unavailable' => 'acquisition_identity_invalid',
-			'download_digest_mismatch', 'download_size_mismatch' => 'acquisition_failed',
-			'confirmation_changed',
-			'installed_file_changed',
-			'installed_file_missing',
-			'installed_file_not_regular',
-			'installed_file_outside_root',
-			'installed_file_symlink',
-			'installed_file_unreadable',
-			'installed_header_ambiguous',
-			'installed_header_invalid',
-			'installed_header_missing',
-			'installed_requirement_incompatible',
-			'installed_update_uri_mismatch' => 'runtime_package_identity_invalid',
-			default => $code,
-		};
-	}
-
 	/** Maps a native updater failure code to its default operational stage. */
 	public static function default_failure_stage( string $code ): string {
 		return match ( $code ) {

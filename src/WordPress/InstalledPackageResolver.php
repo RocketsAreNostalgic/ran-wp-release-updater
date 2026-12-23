@@ -220,30 +220,6 @@ final class InstalledPackageResolver {
 		);
 	}
 
-	/**
-	 * @param array<string,mixed> $declaration Target declaration.
-	 * @return array<string,mixed>
-	 */
-	public function resolve( array $declaration ): array {
-		$location = $this->resolve_location( $declaration );
-		if ( 'installed_location_verified' !== ( $location['code'] ?? null ) ) {
-			return $location;
-		}
-		$type          = is_string( $declaration['target_type'] ?? null ) ? $declaration['target_type'] : '';
-		$header_result = $this->read_headers( $location['file'], $type, $location['canonical_file'], $location['containment_root'] );
-		if ( 'installed_header_verified' !== $header_result['code'] || ! isset( $header_result['headers'] ) ) {
-			return array( 'code' => $header_result['code'] );
-		}
-
-		return array(
-			'archive_root'               => $location['archive_root'],
-			'code'                       => 'installed_identity_verified',
-			'header_file'                => $location['header_file'],
-			'headers'                    => $header_result['headers'],
-			'installed_package_identity' => $location['installed_package_identity'],
-		);
-	}
-
 	private static function normalize_path( string $path ): string {
 		if ( function_exists( 'wp_normalize_path' ) ) {
 			return wp_normalize_path( $path );

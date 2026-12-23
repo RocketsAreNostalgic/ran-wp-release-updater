@@ -13,6 +13,7 @@ use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
+use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
 use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
@@ -407,13 +408,14 @@ final class ReleaseCustodyService {
 	public function inspect_installed(
 		string $installed_package_identity,
 		string $release_identity,
-		?string $expected_tag = null
+		?string $expected_tag = null,
+		bool $allow_listed_cache = false
 	): IdentityDescriptor {
 		if ( ! IdentityDescriptor::is_bounded_opaque_identity( $installed_package_identity, 255 ) ) {
 			throw new InvalidArgumentException( 'The installed package identity is invalid.' );
 		}
 		list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
-		list( $facts )                           = $this->resolve_facts( $release_identity, $expected_tag, null, true );
+		list( $facts )                           = $this->resolve_facts( $release_identity, $expected_tag, null, true, $allow_listed_cache );
 		return IdentityDescriptor::create(
 			array_merge(
 				$facts,
@@ -449,16 +451,6 @@ final class ReleaseCustodyService {
 			$fresh['artifact_sha256'],
 			$download
 		);
-	}
-
-	public function inspect_prospective(
-		string $release_identity,
-		?string $expected_tag = null
-	): ProspectiveReleaseInspection {
-		list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
-		list( $inspection, $artifact )           = $this->prospective_proof( $release_identity, $expected_tag, false, true );
-		unset( $artifact );
-		return $inspection;
 	}
 
 	/** @return array{ProspectiveReleaseInspection,?TemporaryArtifact} */
@@ -579,11 +571,14 @@ final class ReleaseCustodyService {
 		string $expected_release,
 		?string $expected_tag,
 		?array $locked_descriptor_facts = null,
-		bool $throw_invalid_argument = false
+		bool $throw_invalid_argument = false,
+		bool $allow_listed_cache = false
 	): array {
 		$this->assert_live();
 		try {
-			$raw = ( $this->resolve_release_callback )( $expected_release, $expected_tag, $locked_descriptor_facts );
+			$raw = $allow_listed_cache && str_starts_with( $this->binding['source_identity'], 'builtin:' )
+				? ( $this->resolve_release_callback )( $expected_release, $expected_tag, $locked_descriptor_facts, true )
+				: ( $this->resolve_release_callback )( $expected_release, $expected_tag, $locked_descriptor_facts );
 		} catch ( \Throwable $exception ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
@@ -915,19 +910,31 @@ final class ReleaseCustodyService {
 		return true;
 	}
 
+	/**
+	 * Validates an HTTPS page URL against $expected_origin (no query, fragment, port, or userinfo) and returns its non-empty path.
+	 *
+	 * @internal Shared release-page URL check backed by HttpTransferPolicy.
+	 */
+	public static function valid_https_page_path( mixed $url, string $expected_origin ): ?string {
+		if ( ! is_string( $url ) || strlen( $url ) > 2048 || str_contains( $url, '?' ) || str_contains( $url, '#' ) ) {
+			return null;
+		}
+		$origin = HttpTransferPolicy::normalize_origin( $url, true );
+		if ( null === $origin || ! hash_equals( $expected_origin, $origin ) ) {
+			return null;
+		}
+		// Reject explicit ports (including :443) and missing paths after the scheme + host.
+		$after_scheme = substr( $url, strlen( 'https://' ) );
+		$slash        = strpos( $after_scheme, '/' );
+		if ( false === $slash || str_contains( substr( $after_scheme, 0, $slash ), ':' ) ) {
+			return null;
+		}
+		$path = substr( $after_scheme, $slash );
+		return '' !== $path && '/' !== $path ? $path : null;
+	}
+
 	private function valid_release_page( mixed $url ): bool {
-		if ( ! IdentityDescriptor::is_bounded_opaque_identity( $url, 2048 ) || str_contains( $url, '\\' ) ) {
-			return false;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate URL without WordPress helpers.
-		$parts = parse_url( $url );
-		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || ! is_string( $parts['host'] ?? null )
-			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) || isset( $parts['query'] ) || isset( $parts['fragment'] )
-			|| ! is_string( $parts['path'] ?? null ) || '' === $parts['path'] ) {
-			return false;
-		}
-		$origin = CanonicalUpdateUri::canonicalize_origin( 'https://' . $parts['host'] );
-		return null !== $origin && hash_equals( $this->binding['web_origin'], $origin );
+		return null !== self::valid_https_page_path( $url, $this->binding['web_origin'] );
 	}
 
 	private function assert_live(): void {

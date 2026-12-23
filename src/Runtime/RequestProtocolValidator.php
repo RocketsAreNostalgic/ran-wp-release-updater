@@ -301,7 +301,6 @@ final class RequestProtocolValidator {
 		}
 		$identity    = $value['repository_identity'];
 		$is_manifest = is_array( $value['source_spec'] ?? null ) && 'manifest' === ( $value['source_spec']['mode'] ?? null );
-		$is_manifest = $is_manifest || ( is_array( $value['source'] ?? null ) && 'json_manifest' === ( $value['source']['identity'] ?? null ) );
 		if ( null === $identity ) {
 			// Only json_manifest() targets may default repository_identity to the installed folder name; all other sources fail closed.
 			if ( ! $allow_deferred_target_defaults || ! $is_manifest ) {

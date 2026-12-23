@@ -48,6 +48,8 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 		'deletions'          => 0,
 		'upgrader'           => null,
 		'package'            => null,
+		'archive'            => null,
+		'archive_private'    => false,
 		'offer_requirements' => null,
 		'completions'        => array(),
 		'foreign_restore'    => 0,
@@ -223,12 +225,32 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 		// A copy held by another hook must still be stripped after the operation returns.
 		set_site_transient( $transient, (object) array( 'response' => array( $identity => (object) array( 'package' => $observed->package ) ) ) );
 	}
-	$stored_offer       = get_site_transient( $transient )->response[ $identity ] ?? null;
-	$backup_present     = is_dir( $backup );
-	$completions_before = $observed->completions;
-	$deletions_before   = $observed->deletions;
-	$private_before     = glob( sys_get_temp_dir() . '/ran-wp-release-updater-*' );
-	$expected_code      = match ( $mode ) {
+	$stored_offer        = get_site_transient( $transient )->response[ $identity ] ?? null;
+	$backup_present      = is_dir( $backup );
+	$completions_before  = $observed->completions;
+	$deletions_before    = $observed->deletions;
+	$scan_temp_artifacts = static function (): array {
+		$patterns = array(
+			rtrim( get_temp_dir(), '/\\' ) . '/ran-ru-*.tmp',
+			rtrim( WP_CONTENT_DIR, '/\\' ) . '/ran-wp-release-updater-tmp*/ran-ru-*.tmp',
+			rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-wp-release-updater-*',
+		);
+		$found    = array();
+		foreach ( $patterns as $pattern ) {
+			$matches = glob( $pattern, GLOB_NOSORT );
+			if ( is_array( $matches ) ) {
+				foreach ( $matches as $match ) {
+					$resolved            = realpath( $match );
+					$canonical           = is_string( $resolved ) ? $resolved : $match;
+					$found[ $canonical ] = $canonical;
+				}
+			}
+		}
+		ksort( $found );
+		return array_values( $found );
+	};
+	$private_before      = $scan_temp_artifacts();
+	$expected_code       = match ( $mode ) {
 		'exact-success', 'exact-theme-cache', 'exact-pending-translation', 'exact-cache-file' => 'update_completed',
 		'exact-refuse'                => 'release_older',
 		'exact-listed-change'         => 'candidate_descriptor_mismatch',
@@ -281,7 +303,8 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 		'shutdown_ownership'          => $pending === $owns_finalizer && ! $owns_restore_hook && ! $owns_backup_hook && ( $backup_moved ? 1 : 0 ) === $deletions_before,
 		'backup_present_before'       => $stale_seeded === $backup_present,
 		'stale_backup_before'         => ! $stale_seeded || ( is_file( $stale_file ) && $read_bytes( $stale_file ) === $stale_bytes ),
-		'private_custody'             => ( $pending || 'exact-archive-fail' === $mode ) ? is_array( $private_before ) && 1 === count( $private_before ) : array() === $private_before,
+		'private_custody'             => ( ( ! $refused && ! $changed && ! $credentials_refused ) ? ( is_string( $observed->archive ) && $observed->archive_private ) : null === $observed->archive )
+			&& ( 'exact-archive-fail' === $mode ? is_string( $observed->archive ) && array( $observed->archive ) === $private_before : array() === $private_before ),
 	);
 	if ( $observed->upgrader instanceof WP_Upgrader ) {
 		$instance                            = $observed->upgrader;
@@ -308,7 +331,7 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 	}
 	add_action(
 		'shutdown',
-		static function () use ( $checks, $type, $identity, $backup, $restoring, $expected_installed_bytes, $read_bytes, $main_file, $before, $observed, $host_completed, $pending, $backup_moved, $updater, $report, $stale_seeded, $backup_move_failed, $stale_file, $stale_bytes, $alternate_destination ): void {
+		static function () use ( $checks, $type, $identity, $backup, $restoring, $expected_installed_bytes, $read_bytes, $main_file, $before, $observed, $host_completed, $pending, $backup_moved, $updater, $report, $stale_seeded, $backup_move_failed, $stale_file, $stale_bytes, $alternate_destination, $scan_temp_artifacts ): void {
 			$after       = $read_bytes( $main_file );
 			$is_active   = 'plugin' === $type ? is_plugin_active( $identity ) : get_stylesheet() === $identity;
 			$completions = $pending ? array( array( 'exact-install-proof', $type, $identity, 'uncertain' ) ) : $host_completed;
@@ -316,7 +339,7 @@ function ran_wp_release_updater_test_install_exact( string $type, string $mode, 
 			$checks     += array(
 				'active_preserved'   => $is_active,
 				'rollback_preserved' => ( $restoring ? $before : $expected_installed_bytes ) === $after,
-				'shutdown_cleanup'   => is_dir( $backup ) === $stale_seeded && array() === glob( sys_get_temp_dir() . '/ran-wp-release-updater-*' ),
+				'shutdown_cleanup'   => is_dir( $backup ) === $stale_seeded && array() === $scan_temp_artifacts(),
 				'stale_backup_after' => ! $stale_seeded || ( is_file( $stale_file ) && $read_bytes( $stale_file ) === $stale_bytes ),
 				'backup_move_error'  => ! $backup_move_failed || 'fs_temp_backup_move' === ( $outcome['wordpress_code'] ?? null ),
 				'single_completion'  => $completions === $observed->completions,
@@ -554,6 +577,18 @@ function ran_wp_release_updater_test_exact_wordpress_faults( string $mode, strin
 			}
 			$observed->upgrader = $upgrader;
 			$observed->package  = $package;
+			if ( is_string( $reply ) ) {
+				clearstatcache( true, $reply );
+				$resolved                  = realpath( $reply );
+				$perms                     = fileperms( $reply );
+				$observed->archive         = is_string( $resolved ) ? $resolved : $reply;
+				$observed->archive_private = is_file( $reply )
+					&& ! is_link( $reply )
+					&& str_starts_with( basename( $reply ), 'ran-ru-' )
+					&& str_ends_with( basename( $reply ), '.tmp' )
+					&& is_int( $perms )
+					&& 0 === ( $perms & 0077 );
+			}
 			if ( 'exact-backup-move-fail' === $mode && is_string( $reply ) ) {
 				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Fail only the disposable backup target inside move_to_temp_backup_dir() so Core emits fs_temp_backup_move deterministically regardless of runner user permissions.
 				$GLOBALS['wp_filesystem'] = new class( $backup, $observed ) extends WP_Filesystem_Direct {
@@ -579,23 +614,35 @@ function ran_wp_release_updater_test_exact_wordpress_faults( string $mode, strin
 					}
 				};
 			}
-			if ( 'exact-archive-fail' === $mode && is_string( $reply ) ) {
-				$sentinel = dirname( $reply ) . '/keep-until-shutdown';
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Make the owned archive directory non-empty to inject real native cleanup failure.
-				file_put_contents( $sentinel, 'fixture' );
-				add_action(
-					'shutdown',
-					static function () use ( $sentinel ): void {
-						wp_delete_file( $sentinel );
-					},
-					20
-				);
-			}
 			return $reply;
 		},
 		PHP_INT_MAX,
 		4
 	);
+
+	if ( 'exact-archive-fail' === $mode ) {
+		add_filter(
+			'upgrader_post_install',
+			static function ( mixed $response, array $extra ) use ( $type, $identity, $observed ): mixed {
+				if ( ( $extra[ $type ] ?? null ) !== $identity || ! is_string( $observed->archive ) ) {
+					return $response;
+				}
+				$path = $observed->archive;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Place a foreign regular file at the unlinked temp path so TemporaryArtifact::discard() refuses to delete it and reports cleanup_failed deterministically.
+				file_put_contents( $path, 'fixture' );
+				add_action(
+					'shutdown',
+					static function () use ( $path ): void {
+						wp_delete_file( $path );
+					},
+					20
+				);
+				return $response;
+			},
+			PHP_INT_MAX,
+			2
+		);
+	}
 
 	if ( 'exact-failure' === $mode ) {
 		add_filter(

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Archive;
 
+use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+
 /**
  * A closed, non-extracting result of package archive inspection.
  *
@@ -47,5 +49,40 @@ final readonly class ValidatedPackage {
 	/** @return array<string, scalar> */
 	public function to_array(): array {
 		return $this->snapshot;
+	}
+
+	/**
+	 * Extracts the bound archive proof matching $descriptor, or null on any mismatch.
+	 *
+	 * @internal
+	 * @return array{descriptor_fingerprint:string,sha256:string,size:int,update_uri:string}|null
+	 */
+	public function archive_proof( IdentityDescriptor $descriptor, ?string $observed_sha256 = null, ?int $observed_size = null ): ?array {
+		if ( ! $this->is_valid() ) {
+			return null;
+		}
+		$facts         = $descriptor->to_array();
+		$fp            = $this->snapshot['descriptor_fingerprint'] ?? null;
+		$hash          = $this->snapshot['sha256'] ?? null;
+		$size          = $this->snapshot['size'] ?? null;
+		$uri           = $this->snapshot['update_uri'] ?? null;
+		$expected_hash = $facts['artifact_sha256'] ?? $observed_sha256;
+		$expected_size = $facts['artifact_size'] ?? $observed_size;
+		if (
+			! is_string( $fp ) || ! hash_equals( $fp, $descriptor->fingerprint_value() )
+			|| ! is_string( $hash ) || ! is_string( $expected_hash ) || ! hash_equals( $hash, $expected_hash )
+			|| ( null !== $observed_sha256 && ! hash_equals( $hash, $observed_sha256 ) )
+			|| ! is_int( $size ) || ! is_int( $expected_size ) || $size !== $expected_size
+			|| ( null !== $observed_size && $size !== $observed_size )
+			|| ! is_string( $uri ) || ! hash_equals( $uri, $facts['canonical_update_uri'] )
+		) {
+			return null;
+		}
+		return array(
+			'descriptor_fingerprint' => $fp,
+			'sha256'                 => $hash,
+			'size'                   => $size,
+			'update_uri'             => $uri,
+		);
 	}
 }

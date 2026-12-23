@@ -311,8 +311,31 @@ function apply_filters( string $tag, mixed $value, mixed ...$args ): mixed {
 	}
 	return $value;
 }
-function get_site_transient( string $name ): mixed { unset( $name ); return false; }
-function set_site_transient( string $name, mixed $value, int $exp = 0 ): bool { unset( $name, $value, $exp ); return true; }
+function get_site_transient( string $name ): mixed {
+	$all = json_decode( (string) file_get_contents( $GLOBALS['ran_store_file'] ), true );
+	$raw = is_array( $all ) && isset( $all['__transients'][ $name ] ) ? $all['__transients'][ $name ] : null;
+	if ( ! is_string( $raw ) ) {
+		return false;
+	}
+	$decoded = json_decode( $raw, false );
+	if ( ! is_object( $decoded ) ) {
+		return false;
+	}
+	foreach ( array( 'response', 'no_update', 'checked', 'ran_wp_release_updater_last_check', 'ran_wp_release_updater_metadata_offers', 'ran_wp_release_updater_conditional' ) as $prop ) {
+		if ( isset( $decoded->$prop ) && is_object( $decoded->$prop ) ) {
+			$decoded->$prop = json_decode( json_encode( $decoded->$prop, JSON_THROW_ON_ERROR ), true );
+		}
+	}
+	return $decoded;
+}
+function set_site_transient( string $name, mixed $value, int $exp = 0 ): bool {
+	unset( $exp );
+	$all = json_decode( (string) file_get_contents( $GLOBALS['ran_store_file'] ), true );
+	$all = is_array( $all ) ? $all : [];
+	$all['__transients'][ $name ] = json_encode( $value, JSON_THROW_ON_ERROR );
+	file_put_contents( $GLOBALS['ran_store_file'], json_encode( $all, JSON_THROW_ON_ERROR ) );
+	return true;
+}
 function get_current_blog_id(): int { return 1; }
 function do_action( string $tag, mixed ...$args ): void { unset( $tag, $args ); }
 PHP;
@@ -394,6 +417,70 @@ PHP
 			array( 'store' => $store_file )
 		);
 		self::assertSame( 'good', $req3['health']['status'] ?? null );
+		// Verify last-check persistence lives on the update transient sidecar and never creates a permanent wp_options row.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect fake option/transient store.
+		$persisted_store = json_decode( (string) file_get_contents( $store_file ), true, 16, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $persisted_store );
+		self::assertArrayNotHasKey( 'ran_wp_release_updater_last_check_v1', $persisted_store );
+		self::assertArrayHasKey( '__transients', $persisted_store );
+	}
+
+	public function test_custom_source_named_json_manifest_still_requires_repository_id_and_cron_registers_site_health(): void {
+		$this->write_plugin( 'example-plugin', 'https://releases.example.com/acme/example-plugin' );
+		$res = $this->run_probe(
+			<<<'PHP'
+$r = require $data['bootstrap'];
+$h = $r->with_release_source(
+	'json_manifest',
+	'https://releases.example.com',
+	static fn ( array $c ): array => [ 'ok' => true, 'candidates' => [] ],
+	static fn ( string $id ): array => [ 'ok' => false, 'code' => 'release_unavailable' ]
+)->plugin( plugin_file: $data['plugin'], repository: 'acme/example-plugin' );
+$h->register();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+echo json_encode( [ 'status' => $h->status() ] );
+PHP
+		);
+		self::assertFalse( $res['status']['declaration_accepted'] ?? true );
+		self::assertSame( 'repository_identity_invalid', $res['status']['code'] ?? null );
+
+		// Scheduled WP-Cron checks (is_admin() === false, DOING_CRON === true) still attach site_status_tests.
+		$script    = $this->root . '/probe-cron-' . bin2hex( random_bytes( 4 ) ) . '.php';
+		$cron_data = array(
+			'plugins'   => $this->root . '/plugins',
+			'themes'    => $this->root . '/themes',
+			'bootstrap' => dirname( __DIR__, 2 ) . '/bootstrap.php',
+			'plugin'    => $this->root . '/plugins/example-plugin/example-plugin.php',
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode, WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Pass fixture paths into isolated subprocess.
+		$encoded = var_export( json_encode( $cron_data, JSON_THROW_ON_ERROR ), true );
+		$code    = "<?php\n"
+			. '$data = json_decode(' . $encoded . ", true, 16, JSON_THROW_ON_ERROR);\n"
+			. "define('WP_PLUGIN_DIR', \$data['plugins']);\n"
+			. "define('FS_METHOD', 'direct');\n"
+			. "define('DOING_CRON', true);\n"
+			. "\$GLOBALS['wp_theme_directories'] = [\$data['themes']];\n"
+			. "\$GLOBALS['wp_version'] = '6.8.0';\n"
+			. "\$GLOBALS['wpdb'] = new class { public string \$options = 'wp_options'; public string \$base_prefix = 'wp_'; };\n"
+			. "\$GLOBALS['ran_test_hooks'] = [];\n"
+			. "function add_filter(string \$h, callable \$c, int \$p = 10, int \$a = 1): bool { \$GLOBALS['ran_test_hooks'][\$h][] = \$c; return true; }\n"
+			. "function add_action(string \$h, callable \$c, int \$p = 10, int \$a = 1): bool { return add_filter(\$h, \$c, \$p, \$a); }\n"
+			. "function is_admin(): bool { return false; }\n"
+			. "function doing_action(string \$h = ''): bool { return false; }\n"
+			. "function did_action(string \$h): int { return 0; }\n"
+			. "\$r = require \$data['bootstrap'];\n"
+			. "\$r->plugin(plugin_file: \$data['plugin'], repository: 'acme/example-plugin', repository_id: '42')->register();\n"
+			. "\$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(['php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0']);\n"
+			. "echo json_encode(['has_health' => isset(\$GLOBALS['ran_test_hooks']['site_status_tests'])]);\n";
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated cron subprocess fixture.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated cron subprocess.
+		exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' 2>&1', $out, $status );
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$cron = json_decode( implode( "\n", $out ), true, 16, JSON_THROW_ON_ERROR );
+		self::assertTrue( $cron['has_health'] ?? false );
 	}
 
 	public function test_two_copy_json_manifest_loads_from_winner_and_deduplicates_origins_and_github_case(): void {

@@ -241,11 +241,12 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 		return $this->service->list_releases( $conditional );
 	}
 
-	public function inspect( string $release_identity, ?string $expected_tag = null ): IdentityDescriptor {
+	public function inspect( string $release_identity, ?string $expected_tag = null, bool $allow_listed_cache = false ): IdentityDescriptor {
 		return $this->service->inspect_installed(
 			$this->target_binding['installed_package_identity'],
 			$release_identity,
-			$expected_tag
+			$expected_tag,
+			$allow_listed_cache
 		);
 	}
 

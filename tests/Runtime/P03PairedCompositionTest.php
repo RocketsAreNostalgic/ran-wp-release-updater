@@ -155,13 +155,30 @@ $policy = array(
 	'wordpress_runtime_version' => '6.8.0',
 );
 $explicitDatabase = clone $GLOBALS['wpdb'];
-$explicit = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::register_from_configuration(
+$explicitSource   = new \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource(
+	$binding['canonical_repository_locator'],
+	$binding['stable_repository_identity'],
+	$binding['canonical_update_uri'],
+	$binding['release_channel'],
+	$binding['maximum_artifact_bytes'],
+	new \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver($resolver)
+);
+$explicitAdapterObj = new \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter(
+	$binding,
+	\RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::WEB_ORIGIN,
+	$explicitSource->list_releases( ... ),
+	$explicitSource->resolve_release( ... )
+);
+$explicit = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::from_configuration(
 	$configuration,
 	$binding,
-	new \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver($resolver),
+	$explicitAdapterObj,
 	$explicitDatabase,
 	$policy,
 );
+if ($explicit instanceof \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater) {
+	$explicit->register();
+}
 if (! $explicit instanceof \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater) {
 	throw new RuntimeException('Explicit GitHub composition failed.');
 }
@@ -255,8 +272,8 @@ $conciseArchive = $concise->filter_pre_download(false, $conciseOffer['package'],
 $explicitArchive = $explicit->filter_pre_download(false, $explicitOffer['package'], null, $extra);
 if (! is_string($conciseArchive) || ! is_string($explicitArchive)) throw new RuntimeException('Receipt fixture failed.');
 $receiptFacts = static function (object $native): array {
-	$pending = (new ReflectionProperty($native, 'pending_install'))->getValue($native);
-	$proof = $pending->archive_proof();
+	$attempt = (new ReflectionProperty($native, 'attempt'))->getValue($native);
+	$proof = $attempt->archive_proof();
 	if (! is_array($proof)) {
 		throw new RuntimeException('Pending archive proof fixture failed.');
 	}

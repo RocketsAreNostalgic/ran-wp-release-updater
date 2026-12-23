@@ -344,7 +344,7 @@ final class GitHubResponseRoutingTest extends TestCase {
 			$this->response( 200, null, array(), $empty_bytes ),
 		);
 		try {
-			$this->service()->inspect_prospective( '7', 'v1.2.3' );
+			$this->service()->inspect( '7', 'v1.2.3' );
 			self::fail( 'Expected empty ZIP inspection to fail with archive_root_mismatch.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'package_incompatible', $failure->release_code );

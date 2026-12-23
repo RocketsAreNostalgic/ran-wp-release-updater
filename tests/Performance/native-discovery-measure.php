@@ -492,8 +492,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 		);
 		$owned_paths      = array();
 		foreach ( $natives as $item ) {
-			$pending = ( new \ReflectionProperty( $item ['native'], 'pending_install' ) )->getValue( $item ['native'] );
-			$path    = $pending instanceof \RAN\WPReleaseUpdater\V1\WordPress\PendingInstallState ? $pending->archive() : null;
+			$attempt = ( new \ReflectionProperty( $item ['native'], 'attempt' ) )->getValue( $item ['native'] );
+			$path    = $attempt instanceof \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt ? $attempt->archive() : null;
 			if ( is_string( $path ) && is_file( $path ) ) {
 				$owned_paths [] = $path;
 			}

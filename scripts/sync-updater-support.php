@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 
 $root    = dirname( __DIR__ );
-$classes = array( 'ArchiveSafety', 'FailureText', 'HttpTransferPolicy', 'TargetWorkingCopy', 'PackageDirectory', 'RepositoryRelativePath', 'InvalidRepositoryPathException', 'RegularFileStat', 'WordPressHeaders', 'RuntimeVersion', 'PluginFileIdentifier' );
+$classes = array( 'ArchiveSafety', 'FailureText', 'HttpTransferPolicy', 'TargetWorkingCopy', 'PackageDirectory', 'RepositoryRelativePath', 'InvalidRepositoryPathException', 'RegularFileStat', 'WordPressHeaders', 'RuntimeVersion', 'PluginFileIdentifier', 'WordPressDirectFilesystem', 'WordPressUpdaterLockException', 'WordPressUpdaterLock', 'ZipArchiveInspector' );
 $check   = array_slice( $argv ?? array(), 1 ) === array( '--check' );
 if ( ! $check && 0 !== count( array_slice( $argv ?? array(), 1 ) ) ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.

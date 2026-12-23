@@ -125,8 +125,25 @@ $expected_archive_manifests = array(
 	'managed-a' => ran_wp_release_updater_test_archive_file_manifest( $archives['managed-a'], 'managed-a' ),
 	'managed-b' => ran_wp_release_updater_test_archive_file_manifest( $archives['managed-b'], 'managed-b' ),
 );
-$before_owned_directories   = glob( rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-wp-release-updater-*', GLOB_ONLYDIR );
-$before_owned_directories   = $before_owned_directories ? $before_owned_directories : array();
+$scan_temp_artifacts        = static function (): array {
+	$temp_dir = function_exists( 'get_temp_dir' ) ? get_temp_dir() : sys_get_temp_dir();
+	$patterns = array(
+		rtrim( $temp_dir, '/\\' ) . '/ran-ru-*.tmp',
+		rtrim( WP_CONTENT_DIR, '/\\' ) . '/ran-wp-release-updater-tmp*/ran-ru-*.tmp',
+		rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-wp-release-updater-*',
+	);
+	$found    = array();
+	foreach ( $patterns as $pattern ) {
+		$matches = glob( $pattern, GLOB_NOSORT );
+		if ( is_array( $matches ) ) {
+			foreach ( $matches as $match ) {
+				$found[ $match ] = $match;
+			}
+		}
+	}
+	return array_values( $found );
+};
+$before_owned_directories   = $scan_temp_artifacts();
 $managed_a                  = ran_wp_release_updater_test_build_mixed_bulk_target( $type, 'managed-a', 'Managed A', $archives['managed-a'] );
 $managed_b                  = ran_wp_release_updater_test_build_mixed_bulk_target( $type, 'managed-b', 'Managed B', $archives['managed-b'] );
 $observations               = array_fill_keys( $ids, array() );
@@ -185,10 +202,9 @@ foreach ( $ids as $identity ) {
 $output_path = (string) getenv( 'RAN_WP_RELEASE_UPDATER_MIXED_BULK_OUTPUT' );
 add_action(
 	'shutdown',
-	static function () use ( $output_path, $type, $mode, $ids, $results, $result_codes, $active_before, $before_bytes, $injected, $observations, $archives, $expected_archive_manifests, $managed_a, $managed_b, $before_owned_directories, &$network_calls, $ran_wp_release_updater_test_runtime_manifest, $expected_source_root ): void {
+	static function () use ( $output_path, $type, $mode, $ids, $results, $result_codes, $active_before, $before_bytes, $injected, $observations, $archives, $expected_archive_manifests, $managed_a, $managed_b, $before_owned_directories, $scan_temp_artifacts, &$network_calls, $ran_wp_release_updater_test_runtime_manifest, $expected_source_root ): void {
 		global $wpdb;
-		$after_owned_directories = glob( rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-wp-release-updater-*', GLOB_ONLYDIR );
-		$after_owned_directories = $after_owned_directories ? $after_owned_directories : array();
+		$after_owned_directories = $scan_temp_artifacts();
 		$new_owned_directories   = array_values( array_diff( $after_owned_directories, $before_owned_directories ) );
 		$versions                = array();
 		foreach ( $ids as $identity ) {

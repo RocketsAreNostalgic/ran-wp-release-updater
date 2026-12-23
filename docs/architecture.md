@@ -50,7 +50,7 @@ The package does not introduce a generic updater base class, public provider reg
 
 `NativePackageUpdater` owns the package's native plugin/theme hooks and callback lifecycle. It does not own provider authority and it does not replace WordPress Core as installer. Presentation chrome stays in thin sibling units: `PackageDetailsModal` owns `plugins_api` changelog formatting and post-filter sanitization, and `WordPressAdminChrome` owns the once-per-runtime Site Health check, Plugins screen Check link, and conditional `WP_CLI` status command.
 
-`WordPressUpdaterLock` aligns standalone release-update mutations on WordPress Core's `auto_updater.lock` contract using fractional tokens, `'off'` autoload, `INSERT IGNORE` acquisition, and exact-token `CAST(option_value AS BINARY)` deletion. Read-only discovery writes no database lock. When a host supplies `native_mutation_begin` and `native_mutation_complete`, the host owns `auto_updater.lock`; during standalone `wp_maybe_auto_update`, the updater reuses and verifies Core's active `auto_updater.lock` without deleting it.
+`WordPressUpdaterLock` aligns standalone release-update mutations on WordPress Core's `auto_updater.lock` contract using fractional tokens, `'off'` autoload, `INSERT IGNORE` acquisition, and exact-token `CAST(option_value AS BINARY)` deletion, while refusing acquisition whenever WordPress Core's `core_updater.lock` is unexpired or malformed. Read-only discovery writes no database lock. When a host supplies `native_mutation_begin` and `native_mutation_complete`, the host owns `auto_updater.lock`; during standalone `wp_maybe_auto_update`, the updater reuses and verifies Core's active `auto_updater.lock` without deleting it.
 
 `RequestBroker` is the single request-local broker for declarations and physical-runtime selection. It does not replace the mutation lock.
 
@@ -199,7 +199,7 @@ Don't rely on another plugin to bring a newer one. Yours may be the only active 
 
 The release updater uses `rocketsarenostalgic/updater-support` differently from the branch updater.
 
-During development/build, shared archive-safety primitives come from the Composer dependency. The release package then generates/reviews a namespace-scoped copy inside its sealed runtime. The distributed runtime therefore does not depend on another production Composer package being loaded in the WordPress request.
+During development/build, shared archive-safety, checked-ZIP inspection, direct-filesystem, and update-lock primitives come from the Composer dependency. The release package then generates/reviews a namespace-scoped copy inside its sealed runtime. The distributed runtime therefore does not depend on another production Composer package being loaded in the WordPress request.
 
 The branch updater can use `rocketsarenostalgic/updater-support` as an ordinary production dependency. This difference reflects their loading/trust models and is not dependency drift that should be normalized away.
 

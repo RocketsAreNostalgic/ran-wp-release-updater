@@ -190,13 +190,12 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$zip_path = $dir . '/package.zip';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write polyglot ZIP bytes for pre_unzip_file CHECKCONS test.
 		file_put_contents( $zip_path, $local . $central . $eocd );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match OwnedArchiveStore read-only mode.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match private read-only archive fixture mode.
 		chmod( $zip_path, 0400 );
 		clearstatcache( true, $zip_path );
 		try {
-			$pending       = ( new \ReflectionProperty( NativePackageUpdater::class, 'pending_install' ) )->getValue( $updater );
-			$archive_store = ( new \ReflectionProperty( NativePackageUpdater::class, 'archive_store' ) )->getValue( $updater );
-			$descriptor    = IdentityDescriptor::create(
+			$attempt    = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+			$descriptor = IdentityDescriptor::create(
 				array(
 					'artifact_filename'          => 'package.zip',
 					'artifact_identity'          => 'asset:1',
@@ -226,8 +225,11 @@ final class NativeTempBackupDisarmTest extends TestCase {
 					'version'                    => '2.0.0',
 				)
 			);
-			$identity      = $archive_store->stat_identity( $zip_path, $descriptor, (int) filesize( $zip_path ) );
+			$identity   = \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::stat_identity( $zip_path, $descriptor, (int) filesize( $zip_path ) );
 			self::assertIsArray( $identity );
+			$custody_stat = \RAN\WPReleaseUpdater\V1\Archive\FileCustody::identity( $zip_path );
+			self::assertIsArray( $custody_stat );
+			$artifact    = new TemporaryArtifact( $zip_path, (string) hash_file( 'sha256', $zip_path ), $custody_stat );
 			$proof       = \RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage::ready(
 				array(
 					'archive_root'           => 'target-slug',
@@ -249,9 +251,9 @@ final class NativeTempBackupDisarmTest extends TestCase {
 			$valid_token = $db->acquire();
 			self::assertIsString( $valid_token );
 			( new \ReflectionProperty( NativePackageUpdater::class, 'descriptor' ) )->setValue( $updater, $descriptor );
-			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_token' ) )->setValue( $updater, $valid_token );
-			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_owned' ) )->setValue( $updater, true );
-			$pending->begin( $zip_path, $dir, $identity, $proof->to_array(), false );
+			$attempt->lock_token = $valid_token;
+			$attempt->lock_owned = true;
+			$attempt->begin( $artifact, $zip_path, $identity, $proof->to_array(), false );
 			if ( ! defined( 'FS_METHOD' ) ) {
 				define( 'FS_METHOD', 'direct' );
 			}
@@ -260,23 +262,26 @@ final class NativeTempBackupDisarmTest extends TestCase {
 			self::assertInstanceOf( \WP_Error::class, $foreign );
 			self::assertSame( 'ran_wp_release_updater_unverified_pre_unzip_result', $foreign->get_error_code() );
 
-			// Re-arm pending state (clear_pending removed the archive and dir on foreign refusal) to exercise the CHECKCONS rejection path.
+			// Re-arm attempt state (clear_pending removed the archive on foreign refusal) to exercise the CHECKCONS rejection path.
 			if ( ! is_dir( $dir ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Recreate fixture directory cleared by foreign-$pre refusal.
 				mkdir( $dir, 0700, true );
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Rewrite polyglot ZIP fixture for second filter_pre_unzip_file assertion.
 			file_put_contents( $zip_path, $local . $central . $eocd );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match OwnedArchiveStore read-only mode so CHECKCONS check is reached.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match read-only mode so CHECKCONS check is reached.
 			chmod( $zip_path, 0400 );
 			clearstatcache( true, $zip_path );
-			$identity2 = $archive_store->stat_identity( $zip_path, $descriptor, (int) filesize( $zip_path ) );
+			$identity2 = \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::stat_identity( $zip_path, $descriptor, (int) filesize( $zip_path ) );
 			self::assertIsArray( $identity2 );
+			$custody_stat2 = \RAN\WPReleaseUpdater\V1\Archive\FileCustody::identity( $zip_path );
+			self::assertIsArray( $custody_stat2 );
+			$artifact2    = new TemporaryArtifact( $zip_path, (string) hash_file( 'sha256', $zip_path ), $custody_stat2 );
 			$valid_token2 = $db->acquire();
 			self::assertIsString( $valid_token2 );
-			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_token' ) )->setValue( $updater, $valid_token2 );
-			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_owned' ) )->setValue( $updater, true );
-			$pending->begin( $zip_path, $dir, $identity2, $proof->to_array(), false );
+			$attempt->lock_token = $valid_token2;
+			$attempt->lock_owned = true;
+			$attempt->begin( $artifact2, $zip_path, $identity2, $proof->to_array(), false );
 
 			$res = $updater->filter_pre_unzip_file( null, $zip_path, '/tmp/dest', array(), 0.0 );
 			self::assertInstanceOf( \WP_Error::class, $res );
@@ -305,12 +310,12 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$fake_db = ( new \ReflectionProperty( $db_lock, 'wpdb' ) )->getValue( $db_lock );
 		$token   = '1000.' . str_repeat( '2', 27 );
 		$fake_db->seed_option( 'auto_updater.lock', $token );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'lock_token' ) )->setValue( $updater, $token );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'lock_owned' ) )->setValue( $updater, true );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'temp_backup_upgrader' ) )->setValue( $updater, $upgrader );
-		$pending = ( new \ReflectionProperty( NativePackageUpdater::class, 'pending_install' ) )->getValue( $updater );
-		( new \ReflectionProperty( $pending, 'active' ) )->setValue( $pending, true );
-		( new \ReflectionProperty( $pending, 'staging_verified' ) )->setValue( $pending, true );
+		$attempt                  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+		$attempt->lock_token      = $token;
+		$attempt->lock_owned      = true;
+		$attempt->backup_upgrader = $upgrader;
+		( new \ReflectionProperty( $attempt, 'active' ) )->setValue( $attempt, true );
+		( new \ReflectionProperty( $attempt, 'staging_verified' ) )->setValue( $attempt, true );
 
 		$this->record_moved_backup( $upgrader, $backup );
 		$this->queue_failed_restore( $upgrader, $backup );
@@ -331,11 +336,11 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$updater2  = $this->make_updater( 'plugin' );
 		$upgrader2 = new \Plugin_Upgrader();
 		$this->record_moved_backup( $upgrader2, $backup );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'temp_backup_upgrader' ) )->setValue( $updater2, $upgrader2 );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'pending_temp_backup' ) )->setValue( $updater2, $backup );
-		$pending2 = ( new \ReflectionProperty( NativePackageUpdater::class, 'pending_install' ) )->getValue( $updater2 );
-		( new \ReflectionProperty( $pending2, 'active' ) )->setValue( $pending2, true );
-		( new \ReflectionProperty( $pending2, 'staging_verified' ) )->setValue( $pending2, true );
+		$attempt2                      = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater2 );
+		$attempt2->backup_upgrader     = $upgrader2;
+		$attempt2->pending_temp_backup = $backup;
+		( new \ReflectionProperty( $attempt2, 'active' ) )->setValue( $attempt2, true );
+		( new \ReflectionProperty( $attempt2, 'staging_verified' ) )->setValue( $attempt2, true );
 
 		$updater2->recover_aborted_temp_backup();
 		self::assertSame( array( $backup ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
@@ -362,14 +367,14 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$lock_a = ( new \ReflectionProperty( NativePackageUpdater::class, 'updater_lock' ) )->getValue( $updater_a );
 		$token  = $lock_a->acquire_multi_run();
 		self::assertIsString( $token );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'lock_token' ) )->setValue( $updater_a, $token );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'lock_owned' ) )->setValue( $updater_a, true );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'lock_multi_run' ) )->setValue( $updater_a, true );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'temp_backup_upgrader' ) )->setValue( $updater_a, $upgrader );
-		$pending_a = ( new \ReflectionProperty( NativePackageUpdater::class, 'pending_install' ) )->getValue( $updater_a );
-		( new \ReflectionProperty( $pending_a, 'active' ) )->setValue( $pending_a, true );
-		( new \ReflectionProperty( $pending_a, 'staging_verified' ) )->setValue( $pending_a, true );
-		( new \ReflectionProperty( $pending_a, 'multi_run' ) )->setValue( $pending_a, true );
+		$attempt_a                  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater_a );
+		$attempt_a->lock_token      = $token;
+		$attempt_a->lock_owned      = true;
+		$attempt_a->lock_multi_run  = true;
+		$attempt_a->backup_upgrader = $upgrader;
+		( new \ReflectionProperty( $attempt_a, 'active' ) )->setValue( $attempt_a, true );
+		( new \ReflectionProperty( $attempt_a, 'staging_verified' ) )->setValue( $attempt_a, true );
+		( new \ReflectionProperty( $attempt_a, 'multi_run' ) )->setValue( $attempt_a, true );
 
 		$this->record_moved_backup( $upgrader, $backup_a );
 		$this->queue_failed_restore( $upgrader, $backup_a );
@@ -413,12 +418,12 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$upgrader1 = new \Plugin_Upgrader();
 		$this->record_moved_backup( $upgrader1, $backup_alpha );
 		$this->record_moved_backup( $upgrader1, $backup_beta );
-		$updater_beta1 = $this->make_updater( 'plugin', null, 'beta-plugin' );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'temp_backup_upgrader' ) )->setValue( $updater_beta1, $upgrader1 );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'pending_temp_backup' ) )->setValue( $updater_beta1, $backup_beta );
-		$pending1 = ( new \ReflectionProperty( NativePackageUpdater::class, 'pending_install' ) )->getValue( $updater_beta1 );
-		( new \ReflectionProperty( $pending1, 'active' ) )->setValue( $pending1, true );
-		( new \ReflectionProperty( $pending1, 'staging_verified' ) )->setValue( $pending1, true );
+		$updater_beta1                 = $this->make_updater( 'plugin', null, 'beta-plugin' );
+		$attempt1                      = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater_beta1 );
+		$attempt1->backup_upgrader     = $upgrader1;
+		$attempt1->pending_temp_backup = $backup_beta;
+		( new \ReflectionProperty( $attempt1, 'active' ) )->setValue( $attempt1, true );
+		( new \ReflectionProperty( $attempt1, 'staging_verified' ) )->setValue( $attempt1, true );
 
 		$updater_beta1->recover_aborted_temp_backup();
 		self::assertSame( array( $backup_beta ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
@@ -432,12 +437,12 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$this->record_moved_backup( $upgrader2, $backup_alpha );
 		$this->queue_failed_restore( $upgrader2, $backup_alpha );
 		$this->record_moved_backup( $upgrader2, $backup_beta );
-		$updater_beta2 = $this->make_updater( 'plugin', null, 'beta-plugin' );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'temp_backup_upgrader' ) )->setValue( $updater_beta2, $upgrader2 );
-		( new \ReflectionProperty( NativePackageUpdater::class, 'pending_temp_backup' ) )->setValue( $updater_beta2, $backup_beta );
-		$pending2 = ( new \ReflectionProperty( NativePackageUpdater::class, 'pending_install' ) )->getValue( $updater_beta2 );
-		( new \ReflectionProperty( $pending2, 'active' ) )->setValue( $pending2, true );
-		( new \ReflectionProperty( $pending2, 'staging_verified' ) )->setValue( $pending2, true );
+		$updater_beta2                 = $this->make_updater( 'plugin', null, 'beta-plugin' );
+		$attempt2                      = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater_beta2 );
+		$attempt2->backup_upgrader     = $upgrader2;
+		$attempt2->pending_temp_backup = $backup_beta;
+		( new \ReflectionProperty( $attempt2, 'active' ) )->setValue( $attempt2, true );
+		( new \ReflectionProperty( $attempt2, 'staging_verified' ) )->setValue( $attempt2, true );
 		add_action( 'shutdown', array( $updater_beta2, 'recover_aborted_temp_backup' ), 9, 0 );
 
 		do_action( 'shutdown' );

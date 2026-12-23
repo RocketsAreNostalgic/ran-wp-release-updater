@@ -1726,7 +1726,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 'repository_identity_changed', $refresh_report['reason'] );
 			self::assertSame( 'repository_identity_changed', $refresh_report['candidate_validation_code'] );
 			self::assertFalse( $refresh_report['offered'] );
-			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'] );
+			self::assertSame( 'repository_identity_changed', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( 'plugin', 'package/package.php' )['failure_code'] ?? null );
 			self::assertArrayHasKey( 'package/package.php', get_site_transient( 'update_plugins' )->response );
 			$refresh_events = $GLOBALS['ran_wp_release_updater_test_observations'];
 			self::assertCount( 2, $refresh_events );
@@ -1932,7 +1932,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$owned_archive = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
 			self::assertIsString( $owned_archive );
 			self::assertSame( array( 1, 2, 1 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			self::assertFileDoesNotExist( $adapter->acquired_paths[0] );
+			// Zero-copy custody transfers the provider's 0600 temp file directly without duplicating it on disk.
+			self::assertSame( $adapter->acquired_paths[0], $owned_archive );
 			self::assertFileExists( $owned_archive );
 			$updater->refresh();
 			self::assertFileDoesNotExist( $owned_archive );
@@ -2593,22 +2594,21 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		public function test_theme_error_bridge_admission_excludes_automatic_and_nonstock_upgraders_or_skins(): void {
 			list( $updater ) = $this->subject();
 			( new \ReflectionProperty( $updater, 'target_type' ) )->setValue( $updater, 'theme' );
-			( new \ReflectionProperty( $updater, 'native_owner' ) )->setValue( $updater, 'owner' );
-			$admit = new \ReflectionMethod( $updater, 'admit_theme_error_bridge' );
-			$held  = new \ReflectionProperty( $updater, 'theme_error_upgrader' );
-			$extra = array( 'action' => 'update' );
+			$attempt               = ( new \ReflectionProperty( $updater, 'attempt' ) )->getValue( $updater );
+			$attempt->native_owner = 'owner';
+			$extra                 = array( 'action' => 'update' );
 
 			$GLOBALS['ran_wp_release_updater_test_doing_action'] = 'wp_maybe_auto_update';
-			$admit->invoke( $updater, new \Theme_Upgrader(), $extra );
-			self::assertNull( $held->getValue( $updater ) );
+			$attempt->admit_theme_error_bridge( new \Theme_Upgrader(), $extra, 'theme' );
+			self::assertNull( $attempt->theme_upgrader );
 			$GLOBALS['ran_wp_release_updater_test_doing_action'] = null;
 
-			$admit->invoke( $updater, new class() extends \Theme_Upgrader {}, $extra );
-			self::assertNull( $held->getValue( $updater ) );
+			$attempt->admit_theme_error_bridge( new class() extends \Theme_Upgrader {}, $extra, 'theme' );
+			self::assertNull( $attempt->theme_upgrader );
 			$nonstock_skin       = new \Theme_Upgrader();
 			$nonstock_skin->skin = new class() extends \Theme_Upgrader_Skin {};
-			$admit->invoke( $updater, $nonstock_skin, $extra );
-			self::assertNull( $held->getValue( $updater ) );
+			$attempt->admit_theme_error_bridge( $nonstock_skin, $extra, 'theme' );
+			self::assertNull( $attempt->theme_upgrader );
 		}
 		public function test_rediscovered_same_release_cannot_replace_an_admitted_receipt_authority(): void {
 			list( $updater, $adapter, , $descriptor ) = $this->subject();
@@ -2618,9 +2618,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$facts['commit_identity']    = 'commit:changed';
 			$adapter->inspect_descriptor = IdentityDescriptor::create( $facts );
 			$this->offer( $updater );
-			$pending = ( new \ReflectionProperty( $updater, 'pending_install' ) )->getValue( $updater );
-			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\PendingInstallState::class, $pending );
-			self::assertTrue( $pending->staging_verified() );
+			$attempt = ( new \ReflectionProperty( $updater, 'attempt' ) )->getValue( $updater );
+			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, $attempt );
+			self::assertTrue( $attempt->staging_verified() );
 			$updater->finalize_pending_install();
 			self::assertContains( 'outcome_uncertain', $updater->diagnostics() );
 			self::assertNotContains( 'update_completed', $updater->diagnostics() );
@@ -2656,21 +2656,22 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertCount( 1, $opened, 'Fresh acquisition scans once and reuses its proof for the owned copy.' );
 		}
 		public function test_owned_bytes_changed_during_the_persistent_fence_cannot_mint_receipt(): void {
-			list( $updater, , $database ) = $this->subject();
-			$offer                        = $this->offer( $updater );
-			$before                       = glob( sys_get_temp_dir() . '/ran-wp-release-updater-*', GLOB_ONLYDIR );
 			$changed                      = null;
+			$validator                    = new PackageIdentityValidator(
+				static function ( string $path ) use ( &$changed ): void {
+					$changed = $path;
+				}
+			);
+			list( $updater, , $database ) = $this->subject( 'manual', null, 'stable', false, null, false, $validator );
+			$offer                        = $this->offer( $updater );
 			$database->mutate_on_read(
 				WordPressUpdaterLock::OPTION_NAME,
 				1,
-				static function () use ( $before, &$changed ): void {
-					$now     = glob( sys_get_temp_dir() . '/ran-wp-release-updater-*', GLOB_ONLYDIR );
-					$created = array_values( array_diff( false === $now ? array() : $now, false === $before ? array() : $before ) );
-					self::assertCount( 1, $created );
-					$changed = $created[0] . '/package.zip';
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- The owner changes real fixture permissions before replacing bytes to exercise the post-fence custody guard.
+				static function () use ( &$changed ): void {
+					self::assertIsString( $changed );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- The owner changes real fixture permissions before replacing bytes to exercise the post-fence custody guard.
 					self::assertTrue( chmod( $changed, 0600 ) );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Replace exact owned fixture bytes after its earlier identity observation; no WordPress abstraction preserves this race.
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Replace exact owned fixture bytes after its earlier identity observation; no WordPress abstraction preserves this race.
 					self::assertSame( 7, file_put_contents( $changed, 'changed' ) );
 				}
 			);
@@ -2678,7 +2679,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertInstanceOf( \WP_Error::class, $result );
 			self::assertContains( 'acquisition_identity_invalid', $updater->diagnostics() );
 			self::assertIsString( $changed );
-			self::assertFileDoesNotExist( $changed );
+			// Zero-copy TemporaryArtifact::discard() intentionally leaves a tampered/foreign entry untouched and reports cleanup_failed.
+			$this->paths[] = $changed;
 			self::assertSame( array(), $database->rows() );
 		}
 		public function test_new_pending_install_without_staging_cannot_reuse_the_old_marker(): void {
@@ -2757,7 +2759,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$updater->finalize_pending_install();
 			self::assertSame( array( array( 'begin', 'plugin', 'package/package.php' ), array( 'owner', 'plugin', 'package/package.php', 'verified_success' ) ), $events );
 			self::assertFileDoesNotExist( $prepared['archive'] );
-			self::assertDirectoryDoesNotExist( dirname( $prepared['archive'] ) );
 		}
 
 		public function test_native_completion_failure_never_reports_success(): void {
@@ -2804,14 +2805,20 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				native_mutation_complete: static function ( string $owner, string $type, string $identity, string $outcome ) use ( &$outcomes ): void {
 					$outcomes[] = array( $owner, $type, $identity, $outcome ); }
 			);
-			$prepared        = $this->prepare_install( $updater );
+			$prepared        = $this->prepare_install( $updater, unlink_archive: false );
 			$directory       = dirname( $prepared['archive'] );
-			$this->paths[]   = $directory;
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- A foreign leftover in the owned fixture directory prevents verified cleanup.
-			file_put_contents( $directory . '/leftover', 'fixture' );
-			$updater->finalize_pending_install();
-			self::assertSame( array( array( 'owner', 'plugin', 'package/package.php', 'uncertain' ) ), $outcomes );
-			self::assertNotContains( 'update_completed', $updater->diagnostics() );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove write bit on temp parent dir so TemporaryArtifact::discard() fails deterministically.
+			chmod( $directory, 0500 );
+			try {
+				$updater->finalize_pending_install();
+				self::assertSame( array( array( 'owner', 'plugin', 'package/package.php', 'uncertain' ) ), $outcomes );
+				self::assertNotContains( 'update_completed', $updater->diagnostics() );
+			} finally {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable mode before teardown.
+				@chmod( $directory, 0700 );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove fixture archive.
+				@unlink( $prepared['archive'] );
+			}
 		}
 
 		public function test_unavailable_guard_rejects_preexisting_offer_before_provider_io(): void {
@@ -3326,20 +3333,20 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertNull( $guarded->filter_refresh_target( null, 'plugin', 'package/package.php' ) );
 			self::assertSame( 0, $guarded_adapter->list_calls );
 
-			// Every busy predicate (exact_install, native_beginning, native_owner, pending_install) must refuse cleanly.
+			// Every busy predicate (exact, native_beginning, native_owner, active) must refuse cleanly.
 			$before_status = $updater->status();
+			$attempt       = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
 			$busy_states   = array(
-				'exact_install'    => ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class ) )->newInstanceWithoutConstructor(),
+				'exact'            => ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class ) )->newInstanceWithoutConstructor(),
 				'native_beginning' => true,
 				'native_owner'     => 'owner',
 			);
 			foreach ( $busy_states as $property_name => $busy_value ) {
-				$property = new \ReflectionProperty( NativePackageUpdater::class, $property_name );
-				$property->setValue( $updater, $busy_value );
+				$attempt->$property_name = $busy_value;
 				try {
 					$busy = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 				} finally {
-					$property->setValue( $updater, 'native_beginning' === $property_name ? false : null );
+					$attempt->$property_name = 'native_beginning' === $property_name ? false : null;
 				}
 				self::assertIsArray( $busy, $property_name );
 				self::assertSame( 'failed', $busy['status'], $property_name );
@@ -3752,7 +3759,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				self::assertIsArray( $report );
 				self::assertFalse( $report['offered'], $case );
 				self::assertSame( $case, $report['reason'], $case );
-				self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'], $case );
+				if ( in_array( $case, array( 'candidate_inspection_failed', 'rate_limited' ), true ) ) {
+					$expected_failure = 'candidate_inspection_failed' === $case ? 'operation_failed' : $case;
+					self::assertSame( $expected_failure, \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( 'plugin', 'package/package.php' )['failure_code'] ?? null, $case );
+				} else {
+					self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'], $case );
+				}
 				self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_deleted_transients'], $case );
 				self::assertSame( $existing, $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->response['package/package.php'], $case );
 				if ( 'rate_limited' === $case ) {
@@ -3842,7 +3854,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 'rate_limited', $transient_fail['reason'] );
 			self::assertSame( 'rate_limited', $transient_fail['candidate_validation_code'] );
 			self::assertFalse( $transient_fail['offered'] );
-			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'] );
+			self::assertSame( 'rate_limited', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( 'plugin', 'package/package.php' )['failure_code'] ?? null );
 			self::assertArrayHasKey( 'package/package.php', get_site_transient( 'update_plugins' )->response );
 
 			// 4. Cached offer still valid & newer -> refreshed as update_available.
@@ -3916,7 +3928,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 'failed', $mismatched['status'] );
 			self::assertSame( 'candidate_descriptor_mismatch', $mismatched['reason'] );
 			self::assertFalse( $mismatched['offered'] );
-			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'] );
+			$mismatch_outcome = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( 'plugin', 'package/package.php' );
+			self::assertSame( 'search_exhausted', $mismatch_outcome['failure_code'] ?? null );
+			self::assertSame( 'candidate_descriptor_mismatch', $mismatch_outcome['candidate_validation_code'] ?? null );
 			$after_mismatch = get_site_transient( 'update_plugins' );
 			self::assertInstanceOf( \stdClass::class, $after_mismatch );
 			self::assertArrayHasKey( 'package/package.php', $after_mismatch->response );
@@ -3929,7 +3943,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 'failed', $generic_failure['status'] );
 			self::assertSame( 'candidate_inspection_failed', $generic_failure['reason'] );
 			self::assertFalse( $generic_failure['offered'] );
-			self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_set_transients'] );
+			self::assertSame( 'operation_failed', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( 'plugin', 'package/package.php' )['failure_code'] ?? null );
 			$after_generic = get_site_transient( 'update_plugins' );
 			self::assertInstanceOf( \stdClass::class, $after_generic );
 			self::assertArrayHasKey( 'package/package.php', $after_generic->response );
@@ -4952,21 +4966,21 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( $before_stat['size'], $after_stat['size'] );
 			self::assertSame( $before_stat['mtime'], $after_stat['mtime'] );
 
-			// Align pending archive_identity with the post-tamper stat (including ctime) to prove digest verification rejects same-stat byte tampering.
-			$pending = ( new \ReflectionProperty( $updater, 'pending_install' ) )->getValue( $updater );
-			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\PendingInstallState::class, $pending );
-			$store         = new \RAN\WPReleaseUpdater\V1\WordPress\OwnedArchiveStore();
-			$matching_stat = $store->stat_identity( $owned, $descriptor );
+			// Align attempt archive_identity with the post-tamper stat (including ctime) to prove digest verification rejects same-stat byte tampering.
+			$attempt = ( new \ReflectionProperty( $updater, 'attempt' ) )->getValue( $updater );
+			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, $attempt );
+			$matching_stat = \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::stat_identity( $owned, $descriptor );
 			self::assertIsArray( $matching_stat );
-			self::assertTrue( $store->same_stat_identity( $owned, $descriptor, $matching_stat ) );
-			self::assertFalse( $store->verify_digest_and_stat( $owned, $descriptor, $matching_stat ) );
-			( new \ReflectionProperty( $pending, 'archive_identity' ) )->setValue( $pending, $matching_stat );
+			self::assertTrue( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::same_stat_identity( $owned, $descriptor, $matching_stat ) );
+			( new \ReflectionProperty( $attempt, 'archive_identity' ) )->setValue( $attempt, $matching_stat );
+			self::assertFalse( $attempt->verify_archive_for_extraction( $owned, $descriptor ) );
 
 			$result = $updater->filter_pre_unzip_file( null, $owned, '/tmp', array(), 0.0 );
 			self::assertInstanceOf( \WP_Error::class, $result );
 			self::assertSame( 'ran_wp_release_updater_archive_changed_before_extraction', $result->get_error_code() );
 			self::assertContains( 'archive_changed_before_extraction', $updater->diagnostics() );
-			self::assertFileDoesNotExist( $owned );
+			// Zero-copy TemporaryArtifact::discard() intentionally leaves tampered entries untouched and reports cleanup_failed.
+			$this->paths[] = $owned;
 			self::assertSame( array(), $database->rows() );
 		}
 
@@ -4999,7 +5013,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertInstanceOf( \WP_Error::class, $result );
 			self::assertSame( 'ran_wp_release_updater_runtime_liveness_lost', $result->get_error_code() );
 			self::assertSame( array( array( 'owner-lost-fence', 'plugin', 'package/package.php', 'uncertain' ) ), $completions );
-			self::assertNull( ( new \ReflectionProperty( NativePackageUpdater::class, 'native_owner' ) )->getValue( $updater ) );
+			self::assertNull( ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater )->native_owner );
 			self::assertFileDoesNotExist( $owned_archive );
 		}
 
@@ -5020,12 +5034,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertInstanceOf( \WP_Error::class, $second );
 			self::assertSame( 'ran_wp_release_updater_runtime_liveness_lost', $second->get_error_code() );
 			self::assertSame( array(), $completions );
-			self::assertSame( 'owner-in-flight', ( new \ReflectionProperty( NativePackageUpdater::class, 'native_owner' ) )->getValue( $updater ) );
+			self::assertSame( 'owner-in-flight', ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater )->native_owner );
 			self::assertCount( 0, $database->rows() );
 
 			$updater->finalize_pending_install();
 			self::assertSame( array( array( 'owner-in-flight', 'plugin', 'package/package.php', 'verified_success' ) ), $completions );
-			self::assertNull( ( new \ReflectionProperty( NativePackageUpdater::class, 'native_owner' ) )->getValue( $updater ) );
+			self::assertNull( ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater )->native_owner );
 			self::assertCount( 0, $database->rows() );
 		}
 
@@ -5855,9 +5869,10 @@ PHP;
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock::class, $lock_obj );
 			$lock_token = $lock_obj->acquire();
 			self::assertIsString( $lock_token );
-			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_token' ) )->setValue( $updater2, $lock_token );
-			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_owned' ) )->setValue( $updater2, true );
-			$both_lock_names = array_keys( $database_both->rows() );
+			$attempt2             = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater2 );
+			$attempt2->lock_token = $lock_token;
+			$attempt2->lock_owned = true;
+			$both_lock_names      = array_keys( $database_both->rows() );
 			self::assertCount( 1, $both_lock_names );
 			$database_both->fail_next_write( $both_lock_names[0] );
 
@@ -5884,8 +5899,9 @@ PHP;
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock::class, $lock_obj_ok );
 			$ok_token = $lock_obj_ok->acquire();
 			self::assertIsString( $ok_token );
-			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_token' ) )->setValue( $updater3, $ok_token );
-			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_owned' ) )->setValue( $updater3, true );
+			$attempt3             = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater3 );
+			$attempt3->lock_token = $ok_token;
+			$attempt3->lock_owned = true;
 			self::assertCount( 1, $database_ok->rows() );
 
 			$updater3->finalize_pending_install();
@@ -7365,10 +7381,12 @@ PHP;
 
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
 				$owned_archive = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
-				self::assertIsString( $owned_archive, 'Good acquisition must not masquerade as acquisition_failed when discard() fails.' );
+				self::assertIsString( $owned_archive, 'Good acquisition transfers TemporaryArtifact custody without copying.' );
 				self::assertFileExists( $owned_archive );
 				self::assertNull( $updater->status()['failure_code'] );
 				self::assertSame( array(), $updater->diagnostics() );
+				// With zero-copy custody, discard() runs at finalization (where locked_dir triggers cleanup_failed while still releasing the lock).
+				$updater->finalize_pending_install();
 				self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
 				$cleanup_event = $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1];
 				self::assertSame( 'cleanup', $cleanup_event['stage'] );
@@ -7376,7 +7394,6 @@ PHP;
 				self::assertSame( 'cleanup_failed', $cleanup_event['reason'] );
 				self::assertNull( $cleanup_event['detail'] );
 				self::assert_value_excludes_string( $cleanup_event, $locked_dir );
-				$updater->finalize_pending_install();
 				self::assertSame( array(), $database->rows() );
 
 				// Case 1b (M2): verify_selected_archive() keeps a valid offer authorized while emitting cleanup_failed when temp discard() fails.
@@ -7391,7 +7408,7 @@ PHP;
 				self::assertSame( 'cleanup', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['stage'] );
 				self::assertSame( 'cleanup_failed', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['failure_code'] );
 
-				// Case 1c (M1): Exact installs preserve verified outcome when acquisition temp discard() fails while still emitting cleanup_failed.
+				// Case 1c (M1): Exact installs preserve verified outcome when artifact cleanup succeeds on clear_pending().
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit before exact-install artifact allocation.
 				chmod( $locked_dir, 0700 );
 				$exact = ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class ) )->newInstanceWithoutConstructor();
@@ -7399,22 +7416,23 @@ PHP;
 				$exact->descriptor      = $descriptor;
 				$exact->ready_to_commit = true;
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
-				$acquire_failure = ( new \ReflectionMethod( NativePackageUpdater::class, 'acquire_owned_archive' ) )->invokeArgs( $updater, array( $descriptor, &$exact->archive, $exact ) );
+				$acquire_failure = ( new \ReflectionMethod( NativePackageUpdater::class, 'acquire_validated_archive' ) )->invokeArgs( $updater, array( $descriptor, &$exact->archive, $exact ) );
 				self::assertNull( $acquire_failure );
 				self::assertIsArray( $exact->archive );
 				$owned_exact_path = $exact->archive['path'];
 				self::assertFalse( $exact->artifact_cleanup_failed );
-				self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
-				self::assertSame( 'cleanup', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['stage'] );
-				self::assertSame( 'cleanup_failed', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['failure_code'] );
+				// Restore writable bit so clear_pending()'s discard_artifact succeeds while testing prior artifact_cleanup_failed flag.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit for exact artifact cleanup check.
+				chmod( $locked_dir, 0700 );
 				$exact->artifact_cleanup_failed = true;
-				( new \ReflectionProperty( NativePackageUpdater::class, 'exact_install' ) )->setValue( $updater, $exact );
-				( new \ReflectionProperty( NativePackageUpdater::class, 'native_outcome' ) )->setValue( $updater, 'verified_success' );
-				( new \ReflectionProperty( NativePackageUpdater::class, 'finalizing' ) )->setValue( $updater, true );
+				$attempt_exact                  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+				$attempt_exact->exact           = $exact;
+				$attempt_exact->native_outcome  = 'verified_success';
+				$attempt_exact->finalizing      = true;
 				( new \ReflectionMethod( NativePackageUpdater::class, 'clear_pending' ) )->invoke( $updater );
-				( new \ReflectionProperty( NativePackageUpdater::class, 'exact_install' ) )->setValue( $updater, null );
-				( new \ReflectionProperty( NativePackageUpdater::class, 'finalizing' ) )->setValue( $updater, false );
-				$exact_report = ( new \ReflectionMethod( NativePackageUpdater::class, 'exact_report' ) )->invoke( $updater, 'update_completed', $exact );
+				$attempt_exact->exact      = null;
+				$attempt_exact->finalizing = false;
+				$exact_report              = ( new \ReflectionMethod( NativePackageUpdater::class, 'exact_report' ) )->invoke( $updater, 'update_completed', $exact );
 				self::assertSame( 'installed', $exact_report['status'] );
 				self::assertSame( 'update_completed', $exact_report['code'] );
 				self::assertSame( 'completed', $exact_report['finalization']['commit'] ?? null );
@@ -7465,13 +7483,13 @@ PHP;
 		}
 
 		public function test_archive_cleanup_and_lease_release_failures_emit_screened_cleanup_observations(): void {
-			// Case 1: Owned archive directory rmdir failure completes cleanup, releases the lock, emits cleanup_failed, and propagates throwing listeners.
+			// Case 1: Archive unlink failure (read-only parent dir) completes cleanup, releases the lock, emits cleanup_failed, and propagates throwing listeners.
 			list( $dir_updater, , $dir_db ) = $this->subject();
-			$prepared                       = $this->prepare_install( $dir_updater );
-			$archive_dir                    = dirname( $prepared['archive'] );
-			$stray_file                     = $archive_dir . DIRECTORY_SEPARATOR . 'stray-leftover.tmp';
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Plant a stray file in the private directory so rmdir() fails deterministically.
-			file_put_contents( $stray_file, 'block-rmdir' );
+			$prepared                       = $this->prepare_install( $dir_updater, unlink_archive: false );
+			$archive_path                   = $prepared['archive'];
+			$archive_dir                    = dirname( $archive_path );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove write bit on temp parent dir so TemporaryArtifact::discard() fails deterministically.
+			chmod( $archive_dir, 0500 );
 			try {
 				$GLOBALS['ran_wp_release_updater_test_operation_failures']       = array();
 				$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] = true;
@@ -7495,10 +7513,10 @@ PHP;
 				self::assertSame( array(), $dir_db->rows() );
 			} finally {
 				$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] = false;
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove stray fixture file.
-				@unlink( $stray_file );
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove fixture directory.
-				@rmdir( $archive_dir );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable mode before teardown.
+				@chmod( $archive_dir, 0700 );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove fixture archive.
+				@unlink( $archive_path );
 			}
 
 			// Liveness-lost pre-download refusal preserves an incoming WP_Error unchanged when fail-closed.
@@ -7506,10 +7524,11 @@ PHP;
 				list( $liveness_updater ) = $this->subject(
 					operation_guard: static fn (): bool => 'guard_false' !== $mode
 				);
+				$liveness_attempt         = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $liveness_updater );
 				if ( 'native_beginning' === $mode ) {
-					( new \ReflectionProperty( NativePackageUpdater::class, 'native_beginning' ) )->setValue( $liveness_updater, true );
+					$liveness_attempt->native_beginning = true;
 				} elseif ( 'native_owner' === $mode ) {
-					( new \ReflectionProperty( NativePackageUpdater::class, 'native_owner' ) )->setValue( $liveness_updater, 'owner-1' );
+					$liveness_attempt->native_owner = 'owner-1';
 				}
 				$incoming = new \WP_Error( 'earlier_filter_error', 'Earlier filter refused.' );
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
@@ -7600,7 +7619,7 @@ PHP;
 
 			// Item 3 begins in the same bulk run: Item 2 must settle/fail closed and release its bulk slot so Item 3 proceeds without binding_fence_lost.
 			$dispatch_options( $third_extra );
-			self::assertDirectoryDoesNotExist( $second_dir );
+			self::assertFileDoesNotExist( $second_archive );
 			$second_outcome = $this->retained_outcome( $second_updater );
 			self::assertSame( 'uncertain', $second_outcome['outcome'] );
 			self::assertSame( 'release_updater', $second_outcome['source'] );
@@ -7725,6 +7744,82 @@ PHP;
 			}
 			self::assertFileDoesNotExist( $archive );
 			self::assertSame( array(), $database->rows() );
+		}
+
+		public function test_confirmation_changed_refusal_records_runtime_package_identity_invalid_diagnostic_and_outcome(): void {
+			list( $updater, , $database ) = $this->subject();
+			$offer                        = $this->offer( $updater );
+			$extra                        = array(
+				'action' => 'update',
+				'type'   => 'plugin',
+				'plugin' => 'package/package.php',
+			);
+			$archive                      = $updater->filter_pre_download( false, $offer['package'], null, $extra );
+			self::assertIsString( $archive );
+			$fail_pending = new \ReflectionMethod( NativePackageUpdater::class, 'fail_pending' );
+			$result       = $fail_pending->invoke( $updater, 'confirmation_changed', true );
+			self::assertInstanceOf( \WP_Error::class, $result );
+			self::assertSame( 'ran_wp_release_updater_confirmation_changed', $result->get_error_code() );
+			self::assertSame( 'runtime_package_identity_invalid', $updater->status()['last_native_outcome']['outcome'] ?? null );
+			self::assertContains( 'runtime_package_identity_invalid', $updater->diagnostics() );
+			self::assertNotContains( 'outcome_uncertain', $updater->diagnostics() );
+			self::assertSame( array(), $database->rows() );
+		}
+
+		public function test_rejected_refresh_with_absent_transient_and_no_etag_persists_last_check_summary(): void {
+			$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+			$projection = new \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection( 'package/package.php', 'https://updates.example.test/owner/package' );
+			$projection->stage_check_outcome(
+				'plugin',
+				array(
+					'status'                    => 'rejected',
+					'reason'                    => 'candidate_rejected',
+					'installed_version'         => '1.0.0',
+					'offered_version'           => null,
+					'candidate_validation_code' => 'candidate_inspection_failed',
+				),
+				'candidate_rejected'
+			);
+			self::assertTrue( $projection->evict_target_offer( '1.0.0', 'plugin' ) );
+			$persisted = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( 'plugin', 'package/package.php' );
+			self::assertIsArray( $persisted );
+			self::assertSame( 'candidate_inspection_failed', $persisted['candidate_validation_code'] );
+			self::assertNull( $persisted['failure_code'] );
+
+			// Failed write with a stale prior entry must report false rather than mistaking the old summary for the new rejection.
+			$projection->stage_check_outcome(
+				'plugin',
+				array(
+					'status'                    => 'rejected',
+					'reason'                    => 'candidate_rejected',
+					'installed_version'         => '1.0.0',
+					'offered_version'           => null,
+					'candidate_validation_code' => 'candidate_admission_rejected',
+				),
+				'candidate_rejected'
+			);
+			$GLOBALS['ran_wp_release_updater_test_set_transient_mode'] = 'fail';
+			try {
+				self::assertFalse( $projection->evict_target_offer( '1.0.0', 'plugin' ) );
+			} finally {
+				$GLOBALS['ran_wp_release_updater_test_set_transient_mode'] = 'write';
+			}
+
+			// Routine up-to-date check (candidate_not_newer) with no transient must not fabricate an empty update transient.
+			$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+			$projection->stage_check_outcome(
+				'plugin',
+				array(
+					'status'                    => 'succeeded',
+					'reason'                    => 'no_newer_candidate',
+					'installed_version'         => '1.0.0',
+					'offered_version'           => null,
+					'candidate_validation_code' => 'candidate_not_newer',
+				),
+				'no_newer_candidate'
+			);
+			self::assertTrue( $projection->evict_target_offer( '1.0.0', 'plugin' ) );
+			self::assertArrayNotHasKey( 'update_plugins', $GLOBALS['ran_wp_release_updater_test_site_transients'] );
 		}
 
 		private static function assert_value_excludes_string( mixed $value, string $needle ): void {
@@ -7880,13 +7975,15 @@ PHP;
 			return $offer;
 		}
 		/** @return array{archive:string,stage:string,destination:string} */
-		private function prepare_install( NativePackageUpdater $updater, ?string $package = null, string $reported_route = 'registered' ): array {
+		private function prepare_install( NativePackageUpdater $updater, ?string $package = null, string $reported_route = 'registered', bool $unlink_archive = true ): array {
 			$package     ??= $this->offer( $updater )['package'];
 			$owned_archive = $updater->filter_pre_download( false, $package, null, $this->extra() );
 			self::assertIsString( $owned_archive );
 			self::assertNull( $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate Core consuming the acquired archive; it may already be absent after extraction. Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
-			@unlink( $owned_archive );
+			if ( $unlink_archive ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate Core consuming the acquired archive; it may already be absent after extraction. Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
+				@unlink( $owned_archive );
+			}
 			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
 			$staged_package = $this->staged();
 			self::assertSame( $staged_package, $updater->filter_source_selection( $staged_package, '/tmp', null, $this->extra() ) );
@@ -8106,6 +8203,38 @@ PHP;
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Encode/decode the existing opaque operation-token format for contract and malformed-token tests. Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
 			return 'ran-wp-release-updater:v1:' . rtrim( strtr( base64_encode( json_encode( $value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES ) ), '+/', '-_' ), '=' );
 		}
+		public function test_refresh_download_binding_accepts_deferred_commit_identity_upgrade_and_rejects_other_drift(): void {
+			list( $updater, $adapter, , $full ) = $this->subject();
+			$deferred_facts                     = $full->to_array();
+			unset( $deferred_facts['fingerprint'] );
+			$deferred_facts['commit_identity']                          = null;
+			$deferred_facts['assurance_facts']['exact_commit_identity'] = false;
+			$deferred                    = IdentityDescriptor::create( $deferred_facts );
+			$adapter->inspect_descriptor = $deferred;
+
+			$offer = $this->offer( $updater );
+			self::assertSame( '2.0.0', $offer['version'] );
+
+			// Install-time fresh inspection upgrades commit_identity null -> 40-hex while keeping every other fact identical.
+			$adapter->inspect_descriptor = $full;
+			$archive                     = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $archive );
+			self::assertSame( array( 1, 2, 1 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
+			$updater->refresh();
+			self::assertFileDoesNotExist( $archive );
+
+			// Any additional field change alongside the commit upgrade still fails closed as release_changed.
+			$adapter->inspect_descriptor = $deferred;
+			$offer_two                   = $this->offer( $updater );
+			$drifted_facts               = $full->to_array();
+			unset( $drifted_facts['fingerprint'] );
+			$drifted_facts['artifact_identity'] = 'asset:999';
+			$adapter->inspect_descriptor        = IdentityDescriptor::create( $drifted_facts );
+			$rejected                           = $updater->filter_pre_download( false, $offer_two['package'], null, $this->extra() );
+			self::assertInstanceOf( \WP_Error::class, $rejected );
+			self::assertContains( 'release_changed', $updater->diagnostics() );
+		}
+
 		private function uri(): string {
 			return 'https://updates.example.test/owner/package';
 		}

@@ -269,7 +269,7 @@ add_filter(
 
 ### Site Health, Plugins Check link, and WP-CLI
 
-- **Site Health:** Registers one direct status test (`ran_wp_release_updater_status`) under **Tools → Site Health** (including scheduled `DOING_CRON` checks) reporting runtime conflicts, inactive or rejected targets (such as a missing `repository_id`), and the code from each package's last failed check. An install failure shows here only until a verified install completes or the next check runs; use `ran_wp_release_updater_operation_failed_v1` to keep a record of those.
+- **Site Health:** Registers one direct status test (`ran_wp_release_updater_status`) under **Tools → Site Health** (including scheduled `DOING_CRON` checks) reporting runtime conflicts, inactive or rejected targets (such as a missing `repository_id`), and the code from each package's last failed check. Because that summary lives on WordPress's update transient, an install or check failure clears when a verified install completes, the next check runs, or WordPress or another plugin clears the update transient; use `ran_wp_release_updater_operation_failed_v1` to keep a lasting record.
 - **Plugins row link:** Adds a capability- and nonce-checked **Check for updates** link in the Plugins list table row meta (pass `show_check_link: false` to `plugin()` to hide it).
 - **WP-CLI:** When `WP_CLI` is active, registers `wp ran-release-updater status` (zero overhead on web requests) to print the elected runtime copy and enrolled target status table.
 

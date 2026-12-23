@@ -165,7 +165,10 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		$failed                 = $updater->filter_refresh_target( null, 'plugin', self::IDENTITY );
 		self::assertIsArray( $failed );
 		self::assertSame( 'failed', $failed['status'] );
-		self::assertArrayNotHasKey( 'update_plugins', $GLOBALS['ran_wp_release_updater_test_site_transients'] );
+		$cond_prop = NativeOfferProjection::CONDITIONAL_PROPERTY;
+		$stored    = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] ?? null;
+		self::assertFalse( is_object( $stored ) && isset( $stored->{$cond_prop} ) );
+		self::assertSame( array(), is_object( $stored ) && is_array( $stored->response ?? null ) ? $stored->response : array() );
 
 		// Malformed ETag is rejected cleanly even on a settled 200 OK.
 		$adapter->inspect_outcomes = array();
@@ -173,7 +176,6 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		$ok                        = $updater->filter_refresh_target( null, 'plugin', self::IDENTITY );
 		self::assertIsArray( $ok );
 		self::assertTrue( $ok['offered'] );
-		$cond_prop = NativeOfferProjection::CONDITIONAL_PROPERTY;
 		self::assertFalse( isset( $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{$cond_prop} ) );
 	}
 

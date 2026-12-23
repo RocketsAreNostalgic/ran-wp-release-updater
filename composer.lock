@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "3f98cdcf2c0ae38152768c4188eef6d6",
+    "content-hash": "75e26c376a6ef8012df43a5bfc4c3e41",
     "packages": [],
     "packages-dev": [
         {
@@ -1372,19 +1372,20 @@
         },
         {
             "name": "rocketsarenostalgic/updater-support",
-            "version": "v1.0.0-beta.19",
+            "version": "v1.0.0-beta.20",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "9ea546d6f8120f563a5387ab9fb371fb741e941f"
+                "reference": "b451d14f5b72d37aea3c98003eeed5c3b36567ba"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/9ea546d6f8120f563a5387ab9fb371fb741e941f",
-                "reference": "9ea546d6f8120f563a5387ab9fb371fb741e941f",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/b451d14f5b72d37aea3c98003eeed5c3b36567ba",
+                "reference": "b451d14f5b72d37aea3c98003eeed5c3b36567ba",
                 "shasum": ""
             },
             "require": {
+                "ext-hash": "*",
                 "php": "^8.2"
             },
             "require-dev": {
@@ -1394,6 +1395,11 @@
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^11.5",
                 "rocketsarenostalgic/coding-standards": "^2.0"
+            },
+            "suggest": {
+                "ext-intl": "Lets ArchiveSafety::collision_key() handle non-ASCII paths that need Unicode normalization, such as combining accents.",
+                "ext-mbstring": "Needed by ArchiveSafety::collision_key() for non-ASCII paths.",
+                "ext-zip": "Required by ZipArchiveInspector to open, scan, and stream local ZIP archives."
             },
             "type": "library",
             "autoload": {
@@ -1493,7 +1499,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-21T13:54:19+00:00"
+            "time": "2026-12-23T19:04:02+00:00"
         },
         {
             "name": "sebastian/cli-parser",

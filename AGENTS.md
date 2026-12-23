@@ -51,12 +51,14 @@ operation tokens also require exact diagnostic annotations, never severity-zero
 or whole-file rules. The existing coverage guards reject broad/case-variant
 suppressions, unrelated local rule exclusions, weakened severity and checker arguments,
 and exercise real diagnostics immediately outside retained annotations.
-The generated `src/Dependency/ArchiveSafety.php` and `src/Dependency/RepositoryRelativePath.php` stay PHPCS-excluded; they, `src/Dependency/FailureText.php`,
+The generated `src/Dependency/ArchiveSafety.php`, `src/Dependency/RepositoryRelativePath.php`, and `src/Dependency/WordPressUpdaterLock.php` stay PHPCS-excluded; they, `src/Dependency/FailureText.php`,
 `src/Dependency/HttpTransferPolicy.php`, `src/Dependency/TargetWorkingCopy.php`, `src/Dependency/PackageDirectory.php`,
 `src/Dependency/InvalidRepositoryPathException.php`,
 `src/Dependency/RegularFileStat.php`, `src/Dependency/WordPressHeaders.php`,
-`src/Dependency/RuntimeVersion.php` and `src/Dependency/PluginFileIdentifier.php` are namespace-only parity checked
-against the locked upstream package. All 50 shipped PHP files (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and 47 files under `src/`, including those generated
+`src/Dependency/RuntimeVersion.php`, `src/Dependency/PluginFileIdentifier.php`,
+`src/Dependency/WordPressDirectFilesystem.php`, `src/Dependency/WordPressUpdaterLockException.php`,
+and `src/Dependency/ZipArchiveInspector.php` are namespace-only parity checked
+against the locked upstream package. All 54 shipped PHP files (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and 51 files under `src/`, including those generated
 copies) remain directly analysed at PHPStan level 8.
 Analysis defaults to the repository root, including new root/nested PHP and the
 generated helper. Root-relative tests/scripts, dependencies and disposable state
@@ -92,8 +94,8 @@ Across all tests, owned tests/helpers and provider methods use
 snake_case; update DataProvider references with their declarations. PHPUnit
 `setUp`/`tearDown` overrides keep exact declaration-local exceptions. Preserve
 foreign APIs, Reflection targets, wire keys and embedded fixture bytes.
-See `QUALITY_ACCEPTANCE.md` for exceptions, evidence and pending release/adoption
-gates. Do not infer release or dependency-adoption authority from naming acceptance.
+See `QUALITY_ACCEPTANCE.md` for maintained scope, required gates, and reviewed
+exception boundaries. Do not infer release or dependency-adoption authority from naming acceptance.
 
 Keep release-updater identity and product constraints local: the
 `RAN\WPReleaseUpdater\V1` namespace, WordPress 6.5 floor, PHP `^8.2` range,
