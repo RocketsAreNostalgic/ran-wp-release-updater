@@ -355,7 +355,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			array( 'bootstrap.php', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound', '$unrelated_new_global = true;' ),
 			array( 'src/Provider/GitHub/GitHubReleaseSource.php', 'WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'throw new \\RuntimeException( $unreviewed_message );' ),
 			array( 'src/WordPress/NativeOfferProjection.php', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode', 'json_encode( array() );' ),
-			array( 'src/Runtime/RequestProtocolValidator.php', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', 'parse_url( "https://example.test/" );' ),
+			array( 'src/Provider/ReleaseCustodyService.php', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', 'parse_url( "https://example.test/" );' ),
 			array( 'src/WordPress/WordPressUpdaterLock.php', 'WordPress.DB.PreparedSQL.NotPrepared', '$wpdb->query( $unprepared_sql );' ),
 			array( 'src/WordPress/NativeOfferProjection.php', 'WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode', 'base64_encode( "unrelated" );' ),
 			array( 'src/Runtime/RequestBroker.php', 'WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents', 'file_get_contents( "/tmp/unrelated" );' ),
