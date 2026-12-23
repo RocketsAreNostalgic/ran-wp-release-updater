@@ -92,6 +92,8 @@ final class NativePackageUpdater {
 	private ?\WP_Error $theme_error_outgoing        = null;
 	private ?\WP_Error $preserved_incoming_error    = null;
 	private ?IdentityDescriptor $attempt_descriptor = null;
+	/** @var \WeakReference<\Throwable>|null */
+	private static ?\WeakReference $fallback_observer_error = null;
 	/** @var array{outcome:string,source:string,wordpress_code:string|null}|null */
 	private ?array $attempt_outcome                = null;
 	private ?ExactInstallInvocation $exact_install = null;
@@ -438,7 +440,7 @@ final class NativePackageUpdater {
 		try {
 			$code = $this->install_exact_release( $exact, $release_identity, $tag, $expected_version, true === $older_intended, $confirmed );
 		} catch ( \Throwable $error ) {
-			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+			if ( self::is_observer_error( $error ) ) {
 				$unwinding_observer = true;
 				throw $error;
 			}
@@ -686,7 +688,7 @@ final class NativePackageUpdater {
 			if ( null !== $owned ) {
 				$this->archive_store->remove( $owned['path'], $owned['directory'] );
 			}
-			$this->clear_pending( true, true, RequestProtocolValidator::is_observer_error( $error ) );
+			$this->clear_pending( true, true, self::is_observer_error( $error ) );
 			throw $error;
 		}
 		if ( null !== $failure || null === $owned ) {
@@ -890,7 +892,7 @@ final class NativePackageUpdater {
 				try {
 					$outgoing = $this->failure( 'unverified_install_result', true, null !== $wordpress_code ? 'core_install_error' : 'unverified_install_result', $wordpress_code, wordpress_code: $wordpress_code );
 				} catch ( \Throwable $error ) {
-					$this->clear_pending( true, true, RequestProtocolValidator::is_observer_error( $error ) );
+					$this->clear_pending( true, true, self::is_observer_error( $error ) );
 					throw $error;
 				}
 				$upgrader = $this->theme_error_upgrader;
@@ -2339,7 +2341,7 @@ final class NativePackageUpdater {
 			);
 			$inspected = true;
 		} catch ( \Throwable $error ) {
-			if ( RequestProtocolValidator::is_observer_error( $error ) ) {
+			if ( self::is_observer_error( $error ) ) {
 				if ( null !== $artifact ) {
 					self::discard_artifact( $artifact );
 				}
@@ -2957,7 +2959,7 @@ final class NativePackageUpdater {
 		try {
 			return $this->failure( $code, true, $reason, $detail, $stage, $fault );
 		} catch ( \Throwable $error ) {
-			$unwinding_observer = RequestProtocolValidator::is_observer_error( $error );
+			$unwinding_observer = self::is_observer_error( $error );
 			throw $error;
 		} finally {
 			$this->clear_pending( true, $force || $unwinding_observer, $unwinding_observer );
@@ -3041,7 +3043,7 @@ final class NativePackageUpdater {
 				)
 			);
 		} catch ( \Throwable $error ) {
-			RequestProtocolValidator::mark_observer_error( $error );
+			self::mark_observer_error( $error );
 			throw $error;
 		}
 	}
@@ -3054,9 +3056,24 @@ final class NativePackageUpdater {
 		try {
 			do_action( 'ran_wp_release_updater_check_' . $stage . '_v1', $payload );
 		} catch ( \Throwable $error ) {
-			RequestProtocolValidator::mark_observer_error( $error );
+			self::mark_observer_error( $error );
 			throw $error;
 		}
+	}
+
+	private static function mark_observer_error( \Throwable $error ): void {
+		if ( class_exists( RequestProtocolValidator::class ) && in_array( 'mark_observer_error', get_class_methods( RequestProtocolValidator::class ), true ) ) {
+			RequestProtocolValidator::mark_observer_error( $error );
+			return;
+		}
+		self::$fallback_observer_error = \WeakReference::create( $error );
+	}
+
+	private static function is_observer_error( \Throwable $error ): bool {
+		if ( class_exists( RequestProtocolValidator::class, false ) && in_array( 'is_observer_error', get_class_methods( RequestProtocolValidator::class ), true ) ) {
+			return RequestProtocolValidator::is_observer_error( $error );
+		}
+		return null !== self::$fallback_observer_error && self::$fallback_observer_error->get() === $error;
 	}
 
 	private function runtime_version(): string {
