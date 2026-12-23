@@ -14,7 +14,7 @@ It's in beta. Use a tagged version, and test a full update of your own plugin or
 
 - **Updates from any HTTPS release host.** Use GitHub Releases, or publish a JSON file that lists your releases. For a host with its own API, you write one function that lists your releases and one that describes a single release. The updater does the downloading and the checks, and WordPress installs it.
 - **Shows updates in the usual places:** **Plugins**, **Themes**, and **Dashboard → Updates**, with a **Check for updates** row link, a Site Health status check, and a `wp ran-release-updater status` WP-CLI command.
-- **Populates View details automatically:** Opening **View version details** shows your formatted release notes (safe Markdown subset with no remote images) and a link to the full release page with zero extra setup, plus a `ran_wp_release_updater_package_details_v1` filter when you want custom tabs or icons.
+- **Populates View details for plugins automatically:** When a plugin update is available, **View version … details** in the update notice shows your formatted release notes (safe Markdown subset with no remote images) and a link to the release page with zero extra setup, plus a `ran_wp_release_updater_package_details_v1` filter when you want custom tabs or icons.
 - **Checks each release before and after install:** right repository, safe ZIP, matching version and headers, and a verified installed package.
 - **Coexists across plugins.** When several plugins bundle different versions, the newest copy that suits the site's PHP and WordPress handles them all. See [Security when plugins share a copy](docs/architecture.md#security-when-plugins-share-a-copy).
 - **Supports private repositories** and reading releases without installing them.
@@ -26,7 +26,20 @@ It's in beta. Use a tagged version, and test a full update of your own plugin or
 - WordPress's `direct` filesystem method
 - Composer 2 to build your ZIP; sites installing it don't need Composer
 
-Require a tagged beta once published to Packagist (until then, add this GitHub repository in your `composer.json` `repositories` list):
+Add this GitHub repository to your `composer.json` `repositories` list:
+
+```json
+{
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater"
+        }
+    ]
+}
+```
+
+Then require a tagged beta:
 
 ```sh
 composer require rocketsarenostalgic/wp-release-updater:^1.0@beta
@@ -96,8 +109,8 @@ For any host, [Integrating the release updater](docs/integration.md) covers the 
 
 ## When to choose this library vs. Plugin Update Checker
 
-- **Choose `rocketsarenostalgic/wp-release-updater`** when you want strict fail-closed archive and identity verification (pinned permanent `repository_id`, SHA-256 digest checks, ZIP safety/symlink/case-collision validation, header continuity, `auto_updater.lock` coordination, safe coexistence across plugins bundling different versions, and host-manager controls).
-- **Choose `YahnisElsts/plugin-update-checker`** when you want broad out-of-the-box adapters for older or self-hosted setups or WordPress.org-style `readme.txt` metadata parsing without enforcing strict immutable-release, `Update URI`, or `direct`-filesystem boundaries.
+- **Choose `rocketsarenostalgic/wp-release-updater`** when you want strict fail-closed package and identity checks (pinned `repository_id`, SHA-256 and ZIP safety verification, header continuity, safe coexistence across plugins bundling different versions, and host-manager controls).
+- **Choose `YahnisElsts/plugin-update-checker`** when you want ready-made GitHub, GitLab, and Bitbucket support, or its simpler JSON file and `readme.txt` parsing, and don't need these checks.
 
 ## Before you rely on it
 

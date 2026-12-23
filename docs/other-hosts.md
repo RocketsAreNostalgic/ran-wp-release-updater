@@ -95,7 +95,7 @@ Each object in `releases` uses these fields:
 | `commit_identity` | No | Optional commit ID string, or `null`. |
 | `draft` | No | Boolean. Defaults to `false`; `true` skips the release. |
 | `notes` | No | Optional Markdown release notes (max 16 KiB rendered through the safe subset; no `<img>`). |
-| `changelog_html` | No | Optional pre-rendered changelog HTML (max 16 KiB, sanitized through the strict no-`<img>` allowlist: `h2`, `h3`, `h4`, `p`, `ul`, `ol`, `li`, `code`, `pre`, `strong`, `em`, `blockquote`, `br`, `hr`, `https://` `a[href]`). When non-empty, takes precedence over `notes`. |
+| `changelog_html` | No | Optional pre-rendered changelog HTML (max 16 KiB, sanitized through the strict no-`<img>` allowlist: `h2`, `h3`, `h4`, `p`, `ul`, `ol`, `li`, `code`, `pre`, `strong`, `em`, `blockquote`, `br`, `https://` `a[href]`). When non-empty, takes precedence over `notes`. |
 
 To get a default, leave the field out. Don't set it to `null`: a release with `null` for `prerelease`, `details_url`, or `draft` is skipped, and one with `null` for `asset_id` is listed but can't be installed.
 
@@ -383,6 +383,9 @@ A failure can also use `package_incompatible` or `invalid_release`. With `packag
 | `artifact_size`, `artifact_sha256` | Optional positive `int` (<= `maximum_artifact_bytes`) and 64-char lowercase hex, or `null`. |
 | `download` | Required array, [below](#download-and-redirects). |
 | `assurance_facts` | Optional array, below. |
+| `release_notes` | Optional Markdown release notes string for the **View version … details** modal (max 16 KiB rendered through the safe subset; no `<img>`). Never blocks discovery or install if invalid or oversized. |
+| `changelog_html` | Optional pre-rendered changelog HTML string (max 16 KiB, sanitized through the strict no-`<img>` allowlist). Takes precedence over `release_notes` when non-empty. |
+| `published_at` | Optional ISO-8601 timestamp string used to populate `last_updated` in the details modal. |
 
 ### `assurance_facts`
 

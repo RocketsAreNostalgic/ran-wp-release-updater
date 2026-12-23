@@ -232,11 +232,11 @@ To check that it worked, open the release on GitHub and confirm that one `exampl
 
 ### Default View details modal
 
-When an administrator clicks **View version details** for a registered plugin (`plugins_api`), the updater populates the modal with plugin headers, `last_updated`, optional `icons`/`banners`, and a formatted `sections['changelog']` with zero external dependencies:
+When an update is available for a registered plugin, clicking **View version … details** in the update notice (`plugins_api`) populates the modal with plugin headers, `last_updated`, optional `icons`/`banners`, and a formatted `sections['changelog']` with zero external dependencies (plugins only):
 
 - **Supported Markdown subset:** `##`, `###`, and `####` headings, `-` and `*` bullet lists, paragraphs, inline `` `code` ``, `**bold**`, and `https://` links (`[text](https://...)` with `rel="noopener noreferrer"`).
 - **Unsupported syntax and raw HTML:** Escaped as literal plain text.
-- **Size limit and truncation:** Release notes (and `releases.json` `changelog_html`) are capped at **16,384 bytes (16 KiB)**. Longer notes truncate cleanly on a UTF-8 boundary with an ellipsis (`…`) and a **View full release notes** link when `release_url` is a valid `https://` URL.
+- **Size limit and truncation:** Release notes (and `releases.json` `changelog_html`) are capped at **16,384 bytes (16 KiB)** and truncate cleanly on a UTF-8 boundary with an ellipsis (`…`). When a valid `https://` release link is present, Markdown notes always include a **View full release notes** link; `changelog_html` appends it only when truncated. Because `details_url` defaults to your `Update URI` when omitted, set `details_url` to a real release page if you want that link to point there.
 - **Remote images blocked by default:** `<img>` tags in remote release notes and `releases.json` `changelog_html` are always stripped before any filter runs so viewing details never triggers unconsented requests to third-party servers.
 - **Never blocks updates:** Malformed, HTML-laden, or oversized release notes never fail discovery, admission, or installation.
 
@@ -261,13 +261,13 @@ add_filter(
 ```
 
 - **Arguments and timing:** Runs inside WordPress's `plugins_api` (`plugin_information`) request with `( object $details, array $context )`. `$context` is read-only and contains `package_type`, `package_file`, `slug`, `version`, `release_url`, and `raw_notes`. Always guard on `$context['package_file']` so coexisting plugins bundling this library don't alter each other's modals.
-- **Post-filter sanitization:** Every string in `$details->sections` is re-sanitized through `wp_kses()` with the allowlist `h2`, `h3`, `h4`, `p`, `ul`, `ol`, `li`, `code`, `pre`, `strong`, `em`, `blockquote`, `br`, `hr`, `a[href,rel,target]` (`https://` links only), plus `img[src,alt]` from callback sections.
+- **Post-filter sanitization:** Every string in `$details->sections` is re-sanitized through `wp_kses()` with the allowlist `h2`, `h3`, `h4`, `p`, `ul`, `ol`, `li`, `code`, `pre`, `strong`, `em`, `blockquote`, `br`, `a[href]` (`https://` links only, with `rel="noopener noreferrer"` enforced and other attributes stripped), plus `img[src,alt]` from callback sections.
 - **Images, icons, banners, and homepage:** Callback `<img>` `src` values and `icons`/`banners` accept `https://` URLs or URLs on the site's own host and port (`plugins_url()` / `content_url()`, including `http://` on local development sites). Use `plugins_url()` for local icons and banners. Base64 `data:` images don't work because WordPress's `wp_kses()` strips them, and `homepage` stays `https://` only. Note that a callback which runs `$context['raw_notes']` through its own Markdown parser will also render any `https://` images present in those notes, causing the admin's browser to contact the servers hosting them.
 - **Immutable fields:** After the filter runs, the updater always restores `slug`, `version`, `download_link`, and `external = true`.
 
 ### Site Health, Plugins Check link, and WP-CLI
 
-- **Site Health:** Registers one direct status test (`ran_wp_release_updater_status`) under **Tools → Site Health** reporting runtime conflicts, inactive or rejected targets (such as a missing `repository_id`), and recent check/update failure codes.
+- **Site Health:** Registers one direct status test (`ran_wp_release_updater_status`) under **Tools → Site Health** reporting runtime conflicts, inactive or rejected targets (such as a missing `repository_id`), and the code from each package's last failed check. An install failure shows here only until the next check; use `ran_wp_release_updater_operation_failed_v1` to keep a record of those.
 - **Plugins row link:** Adds a capability- and nonce-checked **Check for updates** link in the Plugins list table row meta (pass `show_check_link: false` to `plugin()` to hide it).
 - **WP-CLI:** When `WP_CLI` is active, registers `wp ran-release-updater status` (zero overhead on web requests) to print the elected runtime copy and enrolled target status table.
 
