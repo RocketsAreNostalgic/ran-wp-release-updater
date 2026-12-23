@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Tests\WordPress;
 
 use PHPUnit\Framework\TestCase;
-use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 use RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal;
@@ -20,80 +19,226 @@ final class PackageDetailsModalAndChromeTest extends TestCase {
 	public function test_markdown_subset_escapes_html_and_remote_images_and_truncates_safely(): void {
 		$markdown = "## Release 2.0\n\n- Fixed `cache` bug with **safe** output\n* Link: [Docs](https://docs.example.com/v2)\n- Image attempt: ![pic](https://tracker.example.com/pixel.png)\n- Raw HTML: <img src=\"https://evil.example/x.png\" onerror=\"alert(1)\"><script>alert(1)</script>";
 		$html     = PackageDetailsModal::render_markdown_subset( $markdown, 'https://github.com/acme/plugin/releases/tag/v2.0.0' );
-		$clean    = PackageDetailsModal::sanitize_html( $html, false );
 
-		self::assertStringContainsString( '<h2>Release 2.0</h2>', $clean );
-		self::assertStringContainsString( '<li>Fixed <code>cache</code> bug with <strong>safe</strong> output</li>', $clean );
-		self::assertStringContainsString( '<a href="https://docs.example.com/v2" rel="noopener noreferrer">Docs</a>', $clean );
-		self::assertStringNotContainsString( '<img', $clean );
-		self::assertStringNotContainsString( '<script', $clean );
-		self::assertStringContainsString( '&lt;script&gt;', $clean );
-		self::assertStringContainsString( 'View full release notes', $clean );
+		self::assertStringContainsString( '<h2>Release 2.0</h2>', $html );
+		self::assertStringContainsString( '<li>Fixed <code>cache</code> bug with <strong>safe</strong> output</li>', $html );
+		self::assertStringContainsString( '<a href="https://docs.example.com/v2" rel="noopener noreferrer">Docs</a>', $html );
+		self::assertStringNotContainsString( '<img', $html );
+		self::assertStringNotContainsString( '<script', $html );
+		self::assertStringContainsString( '&lt;script&gt;', $html );
+		self::assertStringContainsString( 'View full release notes', $html );
 
-		// Oversized UTF-8 notes truncate cleanly without splitting multibyte chars (both directly and through build()).
+		// Oversized UTF-8 notes truncate cleanly without splitting multibyte chars.
 		$huge      = str_repeat( "Café release note entry.\n", 900 );
 		$truncated = PackageDetailsModal::render_markdown_subset( $huge, 'https://github.com/acme/plugin/releases/tag/v2.0.0' );
 		self::assertSame( 1, preg_match( '//u', $truncated ) );
 		self::assertStringContainsString( '&hellip;', $truncated );
 		self::assertStringContainsString( 'View full release notes', $truncated );
 
-		$built = PackageDetailsModal::build(
-			$this->make_descriptor(),
-			'plugin',
-			'acme-plugin/acme-plugin.php',
-			'tok',
-			array( 'Name' => 'Acme Plugin' ),
-			null,
-			array(
-				'notes'       => $huge,
-				'release_url' => 'https://github.com/acme/plugin/releases/tag/v2.0.0',
-			)
-		);
-		self::assertStringContainsString( '&hellip;', $built->sections['changelog'] );
-		self::assertStringContainsString( 'View full release notes', $built->sections['changelog'] );
+		// Without wp_kses() loaded (bare non-WP runtime), sanitize_html() fails closed to escaped plain text.
+		$bare = PackageDetailsModal::sanitize_html( '<h2>Heading</h2><p><a href="https://docs.example.com">Docs</a></p><img src="https://evil.example/x.png" /><script>alert(1)</script>', true );
+		self::assertStringNotContainsString( '<', $bare );
+		self::assertStringNotContainsString( '>', $bare );
+		self::assertStringContainsString( 'Heading', $bare );
+		self::assertStringContainsString( 'Docs', $bare );
+		self::assertSame( '', PackageDetailsModal::sanitize_html( '   <img src="https://evil.example/x.png" />  ', false ) );
 	}
 
-	public function test_manifest_html_takes_precedence_and_strips_remote_images_and_scripts(): void {
-		$descriptor = $this->make_descriptor();
-		$info       = PackageDetailsModal::build(
-			$descriptor,
-			'plugin',
-			'acme-plugin/acme-plugin.php',
-			'ran-wp-release-updater:metadata:v1:token',
-			array(
-				'Name'        => 'Acme Plugin',
-				'Author'      => 'Acme',
-				'Description' => 'Desc <img src="https://evil.example/d.png">',
-				'PluginURI'   => 'https://acme.example',
-				'RequiresWP'  => '6.5',
-				'RequiresPHP' => '8.2',
-			),
-			null,
-			array(
-				'notes'          => '## Should not be used',
-				'changelog_html' => '<h3>Highlights</h3><p>Ready HTML</p><img src="https://tracker.example/beacon.gif" alt="b" /><script>bad()</script><a href="javascript:alert(1)">bad</a>',
-				'published_at'   => '2026-01-15T12:00:00Z',
-				'release_url'    => 'https://releases.example.com/acme/v2.0.0',
-			)
-		);
+	public function test_manifest_html_links_truncation_balancing_and_invalid_dates_under_wp_kses(): void {
+		$script = sys_get_temp_dir() . '/ran-modal-kses-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+require $argv[1] . '/tests/bootstrap.php';
 
-		self::assertSame( '2026-01-15T12:00:00Z', $info->last_updated );
-		self::assertStringContainsString( '<h3>Highlights</h3>', $info->sections['changelog'] );
-		self::assertStringContainsString( 'Ready HTML', $info->sections['changelog'] );
-		self::assertStringNotContainsString( 'Should not be used', $info->sections['changelog'] );
-		self::assertStringNotContainsString( '<img', $info->sections['changelog'] );
-		self::assertStringNotContainsString( '<img', $info->sections['description'] );
-		self::assertStringNotContainsString( '<script', $info->sections['changelog'] );
-		self::assertStringNotContainsString( 'javascript:', $info->sections['changelog'] );
+function wp_kses( string $string, array $allowed_html, array $allowed_protocols = array() ): string {
+	unset( $allowed_protocols );
+	$string = (string) preg_replace( '#<(script|style)\b[^>]*>.*?</\1>#is', '', $string );
+	return (string) preg_replace_callback(
+		'#<(/?)([a-z][a-z0-9]*)\b([^>]*)>#i',
+		static function ( array $m ) use ( $allowed_html ): string {
+			$tag = strtolower( $m[2] );
+			if ( ! isset( $allowed_html[ $tag ] ) ) {
+				return '';
+			}
+			if ( '/' === $m[1] ) {
+				return in_array( $tag, array( 'br', 'hr', 'img' ), true ) ? '' : '</' . $tag . '>';
+			}
+			$kept = '';
+			foreach ( array_keys( $allowed_html[ $tag ] ) as $attr ) {
+				if ( 1 === preg_match( '/\b' . preg_quote( $attr, '/' ) . '\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $m[3], $am ) ) {
+					$val = '' !== $am[1] ? $am[1] : ( $am[2] ?? '' );
+					if ( in_array( $attr, array( 'href', 'src' ), true ) && 1 === preg_match( '/\A\s*javascript:/i', $val ) ) {
+						continue;
+					}
+					$kept .= ' ' . $attr . '="' . htmlspecialchars( html_entity_decode( $val, ENT_QUOTES, 'UTF-8' ), ENT_QUOTES, 'UTF-8' ) . '"';
+				}
+			}
+			return '<' . $tag . $kept . '>';
+		},
+		$string
+	);
+}
+function force_balance_tags( string $text ): string {
+	$stack = array();
+	preg_replace_callback(
+		'#<(/?)([a-z][a-z0-9]*)\b[^>]*>#i',
+		static function ( array $m ) use ( &$stack ): string {
+			$tag = strtolower( $m[2] );
+			if ( in_array( $tag, array( 'br', 'hr', 'img' ), true ) ) {
+				return $m[0];
+			}
+			if ( '/' === $m[1] ) {
+				$idx = array_search( $tag, array_reverse( $stack, true ), true );
+				if ( false !== $idx ) {
+					array_splice( $stack, $idx );
+				}
+			} else {
+				$stack[] = $tag;
+			}
+			return $m[0];
+		},
+		$text
+	);
+	foreach ( array_reverse( $stack ) as $open ) {
+		$text .= '</' . $open . '>';
+	}
+	return $text;
+}
 
-		// Verify unclosed, nested, non-HTTPS, and relative links are stripped along with disallowed anchor attributes.
-		$malformed_links = '<p><a href="http://evil.test/">unclosed</p>'
-			. '<a href="https://ok.test/"><a href="http://evil.test/" target="_top">nested</a></a>'
-			. '<a href="mailto:user@example.com">mail'
-			. '<a href="/wp-admin/plugins.php">admin'
-			. '<a href="https://docs.example.com/" target="_top">valid</a>';
-		foreach ( array( false, true ) as $allow_images ) {
-			$clean_links = PackageDetailsModal::sanitize_html( $malformed_links, $allow_images );
+$descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create( [
+	'artifact_filename'          => 'acme-2.0.0.zip',
+	'artifact_identity'          => 'asset-200',
+	'artifact_sha256'            => str_repeat( 'a', 64 ),
+	'artifact_size'              => 2048,
+	'assurance_facts'            => [
+		'exact_artifact_identity'       => true,
+		'exact_commit_identity'         => true,
+		'exact_reacquisition_supported' => true,
+		'exact_release_identity'        => true,
+		'provenance_verified'           => false,
+		'publication_immutable'         => true,
+		'repository_identity_stable'    => true,
+		'trusted_digest_source'         => true,
+	],
+	'canonical_update_uri'       => 'https://github.com/acme/example-plugin',
+	'channel'                    => 'stable',
+	'commit_identity'            => str_repeat( 'b', 40 ),
+	'installed_package_identity' => 'acme-plugin/acme-plugin.php',
+	'prerelease'                 => false,
+	'provider_code'              => 'github',
+	'release_identity'           => 'rel-200',
+	'repository_identity'        => '123456789',
+	'repository_locator'         => 'acme/example-plugin',
+	'tag'                        => 'v2.0.0',
+	'target_type'                => 'plugin',
+	'version'                    => '2.0.0',
+] );
+
+$info = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::build(
+	$descriptor,
+	'plugin',
+	'acme-plugin/acme-plugin.php',
+	'ran-wp-release-updater:metadata:v1:token',
+	[
+		'Name'        => 'Acme Plugin',
+		'Author'      => 'Acme',
+		'Description' => 'Desc <img src="https://evil.example/d.png">',
+		'PluginURI'   => 'https://acme.example',
+		'RequiresWP'  => '6.5',
+		'RequiresPHP' => '8.2',
+	],
+	null,
+	[
+		'notes'          => '## Should not be used',
+		'changelog_html' => '<h3>Highlights</h3><p>Ready HTML</p><img src="https://tracker.example/beacon.gif" alt="b" /><script>bad()</script><a href="javascript:alert(1)">bad</a>',
+		'published_at'   => '2026-01-15T12:00:00Z',
+		'release_url'    => 'https://releases.example.com/acme/v2.0.0',
+	]
+);
+
+$malformed_links = '<p><a href="http://evil.test/">unclosed</p>'
+	. '<a href="https://ok.test/"><a href="http://evil.test/" target="_top">nested</a></a>'
+	. '<a href="mailto:user@example.com">mail'
+	. '<a href="/wp-admin/plugins.php">admin'
+	. '<a href="https://docs.example.com/" target="_top">valid</a>';
+$links_no_img    = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::sanitize_html( $malformed_links, false );
+$links_with_img  = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::sanitize_html( $malformed_links, true );
+
+// Oversized HTML sliced mid-list must close open <ul>/<li> tags cleanly via force_balance_tags().
+$huge_html = '<ul>' . str_repeat( '<li><strong>Change entry</strong> with details.</li>', 500 ) . '</ul>';
+$balanced  = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::build(
+	$descriptor,
+	'plugin',
+	'acme-plugin/acme-plugin.php',
+	'tok',
+	[ 'Name' => 'Acme Plugin' ],
+	null,
+	[
+		'changelog_html' => $huge_html,
+		'release_url'    => 'https://releases.example.com/acme/v2.0.0',
+	]
+);
+
+$huge_md = str_repeat( "Café release note entry.\n", 900 );
+$built_md = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::build(
+	$descriptor,
+	'plugin',
+	'acme-plugin/acme-plugin.php',
+	'tok',
+	[ 'Name' => 'Acme Plugin' ],
+	null,
+	[
+		'notes'       => $huge_md,
+		'release_url' => 'https://github.com/acme/plugin/releases/tag/v2.0.0',
+	]
+);
+
+$bad_date = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::build(
+	$descriptor,
+	'plugin',
+	'acme-plugin/acme-plugin.php',
+	'tok',
+	[ 'Name' => 'Acme Plugin' ],
+	null,
+	[ 'published_at' => 'not-a-valid-date' ]
+);
+
+echo json_encode(
+	[
+		'info'          => $info,
+		'links_no_img'  => $links_no_img,
+		'links_img'     => $links_with_img,
+		'balanced'      => $balanced->sections['changelog'],
+		'built_md'      => $built_md->sections['changelog'],
+		'bad_date_has'  => isset( $bad_date->last_updated ),
+	],
+	JSON_THROW_ON_ERROR
+);
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess fixture.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated wp_kses/force_balance_tags modal proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $out, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
+
+		self::assertSame( '2026-01-15T12:00:00Z', $res['info']['last_updated'] );
+		self::assertStringContainsString( '<h3>Highlights</h3>', $res['info']['sections']['changelog'] );
+		self::assertStringContainsString( 'Ready HTML', $res['info']['sections']['changelog'] );
+		self::assertStringNotContainsString( 'Should not be used', $res['info']['sections']['changelog'] );
+		self::assertStringNotContainsString( '<img', $res['info']['sections']['changelog'] );
+		self::assertStringNotContainsString( '<img', $res['info']['sections']['description'] );
+		self::assertStringNotContainsString( '<script', $res['info']['sections']['changelog'] );
+		self::assertStringNotContainsString( 'javascript:', $res['info']['sections']['changelog'] );
+
+		foreach ( array( $res['links_no_img'], $res['links_img'] ) as $clean_links ) {
 			self::assertStringNotContainsString( 'http://evil.test', $clean_links );
 			self::assertStringNotContainsString( 'mailto:', $clean_links );
 			self::assertStringNotContainsString( '/wp-admin/', $clean_links );
@@ -102,17 +247,12 @@ final class PackageDetailsModalAndChromeTest extends TestCase {
 			self::assertStringContainsString( '<a href="https://docs.example.com/" rel="noopener noreferrer">valid</a>', $clean_links );
 		}
 
-		// Invalid published_at is ignored rather than passed through to WordPress.
-		$bad_date = PackageDetailsModal::build(
-			$descriptor,
-			'plugin',
-			'acme-plugin/acme-plugin.php',
-			'tok',
-			array( 'Name' => 'Acme Plugin' ),
-			null,
-			array( 'published_at' => 'not-a-valid-date' )
-		);
-		self::assertFalse( isset( $bad_date->last_updated ) );
+		// Truncated HTML closes open <ul> before the ellipsis paragraph.
+		self::assertStringContainsString( '</ul><p>&hellip;</p>', $res['balanced'] );
+		self::assertStringContainsString( 'View full release notes', $res['balanced'] );
+		self::assertStringContainsString( '&hellip;', $res['built_md'] );
+		self::assertStringContainsString( 'View full release notes', $res['built_md'] );
+		self::assertFalse( $res['bad_date_has'] );
 	}
 
 	public function test_package_details_filter_image_rules_immutable_locks_and_package_file_guard(): void {
@@ -122,6 +262,31 @@ final class PackageDetailsModalAndChromeTest extends TestCase {
 require $argv[1] . '/tests/bootstrap.php';
 
 $GLOBALS['ran_filters'] = [];
+function wp_kses( string $string, array $allowed_html, array $allowed_protocols = array() ): string {
+	unset( $allowed_protocols );
+	$string = (string) preg_replace( '#<(script|style)\b[^>]*>.*?</\1>#is', '', $string );
+	return (string) preg_replace_callback(
+		'#<(/?)([a-z][a-z0-9]*)\b([^>]*)>#i',
+		static function ( array $m ) use ( $allowed_html ): string {
+			$tag = strtolower( $m[2] );
+			if ( ! isset( $allowed_html[ $tag ] ) ) {
+				return '';
+			}
+			if ( '/' === $m[1] ) {
+				return in_array( $tag, array( 'br', 'hr', 'img' ), true ) ? '' : '</' . $tag . '>';
+			}
+			$kept = '';
+			foreach ( array_keys( $allowed_html[ $tag ] ) as $attr ) {
+				if ( 1 === preg_match( '/\b' . preg_quote( $attr, '/' ) . '\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $m[3], $am ) ) {
+					$val   = '' !== $am[1] ? $am[1] : ( $am[2] ?? '' );
+					$kept .= ' ' . $attr . '="' . htmlspecialchars( html_entity_decode( $val, ENT_QUOTES, 'UTF-8' ), ENT_QUOTES, 'UTF-8' ) . '"';
+				}
+			}
+			return '<' . $tag . $kept . '>';
+		},
+		$string
+	);
+}
 function plugins_url( string $path = '' ): string { return 'http://example.com/wp-content/plugins' . ( '' !== $path ? '/' . ltrim( $path, '/' ) : '' ); }
 function content_url( string $path = '' ): string { return 'http://example.com/wp-content' . ( '' !== $path ? '/' . ltrim( $path, '/' ) : '' ); }
 function apply_filters( string $tag, mixed $value, mixed ...$args ): mixed {
@@ -490,38 +655,5 @@ PHP;
 		self::assertStringContainsString( 'Update available for shown.', $res['notice_html'] );
 		self::assertTrue( $res['cli_registered'] );
 		self::assertNotEmpty( $res['cli_logs'] );
-	}
-
-	private function make_descriptor(): IdentityDescriptor {
-		return IdentityDescriptor::create(
-			array(
-				'artifact_filename'          => 'acme-2.0.0.zip',
-				'artifact_identity'          => 'asset-200',
-				'artifact_sha256'            => str_repeat( 'a', 64 ),
-				'artifact_size'              => 2048,
-				'assurance_facts'            => array(
-					'exact_artifact_identity'       => true,
-					'exact_commit_identity'         => true,
-					'exact_reacquisition_supported' => true,
-					'exact_release_identity'        => true,
-					'provenance_verified'           => false,
-					'publication_immutable'         => true,
-					'repository_identity_stable'    => true,
-					'trusted_digest_source'         => true,
-				),
-				'canonical_update_uri'       => 'https://github.com/acme/example-plugin',
-				'channel'                    => 'stable',
-				'commit_identity'            => str_repeat( 'b', 40 ),
-				'installed_package_identity' => 'acme-plugin/acme-plugin.php',
-				'prerelease'                 => false,
-				'provider_code'              => 'github',
-				'release_identity'           => 'rel-200',
-				'repository_identity'        => '123456789',
-				'repository_locator'         => 'acme/example-plugin',
-				'tag'                        => 'v2.0.0',
-				'target_type'                => 'plugin',
-				'version'                    => '2.0.0',
-			)
-		);
 	}
 }

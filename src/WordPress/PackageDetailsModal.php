@@ -227,16 +227,16 @@ final class PackageDetailsModal {
 		}
 	}
 
-	/** Sanitizes HTML using wp_kses() when loaded plus strict tag/attribute and URL-scheme enforcement. */
+	/** Sanitizes HTML using wp_kses() plus strict anchor/image URL enforcement; fails closed to escaped plain text outside WordPress. */
 	public static function sanitize_html( string $html, bool $allow_images ): string {
-		$allowed = $allow_images ? self::FILTER_ALLOWED_HTML : self::REMOTE_ALLOWED_HTML;
-		if ( function_exists( 'wp_kses' ) ) {
-			$html = $allow_images
-				? wp_kses( $html, $allowed )
-				: wp_kses( $html, $allowed, array( 'https' ) );
-		} else {
-			$html = self::fallback_strip_disallowed( $html, $allowed );
+		if ( ! function_exists( 'wp_kses' ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Fail closed to escaped plain text when WordPress wp_kses() is unavailable.
+			return self::esc_attr( trim( strip_tags( $html ) ) );
 		}
+		$allowed = $allow_images ? self::FILTER_ALLOWED_HTML : self::REMOTE_ALLOWED_HTML;
+		$html    = $allow_images
+			? wp_kses( $html, $allowed )
+			: wp_kses( $html, $allowed, array( 'https' ) );
 		// Enforce https:// individually on every opening <a> tag (including unclosed or nested anchors) and strip non-href attributes.
 		$anchor_stack = array();
 		$kept_depth   = 0;
@@ -412,36 +412,6 @@ final class PackageDetailsModal {
 		return array() === $codes ? $escaped : strtr( $escaped, $codes );
 	}
 
-	/** @param array<string,array<string,bool>> $allowed */
-	private static function fallback_strip_disallowed( string $html, array $allowed ): string {
-		$html = (string) preg_replace( '#<(script|style)\b[^>]*>.*?</\1>#is', '', $html );
-		return (string) preg_replace_callback(
-			'#<(/?)([a-z][a-z0-9]*)\b([^>]*)>#i',
-			static function ( array $m ) use ( $allowed ): string {
-				$closing = '/' === $m[1];
-				$tag     = strtolower( $m[2] );
-				if ( ! isset( $allowed[ $tag ] ) ) {
-					return '';
-				}
-				if ( $closing ) {
-					return in_array( $tag, array( 'br', 'hr', 'img' ), true ) ? '' : '</' . $tag . '>';
-				}
-				if ( array() === $allowed[ $tag ] ) {
-					return '<' . $tag . '>';
-				}
-				$kept = '';
-				foreach ( array_keys( $allowed[ $tag ] ) as $attr ) {
-					$val = self::extract_attr( $m[3], $attr );
-					if ( null !== $val ) {
-						$kept .= ' ' . $attr . '="' . self::esc_attr( $val ) . '"';
-					}
-				}
-				return '<' . $tag . $kept . '>';
-			},
-			$html
-		);
-	}
-
 	private static function extract_attr( string $attrs, string $name ): ?string {
 		if ( 1 === preg_match( '/\b' . preg_quote( $name, '/' ) . '\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>`]+))/i', $attrs, $m ) ) {
 			$raw = '' !== $m[1] ? $m[1] : ( isset( $m[2] ) && '' !== $m[2] ? $m[2] : ( $m[3] ?? '' ) );
@@ -459,6 +429,9 @@ final class PackageDetailsModal {
 		$last_end  = strrpos( $cut, '>' );
 		if ( false !== $last_open && ( false === $last_end || $last_open > $last_end ) ) {
 			$cut = substr( $cut, 0, $last_open );
+		}
+		if ( function_exists( 'force_balance_tags' ) ) {
+			$cut = force_balance_tags( $cut );
 		}
 		$out = $cut . '<p>&hellip;</p>';
 		if ( null !== $release_url ) {
