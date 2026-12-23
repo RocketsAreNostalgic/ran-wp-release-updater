@@ -130,7 +130,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | --- | --- | --- |
 | `policy_blocked` | Target policy is `'disabled'` or `'forced-off'`. | Change policy before updating. |
 | `runtime_liveness_lost` | Runtime or `with_operation_guard()` became inactive, or mutation `begin()` failed. | Re-establish authority and retry in a fresh request. |
-| `binding_fence_lost` | Couldn't acquire, keep, or verify WordPress's `auto_updater.lock`. An earlier `upgrader_pre_download` `WP_Error` comes back unchanged instead. | Wait for the competing update to finish and retry. |
+| `binding_fence_lost` | Couldn't acquire, keep, or verify WordPress's `auto_updater.lock` (including when an active or malformed `core_updater.lock` blocks acquisition). An earlier `upgrader_pre_download` `WP_Error` comes back unchanged instead. | Wait for the competing update to finish and retry. |
 | `target_is_working_copy` | Target folder contains `.git`, `.svn`, `.hg`, or `.bzr`. | Update via version control; release updates refuse working copies. |
 | `runtime_package_identity_invalid` | Installed package path, version, or `Update URI` no longer matches. | Check installed headers and files. |
 | `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` changed. | Refresh release details and have the operator confirm again. |
@@ -138,11 +138,11 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | `unverified_pre_download` | Pre-download check failed (`reason`: `filesystem_unsupported`, `download_token_invalid`, `descriptor_admission_rejected`, `download_version_not_admitted`, `candidate_not_eligible`, `exact_token_unexpected`, `runtime_liveness_lost`). | Refresh updates and retry from a fresh offer. |
 | `unverified_pre_download_result` | Another `upgrader_pre_download` filter returned an unexpected value. | Check conflicting plugins hooking `upgrader_pre_download`. |
 | `unverified_pre_unzip_result` | Another `pre_unzip_file` filter returned an unexpected non-null value for an owned archive. | Check conflicting plugins hooking `pre_unzip_file`. |
-| `acquisition_failed` | Couldn't inspect, download, or copy the ZIP (`reason` may be a transport/HTTP fault or `temp_unwritable`). | Check host connectivity, credentials, and temp directory permissions. |
+| `acquisition_failed` | Couldn't inspect, download, or stage the ZIP (`reason` may be a transport/HTTP fault or `temp_unwritable`). | Check host connectivity, credentials, and temp directory permissions. |
 | `release_changed` | Release metadata or asset changed after it was offered. | Refresh updates to inspect the updated release. |
 | `download_digest_mismatch` | Downloaded bytes didn't match the expected SHA-256 digest. | Retry; if persistent, check the published asset. |
 | `download_size_mismatch` | Downloaded byte count didn't match expected size. | Retry; if persistent, check the release host. |
-| `acquisition_identity_invalid` | Acquired archive failed validation or changed before custody copy. | Check archive validity or retry. |
+| `acquisition_identity_invalid` | Acquired archive failed validation or changed before handoff. | Check archive validity or retry. |
 | `archive_changed_before_extraction` | Verified archive or lock changed before WordPress unzipped it. | Retry; check for concurrent cleanup or disk changes. |
 | `unverified_pre_install` | Pre-install verification failed. | Retry; verify lock and filesystem state. |
 | `staged_package_identity_invalid` | Extracted package folder or headers didn't match the admitted release. | Check the ZIP's folder name and headers. |

@@ -23,6 +23,12 @@ final class WordPressUpdaterLockMultisiteTest extends TestCase {
 		$GLOBALS['ran_wp_release_updater_test_current_network_main_site'] = 1;
 		$GLOBALS['ran_wp_release_updater_test_network_main_sites']        = array( 1 => 1 );
 		$GLOBALS['ran_wp_release_updater_test_cache_events']              = array();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test double declaring cache-only blog switching support.
+		$GLOBALS['wp_object_cache'] = new class() {
+			public function switch_to_blog( int $blog_id ): void {
+				unset( $blog_id );
+			}
+		};
 	}
 
 	public function test_nonstandard_main_site_id_aligns_options_table_and_cache_invalidation(): void {

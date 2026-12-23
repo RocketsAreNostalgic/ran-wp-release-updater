@@ -223,7 +223,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 	use RuntimeException;
 
 	// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Keep the conditional WordPress stub and its test class in the same self-contained fixture.
-	final class GitHubReleaseAdapterTest extends TestCase {
+	final class GitHubReleaseSourceTest extends TestCase {
 
 		// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 		protected function setUp(): void {
@@ -260,7 +260,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				}
 			);
 
-			$adapter = GitHubReleaseSource::create_adapter( target_binding: $this->binding(), credentials: $resolver );
+			$adapter = $this->create_adapter( target_binding: $this->binding(), credentials: $resolver );
 
 			self::assertInstanceOf( ReleaseCustodyAdapter::class, $adapter );
 			self::assertInstanceOf( ReleaseAdapter::class, $adapter );
@@ -309,7 +309,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				'target_type'                => 'plugin',
 				'update_uri'                 => 'https://github.com/owner/repository',
 			);
-			$updater       = GitHubReleaseSource::register_from_configuration(
+			$updater       = $this->register_from_configuration(
 				$configuration,
 				$binding,
 				new GitHubCredentialResolver(
@@ -340,10 +340,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 			$invalid           = $configuration;
 			$invalid['policy'] = 'unsupported';
-			self::assertNull( GitHubReleaseSource::register_from_configuration( $invalid, $binding, null, new class() {}, array() ) );
+			self::assertNull( $this->register_from_configuration( $invalid, $binding, null, new class() {}, array() ) );
 			$facts                  = $binding;
 			$facts['provider_code'] = 'gitlab';
-			self::assertNull( GitHubReleaseSource::register_from_configuration( $configuration, $facts, null, new class() {}, array() ) );
+			self::assertNull( $this->register_from_configuration( $configuration, $facts, null, new class() {}, array() ) );
 			self::assertSame( 0, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
@@ -634,7 +634,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_native_adapter_guard_stops_next_provider_http_step(): void {
 			$available                       = true;
-			$adapter                         = GitHubReleaseSource::create_adapter(
+			$adapter                         = $this->create_adapter(
 				$this->binding(),
 				null,
 				static function () use ( &$available ): bool {
@@ -743,7 +743,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$state                                  = new class() {
 				public bool $revoked = false;
 			};
-			$service                                = GitHubReleaseSource::create_adapter(
+			$service                                = $this->create_adapter(
 				$this->binding(),
 				null,
 				static fn(): bool => true,
@@ -882,7 +882,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					return 'private-token';
 				}
 			);
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding(), $resolver );
+			$adapter                         = $this->create_adapter( $this->binding(), $resolver );
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $this->release( 1, 'v1.0.0' ) ) ),
 			);
@@ -895,7 +895,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$GLOBALS['ran_github_requests'][0][1]['headers']['Authorization']
 			);
 
-			$invalid = GitHubReleaseSource::create_adapter(
+			$invalid = $this->create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver( static fn (): string => 'bad token' )
 			);
@@ -909,7 +909,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_null_credential_result_uses_anonymous_request(): void {
 			$calls                           = 0;
-			$adapter                         = GitHubReleaseSource::create_adapter(
+			$adapter                         = $this->create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): ?string {
@@ -929,7 +929,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_invalid_caller_input_does_not_resolve_credentials_or_call_git_hub(): void {
-			$valid                           = GitHubReleaseSource::create_adapter( $this->binding() );
+			$valid                           = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $valid->inspect( '7' );
 			$facts                           = $descriptor->to_array();
@@ -958,7 +958,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					}
 				)
 			);
-			$adapter                        = GitHubReleaseSource::create_adapter(
+			$adapter                        = $this->create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): string {
@@ -974,7 +974,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				static fn (): IdentityDescriptor => $adapter->inspect( 'not-a-release' ),
 				static fn (): TemporaryArtifact => $adapter->acquire( $invalid_descriptor ),
 				static fn (): TemporaryArtifact => $adapter->acquire( $digestless_descriptor ),
-				static fn (): ProspectiveReleaseInspection => $service->inspect_prospective( 'not-a-release' ),
 			) as $operation
 			) {
 				try {
@@ -983,6 +982,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				} catch ( \InvalidArgumentException ) {
 					self::addToAssertionCount( 1 );
 				}
+			}
+			try {
+				$service->inspect( 'not-a-release', 'v1.2.3' );
+				self::fail( 'Invalid prospective release identity unexpectedly reached the request chain.' );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'invalid_release', $failure->release_code );
 			}
 
 			self::assertSame( 0, $calls );
@@ -1018,10 +1023,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 			$service = GitHubReleaseSource::create_service( $configuration, $resolver );
 			try {
-				$service->inspect_prospective( '0' );
+				$service->inspect( '0', 'v1.2.3' );
 				self::fail( 'GitHub release zero unexpectedly reached provider work.' );
-			} catch ( \InvalidArgumentException ) {
-				self::addToAssertionCount( 1 );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'invalid_release', $failure->release_code );
 			}
 			self::assertSame( 0, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
@@ -1086,7 +1091,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 			);
 
-			$result = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$result = ( $this->create_adapter( $this->binding() ) )->list_releases();
 
 			self::assertSame( array( '2.0.0', '1.2.0', '1.1.0', '1.1.0' ), array_column( $result['candidates'], 'version' ) );
 			self::assertSame( array( '6', '3', '10', '2' ), array_column( $result['candidates'], 'release_identity' ) );
@@ -1110,7 +1115,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 			);
 
-			$result = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$result = ( $this->create_adapter( $this->binding() ) )->list_releases();
 
 			self::assertSame( array( '1.3.0', '1.2.0', '1.2.0' ), array_column( $result['candidates'], 'version' ) );
 			self::assertSame( array( '3', '2', '1' ), array_column( $result['candidates'], 'release_identity' ) );
@@ -1134,12 +1139,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 			);
 
-			$result = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$result = ( $this->create_adapter( $this->binding() ) )->list_releases();
 
 			self::assertSame( array( '1', '4' ), array_column( $result['candidates'], 'release_identity' ) );
 
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( $this->release( 9, $too_big ) ) ) );
-			$single                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$single                          = ( $this->create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( array(), $single['candidates'] );
 			foreach ( $result['candidates'] as $candidate ) {
 				self::assertLessThanOrEqual( 100, strlen( $candidate['version'] ) );
@@ -1196,7 +1201,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$draft['draft']                  = true;
 			$draft['published_at']           = null;
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( $draft, $this->release( 2, 'release-next' ), $this->release( 3, 'v1.2' ) ) ) );
-			$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$result                          = ( $this->create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( array( 'v1.2' ), array_column( $result['candidates'], 'tag' ) );
 			self::assertSame(
 				array(
@@ -1238,7 +1243,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 			foreach ( $cases as $reason => $changes ) {
 				$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( array_replace( $this->release( 1, 'v1.2.3' ), $changes ) ) ) );
-				$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+				$result                          = ( $this->create_adapter( $this->binding() ) )->list_releases();
 				self::assertSame( array(), $result['candidates'], $reason );
 				self::assertSame( $reason, $result['diagnostics']['drops'][0]['reason'] );
 			}
@@ -1247,7 +1252,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$rows[] = $this->release( $index, 'release-next' );
 			}
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, $rows ), $this->response( 200, $rows ) );
-			$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$result                          = ( $this->create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( 40, $result['diagnostics']['scanned_count'] );
 			self::assertSame( 40, $result['diagnostics']['dropped_count'] );
 			self::assertCount( 8, $result['diagnostics']['drops'] );
@@ -1261,7 +1266,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$draft                           = $this->release( 1, $tag );
 				$draft['draft']                  = true;
 				$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( $draft ) ) );
-				$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+				$result                          = ( $this->create_adapter( $this->binding() ) )->list_releases();
 				self::assertSame( $expected, $result['diagnostics']['drops'][0]['tag'], $tag );
 			}
 			$rows = array( $this->release( 1, 'v1.0.0' ) );
@@ -1269,7 +1274,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$rows[] = $this->release( $index, 'v1.' . $index . '.0', immutable: false );
 			}
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, $rows ) );
-			$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$result                          = ( $this->create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame(
 				array(
 					'scanned_count' => 10,
@@ -1282,7 +1287,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertCount( 8, $result['candidates'] );
 			self::assertTrue( $result['search_exhausted'] );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 304, array() ) );
-			self::assertNull( ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases()['diagnostics'] );
+			self::assertNull( ( $this->create_adapter( $this->binding() ) )->list_releases()['diagnostics'] );
 		}
 
 		/** @return array<string,array{string,?string}> */
@@ -1902,7 +1907,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					. "Update URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/"
 				);
 				$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2', $archive );
-				$facts                           = $this->service( $this->binding() )->inspect_prospective( '7', 'v1.2' )->to_array();
+				$facts                           = $this->service( $this->binding() )->inspect( '7', 'v1.2' );
 				self::assertSame( 'v1.2', $facts['tag'], $header_version );
 				self::assertSame( '1.2.0', $facts['version'], $header_version );
 			}
@@ -1920,7 +1925,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 			);
 
-			$result = ( GitHubReleaseSource::create_adapter( $this->binding( 'prerelease' ) ) )->list_releases();
+			$result = ( $this->create_adapter( $this->binding( 'prerelease' ) ) )->list_releases();
 
 			self::assertSame(
 				array( '2.0.0', '2.0.0-beta.2', '2.0.0-beta.1' ),
@@ -1934,7 +1939,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, array( $this->release( 1, 'v1.0.0' ), 'invalid-member' ) ),
 			);
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+				( $this->create_adapter( $this->binding() ) )->list_releases();
 				self::fail( 'A malformed release-list member must reject the complete response.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'operation_failed', $exception->release_code );
@@ -1944,7 +1949,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$oversized                       = $this->response( 200, null );
 			$oversized['body']               = str_repeat( 'x', 1048577 );
 			$GLOBALS['ran_github_responses'] = array( $oversized, $oversized, $oversized, $oversized, $oversized, $this->response( 200, array() ) );
-			$listed_after_skip               = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$listed_after_skip               = ( $this->create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( array(), $listed_after_skip['candidates'] );
 			self::assertFalse( $listed_after_skip['not_modified'] );
 		}
@@ -1962,7 +1967,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$oversized,
 				$this->response( 200, $first_ten ),
 			);
-			$listed                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$listed                          = ( $this->create_adapter( $this->binding() ) )->list_releases();
 			self::assertCount( 8, $listed['candidates'] );
 			self::assertSame( '110', $listed['candidates'][0]['release_identity'] );
 			self::assertStringContainsString( 'per_page=20&page=1', $GLOBALS['ran_github_requests'][0][0] );
@@ -1979,7 +1984,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, array( $this->release( 202, 'v2.0.0' ) ) ),
 				$this->response( 200, array() ),
 			);
-			$listed_skip                     = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$listed_skip                     = ( $this->create_adapter( $this->binding() ) )->list_releases();
 			self::assertCount( 1, $listed_skip['candidates'] );
 			self::assertSame( '202', $listed_skip['candidates'][0]['release_identity'] );
 			self::assertStringContainsString( 'per_page=1&page=1', $GLOBALS['ran_github_requests'][4][0] );
@@ -2011,7 +2016,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, array( $normal_80k ) ),
 				$this->response( 200, array( $normal_80k ) ),
 			);
-			$listed_budget                   = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$listed_budget                   = ( $this->create_adapter( $this->binding() ) )->list_releases();
 			self::assertTrue( $listed_budget['search_exhausted'] );
 			self::assertCount( 1, $listed_budget['candidates'] );
 			self::assertSame( '301', $listed_budget['candidates'][0]['release_identity'] );
@@ -2032,7 +2037,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$responses[]                     = $oversized; // 20: 2 -> 1 at MAX_LIST_REQUESTS
 			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = $responses;
-			$listed_cap                      = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			$listed_cap                      = ( $this->create_adapter( $this->binding() ) )->list_releases();
 			self::assertTrue( $listed_cap['search_exhausted'] );
 			self::assertCount( 20, $GLOBALS['ran_github_requests'] );
 		}
@@ -2040,7 +2045,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_response_containers_distinguish_operation_and_candidate_failures(): void {
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, (object) array() ) );
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+				( $this->create_adapter( $this->binding() ) )->list_releases();
 				self::fail( 'A JSON object is not a release listing.' );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( 'operation_failed', $failure->release_code );
@@ -2051,7 +2056,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, (object) array() ),
 			);
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'An empty release object is not a usable candidate.' );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( 'package_incompatible', $failure->release_code );
@@ -2102,7 +2107,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_conditional_not_modified_and_rate_limit_remain_closed_provider_state(): void {
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
+			$adapter                         = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response(
 					304,
@@ -2175,7 +2180,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				'target_type'                => 'plugin',
 				'update_uri'                 => 'https://github.com/owner/repository',
 			);
-			$updater       = GitHubReleaseSource::register_from_configuration(
+			$updater       = $this->register_from_configuration(
 				$configuration,
 				$binding,
 				null,
@@ -2245,7 +2250,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_authenticated_authorization_failures_are_not_rate_limits( int $status ): void {
 			$GLOBALS['ran_github_responses'] = array( $this->response( $status, null ) );
 			$this->expectException( ReleaseFailure::class );
-			( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+			( $this->create_adapter( $this->binding() ) )->list_releases();
 		}
 
 		/** @return iterable<string,array{0:int}> */
@@ -2259,7 +2264,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_responses'] = array( new \WP_Error( 'transport', 'not connected' ) );
 			$this->expectException( ReleaseFailure::class );
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+				( $this->create_adapter( $this->binding() ) )->list_releases();
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'operation_failed', $exception->release_code );
 				throw $exception;
@@ -2267,7 +2272,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_invalid_credential_signals_unavailable_read_before_http(): void {
-			$adapter = GitHubReleaseSource::create_adapter(
+			$adapter = $this->create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver( static fn (): string => 'bad token' )
 			);
@@ -2281,7 +2286,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_non_string_credential_result_signals_unavailable_read_before_http(): void {
-			$adapter = GitHubReleaseSource::create_adapter(
+			$adapter = $this->create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver( static fn (): int => 42 )
 			);
@@ -2295,7 +2300,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_unavailable_credential_signals_unavailable_read_before_http(): void {
-			$adapter = GitHubReleaseSource::create_adapter(
+			$adapter = $this->create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function (): string {
@@ -2315,14 +2320,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_responses'] = array( $this->response( 500, null ) );
 			$this->expectException( ReleaseFailure::class );
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
+				( $this->create_adapter( $this->binding() ) )->list_releases();
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'operation_failed', $exception->release_code );
 				throw $exception; }
 		}
 
 		public function test_inspection_binds_exact_numeric_repository_release_commit_and_asset(): void {
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
+			$adapter                         = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses(
 				7,
 				'v1.2.3',
@@ -2357,7 +2362,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						: '{"sha":"' . str_repeat( 'a', 40 ) . '","details":"' . str_repeat( 'x', 17000 ) . '"}';
 				}
 			};
-			$facts                                  = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' )->to_array();
+			$facts                                  = ( $this->create_adapter( $this->binding() ) )->inspect( '7' )->to_array();
 			self::assertSame( str_repeat( 'a', 40 ), $facts['commit_identity'] );
 			self::assertCount( 3, $GLOBALS['ran_github_requests'] );
 		}
@@ -2367,7 +2372,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_responses']    = $this->inspection_responses( 7, 'v1.2.3', false, true );
 			$GLOBALS['ran_github_responses'][2] = $this->raw_response( 200, $body );
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' );
+				( $this->create_adapter( $this->binding() ) )->inspect( '7' );
 				self::fail( 'Invalid SHA response must fail.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'operation_failed', $exception->release_code );
@@ -2390,7 +2395,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_responses']    = $this->inspection_responses( 7, 'v1.2.3', false, true );
 			$GLOBALS['ran_github_responses'][2] = $this->response( $status, array( 'message' => str_repeat( 'Error details ', 10 ) ), $headers );
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' );
+				( $this->create_adapter( $this->binding() ) )->inspect( '7' );
 				self::fail( 'Failed commit response must fail inspection.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( $failure, $exception->release_code );
@@ -2427,7 +2432,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			};
 
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'Installed inspection failures must be neutral typed failures.' );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( $expected_code, $failure->release_code );
@@ -2488,7 +2493,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'Invalid ZIP metadata must reject the candidate before commit lookup.' );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( 'package_incompatible', $failure->release_code );
@@ -2518,7 +2523,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'A missing concrete release must fail without credential fallback.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'release_unavailable', $exception->release_code );
@@ -2541,7 +2546,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'A missing concrete commit must fail without credential fallback.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'release_unavailable', $exception->release_code );
@@ -2563,7 +2568,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' );
+				( $this->create_adapter( $this->binding() ) )->inspect( '7' );
 				self::fail( 'Expected repository identity mismatch failure.' );
 			} catch ( ReleaseFailure $exception ) {
 				self::assertSame( 'repository_identity_changed', $exception->release_code );
@@ -2579,7 +2584,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_acquisition_rejects_locator_that_does_not_match_stable_repository_identity(): void {
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
+			$adapter                         = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7', 'v1.2.3' );
 
@@ -2695,7 +2700,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				'target_type'                => 'plugin',
 				'update_uri'                 => 'https://github.com/owner/repository',
 			);
-			$updater       = GitHubReleaseSource::register_from_configuration(
+			$updater       = $this->register_from_configuration(
 				$configuration,
 				$binding,
 				null,
@@ -2758,7 +2763,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				'target_type'                => 'plugin',
 				'update_uri'                 => 'https://github.com/owner/repository',
 			);
-			$updater       = GitHubReleaseSource::register_from_configuration(
+			$updater       = $this->register_from_configuration(
 				$configuration,
 				$binding,
 				null,
@@ -2892,7 +2897,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_mutable_release_remains_manual_only_and_prerelease_theme_is_bound(): void {
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding( 'prerelease', 'theme' ) );
+			$adapter                         = $this->create_adapter( $this->binding( 'prerelease', 'theme' ) );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses(
 				7,
 				'v2.0.0-beta.1',
@@ -2918,7 +2923,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 			);
 
-			$facts = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' )->to_array();
+			$facts = ( $this->create_adapter( $this->binding() ) )->inspect( '7' )->to_array();
 
 			self::assertSame( 'Repository.ZIP', $facts['artifact_filename'] );
 		}
@@ -2934,7 +2939,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 			);
 
-			$facts = ( GitHubReleaseSource::create_adapter(
+			$facts = ( $this->create_adapter(
 				$this->binding( 'stable', 'plugin', (string) $identity )
 			) )->inspect( (string) $identity )->to_array();
 
@@ -2953,7 +2958,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, $release ),
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 			);
-			self::assertSame( $limit, ( GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: $limit ) ) )->inspect( '7' )->to_array()['artifact_size'] );
+			self::assertSame( $limit, ( $this->create_adapter( $this->binding( maximum_artifact_bytes: $limit ) ) )->inspect( '7' )->to_array()['artifact_size'] );
 		}
 
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'invalid_inspection_provider' )]
@@ -2972,7 +2977,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			try {
-				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
+				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
 				self::fail( 'Invalid provider metadata must not produce a usable descriptor.' );
 			} catch ( ReleaseFailure $exception ) {
 				$expected_code = match ( true ) {
@@ -3135,7 +3140,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_private_credential_is_stripped_on_asset_redirect_and_custody_transfers_once(): void {
 			$calls                           = 0;
-			$adapter                         = GitHubReleaseSource::create_adapter(
+			$adapter                         = $this->create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): string {
@@ -3205,7 +3210,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$archive
 			);
 
-			$facts = $service->inspect_prospective( release_identity: '7', expected_tag: 'v1.2.3' )->to_array();
+			$facts = $service->inspect( release_identity: '7', expected_tag: 'v1.2.3' );
 
 			self::assertSame( '7', $facts['release_identity'] );
 			self::assertSame( 'v1.2.3', $facts['tag'] );
@@ -3247,10 +3252,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$archive
 			);
 
-			$facts = $service->inspect_prospective(
+			$facts = $service->inspect(
 				$candidate['release_identity'],
 				$candidate['tag']
-			)->to_array();
+			);
 
 			self::assertSame( 2, $calls );
 			self::assertSame( 'theme', $facts['target_type'] );
@@ -3270,9 +3275,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 
-			$inspection = $this->service( $this->binding() )->inspect_prospective( '7', 'v1.2.3' );
+			$inspection = $this->service( $this->binding() )->inspect( '7', 'v1.2.3' );
 
-			self::assertSame( 'plugin', $inspection->to_array()['target_type'] );
+			self::assertSame( 'plugin', $inspection['target_type'] );
 			foreach ( $GLOBALS['ran_github_requests'] as $request ) {
 				self::assertArrayNotHasKey( 'Authorization', $request[1]['headers'] );
 			}
@@ -3297,7 +3302,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 			$this->expectException( ReleaseFailure::class );
 			try {
-				$service->inspect_prospective( '7', 'v1.2.3' );
+				$service->inspect( '7', 'v1.2.3' );
 			} finally {
 				$this->assert_all_temporary_paths_absent();
 			}
@@ -3517,7 +3522,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'unsafe_redirect_provider' )]
 		public function test_unsafe_expired_and_excess_redirects_fail_closed( string $location ): void {
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
+			$adapter                         = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			$GLOBALS['ran_github_responses'] = array(
@@ -3557,7 +3562,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_second_redirect_and_downloaded_digest_mismatch_clean_owned_file(): void {
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
+			$adapter                         = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			$GLOBALS['ran_github_responses'] = array(
@@ -3594,7 +3599,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_stream_redirect_fails_closed_when_stream_target_cannot_be_reset(): void {
-			$adapter                                = GitHubReleaseSource::create_adapter( $this->binding() );
+			$adapter                                = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses']        = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                             = $adapter->inspect( '7' );
 			$GLOBALS['ran_github_responses']        = array(
@@ -3683,7 +3688,7 @@ namespace {
 	function wp_remote_retrieve_body( array $response ): string { return $response['body']; }
 	$service = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::create_service( $data['binding'], null, static fn (): ?string => null );
 	try {
-		$service->inspect_prospective( '7', 'v1.2.3' );
+		$service->inspect( '7', 'v1.2.3' );
 		echo json_encode( array( 'thrown' => false ) );
 	} catch ( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure $failure ) {
 		echo json_encode( array( 'thrown' => true, 'code' => $failure->release_code ) );
@@ -3709,7 +3714,7 @@ PHP;
 		}
 
 		public function test_acquisition_rate_limit_is_distinct_and_cleans_owned_file(): void {
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
+			$adapter                         = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			$GLOBALS['ran_github_responses'] = array(
@@ -3726,7 +3731,7 @@ PHP;
 		}
 
 		public function test_acquisition_asset_not_found_is_generic_and_cleans_owned_file(): void {
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
+			$adapter                         = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			$GLOBALS['ran_github_responses'] = array(
@@ -3752,7 +3757,7 @@ PHP;
 		}
 
 		public function test_oversized_stream_is_rejected_and_cleaned_before_digesting(): void {
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
+			$adapter                         = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			$oversized                       = $this->response( 200, null );
@@ -3772,7 +3777,7 @@ PHP;
 
 		public function test_custom_limit_bounds_the_download_and_rejects_an_over_custom_actual_size(): void {
 			$limit                           = 83886080;
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: $limit ) );
+			$adapter                         = $this->create_adapter( $this->binding( maximum_artifact_bytes: $limit ) );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			$oversized                       = $this->response( 200, null );
@@ -3794,7 +3799,7 @@ PHP;
 			$service->list_releases();
 			self::assertSame( 1048577, $GLOBALS['ran_github_requests'][0][1]['limit_response_size'] );
 			// The artifact request is the only request sized from the target limit; invoke its private boundary through acquisition setup below.
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: PHP_INT_MAX ) );
+			$adapter                         = $this->create_adapter( $this->binding( maximum_artifact_bytes: PHP_INT_MAX ) );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $this->response( 500, null ) );
@@ -3806,7 +3811,7 @@ PHP;
 		}
 
 		public function test_temporary_artifact_rejects_replacement_and_never_deletes_unowned_bytes(): void {
-			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
+			$adapter                         = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			$GLOBALS['ran_github_responses'] = array(
@@ -4613,6 +4618,148 @@ PHP;
 				$response['file'] = $file;
 			}
 			return $response;
+		}
+
+		/** @param array<string, mixed> $target_binding */
+		private function create_adapter(
+			array $target_binding,
+			?GitHubCredentialResolver $credentials = null,
+			?callable $operation_guard = null,
+			?callable $liveness_guard = null,
+			bool $defer_discovery_details = false,
+			bool $require_commit_on_discovery = false
+		): ReleaseCustodyAdapter {
+			$facts = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::normalize_target_binding( $target_binding );
+			if (
+				null === $facts
+				|| 'github' !== $facts['provider_code']
+				|| ! GitHubReleaseSource::valid_locator( $facts['canonical_repository_locator'] )
+				|| 1 !== preg_match( '/\A[1-9][0-9]{0,18}\z/D', $facts['stable_repository_identity'] )
+				|| 0 !== strcasecmp( 'https://github.com/' . $facts['canonical_repository_locator'], $facts['canonical_update_uri'] )
+			) {
+				throw new \InvalidArgumentException( 'The GitHub binding is invalid.' );
+			}
+			$source = new GitHubReleaseSource(
+				$facts['canonical_repository_locator'],
+				$facts['stable_repository_identity'],
+				$facts['canonical_update_uri'],
+				$facts['release_channel'],
+				$facts['maximum_artifact_bytes'],
+				$credentials,
+				$liveness_guard,
+				$operation_guard,
+				$defer_discovery_details,
+				$require_commit_on_discovery
+			);
+			return new ReleaseCustodyAdapter( $target_binding, GitHubReleaseSource::WEB_ORIGIN, $source->list_releases( ... ), $source->resolve_release( ... ), $operation_guard, $liveness_guard );
+		}
+
+		/**
+		 * @param array<string, mixed> $configuration
+		 * @param array<string, mixed> $target_binding
+		 * @param array<string, mixed> $archive_policy
+		 */
+		private function register_from_configuration(
+			array $configuration,
+			array $target_binding,
+			?GitHubCredentialResolver $credentials,
+			object $wpdb,
+			array $archive_policy,
+			?\RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator $validator = null,
+			?\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $selected_runtime_state = null,
+			bool $native_discovery_reuse = false,
+			?callable $operation_guard = null,
+			?callable $native_mutation_begin = null,
+			?callable $native_mutation_complete = null,
+			?callable $descriptor_admission = null,
+			?callable $header_loader = null
+		): ?\RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater {
+			try {
+				$adapter = $this->create_adapter( $target_binding, $credentials, $operation_guard, null === $selected_runtime_state ? null : static fn (): ?string => $selected_runtime_state->liveness_code() );
+			} catch ( \InvalidArgumentException ) {
+				return null;
+			}
+			$updater = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::from_configuration(
+				$configuration,
+				$target_binding,
+				$adapter,
+				$wpdb,
+				$archive_policy,
+				$validator,
+				$selected_runtime_state,
+				$native_discovery_reuse,
+				$operation_guard,
+				$native_mutation_begin,
+				$native_mutation_complete,
+				$descriptor_admission,
+				$header_loader
+			);
+			if ( null !== $updater ) {
+				$updater->register();
+			}
+			return $updater;
+		}
+
+		public function test_deferred_cold_discovery_uses_two_requests_for_manual_and_fetches_commit_for_strict_immutable_automatic(): void {
+			$release                         = $this->release( 7, 'v2.0.0', false, true );
+			$source                          = new GitHubReleaseSource(
+				'owner/repository',
+				'99',
+				'https://github.com/owner/repository',
+				'stable',
+				1048576,
+				new GitHubCredentialResolver(),
+				defer_discovery_details: true,
+				require_commit_on_discovery: false
+			);
+			$GLOBALS['ran_github_requests']  = array();
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $release ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+			);
+			$listed                          = $source->list_releases(
+				array(
+					'etag'          => null,
+					'last_modified' => null,
+				)
+			);
+			self::assertTrue( $listed['ok'] );
+			$resolved = $source->resolve_release( '7', 'v2.0.0' );
+			self::assertTrue( $resolved['ok'] );
+			self::assertNull( $resolved['commit_identity'] );
+			self::assertCount( 2, $GLOBALS['ran_github_requests'] );
+			self::assertStringEndsWith( '/releases?per_page=20&page=1', $GLOBALS['ran_github_requests'][0][0] );
+			self::assertStringEndsWith( '/repos/owner/repository', $GLOBALS['ran_github_requests'][1][0] );
+
+			// Strict immutable automatic policy fetches /commits/{tag} during discovery (3 calls total).
+			$auto_source                     = new GitHubReleaseSource(
+				'owner/repository',
+				'99',
+				'https://github.com/owner/repository',
+				'stable',
+				1048576,
+				new GitHubCredentialResolver(),
+				defer_discovery_details: true,
+				require_commit_on_discovery: true
+			);
+			$GLOBALS['ran_github_requests']  = array();
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $release ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				array_replace( $this->response( 200, null ), array( 'body' => str_repeat( 'b', 40 ) ) ),
+			);
+			$auto_listed                     = $auto_source->list_releases(
+				array(
+					'etag'          => null,
+					'last_modified' => null,
+				)
+			);
+			self::assertTrue( $auto_listed['ok'] );
+			$auto_resolved = $auto_source->resolve_release( '7', 'v2.0.0' );
+			self::assertTrue( $auto_resolved['ok'] );
+			self::assertSame( str_repeat( 'b', 40 ), $auto_resolved['commit_identity'] );
+			self::assertCount( 3, $GLOBALS['ran_github_requests'] );
+			self::assertStringEndsWith( '/commits/v2.0.0', $GLOBALS['ran_github_requests'][2][0] );
 		}
 
 		private function assert_all_temporary_paths_absent(): void {

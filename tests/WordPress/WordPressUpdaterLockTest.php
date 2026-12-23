@@ -60,6 +60,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$GLOBALS['ran_wp_release_updater_test_blog_id']       = 1;
 			$GLOBALS['ran_wp_release_updater_test_main_site_id']  = 1;
 			$GLOBALS['ran_wp_release_updater_test_cache_blog_id'] = 1;
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test double declaring cache-only blog switching support.
+			$GLOBALS['wp_object_cache'] = new class() {
+				public function switch_to_blog( int $blog_id ): void {
+					unset( $blog_id );
+				}
+			};
 		}
 
 		// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
@@ -68,6 +74,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$GLOBALS['ran_wp_release_updater_test_blog_id']       = 1;
 			$GLOBALS['ran_wp_release_updater_test_main_site_id']  = 1;
 			$GLOBALS['ran_wp_release_updater_test_cache_blog_id'] = 1;
+			unset( $GLOBALS['wp_object_cache'] );
 		}
 
 		public function test_acquire_writes_fractional_token_with_off_autoload_and_clears_option_cache(): void {
@@ -111,9 +118,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		public function test_active_core_integer_or_fractional_lock_blocks_competing_acquire(): void {
 			$now = 1_700_000_000;
 			foreach ( array(
-				'core integer timestamp'         => (string) $now,
-				'exact 3600s boundary not stale' => (string) ( $now - WordPressUpdaterLock::STALE_SECONDS ),
-				'fractional ran token'           => $now . '.000000001000000002000000003',
+				'core integer timestamp'    => (string) $now,
+				'3599s boundary still live' => (string) ( $now - WordPressUpdaterLock::STALE_SECONDS + 1 ),
+				'fractional ran token'      => $now . '.000000001000000002000000003',
 			) as $label => $seeded ) {
 				$database = new FakeOptionDatabase();
 				$database->seed_option( WordPressUpdaterLock::OPTION_NAME, $seeded, 'off' );
@@ -126,10 +133,35 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			}
 		}
 
+		public function test_core_updater_lock_blocks_live_or_corrupt_and_ignores_expired_without_deleting(): void {
+			$now = 1_700_000_000;
+
+			$live_db = new FakeOptionDatabase();
+			$live_db->seed_option( WordPressUpdaterLock::CORE_OPTION_NAME, (string) ( $now - 899 ), 'off' );
+			$live_lock = new WordPressUpdaterLock( $live_db, static fn (): int => $now );
+			self::assertNull( $live_lock->acquire() );
+			self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $live_db->rows() );
+
+			$corrupt_db = new FakeOptionDatabase();
+			$corrupt_db->seed_option( WordPressUpdaterLock::CORE_OPTION_NAME, 'corrupt', 'off' );
+			$corrupt_lock = new WordPressUpdaterLock( $corrupt_db, static fn (): int => $now );
+			self::assertNull( $corrupt_lock->acquire() );
+			self::assertSame( 'corrupt', $corrupt_db->rows()[ WordPressUpdaterLock::CORE_OPTION_NAME ]['option_value'] );
+
+			$expired_db = new FakeOptionDatabase();
+			$expired    = (string) ( $now - 900 );
+			$expired_db->seed_option( WordPressUpdaterLock::CORE_OPTION_NAME, $expired, 'off' );
+			$expired_lock = new WordPressUpdaterLock( $expired_db, static fn (): int => $now );
+			$token        = $expired_lock->acquire();
+			self::assertIsString( $token );
+			self::assertSame( $expired, $expired_db->rows()[ WordPressUpdaterLock::CORE_OPTION_NAME ]['option_value'] );
+			self::assertTrue( $expired_lock->release( $token ) );
+		}
+
 		public function test_stale_lock_is_reclaimed_atomically_while_corrupt_lock_fails_closed(): void {
 			$now      = 1_700_010_000;
 			$database = new FakeOptionDatabase();
-			$stale    = (string) ( $now - WordPressUpdaterLock::STALE_SECONDS - 1 );
+			$stale    = (string) ( $now - WordPressUpdaterLock::STALE_SECONDS );
 			$database->seed_option( WordPressUpdaterLock::OPTION_NAME, $stale, 'off' );
 
 			$lock = new WordPressUpdaterLock( $database, static fn (): int => $now );
@@ -340,11 +372,23 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				}
 			};
 
+			// Single-site preserves custom $wpdb->options rather than overriding with base_prefix.
+			$single_lock  = new WordPressUpdaterLock( $multisite_db, static fn (): int => $now );
+			$single_token = $single_lock->acquire();
+			self::assertIsString( $single_token );
+			self::assertArrayHasKey( 'wp_2_options', $multisite_db->tables );
+			self::assertTrue( $single_lock->release( $single_token ) );
+
+			// On multisite, base_prefix / main-site table takes precedence over subsite options, and invalid base_prefix fails closed.
+			$GLOBALS['ran_wp_release_updater_test_multisite']    = true;
+			$GLOBALS['ran_wp_release_updater_test_blog_id']      = 2;
+			$GLOBALS['ran_wp_release_updater_test_main_site_id'] = 1;
+			$multisite_db->queried_tables                        = array();
 			$lock  = new WordPressUpdaterLock( $multisite_db, static fn (): int => $now );
 			$token = $lock->acquire();
 			self::assertIsString( $token );
 			self::assertArrayHasKey( 'wp_options', $multisite_db->tables );
-			self::assertArrayNotHasKey( 'wp_2_options', $multisite_db->tables );
+			self::assertSame( array(), $multisite_db->tables['wp_2_options'] );
 			self::assertSame( $token, $multisite_db->tables['wp_options'][ WordPressUpdaterLock::OPTION_NAME ] );
 			self::assertTrue( $lock->verify( $token ) );
 			self::assertTrue( $lock->release( $token ) );

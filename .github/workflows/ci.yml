@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   baseline:
-    uses: RocketsAreNostalgic/.github/.github/workflows/quality-php-library-v2.yml@87e0b380092e0780861a5d9f6690a07f9d3dd0ac
+    uses: RocketsAreNostalgic/.github/.github/workflows/quality-php-library-v2.yml@61ec8ee853316e22b591522c663d327c4a566f64
     with:
       php-floor: '8.2'
       php-current: '8.5'

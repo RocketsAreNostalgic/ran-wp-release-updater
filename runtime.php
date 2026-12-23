@@ -23,6 +23,10 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\WordPressHeaders' => 'src/Dependency/WordPressHeaders.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\RuntimeVersion' => 'src/Dependency/RuntimeVersion.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\PluginFileIdentifier' => 'src/Dependency/PluginFileIdentifier.php',
+		'RAN\\WPReleaseUpdater\\V1\\Dependency\\WordPressDirectFilesystem' => 'src/Dependency/WordPressDirectFilesystem.php',
+		'RAN\\WPReleaseUpdater\\V1\\Dependency\\WordPressUpdaterLockException' => 'src/Dependency/WordPressUpdaterLockException.php',
+		'RAN\\WPReleaseUpdater\\V1\\Dependency\\WordPressUpdaterLock' => 'src/Dependency/WordPressUpdaterLock.php',
+		'RAN\\WPReleaseUpdater\\V1\\Dependency\\ZipArchiveInspector' => 'src/Dependency/ZipArchiveInspector.php',
 		'RAN\\WPReleaseUpdater\\V1\\Contract\\CanonicalUpdateUri' => 'src/Contract/CanonicalUpdateUri.php',
 		'RAN\\WPReleaseUpdater\\V1\\Contract\\IdentityDescriptor' => 'src/Contract/IdentityDescriptor.php',
 		'RAN\\WPReleaseUpdater\\V1\\Contract\\ProspectiveReleaseInspection' => 'src/Contract/ProspectiveReleaseInspection.php',
@@ -38,8 +42,8 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\InstalledPackageResolver' => 'src/WordPress/InstalledPackageResolver.php',
 		'RAN\\WPReleaseUpdater\\V1\\Contract\\ReleaseAdapter' => 'src/Contract/ReleaseAdapter.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\WordPressUpdaterLock' => 'src/WordPress/WordPressUpdaterLock.php',
-		'RAN\\WPReleaseUpdater\\V1\\WordPress\\OwnedArchiveStore' => 'src/WordPress/OwnedArchiveStore.php',
-		'RAN\\WPReleaseUpdater\\V1\\WordPress\\PendingInstallState' => 'src/WordPress/PendingInstallState.php',
+		'RAN\\WPReleaseUpdater\\V1\\WordPress\\DiscoveryResult' => 'src/WordPress/DiscoveryResult.php',
+		'RAN\\WPReleaseUpdater\\V1\\WordPress\\InstallAttempt' => 'src/WordPress/InstallAttempt.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\ExactInstallInvocation' => 'src/WordPress/ExactInstallInvocation.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeFailureCatalog' => 'src/WordPress/NativeFailureCatalog.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeTargetValidator' => 'src/WordPress/NativeTargetValidator.php',
@@ -560,7 +564,6 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		 */
 		private function normalize_target_defaults( array &$declaration, array $resolved, Closure $header_loader ): ?string {
 			$is_manifest = is_array( $declaration['source_spec'] ?? null ) && 'manifest' === ( $declaration['source_spec']['mode'] ?? null );
-			$is_manifest = $is_manifest || ( is_array( $declaration['source'] ?? null ) && 'json_manifest' === ( $declaration['source']['identity'] ?? null ) );
 			if ( null === ( $declaration['repository_identity'] ?? null ) ) {
 				if ( ! $is_manifest ) {
 					return 'repository_identity_invalid';

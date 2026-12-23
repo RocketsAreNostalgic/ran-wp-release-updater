@@ -12,7 +12,7 @@ use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\ArchiveSafety;
-use WeakMap;
+use RAN\WPReleaseUpdater\V1\Dependency\ZipArchiveInspector;
 
 /** Inspects a locally acquired ZIP; it never extracts or changes the filesystem. */
 final class PackageIdentityValidator {
@@ -23,13 +23,11 @@ final class PackageIdentityValidator {
 	private const PROSPECTIVE_POLICY_KEYS   = array( 'artifact_sha256', 'artifact_size', 'canonical_update_uri', 'maximum_artifact_bytes', 'php_runtime_version', 'target_type', 'version', 'wordpress_runtime_version' );
 	private const POLICY_KEYS               = array( 'archive_root', 'configuration_update_uri', 'header_file', 'installed_package_identity', 'maximum_artifact_bytes', 'metadata_name', 'offer_update_uri', 'php_runtime_version', 'provider_code', 'repository_identity', 'repository_locator', 'staged_package_update_uri', 'target_type', 'theme_template', 'wordpress_runtime_version' );
 	private ?\Closure $after_open;
-	/** @var WeakMap<ValidatedPackage, array{descriptor_fingerprint:string,sha256:string,size:int,update_uri:string}> */
-	private WeakMap $receipt_proofs;
 
 	/** @internal The optional callback is a deterministic TOCTOU test seam. */
 	public function __construct( ?\Closure $after_open = null ) {
-		$this->after_open     = $after_open;
-		$this->receipt_proofs = new WeakMap(); }
+		$this->after_open = $after_open;
+	}
 	private function __clone(): void {}
 
 	/**
@@ -67,12 +65,13 @@ final class PackageIdentityValidator {
 		}
 		$facts    = $policy;
 		$identity = $this->archive_stat( $archive_path, $facts );
-		if ( null === $identity || ! class_exists( '\\ZipArchive' ) ) {
+		if ( null === $identity ) {
 			return null;
 		}
-		$zip = new \ZipArchive();
-		if ( true !== $zip->open( $archive_path, \ZipArchive::CHECKCONS | \ZipArchive::RDONLY ) ) {
-			return self::rejected( 'archive_unreadable' );
+		$open_failure = null;
+		$zip          = ZipArchiveInspector::open_checked( $archive_path, $open_failure );
+		if ( null === $zip ) {
+			return 'zip_unavailable' === $open_failure ? null : self::rejected( 'archive_unreadable' );
 		}
 		try {
 			if ( null !== $this->after_open ) {
@@ -111,12 +110,17 @@ final class PackageIdentityValidator {
 				$opposite_header  = 'theme' === $policy['target_type'] ? $is_plugin_header : $is_theme_header;
 				$expected_size    = $entry['directory'] ? 0 : $entry['size'];
 				$capture_bytes    = ( null !== $header || ( ! $opposite_detected && $opposite_header ) ) ? self::MAX_HEADER_BYTES : 0;
-				$entry_identity   = self::stream_entry( $zip, $entry['name'], $expected_size, $capture_bytes );
-				if ( null === $entry_identity ) {
-					return self::rejected( 'archive_unreadable' );
-				}
-				if ( $entry_identity['size'] > $maximum_expanded_bytes - $expanded_bytes ) {
-					return self::rejected( 'archive_size_limit', 'archive_expanded_limit' );
+				$entry_index      = $entry['index'] ?? null;
+				$entry_identity   = is_int( $entry_index )
+					? ZipArchiveInspector::stream_entry( $zip, $entry_index, $expected_size, $entry['crc'] ?? null, $maximum_expanded_bytes - $expanded_bytes, $capture_bytes )
+					: array(
+						'ok'     => false,
+						'reason' => 'archive_corrupt',
+					);
+				if ( ! $entry_identity['ok'] ) {
+					return 'archive_expanded_limit' === $entry_identity['reason']
+						? self::rejected( 'archive_size_limit', 'archive_expanded_limit' )
+						: self::rejected( 'archive_unreadable' );
 				}
 				$expanded_bytes += $entry_identity['size'];
 				if ( null === $header ) {
@@ -291,14 +295,12 @@ final class PackageIdentityValidator {
 		if ( null === $identity ) {
 			return ValidatedPackage::blocked( 'archive_file_identity_mismatch' );
 		}
-		if ( ! class_exists( '\\ZipArchive' ) ) {
-			return ValidatedPackage::blocked( 'archive_zip_extension_unavailable' );
-		}
-
-		$zip    = new \ZipArchive();
-		$opened = $zip->open( $archive_path, \ZipArchive::CHECKCONS | \ZipArchive::RDONLY );
-		if ( true !== $opened ) {
-			return ValidatedPackage::blocked( 'archive_unreadable', self::zip_open_failure_reason( $opened ) );
+		$open_failure = null;
+		$zip          = ZipArchiveInspector::open_checked( $archive_path, $open_failure );
+		if ( null === $zip ) {
+			return 'zip_unavailable' === $open_failure
+				? ValidatedPackage::blocked( 'archive_zip_extension_unavailable' )
+				: ValidatedPackage::blocked( 'archive_unreadable', $open_failure );
 		}
 		try {
 			$outcome = $this->validate_opened_archive( $zip, $descriptor, $effective_facts, $policy, $archive_path, $identity );
@@ -308,7 +310,7 @@ final class PackageIdentityValidator {
 		if ( ! $this->matches_archive_stat( $archive_path, $effective_facts, $identity ) ) {
 			return ValidatedPackage::blocked( 'archive_file_identity_mismatch' );
 		}
-		return $outcome instanceof ValidatedPackage ? $outcome : $this->ready( $outcome );
+		return $outcome instanceof ValidatedPackage ? $outcome : ValidatedPackage::ready( $outcome );
 	}
 
 	/**
@@ -346,12 +348,17 @@ final class PackageIdentityValidator {
 			}
 			if ( ! $entry['directory'] ) {
 				$relative       = substr( $entry['path'], strlen( $policy['archive_root'] ) + 1 );
-				$entry_identity = self::stream_entry( $zip, $entry['name'], $entry['size'], $is_header ? self::MAX_HEADER_BYTES : 0 );
-				if ( '' === $relative || null === $entry_identity ) {
-					return ValidatedPackage::blocked( $is_header ? 'archive_header_unreadable' : 'archive_entry_unreadable' );
-				}
-				if ( $entry_identity['size'] > $maximum_expanded_bytes - $expanded_bytes ) {
-					return ValidatedPackage::blocked( 'archive_size_limit', 'archive_expanded_limit' );
+				$entry_index    = $entry['index'] ?? null;
+				$entry_identity = ( '' !== $relative && is_int( $entry_index ) )
+					? ZipArchiveInspector::stream_entry( $zip, $entry_index, $entry['size'], $entry['crc'] ?? null, $maximum_expanded_bytes - $expanded_bytes, $is_header ? self::MAX_HEADER_BYTES : 0 )
+					: array(
+						'ok'     => false,
+						'reason' => 'archive_corrupt',
+					);
+				if ( ! $entry_identity['ok'] ) {
+					return 'archive_expanded_limit' === $entry_identity['reason']
+						? ValidatedPackage::blocked( 'archive_size_limit', 'archive_expanded_limit' )
+						: ValidatedPackage::blocked( $is_header ? 'archive_header_unreadable' : 'archive_entry_unreadable' );
 				}
 				$expanded_bytes += $entry_identity['size'];
 				if ( $is_header ) {
@@ -415,34 +422,6 @@ final class PackageIdentityValidator {
 		);
 	}
 
-	/** @return array{descriptor_fingerprint:string,sha256:string,size:int,update_uri:string} */
-	public function consume_receipt_proof(
-		ValidatedPackage $package,
-		IdentityDescriptor $descriptor,
-		?string $observed_sha256 = null,
-		?int $observed_size = null
-	): array {
-		if ( ! isset( $this->receipt_proofs[ $package ] ) ) {
-			throw new \InvalidArgumentException( 'The package receipt proof is invalid.' );
-		}
-		$proof         = $this->receipt_proofs[ $package ];
-		$facts         = $descriptor->to_array();
-		$expected_hash = self::resolve_expected_sha256( $facts['artifact_sha256'], $observed_sha256 );
-		$expected_size = self::resolve_expected_size( $facts['artifact_size'], $observed_size );
-		if (
-			null === $expected_hash
-			|| null === $expected_size
-			|| ! hash_equals( $proof['descriptor_fingerprint'], $descriptor->fingerprint_value() )
-			|| ! hash_equals( $proof['sha256'], $expected_hash )
-			|| $proof['size'] !== $expected_size
-			|| ! hash_equals( $proof['update_uri'], $facts['canonical_update_uri'] )
-		) {
-			throw new \InvalidArgumentException( 'The package receipt proof is invalid.' );
-		}
-		unset( $this->receipt_proofs[ $package ] );
-		return $proof;
-	}
-
 	private static function resolve_expected_sha256( ?string $descriptor_sha256, ?string $observed_sha256 ): ?string {
 		if ( null !== $observed_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $observed_sha256 ) ) {
 			return null;
@@ -462,17 +441,6 @@ final class PackageIdentityValidator {
 		}
 		return $observed_size;
 	}
-
-	/** @param array{archive_root:string,author:string,description:string,header_file:string,metadata_name:string,package_type:string,package_uri:string,requires_php:string,requires_wp:string,descriptor_fingerprint:string,sha256:string,size:int,update_uri:string} $snapshot */
-	private function ready( array $snapshot ): ValidatedPackage {
-		$package                          = ValidatedPackage::ready( $snapshot );
-		$this->receipt_proofs[ $package ] = array(
-			'descriptor_fingerprint' => $snapshot['descriptor_fingerprint'],
-			'sha256'                 => $snapshot['sha256'],
-			'size'                   => $snapshot['size'],
-			'update_uri'             => $snapshot['update_uri'],
-		);
-		return $package; }
 
 	private static function maximum_expanded_bytes( int $maximum_artifact_bytes ): int {
 		if ( $maximum_artifact_bytes > intdiv( PHP_INT_MAX, 4 ) ) {
@@ -577,49 +545,6 @@ final class PackageIdentityValidator {
 			}
 		}
 		return true;
-	}
-
-	/** @return array{size:int,prefix:string}|null */
-	private static function stream_entry( \ZipArchive $zip, string $name, int $expected_size, int $capture_bytes = 0 ): ?array {
-		$stream = $zip->getStream( $name );
-		if ( ! is_resource( $stream ) ) {
-			return null;
-		}
-		$size   = 0;
-		$prefix = '';
-		$valid  = true;
-		while ( ! feof( $stream ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Bounded read from opened native stream.
-			$chunk = fread( $stream, 65536 );
-			if ( ! is_string( $chunk ) || ( '' === $chunk && ! feof( $stream ) ) || strlen( $chunk ) > $expected_size - $size ) {
-				$valid = false;
-				break;
-			}
-			if ( $capture_bytes > 0 && strlen( $prefix ) < $capture_bytes ) {
-				$prefix .= substr( $chunk, 0, $capture_bytes - strlen( $prefix ) );
-			}
-			$size += strlen( $chunk );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close owned native stream.
-		fclose( $stream );
-		return $valid && $size === $expected_size ? array(
-			'size'   => $size,
-			'prefix' => $prefix,
-		) : null; }
-	/** Maps a ZipArchive::open() error integer to a closed identifier without exposing archive paths. */
-	private static function zip_open_failure_reason( mixed $error ): string {
-		return match ( $error ) {
-			\ZipArchive::ER_NOZIP => 'zip_not_archive',
-			\ZipArchive::ER_INCONS => 'zip_inconsistent',
-			\ZipArchive::ER_CRC => 'zip_crc_error',
-			\ZipArchive::ER_NOENT => 'zip_file_missing',
-			\ZipArchive::ER_OPEN => 'zip_open_error',
-			\ZipArchive::ER_READ => 'zip_read_error',
-			\ZipArchive::ER_SEEK => 'zip_seek_error',
-			\ZipArchive::ER_MEMORY => 'zip_memory_error',
-			\ZipArchive::ER_EXISTS => 'zip_exists_error',
-			default => 'archive_open_failed',
-		};
 	}
 
 	/** @param array{code:string,header?:string} $parsed */

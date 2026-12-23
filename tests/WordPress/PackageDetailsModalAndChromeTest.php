@@ -794,8 +794,8 @@ PHP;
 <?php
 require $argv[1] . '/tests/bootstrap.php';
 define( 'DOING_CRON', true );
-$GLOBALS['ran_filters'] = array();
-$GLOBALS['ran_site_opts'] = array();
+$GLOBALS['ran_filters']    = array();
+$GLOBALS['ran_transients'] = array();
 function is_admin(): bool { return false; }
 function add_filter( string $tag, callable $cb, int $priority = 10, int $args = 1 ): bool {
 	$GLOBALS['ran_filters'][ $tag ][] = $cb;
@@ -804,11 +804,11 @@ function add_filter( string $tag, callable $cb, int $priority = 10, int $args = 
 function add_action( string $tag, callable $cb, int $priority = 10, int $args = 1 ): bool {
 	return add_filter( $tag, $cb, $priority, $args );
 }
-function get_site_option( string $name, mixed $default = false ): mixed {
-	return $GLOBALS['ran_site_opts'][ $name ] ?? $default;
+function get_site_transient( string $name ): mixed {
+	return $GLOBALS['ran_transients'][ $name ] ?? false;
 }
-function update_site_option( string $name, mixed $value ): bool {
-	$GLOBALS['ran_site_opts'][ $name ] = $value;
+function set_site_transient( string $name, mixed $value ): bool {
+	$GLOBALS['ran_transients'][ $name ] = $value;
 	return true;
 }
 
@@ -817,7 +817,7 @@ $broker = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker( false, $state );
 $chrome = new \RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome( $broker, $state );
 $chrome->register();
 
-// Seed a stale check failure, then clear it via record_install_success().
+// Seed a stale check failure on the update_plugins transient sidecar, then clear it via record_install_success().
 \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::record_check_outcome(
 	'plugin',
 	'demo/demo.php',
@@ -830,10 +830,10 @@ $chrome->register();
 	),
 	'repository_access_unavailable'
 );
-$opt_key = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::LAST_CHECK_OPTION;
-$before  = $GLOBALS['ran_site_opts'][ $opt_key ]['plugin:demo/demo.php'] ?? null;
+$prop   = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::LAST_CHECK_PROPERTY;
+$before = $GLOBALS['ran_transients']['update_plugins']->{$prop}['demo/demo.php'] ?? null;
 \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::record_install_success( 'plugin', 'demo/demo.php', '2.0.0' );
-$after = $GLOBALS['ran_site_opts'][ $opt_key ]['plugin:demo/demo.php'] ?? null;
+$after = $GLOBALS['ran_transients']['update_plugins']->{$prop}['demo/demo.php'] ?? null;
 
 echo json_encode(
 	array(

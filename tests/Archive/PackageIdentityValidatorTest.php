@@ -878,7 +878,7 @@ PHP;
 		self::assertSame( 'archive_file_identity_mismatch', $result->code() );
 	}
 
-	public function test_receipt_proof_cannot_cross_descriptor_or_validator_clone_and_only_consumes_once(): void {
+	public function test_receipt_proof_cannot_cross_descriptor_or_validator_clone(): void {
 		$archive    = $this->archive( array( 'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ) ) );
 		$validator  = new PackageIdentityValidator();
 		$descriptor = $this->descriptor( $archive, 'plugin', 'example-plugin/example-plugin.php' );
@@ -886,17 +886,10 @@ PHP;
 		$facts      = $descriptor->to_array();
 		unset( $facts['fingerprint'] );
 		$wrong = IdentityDescriptor::create( array_replace( $facts, array( 'artifact_sha256' => str_repeat( 'b', 64 ) ) ) );
-		try {
-			$validator->consume_receipt_proof( $package, $wrong );
-			self::fail( 'Wrong descriptor consumed the proof.' );
-		} catch ( \InvalidArgumentException ) {
-			self::addToAssertionCount( 1 ); }
-		self::assertSame( $descriptor->fingerprint_value(), $validator->consume_receipt_proof( $package, $descriptor )['descriptor_fingerprint'] );
-		try {
-			$validator->consume_receipt_proof( $package, $descriptor );
-			self::fail( 'Proof consumed twice.' );
-		} catch ( \InvalidArgumentException ) {
-			self::addToAssertionCount( 1 ); }
+		self::assertNull( $package->archive_proof( $wrong ) );
+		$proof = $package->archive_proof( $descriptor );
+		self::assertIsArray( $proof );
+		self::assertSame( $descriptor->fingerprint_value(), $proof['descriptor_fingerprint'] );
 		try {
 			clone $validator; // @phpstan-ignore expr.resultUnused (Deliberate private-clone denial; the expected Error is the observable result.)
 			self::fail( 'Validator clone unexpectedly succeeded.' );
@@ -1642,7 +1635,9 @@ PHP;
 		$policy_large['maximum_artifact_bytes'] = $large_limit;
 		$validated                              = $validator->validate( $descriptor, $policy_large, $archive );
 		self::assertTrue( $validated->is_valid() );
-		self::assertSame( $descriptor->to_array()['artifact_sha256'], $validator->consume_receipt_proof( $validated, $descriptor )['sha256'] );
+		$proof = $validated->archive_proof( $descriptor );
+		self::assertIsArray( $proof );
+		self::assertSame( $descriptor->to_array()['artifact_sha256'], $proof['sha256'] );
 
 		$zip = new \ZipArchive();
 		self::assertTrue( $zip->open( $archive ) );

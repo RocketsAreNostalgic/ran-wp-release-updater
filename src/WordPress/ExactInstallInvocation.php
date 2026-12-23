@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\WordPress;
 
+use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 
@@ -12,7 +13,7 @@ use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
  *
  * @internal
  * @phpstan-type ArchiveIdentity array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int}
- * @phpstan-type OwnedCopy array{directory:string,identity:ArchiveIdentity,path:string,proof:ValidatedPackage,sha256:string,size:int}
+ * @phpstan-type OwnedCopy array{artifact:TemporaryArtifact,identity:ArchiveIdentity,path:string,proof:ValidatedPackage,sha256:string,size:int}
  * @phpstan-type Finalization array{commit:string,host_completion:string,lease:string,archive_cleanup:string}
  */
 final class ExactInstallInvocation {
@@ -20,8 +21,6 @@ final class ExactInstallInvocation {
 	public ?IdentityDescriptor $descriptor = null;
 	/** @var OwnedCopy|null */
 	public ?array $archive = null;
-	/** @var array{path:string,directory:string}|null */
-	public ?array $archive_location = null;
 	/** @var ArchiveIdentity|null */
 	public ?array $archive_identity      = null;
 	public bool $download_consumed       = false;

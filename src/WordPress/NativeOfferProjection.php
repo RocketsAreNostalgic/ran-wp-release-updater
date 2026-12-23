@@ -22,7 +22,7 @@ final class NativeOfferProjection {
 
 	public const CACHE_PROPERTY        = 'ran_wp_release_updater_metadata_offers';
 	public const CONDITIONAL_PROPERTY  = 'ran_wp_release_updater_conditional';
-	public const LAST_CHECK_OPTION     = 'ran_wp_release_updater_last_check_v1';
+	public const LAST_CHECK_PROPERTY   = 'ran_wp_release_updater_last_check';
 	public const LEGACY_TOKEN_PREFIX   = 'ran-wp-release-updater:v1:';
 	public const METADATA_TOKEN_PREFIX = 'ran-wp-release-updater:metadata:v1:';
 	public const EXACT_TOKEN_PREFIX    = 'ran-wp-release-updater:exact:v1:';
@@ -40,6 +40,8 @@ final class NativeOfferProjection {
 	/** @var array{etag:string,binding_hash:string,installed:string,offer_fingerprint:?string,runtime_version:string}|null Conditional ETag staged for persistence on the next transient write. */
 	private ?array $pending_etag = null;
 	private bool $evict_etag     = false;
+	/** @var array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int}|null Last-check summary staged for persistence on the next Core transient write. */
+	private ?array $pending_last_check = null;
 
 	public function __construct(
 		private string $installed_identity,
@@ -186,6 +188,7 @@ final class NativeOfferProjection {
 		$this->candidate_headers        = array();
 		$this->pending_etag             = null;
 		$this->evict_etag               = false;
+		$this->pending_last_check       = null;
 	}
 
 	public function stage_etag( mixed $etag, string $binding_hash, string $normalized_installed, ?string $offer_fingerprint, string $runtime_version ): void {
@@ -502,6 +505,7 @@ final class NativeOfferProjection {
 		string $installed_version,
 		bool $can_store_metadata
 	): bool {
+		$this->apply_last_check_sidecar( $transient );
 		$entry = self::cached_entry( $transient, $this->installed_identity );
 		if ( is_array( $transient->no_update ?? null ) ) {
 			$no_update       = $transient->no_update[ $this->installed_identity ] ?? null;
@@ -643,6 +647,7 @@ final class NativeOfferProjection {
 			self::set_transient_property( $transient, 'checked', $checked_map );
 		}
 		$this->apply_etag_sidecar( $transient );
+		$this->apply_last_check_sidecar( $transient );
 		if ( true === set_site_transient( $name, $transient ) ) {
 			return true;
 		}
@@ -669,6 +674,7 @@ final class NativeOfferProjection {
 		$transient = get_site_transient( $name );
 		if ( ! is_object( $transient ) ) {
 			if ( null === $this->pending_etag ) {
+				$this->pending_last_check = null;
 				return true;
 			}
 			$transient = (object) array(
@@ -688,6 +694,7 @@ final class NativeOfferProjection {
 		}
 		$this->forget_metadata( $transient );
 		$this->apply_etag_sidecar( $transient );
+		$this->apply_last_check_sidecar( $transient );
 		if ( is_array( $transient->checked ?? null ) ) {
 			$checked_map                              = $transient->checked;
 			$checked_map[ $this->installed_identity ] = $installed;
@@ -847,45 +854,42 @@ final class NativeOfferProjection {
 	}
 
 	/**
-	 * @internal Persists a bounded, non-sensitive last-check summary per target for cross-request Site Health and WP-CLI reads.
+	 * @internal Stages a bounded last-check summary for attachment on Core's upcoming site-transient write.
+	 *
+	 * @param array{status:string,reason:string,installed_version:?string,offered_version:?string,candidate_validation_code:?string} $facts
+	 */
+	public function stage_check_outcome( string $target_type, array $facts, string $effective_reason ): void {
+		$old                      = self::read_raw_check_entry( $target_type, $this->installed_identity );
+		$this->pending_last_check = self::build_check_outcome_entry( $old, $facts, $effective_reason );
+	}
+
+	/** @internal Discards any staged last-check summary (e.g., after a refused transient write). */
+	public function clear_pending_last_check(): void {
+		$this->pending_last_check = null;
+	}
+
+	private function apply_last_check_sidecar( object $transient ): void {
+		if ( null === $this->pending_last_check || ! self::supports_metadata_cache( $transient ) ) {
+			return;
+		}
+		self::merge_last_check_entry( $transient, $this->installed_identity, $this->pending_last_check, false );
+		$this->pending_last_check = null;
+	}
+
+	/**
+	 * @internal Persists a bounded, non-sensitive last-check summary on the update transient sidecar for cross-request Site Health and WP-CLI reads.
 	 *
 	 * @param array{status:string,reason:string,installed_version:?string,offered_version:?string,candidate_validation_code:?string} $facts
 	 */
 	public static function record_check_outcome( string $target_type, string $installed_identity, array $facts, string $effective_reason ): void {
-		if ( ! function_exists( 'get_site_option' ) || ! function_exists( 'update_site_option' ) ) {
-			return;
-		}
-		$key = $target_type . ':' . $installed_identity;
 		try {
-			$all = get_site_option( self::LAST_CHECK_OPTION, array() );
-			$map = is_array( $all ) ? $all : array();
-			$old = is_array( $map[ $key ] ?? null ) ? $map[ $key ] : array();
-			$now = time();
-
-			if ( 'not_modified' === $effective_reason ) {
-				$entry = array(
-					'installed_version'         => is_string( $facts['installed_version'] ) ? FailureText::strict( $facts['installed_version'], 64 ) : ( is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null ),
-					'offered_version'           => is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : ( is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null ),
-					'failure_code'              => null,
-					'candidate_validation_code' => null,
-					'checked_at'                => $now,
-				);
-			} else {
-				$is_fail   = 'failed' === $facts['status'];
-				$fail_code = $is_fail ? self::safe_diagnostic_code( $effective_reason ) : null;
-				$val_code  = is_string( $facts['candidate_validation_code'] ) ? self::safe_diagnostic_code( $facts['candidate_validation_code'] ) : null;
-				if ( null === $val_code && 'rejected' === $facts['status'] ) {
-					$val_code = self::safe_diagnostic_code( $effective_reason );
-				}
-				$entry = array(
-					'installed_version'         => is_string( $facts['installed_version'] ) ? FailureText::strict( $facts['installed_version'], 64 ) : ( is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null ),
-					'offered_version'           => is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : null,
-					'failure_code'              => $fail_code,
-					'candidate_validation_code' => $val_code,
-					'checked_at'                => $now,
-				);
+			$old       = self::read_raw_check_entry( $target_type, $installed_identity );
+			$has_prior = null !== ( $old['failure_code'] ?? null ) || null !== ( $old['candidate_validation_code'] ?? null );
+			$is_issue  = 'failed' === $facts['status'] || 'rejected' === $facts['status'];
+			if ( ! $is_issue && ! $has_prior ) {
+				return;
 			}
-			self::persist_last_check_entry( $map, $key, $old, $entry );
+			self::persist_last_check_on_transient( $target_type, $installed_identity, self::build_check_outcome_entry( $old, $facts, $effective_reason ), $is_issue );
 		} catch ( \Throwable ) {
 			return;
 		}
@@ -893,66 +897,56 @@ final class NativeOfferProjection {
 
 	/** @internal Clears any stale failure/offer summary after a verified install so Site Health reflects the updated version. */
 	public static function record_install_success( string $target_type, string $installed_identity, string $installed_version ): void {
-		if ( ! function_exists( 'get_site_option' ) || ! function_exists( 'update_site_option' ) ) {
-			return;
-		}
-		$key = $target_type . ':' . $installed_identity;
 		try {
-			$all   = get_site_option( self::LAST_CHECK_OPTION, array() );
-			$map   = is_array( $all ) ? $all : array();
-			$old   = is_array( $map[ $key ] ?? null ) ? $map[ $key ] : array();
-			$entry = array(
-				'installed_version'         => FailureText::strict( $installed_version, 64 ),
-				'offered_version'           => null,
-				'failure_code'              => null,
-				'candidate_validation_code' => null,
-				'checked_at'                => time(),
+			self::persist_last_check_on_transient(
+				$target_type,
+				$installed_identity,
+				array(
+					'installed_version'         => FailureText::strict( $installed_version, 64 ),
+					'offered_version'           => null,
+					'failure_code'              => null,
+					'candidate_validation_code' => null,
+					'checked_at'                => time(),
+				),
+				false
 			);
-			self::persist_last_check_entry( $map, $key, $old, $entry );
 		} catch ( \Throwable ) {
 			return;
 		}
 	}
 
-	/** @internal Records a non-sensitive operation failure code for cross-request Site Health and WP-CLI diagnostics. */
+	/** @internal Records a non-sensitive operation failure code on the update transient sidecar for cross-request Site Health and WP-CLI diagnostics. */
 	public static function record_operation_failure( string $target_type, string $installed_identity, string $code ): void {
-		if ( ! function_exists( 'get_site_option' ) || ! function_exists( 'update_site_option' ) ) {
-			return;
-		}
 		$safe_code = self::safe_diagnostic_code( $code );
 		if ( null === $safe_code ) {
 			return;
 		}
-		$key = $target_type . ':' . $installed_identity;
 		try {
-			$all   = get_site_option( self::LAST_CHECK_OPTION, array() );
-			$map   = is_array( $all ) ? $all : array();
-			$old   = is_array( $map[ $key ] ?? null ) ? $map[ $key ] : array();
-			$entry = array(
-				'installed_version'         => is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null,
-				'offered_version'           => is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null,
-				'failure_code'              => $safe_code,
-				'candidate_validation_code' => is_string( $old['candidate_validation_code'] ?? null ) ? $old['candidate_validation_code'] : null,
-				'checked_at'                => time(),
+			$old = self::read_raw_check_entry( $target_type, $installed_identity );
+			self::persist_last_check_on_transient(
+				$target_type,
+				$installed_identity,
+				array(
+					'installed_version'         => is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null,
+					'offered_version'           => is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null,
+					'failure_code'              => $safe_code,
+					'candidate_validation_code' => is_string( $old['candidate_validation_code'] ?? null ) ? $old['candidate_validation_code'] : null,
+					'checked_at'                => time(),
+				)
 			);
-			self::persist_last_check_entry( $map, $key, $old, $entry );
 		} catch ( \Throwable ) {
 			return;
 		}
 	}
 
 	/**
-	 * @internal Reads the last persisted check/failure summary for one target across requests.
+	 * @internal Reads the last persisted check/failure summary for one target from the update transient sidecar.
 	 * @return array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string}|null
 	 */
 	public static function read_check_outcome( string $target_type, string $installed_identity ): ?array {
-		if ( ! function_exists( 'get_site_option' ) ) {
-			return null;
-		}
 		try {
-			$all   = get_site_option( self::LAST_CHECK_OPTION, array() );
-			$entry = is_array( $all ) ? ( $all[ $target_type . ':' . $installed_identity ] ?? null ) : null;
-			if ( ! is_array( $entry ) ) {
+			$entry = self::read_raw_check_entry( $target_type, $installed_identity );
+			if ( array() === $entry ) {
 				return null;
 			}
 			return array(
@@ -971,23 +965,92 @@ final class NativeOfferProjection {
 	}
 
 	/**
-	 * @param array<mixed> $map
-	 * @param array<mixed> $old
-	 * @param array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int} $entry
+	 * @param array<mixed>                                                                                                          $old
+	 * @param array{status:string,reason:string,installed_version:?string,offered_version:?string,candidate_validation_code:?string} $facts
+	 * @return array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int}
 	 */
-	private static function persist_last_check_entry( array $map, string $key, array $old, array $entry ): void {
-		$same_fields = ( $old['installed_version'] ?? null ) === $entry['installed_version']
-			&& ( $old['offered_version'] ?? null ) === $entry['offered_version']
-			&& ( $old['failure_code'] ?? null ) === $entry['failure_code']
-			&& ( $old['candidate_validation_code'] ?? null ) === $entry['candidate_validation_code'];
-		if ( $same_fields && is_int( $old['checked_at'] ?? null ) && 300 > abs( $entry['checked_at'] - $old['checked_at'] ) ) {
+	private static function build_check_outcome_entry( array $old, array $facts, string $effective_reason ): array {
+		$installed = is_string( $facts['installed_version'] ) ? FailureText::strict( $facts['installed_version'], 64 ) : ( is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null );
+		if ( 'not_modified' === $effective_reason ) {
+			return array(
+				'installed_version'         => $installed,
+				'offered_version'           => is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : ( is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null ),
+				'failure_code'              => null,
+				'candidate_validation_code' => null,
+				'checked_at'                => time(),
+			);
+		}
+		$val_code = is_string( $facts['candidate_validation_code'] )
+			? self::safe_diagnostic_code( $facts['candidate_validation_code'] )
+			: ( 'rejected' === $facts['status'] ? self::safe_diagnostic_code( $effective_reason ) : null );
+		return array(
+			'installed_version'         => $installed,
+			'offered_version'           => is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : null,
+			'failure_code'              => 'failed' === $facts['status'] ? self::safe_diagnostic_code( $effective_reason ) : null,
+			'candidate_validation_code' => $val_code,
+			'checked_at'                => time(),
+		);
+	}
+
+	/** @return array<mixed> */
+	private static function read_raw_check_entry( string $target_type, string $installed_identity ): array {
+		if ( ! function_exists( 'get_site_transient' ) ) {
+			return array();
+		}
+		$transient = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
+		$property  = self::LAST_CHECK_PROPERTY;
+		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) || ! is_array( $transient->$property ?? null ) ) {
+			return array();
+		}
+		$entry = $transient->{$property}[ $installed_identity ] ?? null;
+		return is_array( $entry ) ? $entry : array();
+	}
+
+	/** @param array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int} $entry */
+	private static function persist_last_check_on_transient( string $target_type, string $installed_identity, array $entry, bool $create_if_missing = true ): void {
+		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return;
 		}
-		$map[ $key ] = $entry;
+		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$transient = get_site_transient( $name );
+		if ( ! is_object( $transient ) ) {
+			if ( ! $create_if_missing ) {
+				return;
+			}
+			$transient = (object) array(
+				'response'  => array(),
+				'no_update' => array(),
+			);
+		} elseif ( isset( $transient->response ) && ! is_array( $transient->response ) ) {
+			return;
+		}
+		if ( self::supports_metadata_cache( $transient ) && self::merge_last_check_entry( $transient, $installed_identity, $entry, true ) ) {
+			set_site_transient( $name, $transient );
+		}
+	}
+
+	/** @param array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int} $entry */
+	private static function merge_last_check_entry( object $transient, string $installed_identity, array $entry, bool $throttle ): bool {
+		$property = self::LAST_CHECK_PROPERTY;
+		$map      = is_array( $transient->$property ?? null ) ? $transient->$property : array();
+		$old      = is_array( $map[ $installed_identity ] ?? null ) ? $map[ $installed_identity ] : array();
+		if (
+			$throttle
+			&& ( $old['installed_version'] ?? null ) === $entry['installed_version']
+			&& ( $old['offered_version'] ?? null ) === $entry['offered_version']
+			&& ( $old['failure_code'] ?? null ) === $entry['failure_code']
+			&& ( $old['candidate_validation_code'] ?? null ) === $entry['candidate_validation_code']
+			&& is_int( $old['checked_at'] ?? null )
+			&& 300 > abs( $entry['checked_at'] - $old['checked_at'] )
+		) {
+			return false;
+		}
+		$map[ $installed_identity ] = $entry;
 		if ( 64 < count( $map ) ) {
 			$map = array_slice( $map, -64, 64, true );
 		}
-		update_site_option( self::LAST_CHECK_OPTION, $map );
+		self::set_transient_property( $transient, $property, $map );
+		return true;
 	}
 
 	/** @internal Returns this selected runtime copy's packaged version from runtime-copy.json (cached once per process). */

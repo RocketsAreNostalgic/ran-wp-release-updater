@@ -33,7 +33,7 @@ final class InstalledPackageResolverTest extends TestCase {
 				$folder   = str_repeat( 'A', $length );
 				$relative = 'plugin' === $type ? 'plugins/' . $folder . '/main.php' : 'themes/' . $folder . '/style.css';
 				$file     = $this->file( $relative, 'plugin' === $type ? $this->plugin_header() : $this->theme_header() );
-				$result   = $this->resolver()->resolve( $this->declaration( $type, $file ) );
+				$result   = $this->resolve_target( $this->resolver(), $this->declaration( $type, $file ) );
 				if ( $length <= 191 ) {
 					self::assertSame( 'plugin' === $type ? $folder . '/main.php' : $folder, $result['installed_package_identity'] );
 				} else {
@@ -50,22 +50,22 @@ final class InstalledPackageResolverTest extends TestCase {
 		self::assertSame( $parent, $parsed['headers']['Template'] ?? null );
 		self::assertSame( 'installed_header_invalid', PackageIdentityValidator::parse_header( $this->theme_header( 'Template: ' . $parent . 'A' ), 'theme' )['code'] );
 		$admitted = $this->file( 'plugins/ordinary/' . str_repeat( 'A', 100 ) . '.php', $this->plugin_header() );
-		self::assertSame( 'ordinary/' . str_repeat( 'A', 100 ) . '.php', $this->resolver()->resolve( $this->declaration( 'plugin', $admitted ) )['installed_package_identity'] );
+		self::assertSame( 'ordinary/' . str_repeat( 'A', 100 ) . '.php', $this->resolve_target( $this->resolver(), $this->declaration( 'plugin', $admitted ) )['installed_package_identity'] );
 		$file = $this->file( 'plugins/ordinary/' . str_repeat( 'A', 101 ) . '.php', $this->plugin_header() );
-		self::assertSame( 'installed_file_invalid', $this->resolver()->resolve( $this->declaration( 'plugin', $file ) )['code'] );
+		self::assertSame( 'installed_file_invalid', $this->resolve_target( $this->resolver(), $this->declaration( 'plugin', $file ) )['code'] );
 	}
 
 	public function test_plugin_roots_mappings_and_passive_file_codes(): void {
 		$plugin   = $this->file( 'plugins/renamed/main.php', $this->plugin_header() );
 		$resolver = $this->resolver();
-		self::assertSame( 'renamed/main.php', $resolver->resolve( $this->declaration( 'plugin', $plugin ) )['installed_package_identity'] ); // P01/P02.
-		self::assertSame( 'plugin_root_level_unsupported', $resolver->resolve( $this->declaration( 'plugin', $this->file( 'plugins/root.php', $this->plugin_header() ) ) )['code'] ); // P03.
-		self::assertSame( 'installed_file_missing', $resolver->resolve( $this->declaration( 'plugin', $this->root . '/plugins/missing.php' ) )['code'] );
-		self::assertSame( 'installed_file_not_regular', $resolver->resolve( $this->declaration( 'plugin', $this->root . '/plugins/renamed' ) )['code'] ); // P04.
-		self::assertSame( 'installed_file_not_regular', $resolver->resolve( $this->declaration( 'plugin', '/dev/null' ) )['code'] ); // P04 device.
+		self::assertSame( 'renamed/main.php', $this->resolve_target( $resolver, $this->declaration( 'plugin', $plugin ) )['installed_package_identity'] ); // P01/P02.
+		self::assertSame( 'plugin_root_level_unsupported', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->file( 'plugins/root.php', $this->plugin_header() ) ) )['code'] ); // P03.
+		self::assertSame( 'installed_file_missing', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->root . '/plugins/missing.php' ) )['code'] );
+		self::assertSame( 'installed_file_not_regular', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->root . '/plugins/renamed' ) )['code'] ); // P04.
+		self::assertSame( 'installed_file_not_regular', $this->resolve_target( $resolver, $this->declaration( 'plugin', '/dev/null' ) )['code'] ); // P04 device.
 		symlink( $plugin, $this->root . '/plugins/link.php' );
-		self::assertSame( 'installed_file_symlink', $resolver->resolve( $this->declaration( 'plugin', $this->root . '/plugins/link.php' ) )['code'] ); // P05.
-		self::assertSame( 'installed_file_outside_root', $resolver->resolve( $this->declaration( 'plugin', $this->file( 'outside/x.php', $this->plugin_header() ) ) )['code'] ); // P07.
+		self::assertSame( 'installed_file_symlink', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->root . '/plugins/link.php' ) )['code'] ); // P05.
+		self::assertSame( 'installed_file_outside_root', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->file( 'outside/x.php', $this->plugin_header() ) ) )['code'] ); // P07.
 	}
 
 	public function test_registered_ancestor_symlink_equivalent_maps_and_ambiguous_maps(): void {
@@ -77,8 +77,8 @@ final class InstalledPackageResolverTest extends TestCase {
 		$logical = $this->root . '/plugins/slug';
 		symlink( $actual, $logical );
 		$mapped = new InstalledPackageResolver( plugin_directory: $this->root . '/plugins', plugin_paths: array( $logical => $actual ), theme_directories: array() );
-		self::assertSame( 'slug/main.php', $mapped->resolve( $this->declaration( 'plugin', $logical . '/main.php' ) )['installed_package_identity'] );
-		self::assertSame( 'slug/main.php', $mapped->resolve( $this->declaration( 'plugin', $actual . '/main.php' ) )['installed_package_identity'] ); // P06.
+		self::assertSame( 'slug/main.php', $this->resolve_target( $mapped, $this->declaration( 'plugin', $logical . '/main.php' ) )['installed_package_identity'] );
+		self::assertSame( 'slug/main.php', $this->resolve_target( $mapped, $this->declaration( 'plugin', $actual . '/main.php' ) )['installed_package_identity'] ); // P06.
 		$ambiguous = new InstalledPackageResolver(
 			$this->root . '/plugins',
 			array(
@@ -87,7 +87,7 @@ final class InstalledPackageResolverTest extends TestCase {
 			),
 			array()
 		);
-		self::assertSame( 'installed_file_root_ambiguous', $ambiguous->resolve( $this->declaration( 'plugin', $actual . '/main.php' ) )['code'] ); // P08.
+		self::assertSame( 'installed_file_root_ambiguous', $this->resolve_target( $ambiguous, $this->declaration( 'plugin', $actual . '/main.php' ) )['code'] ); // P08.
 	}
 
 	public function test_explicit_plugin_mapping_beats_generic_plugin_directory_for_logical_and_real_files(): void {
@@ -99,8 +99,8 @@ final class InstalledPackageResolverTest extends TestCase {
 		$logical = $this->root . '/plugins/foo';
 		symlink( $actual, $logical );
 		$mapped = new InstalledPackageResolver( $this->root . '/plugins', array( $logical => $actual ), array() );
-		self::assertSame( 'foo/main.php', $mapped->resolve( $this->declaration( 'plugin', $logical . '/main.php' ) )['installed_package_identity'] );
-		self::assertSame( 'foo/main.php', $mapped->resolve( $this->declaration( 'plugin', $actual . '/main.php' ) )['installed_package_identity'] );
+		self::assertSame( 'foo/main.php', $this->resolve_target( $mapped, $this->declaration( 'plugin', $logical . '/main.php' ) )['installed_package_identity'] );
+		self::assertSame( 'foo/main.php', $this->resolve_target( $mapped, $this->declaration( 'plugin', $actual . '/main.php' ) )['installed_package_identity'] );
 
 		$other = $this->root . '/plugins/other';
 		symlink( $actual, $other );
@@ -112,7 +112,7 @@ final class InstalledPackageResolverTest extends TestCase {
 			),
 			array()
 		);
-		self::assertSame( 'installed_file_root_ambiguous', $ambiguous->resolve( $this->declaration( 'plugin', $actual . '/main.php' ) )['code'] );
+		self::assertSame( 'installed_file_root_ambiguous', $this->resolve_target( $ambiguous, $this->declaration( 'plugin', $actual . '/main.php' ) )['code'] );
 	}
 
 	public function test_symlinked_registered_roots_and_unregistered_internal_links(): void {
@@ -124,8 +124,8 @@ final class InstalledPackageResolverTest extends TestCase {
 		$logical_plugins = $this->root . '/logical-plugins';
 		symlink( $actual_plugins, $logical_plugins );
 		$plugins = new InstalledPackageResolver( $logical_plugins, array(), array() );
-		self::assertSame( 'slug/main.php', $plugins->resolve( $this->declaration( 'plugin', $logical_plugins . '/slug/main.php' ) )['installed_package_identity'] );
-		self::assertSame( 'slug/main.php', $plugins->resolve( $this->declaration( 'plugin', $actual_plugins . '/slug/main.php' ) )['installed_package_identity'] );
+		self::assertSame( 'slug/main.php', $this->resolve_target( $plugins, $this->declaration( 'plugin', $logical_plugins . '/slug/main.php' ) )['installed_package_identity'] );
+		self::assertSame( 'slug/main.php', $this->resolve_target( $plugins, $this->declaration( 'plugin', $actual_plugins . '/slug/main.php' ) )['installed_package_identity'] );
 		$actual_themes = $this->root . '/actual-themes';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for installed-package lifecycle fixtures with the specified permissions.
 		mkdir( $actual_themes . '/slug', 0700, true );
@@ -134,21 +134,21 @@ final class InstalledPackageResolverTest extends TestCase {
 		$logical_themes = $this->root . '/logical-themes';
 		symlink( $actual_themes, $logical_themes );
 		$themes = new InstalledPackageResolver( '', array(), array( $logical_themes ) );
-		self::assertSame( 'slug', $themes->resolve( $this->declaration( 'theme', $logical_themes . '/slug/style.css' ) )['installed_package_identity'] );
-		self::assertSame( 'slug', $themes->resolve( $this->declaration( 'theme', $actual_themes . '/slug/style.css' ) )['installed_package_identity'] );
+		self::assertSame( 'slug', $this->resolve_target( $themes, $this->declaration( 'theme', $logical_themes . '/slug/style.css' ) )['installed_package_identity'] );
+		self::assertSame( 'slug', $this->resolve_target( $themes, $this->declaration( 'theme', $actual_themes . '/slug/style.css' ) )['installed_package_identity'] );
 		$external = $this->root . '/external';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for installed-package lifecycle fixtures with the specified permissions.
 		mkdir( $external . '/plugin', 0700, true );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for installed-package lifecycle fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents( $external . '/plugin/main.php', $this->plugin_header() );
 		symlink( $external . '/plugin', $this->root . '/plugins/inside' );
-		self::assertSame( 'installed_file_outside_root', $this->resolver()->resolve( $this->declaration( 'plugin', $this->root . '/plugins/inside/main.php' ) )['code'] );
+		self::assertSame( 'installed_file_outside_root', $this->resolve_target( $this->resolver(), $this->declaration( 'plugin', $this->root . '/plugins/inside/main.php' ) )['code'] );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for installed-package lifecycle fixtures with the specified permissions.
 		mkdir( $external . '/theme', 0700, true );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for installed-package lifecycle fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents( $external . '/theme/style.css', $this->theme_header() );
 		symlink( $external . '/theme', $this->root . '/themes/inside' );
-		self::assertSame( 'installed_file_outside_root', $this->resolver()->resolve( $this->declaration( 'theme', $this->root . '/themes/inside/style.css' ) )['code'] );
+		self::assertSame( 'installed_file_outside_root', $this->resolve_target( $this->resolver(), $this->declaration( 'theme', $this->root . '/themes/inside/style.css' ) )['code'] );
 	}
 
 	public function test_parser_uses_bounded_normalized_header_values_only(): void {
@@ -169,7 +169,7 @@ final class InstalledPackageResolverTest extends TestCase {
 	public function test_path_traversal_and_later_header_colon_are_rejected_or_parsed_exactly(): void {
 		$resolver = $this->resolver();
 		foreach ( array( 'acme/.', 'acme/..', 'acme\\', 'acme\\.\\main.php', 'acme\\..\\main.php' ) as $suffix ) {
-			self::assertSame( 'installed_file_invalid', $resolver->resolve( $this->declaration( 'plugin', $this->root . '/plugins/' . $suffix ) )['code'], $suffix );
+			self::assertSame( 'installed_file_invalid', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->root . '/plugins/' . $suffix ) )['code'], $suffix );
 		}
 		$header = "<?php\n/*\nPlugin Name: Example\nVersion: 1.0.0\nSomething else: value\nUpdate URI: https://github.com/acme/example\n*/\n";
 		self::assertSame( 'installed_header_verified', PackageIdentityValidator::parse_header( $header, 'plugin' )['code'] );
@@ -192,16 +192,16 @@ final class InstalledPackageResolverTest extends TestCase {
 		$child    = $this->file( 'themes/child/style.css', $this->theme_header( 'Template: parent' ) );
 		$parent   = $this->file( 'themes/parent/style.css', $this->theme_header() );
 		$resolver = $this->resolver();
-		self::assertSame( 'child', $resolver->resolve( $this->declaration( 'theme', $child ) )['installed_package_identity'] ); // T01/T03.
-		self::assertSame( 'parent', $resolver->resolve( $this->declaration( 'theme', $parent ) )['installed_package_identity'] ); // T04.
-		self::assertSame( 'theme_nested_identity_unsupported', $resolver->resolve( $this->declaration( 'theme', $this->file( 'themes/group/theme/style.css', $this->theme_header() ) ) )['code'] ); // T05.
-		self::assertSame( 'theme_header_file_invalid', $resolver->resolve( $this->declaration( 'theme', $this->file( 'themes/bad/theme.css', $this->theme_header() ) ) )['code'] ); // T06.
+		self::assertSame( 'child', $this->resolve_target( $resolver, $this->declaration( 'theme', $child ) )['installed_package_identity'] ); // T01/T03.
+		self::assertSame( 'parent', $this->resolve_target( $resolver, $this->declaration( 'theme', $parent ) )['installed_package_identity'] ); // T04.
+		self::assertSame( 'theme_nested_identity_unsupported', $this->resolve_target( $resolver, $this->declaration( 'theme', $this->file( 'themes/group/theme/style.css', $this->theme_header() ) ) )['code'] ); // T05.
+		self::assertSame( 'theme_header_file_invalid', $this->resolve_target( $resolver, $this->declaration( 'theme', $this->file( 'themes/bad/theme.css', $this->theme_header() ) ) )['code'] ); // T06.
 		$custom = $this->root . '/custom-themes';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for installed-package lifecycle fixtures with the specified permissions.
 		mkdir( $custom . '/custom', 0700, true );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for installed-package lifecycle fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents( $custom . '/custom/style.css', $this->theme_header() );
-		self::assertSame( 'custom', ( new InstalledPackageResolver( '', array(), array( $custom ) ) )->resolve( $this->declaration( 'theme', $custom . '/custom/style.css' ) )['installed_package_identity'] ); // T02.
+		self::assertSame( 'custom', $this->resolve_target( new InstalledPackageResolver( '', array(), array( $custom ) ), $this->declaration( 'theme', $custom . '/custom/style.css' ) )['installed_package_identity'] ); // T02.
 	}
 
 	public function test_header_normalization_duplicates_requirements_and_read_mutation(): void {
@@ -209,17 +209,17 @@ final class InstalledPackageResolverTest extends TestCase {
 		$crlf     = $this->file( 'plugins/crlf/main.php', str_replace( "\n", "\r\n", $this->plugin_header( "\n" ) ) );
 		$cr       = $this->file( 'plugins/cr/main.php', str_replace( "\n", "\r", $this->plugin_header( "\n" ) ) );
 		$resolver = $this->resolver();
-		self::assertSame( $resolver->resolve( $this->declaration( 'plugin', $lf ) )['headers'], $resolver->resolve( $this->declaration( 'plugin', $crlf ) )['headers'] ); // H01.
-		self::assertSame( $resolver->resolve( $this->declaration( 'plugin', $lf ) )['headers'], $resolver->resolve( $this->declaration( 'plugin', $cr ) )['headers'] ); // H01 lone CR.
-		self::assertSame( 'installed_header_ambiguous', $resolver->resolve( $this->declaration( 'plugin', $this->file( 'plugins/duplicate/main.php', $this->plugin_header( "\nPlugin Name: Again\n" ) ) ) )['code'] ); // H02.
-		self::assertSame( 'installed_header_missing', $resolver->resolve( $this->declaration( 'plugin', $this->file( 'plugins/missing/main.php', "<?php\n/* Version: 1.0.0 */" ) ) )['code'] ); // H03.
-		self::assertSame( 'installed_header_invalid', $resolver->resolve( $this->declaration( 'plugin', $this->file( 'plugins/invalid-version/main.php', "<?php\n/*\nPlugin Name: Example\nVersion: broken\nUpdate URI: https://github.com/acme/example\n*/\n" ) ) )['code'] );
+		self::assertSame( $this->resolve_target( $resolver, $this->declaration( 'plugin', $lf ) )['headers'], $this->resolve_target( $resolver, $this->declaration( 'plugin', $crlf ) )['headers'] ); // H01.
+		self::assertSame( $this->resolve_target( $resolver, $this->declaration( 'plugin', $lf ) )['headers'], $this->resolve_target( $resolver, $this->declaration( 'plugin', $cr ) )['headers'] ); // H01 lone CR.
+		self::assertSame( 'installed_header_ambiguous', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->file( 'plugins/duplicate/main.php', $this->plugin_header( "\nPlugin Name: Again\n" ) ) ) )['code'] ); // H02.
+		self::assertSame( 'installed_header_missing', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->file( 'plugins/missing/main.php', "<?php\n/* Version: 1.0.0 */" ) ) )['code'] ); // H03.
+		self::assertSame( 'installed_header_invalid', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->file( 'plugins/invalid-version/main.php', "<?php\n/*\nPlugin Name: Example\nVersion: broken\nUpdate URI: https://github.com/acme/example\n*/\n" ) ) )['code'] );
 		self::assertSame( 'installed_header_verified', PackageIdentityValidator::parse_header( $this->plugin_header() . "\x00", 'plugin' )['code'] );
 		self::assertSame( 'installed_header_invalid', PackageIdentityValidator::parse_header( $this->theme_header( 'Template: ../parent' ), 'theme' )['code'] );
-		self::assertSame( 'installed_requirement_incompatible', $resolver->resolve( $this->declaration( 'plugin', $this->file( 'plugins/requirements/main.php', $this->plugin_header( "\nRequires PHP: 99.0\n" ) ) ) )['code'] );
+		self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->file( 'plugins/requirements/main.php', $this->plugin_header( "\nRequires PHP: 99.0\n" ) ) ) )['code'] );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed the controlled WordPress global state observed by this fixture and its native callbacks.
 		$GLOBALS['wp_version'] = '6.9-beta1-60740';
-		self::assertSame( 'installed_requirement_incompatible', $resolver->resolve( $this->declaration( 'plugin', $this->file( 'plugins/requires-newer-wordpress/main.php', $this->plugin_header( "\nRequires at least: 6.10\n" ) ) ) )['code'] );
+		self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->file( 'plugins/requires-newer-wordpress/main.php', $this->plugin_header( "\nRequires at least: 6.10\n" ) ) ) )['code'] );
 	}
 
 	public function test_installed_headers_permit_absent_requirements_and_reject_in_block_duplicates(): void {
@@ -228,14 +228,14 @@ final class InstalledPackageResolverTest extends TestCase {
 			$relative = 'plugin' === $type ? 'plugins/optional/main.php' : 'themes/optional/style.css';
 			$header   = 'plugin' === $type ? $this->plugin_header() : $this->theme_header();
 			$file     = $this->file( $relative, $header );
-			self::assertSame( 'installed_identity_verified', $resolver->resolve( $this->declaration( $type, $file ) )['code'] );
+			self::assertSame( 'installed_identity_verified', $this->resolve_target( $resolver, $this->declaration( $type, $file ) )['code'] );
 
 			$phpdoc = $this->file( str_replace( 'optional', 'phpdoc', $relative ), $header . "/**\n * Version: 9.9.9\n * Author: Docs\n * Description: Helper\n * Template: ignored\n */\n" );
-			self::assertSame( 'installed_identity_verified', $resolver->resolve( $this->declaration( $type, $phpdoc ) )['code'] );
+			self::assertSame( 'installed_identity_verified', $this->resolve_target( $resolver, $this->declaration( $type, $phpdoc ) )['code'] );
 
 			$duplicate = 'plugin' === $type ? $this->plugin_header( "\nVersion: 1.0.0\n" ) : $this->theme_header( 'Version: 1.0.0' );
 			$file      = $this->file( str_replace( 'optional', 'duplicate', $relative ), $duplicate );
-			self::assertSame( 'installed_header_ambiguous', $resolver->resolve( $this->declaration( $type, $file ) )['code'] );
+			self::assertSame( 'installed_header_ambiguous', $this->resolve_target( $resolver, $this->declaration( $type, $file ) )['code'] );
 		}
 	}
 
@@ -308,7 +308,9 @@ $ran_facts             = json_decode( (string) file_get_contents( $argv[1] ), tr
 $GLOBALS['wp_version'] = '6.8.0';
 require $ran_facts['bootstrap'];
 $ran_resolver = new \RAN\WPReleaseUpdater\V1\WordPress\InstalledPackageResolver( $ran_facts['plugins'], array(), array( $ran_facts['themes'] ), '8.2.0' );
-$ran_ok       = $ran_resolver->resolve( array( 'target_type' => 'plugin', 'installed_file' => $ran_facts['plugin'] ) );
+$ran_location = $ran_resolver->resolve_location( array( 'target_type' => 'plugin', 'installed_file' => $ran_facts['plugin'] ) );
+$ran_headers  = 'installed_location_verified' === $ran_location['code'] ? $ran_resolver->read_headers( $ran_location['file'], 'plugin', $ran_location['canonical_file'], $ran_location['containment_root'] ) : $ran_location;
+$ran_ok       = 'installed_header_verified' === $ran_headers['code'] ? array_merge( $ran_location, $ran_headers, array( 'code' => 'installed_identity_verified' ) ) : $ran_headers;
 $ran_bad      = $ran_resolver->read_headers( $ran_facts['invalid'], 'plugin' );
 echo json_encode(
 	array(
@@ -343,22 +345,22 @@ PHP;
 		$requires_83 = $this->file( 'plugins/req-83/main.php', $this->plugin_header( 'Requires PHP: 8.3' ) );
 		foreach ( array( '8.2.28-0+deb12u1', '8.2.28-1+ubuntu22.04.1+deb.sury.org+1', '8.2.28-1~deb12u1' ) as $php_version ) {
 			$resolver = new InstalledPackageResolver( $this->root . '/plugins', array(), array( $this->root . '/themes' ), $php_version );
-			self::assertSame( 'installed_identity_verified', $resolver->resolve( $this->declaration( 'plugin', $requires_82 ) )['code'], $php_version );
-			self::assertSame( 'installed_requirement_incompatible', $resolver->resolve( $this->declaration( 'plugin', $requires_83 ) )['code'], $php_version );
+			self::assertSame( 'installed_identity_verified', $this->resolve_target( $resolver, $this->declaration( 'plugin', $requires_82 ) )['code'], $php_version );
+			self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $resolver, $this->declaration( 'plugin', $requires_83 ) )['code'], $php_version );
 		}
 
 		$unparseable = new InstalledPackageResolver( $this->root . '/plugins', array(), array( $this->root . '/themes' ), 'unparseable-php' );
-		self::assertSame( 'installed_requirement_incompatible', $unparseable->resolve( $this->declaration( 'plugin', $requires_82 ) )['code'] );
+		self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $unparseable, $this->declaration( 'plugin', $requires_82 ) )['code'] );
 
 		$requires_84  = $this->file( 'plugins/req-84/main.php', $this->plugin_header( 'Requires PHP: 8.4.0' ) );
 		$requires_857 = $this->file( 'plugins/req-857/main.php', $this->plugin_header( 'Requires PHP: 8.5.7' ) );
 		$requires_856 = $this->file( 'plugins/req-856/main.php', $this->plugin_header( 'Requires PHP: 8.5.6' ) );
 		$rc_resolver  = new InstalledPackageResolver( $this->root . '/plugins', array(), array( $this->root . '/themes' ), '8.4.0RC1' );
 		$dev_resolver = new InstalledPackageResolver( $this->root . '/plugins', array(), array( $this->root . '/themes' ), '8.5.7-dev' );
-		self::assertSame( 'installed_requirement_incompatible', $rc_resolver->resolve( $this->declaration( 'plugin', $requires_84 ) )['code'] );
-		self::assertSame( 'installed_identity_verified', $rc_resolver->resolve( $this->declaration( 'plugin', $requires_83 ) )['code'] );
-		self::assertSame( 'installed_requirement_incompatible', $dev_resolver->resolve( $this->declaration( 'plugin', $requires_857 ) )['code'] );
-		self::assertSame( 'installed_identity_verified', $dev_resolver->resolve( $this->declaration( 'plugin', $requires_856 ) )['code'] );
+		self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $rc_resolver, $this->declaration( 'plugin', $requires_84 ) )['code'] );
+		self::assertSame( 'installed_identity_verified', $this->resolve_target( $rc_resolver, $this->declaration( 'plugin', $requires_83 ) )['code'] );
+		self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $dev_resolver, $this->declaration( 'plugin', $requires_857 ) )['code'] );
+		self::assertSame( 'installed_identity_verified', $this->resolve_target( $dev_resolver, $this->declaration( 'plugin', $requires_856 ) )['code'] );
 	}
 
 	public function test_utf8_bom_and_plugin_template_or_phpdoc_tags_are_handled_safely(): void {
@@ -366,11 +368,11 @@ PHP;
 		$bom_plugin = $this->file( 'plugins/bom/main.php', "\xEF\xBB\xBF" . $this->plugin_header( 'Template: ../ignored-for-plugin' ) . "/**\n * Version: 9.9.9\n * Author: Doc Author\n * Description: Doc Description\n * Template: ../bad\n */\n" );
 		$bom_theme  = $this->file( 'themes/bom/style.css', "\xEF\xBB\xBF" . $this->theme_header() . "/*\n * Version: 9.9.9\n * Author: Doc Author\n */\n" );
 
-		$plugin_result = $resolver->resolve( $this->declaration( 'plugin', $bom_plugin ) );
+		$plugin_result = $this->resolve_target( $resolver, $this->declaration( 'plugin', $bom_plugin ) );
 		self::assertSame( 'installed_identity_verified', $plugin_result['code'] );
 		self::assertSame( '', $plugin_result['headers']['Template'] );
 
-		$theme_result = $resolver->resolve( $this->declaration( 'theme', $bom_theme ) );
+		$theme_result = $this->resolve_target( $resolver, $this->declaration( 'theme', $bom_theme ) );
 		self::assertSame( 'installed_identity_verified', $theme_result['code'] );
 	}
 
@@ -461,6 +463,22 @@ PHP;
 		self::assertSame( 'https://github.com/acme/example', $result['dup_version']['raw_update_uri'] ?? null );
 		self::assertSame( 'installed_header_ambiguous', $result['dup_uri']['code'] );
 		self::assertArrayNotHasKey( 'raw_update_uri', $result['dup_uri'] );
+	}
+
+	/**
+	 * @param array<string,mixed> $declaration
+	 * @return array<string,mixed>
+	 */
+	private function resolve_target( InstalledPackageResolver $resolver, array $declaration ): array {
+		$location = $resolver->resolve_location( $declaration );
+		if ( 'installed_location_verified' !== $location['code'] ) {
+			return $location;
+		}
+		$headers = $resolver->read_headers( $location['file'], $declaration['target_type'], $location['canonical_file'], $location['containment_root'] );
+		if ( 'installed_header_verified' !== $headers['code'] ) {
+			return $headers;
+		}
+		return array_merge( $location, $headers, array( 'code' => 'installed_identity_verified' ) );
 	}
 
 	private function resolver(): InstalledPackageResolver {

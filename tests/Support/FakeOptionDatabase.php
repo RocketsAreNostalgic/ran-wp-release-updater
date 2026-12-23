@@ -7,8 +7,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Support;
 /** Minimal wpdb double: its opaque prepared tokens prevent tests from parsing SQL. */
 final class FakeOptionDatabase {
 
-	public string $options    = 'wp_options';
-	public string $last_error = '';
+	public string $options     = 'wp_options';
+	public string $base_prefix = 'wp_';
+	public string $last_error  = '';
 	/** @var array<string, array{option_value:string,autoload:string}> */
 	private array $rows = array();
 	/** @var array<string, array{sql:string,args:array<int|string,mixed>}> */

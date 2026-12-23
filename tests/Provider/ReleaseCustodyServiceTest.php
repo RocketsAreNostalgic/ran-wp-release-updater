@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
 
-require_once __DIR__ . '/GitHubReleaseAdapterTest.php';
+require_once __DIR__ . '/GitHubReleaseSourceTest.php';
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
+use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
@@ -17,8 +18,8 @@ use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RAN\WPReleaseUpdater\V1\Tests\Support\ControllableReleaseAdapter;
 use RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase;
+use RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
-use RAN\WPReleaseUpdater\V1\WordPress\OwnedArchiveStore;
 
 final class ReleaseCustodyServiceTest extends TestCase {
 
@@ -205,7 +206,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			}
 		);
 
-		$inspection = $service->inspect_prospective( 'v2.0.0', 'v2.0.0' )->to_array();
+		$inspection = $service->inspect( 'v2.0.0', 'v2.0.0' );
 		$requests   = $GLOBALS['ran_github_requests'];
 		self::assertSame( 1, $auth_invoked );
 		self::assertCount( 4, $requests );
@@ -268,7 +269,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		);
 
 		try {
-			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			$service->inspect( 'v2.0.0', 'v2.0.0' );
 			self::fail( 'Expected ReleaseFailure for invalid Hop-1 auth headers.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'credential_unavailable', $failure->release_code );
@@ -300,7 +301,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			)
 		);
 		try {
-			$bad_resolve->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			$bad_resolve->inspect( 'v2.0.0', 'v2.0.0' );
 			self::fail( 'Expected ReleaseFailure.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'operation_failed', $failure->release_code );
@@ -346,7 +347,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		);
 
 		try {
-			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			$service->inspect( 'v2.0.0', 'v2.0.0' );
 			self::fail( 'Expected package_incompatible for disallowed static header.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'package_incompatible', $failure->release_code );
@@ -403,7 +404,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			)
 		);
 		try {
-			$download_402->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			$download_402->inspect( 'v2.0.0', 'v2.0.0' );
 			self::fail( 'Expected plan_feature_unavailable from download HTTP 402.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'plan_feature_unavailable', $failure->release_code );
@@ -515,21 +516,38 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		self::assertTrue( $offer_opt_in['autoupdate'] );
 		self::assertNotSame( $offer_default['ran_wp_release_updater_binding_hash'], $offer_opt_in['ran_wp_release_updater_binding_hash'] );
 
-		// 3. PackageIdentityValidator + OwnedArchiveStore end-to-end binding with null digest & null size.
+		// 3. PackageIdentityValidator + InstallAttempt zero-copy binding with null digest & null size.
 		$validator = new PackageIdentityValidator();
 		$validated = $validator->validate( $descriptor, $policy, $zip_path, $zip_sha256, strlen( $zip_bytes ) );
 		self::assertTrue( $validated->is_valid() );
-		$store          = new OwnedArchiveStore();
-		$copy_failure   = null;
-		$copy_reason    = null;
-		$cleanup_failed = false;
-		$copy           = $store->copy( $zip_path, $descriptor, null, $copy_failure, $copy_reason, $cleanup_failed, $zip_sha256, strlen( $zip_bytes ) );
-		self::assertIsArray( $copy );
-		self::assertTrue( $store->verify_digest_and_stat( $copy['path'], $descriptor, $copy['identity'], $zip_sha256, strlen( $zip_bytes ) ) );
-		$receipt = $validator->consume_receipt_proof( $validated, $descriptor, $zip_sha256, strlen( $zip_bytes ) );
+		$identity = InstallAttempt::stat_identity( $zip_path, $descriptor, strlen( $zip_bytes ) );
+		self::assertIsArray( $identity );
+		$receipt = $validated->archive_proof( $descriptor, $zip_sha256, strlen( $zip_bytes ) );
+		self::assertIsArray( $receipt );
 		self::assertSame( $zip_sha256, $receipt['sha256'] );
 		self::assertSame( strlen( $zip_bytes ), $receipt['size'] );
-		self::assertTrue( $store->remove( $copy['path'], $copy['directory'] ) );
+		$attempt = new InstallAttempt();
+		$raw     = lstat( $zip_path );
+		self::assertIsArray( $raw );
+		$artifact = new TemporaryArtifact(
+			$zip_path,
+			$zip_sha256,
+			array(
+				'dev'   => (int) $raw['dev'],
+				'ino'   => (int) $raw['ino'],
+				'mode'  => (int) $raw['mode'],
+				'nlink' => (int) $raw['nlink'],
+				'uid'   => (int) $raw['uid'],
+				'gid'   => (int) $raw['gid'],
+				'size'  => (int) $raw['size'],
+				'mtime' => (int) $raw['mtime'],
+				'ctime' => (int) $raw['ctime'],
+			)
+		);
+		$attempt->begin( $artifact, $zip_path, $identity, $receipt, false );
+		self::assertTrue( $attempt->verify_archive_for_extraction( $zip_path, $descriptor ) );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up fixture archive.
+		@unlink( $zip_path );
 	}
 
 	public function test_list_releases_preserves_diagnostics_and_sorts_all_items_above_40(): void {
@@ -627,7 +645,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 					'allowed_origins' => array( 'https://api.bitbucket.org' ),
 				),
 			)
-		)->inspect_prospective( 'v2.0.0', 'v2.0.0' )->to_array();
+		)->inspect( 'v2.0.0', 'v2.0.0' );
 		self::assertSame(
 			array(
 				'exact_artifact_identity'       => true,
@@ -672,7 +690,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 					'allowed_origins' => array( 'https://api.bitbucket.org' ),
 				),
 			)
-		)->inspect_prospective( 'v2.0.0', 'v2.0.0' )->to_array();
+		)->inspect( 'v2.0.0', 'v2.0.0' );
 		self::assertTrue( $immutable['assurance_facts']['publication_immutable'] );
 		self::assertTrue( $immutable['assurance_facts']['provenance_verified'] );
 		self::assertFalse( $immutable['assurance_facts']['exact_commit_identity'] );
@@ -704,7 +722,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				)
 			);
 			try {
-				$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+				$service->inspect( 'v2.0.0', 'v2.0.0' );
 				self::fail( 'Expected package_incompatible for: ' . $label );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( 'package_incompatible', $failure->release_code, $label );
@@ -757,8 +775,8 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			),
 		);
 
-		$inspection = $service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
-		self::assertSame( '2.0.0', $inspection->to_array()['version'] );
+		$inspection = $service->inspect( 'v2.0.0', 'v2.0.0' );
+		self::assertSame( '2.0.0', $inspection['version'] );
 		self::assertCount( 2, $GLOBALS['ran_github_requests'] );
 		self::assertSame( '2026-03-10', $GLOBALS['ran_github_requests'][0][1]['headers']['X-GitHub-Api-Version'] );
 		self::assertSame( 'Bearer secret-token', $GLOBALS['ran_github_requests'][0][1]['headers']['Authorization'] );
@@ -774,7 +792,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			),
 		);
 		try {
-			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			$service->inspect( 'v2.0.0', 'v2.0.0' );
 			self::fail( 'Non-allowlisted redirect origin must be refused.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'operation_failed', $failure->release_code );
@@ -797,7 +815,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			),
 		);
 		try {
-			$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			$service->inspect( 'v2.0.0', 'v2.0.0' );
 			self::fail( 'Exceeding max_redirects must be refused.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'operation_failed', $failure->release_code );
@@ -833,7 +851,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			),
 		);
 		try {
-			$defaulted->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+			$defaulted->inspect( 'v2.0.0', 'v2.0.0' );
 			self::fail( 'Omitted redirect_origins must fail closed on cross-origin redirects.' );
 		} catch ( ReleaseFailure $failure ) {
 			self::assertSame( 'operation_failed', $failure->release_code );
@@ -862,7 +880,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				)
 			);
 			try {
-				$bad->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+				$bad->inspect( 'v2.0.0', 'v2.0.0' );
 				self::fail( 'Out-of-range max_redirects must fail closed.' );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( 'package_incompatible', $failure->release_code );
@@ -919,7 +937,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				),
 			);
 			try {
-				$service->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+				$service->inspect( 'v2.0.0', 'v2.0.0' );
 				self::fail( 'Expected rate_limited for: ' . $label );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( 'rate_limited', $failure->release_code, $label );
@@ -1243,7 +1261,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		$installed_facts = $service->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' )->to_array();
 		self::assertFalse( $installed_facts['prerelease'] );
 		self::assertFalse( $installed_facts['assurance_facts']['publication_immutable'] );
-		$facts = $service->inspect_prospective( 'v2.0.0', 'v2.0.0' )->to_array();
+		$facts = $service->inspect( 'v2.0.0', 'v2.0.0' );
 		self::assertFalse( $facts['assurance_facts']['publication_immutable'] );
 
 		// 3. resolve_release(): explicit null for prerelease, details_url, or publication_immutable MUST still fail closed (never defaulted).
@@ -1275,7 +1293,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				)
 			);
 			try {
-				$bad->inspect_prospective( 'v2.0.0', 'v2.0.0' );
+				$bad->inspect( 'v2.0.0', 'v2.0.0' );
 				self::fail( 'Explicit null must fail closed for: ' . $label );
 			} catch ( ReleaseFailure $failure ) {
 				self::assertSame( 'package_incompatible', $failure->release_code, $label );
@@ -1292,10 +1310,9 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		);
 		foreach (
 			array(
-				'inspect'             => static fn () => $throwing->inspect( 'v2.0.0', 'v2.0.0' ),
-				'acquire'             => static fn () => $throwing->acquire( 'v2.0.0', 'v2.0.0', null ),
-				'inspect_installed'   => static fn () => $throwing->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
-				'inspect_prospective' => static fn () => $throwing->inspect_prospective( 'v2.0.0', 'v2.0.0' ),
+				'inspect'           => static fn () => $throwing->inspect( 'v2.0.0', 'v2.0.0' ),
+				'acquire'           => static fn () => $throwing->acquire( 'v2.0.0', 'v2.0.0', null ),
+				'inspect_installed' => static fn () => $throwing->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
 			) as $label => $call
 		) {
 			try {
@@ -1319,10 +1336,9 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		);
 		foreach (
 			array(
-				'inspect'             => static fn () => $custom_envelope->inspect( 'v2.0.0', 'v2.0.0' ),
-				'acquire'             => static fn () => $custom_envelope->acquire( 'v2.0.0', 'v2.0.0', null ),
-				'inspect_installed'   => static fn () => $custom_envelope->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
-				'inspect_prospective' => static fn () => $custom_envelope->inspect_prospective( 'v2.0.0', 'v2.0.0' ),
+				'inspect'           => static fn () => $custom_envelope->inspect( 'v2.0.0', 'v2.0.0' ),
+				'acquire'           => static fn () => $custom_envelope->acquire( 'v2.0.0', 'v2.0.0', null ),
+				'inspect_installed' => static fn () => $custom_envelope->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
 			) as $label => $call
 		) {
 			try {
@@ -1386,8 +1402,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		}
 		foreach (
 			array(
-				'inspect_installed'   => static fn () => $builtin->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
-				'inspect_prospective' => static fn () => $builtin->inspect_prospective( 'v2.0.0', 'v2.0.0' ),
+				'inspect_installed' => static fn () => $builtin->inspect_installed( 'demo/demo.php', 'v2.0.0', 'v2.0.0' ),
 			) as $label => $call
 		) {
 			try {

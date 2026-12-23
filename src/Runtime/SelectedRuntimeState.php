@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Runtime;
 
+use RAN\WPReleaseUpdater\V1\Dependency\WordPressDirectFilesystem;
+
 /** Request-local ownership of the selected protocol-16 broker. */
 final class SelectedRuntimeState {
 
@@ -22,8 +24,7 @@ final class SelectedRuntimeState {
 	/** @var array<string,true> */
 	private array $operations = array();
 	/** @var list<array{target_type:?string,slug:?string,code:string}> */
-	private array $rejected_targets               = array();
-	private static ?bool $direct_filesystem_cache = null;
+	private array $rejected_targets = array();
 
 	public function __construct( private ?RequestBroker $broker = null ) {}
 
@@ -170,26 +171,30 @@ final class SelectedRuntimeState {
 
 	/** @internal Clears the per-request direct-filesystem probe cache (for isolated test fixtures). */
 	public static function reset_direct_filesystem_cache(): void {
-		self::$direct_filesystem_cache = null;
+		self::load_filesystem_probe();
+		WordPressDirectFilesystem::reset_cache();
 	}
 
-	/** @internal Shared WordPress direct-filesystem check; memoizes get_filesystem_method() per request while keeping in-memory $wp_filesystem fallback live. */
+	/** @internal Shared WordPress direct-filesystem check failing closed when WordPress filesystem APIs are absent. */
 	public static function direct_filesystem_available(): bool {
-		if ( ! function_exists( 'get_filesystem_method' ) && defined( 'ABSPATH' ) && '' !== ABSPATH ) {
-			$file = rtrim( ABSPATH, '/\\' ) . '/wp-admin/includes/file.php';
-			if ( is_file( $file ) && is_readable( $file ) ) {
-				require_once $file;
+		self::load_filesystem_probe();
+		if ( ! function_exists( 'get_filesystem_method' ) && defined( 'ABSPATH' ) ) {
+			$file_api = rtrim( (string) constant( 'ABSPATH' ), '/\\' ) . '/wp-admin/includes/file.php';
+			if ( is_file( $file_api ) ) {
+				require_once $file_api;
 			}
 		}
 		if ( function_exists( 'get_filesystem_method' ) ) {
-			if ( null === self::$direct_filesystem_cache ) {
-				self::$direct_filesystem_cache = 'direct' === get_filesystem_method();
-			}
-			return self::$direct_filesystem_cache;
+			return WordPressDirectFilesystem::is_available( true, true );
 		}
-		// @phpstan-ignore phpstanWP.wpConstant.fetch (The sealed runtime must inspect direct-filesystem policy without invoking filesystem negotiation.)
-		return ( defined( 'FS_METHOD' ) && 'direct' === FS_METHOD )
-			|| ( ! defined( 'FS_METHOD' ) && ( ( $GLOBALS['wp_filesystem'] ?? null ) instanceof \WP_Filesystem_Direct ) );
+		return ( defined( 'FS_METHOD' ) && 'direct' === constant( 'FS_METHOD' ) )
+			|| ( ! defined( 'FS_METHOD' ) && WordPressDirectFilesystem::is_direct_instance( $GLOBALS['wp_filesystem'] ?? null ) );
+	}
+
+	private static function load_filesystem_probe(): void {
+		if ( ! class_exists( WordPressDirectFilesystem::class, false ) ) {
+			require_once dirname( __DIR__ ) . '/Dependency/WordPressDirectFilesystem.php';
+		}
 	}
 
 	/** @internal */

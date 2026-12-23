@@ -179,7 +179,7 @@ final class NeutralKernelBoundaryTest extends TestCase {
 			'src/Archive/TemporaryArtifact.php',
 			'src/Provider/ReleaseDownloadTransport.php',
 			'src/WordPress/InstalledPackageResolver.php',
-			'src/WordPress/OwnedArchiveStore.php',
+			'src/WordPress/InstallAttempt.php',
 			'src/WordPress/NativePackageUpdater.php',
 			'scripts/lint-php.php',
 			'scripts/sync-updater-support.php',

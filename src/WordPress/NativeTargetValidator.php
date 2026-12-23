@@ -368,6 +368,29 @@ final class NativeTargetValidator {
 			|| ( $authorized && ReleaseVersion::RELATIONSHIP_INVALID !== ReleaseVersion::relationship( $descriptor->to_array()['version'], $installed_version ) );
 	}
 
+	/**
+	 * Confirms a refreshed install-time descriptor matches the offered discovery descriptor,
+	 * permitting only the single upgrade from deferred commit_identity (null) to a verified commit hash.
+	 */
+	public static function descriptor_matches_for_refresh( IdentityDescriptor $offered, IdentityDescriptor $fresh ): bool {
+		if ( hash_equals( $offered->fingerprint_value(), $fresh->fingerprint_value() ) ) {
+			return true;
+		}
+		$offered_facts = $offered->to_array();
+		$fresh_facts   = $fresh->to_array();
+		if (
+			null !== $offered_facts['commit_identity']
+			|| true === $offered_facts['assurance_facts']['exact_commit_identity']
+			|| ! is_string( $fresh_facts['commit_identity'] )
+			|| true !== $fresh_facts['assurance_facts']['exact_commit_identity']
+		) {
+			return false;
+		}
+		unset( $offered_facts['fingerprint'], $fresh_facts['fingerprint'], $offered_facts['commit_identity'], $fresh_facts['commit_identity'] );
+		unset( $offered_facts['assurance_facts']['exact_commit_identity'], $fresh_facts['assurance_facts']['exact_commit_identity'] );
+		return $offered_facts === $fresh_facts;
+	}
+
 	public static function information_slug( string $target_type, string $installed_identity ): string {
 		return 'ran-wp-release-updater-' . substr( hash( 'sha256', $target_type . "\0" . $installed_identity ), 0, 24 );
 	}
