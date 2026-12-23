@@ -95,6 +95,8 @@ The callback runs only when a provider request starts, never during `register()`
 
 **Keep tokens out of source control and out of your release ZIP.** Tokens aren't stored in target state, diagnostics, URLs, or errors. If the callback fails or returns something that isn't a token, the reason is `credential_unavailable`. If GitHub refuses the token, it's `repository_access_unavailable`. Neither falls back to anonymous access.
 
+**Use a token that can only read one repository.** On GitHub, create a fine-grained token with read-only **Contents** access to that repository, and give it an expiry date. Avoid classic tokens: for private repositories they can also write, and they cover every repository you can reach. If a read-only token is stolen, it can expose your code, but it can't be used to publish a release.
+
 To check that your token works, use the `manual` or `automatic` policy on a site with direct filesystem access. Call `$release_updater->refresh()`, then `wp_update_plugins()`. In `$release_updater->status()['native']`, `failure_code` should be `null`. If the token is the problem, `candidate_validation_code` is `credential_unavailable` or `repository_access_unavailable`.
 
 ## Package headers and release ZIPs
