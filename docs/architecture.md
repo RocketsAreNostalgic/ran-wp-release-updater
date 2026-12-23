@@ -74,7 +74,7 @@ Keeping those lifetimes separate is more important than giving the release updat
 
 The release updater has a fixed list of built-in providers alongside its static JSON manifest loader and caller-supplied release sources. A consumer chooses `'github'` (the default) through `plugin()`, `theme()`, or `releases()`, uses the built-in static JSON manifest source through `json_manifest()`, or connects another host through `with_source()` or `with_release_source()` for one target. Consumers can't register custom adapter classes or provider loaders into the built-in list. See [Using another release host](other-hosts.md).
 
-`json-manifest.php` declares no classes, interfaces, traits, enums, constants, or named functions, and is loaded only when a consumer calls `json_manifest()`. That keeps it out of memory on sites that don't use it and avoids name collisions across bundled copies. Editor and PHPStan stubs live in `stubs/` and are never loaded at runtime.
+`json-manifest.php` declares no classes, interfaces, traits, enums, constants, or named functions, and is loaded from the chosen copy only when a consumer calls `json_manifest()`. That keeps it out of memory on sites that don't use it and avoids name collisions across bundled copies. Editor and PHPStan stubs live in `stubs/` and are never loaded at runtime.
 
 GitHub Releases is currently the only built-in provider. Provider-specific code owns GitHub repository identity, credentials, HTTP classification, release/asset identity, redirect rules and acquisition behaviour. The rest of the lifecycle consumes the provider-neutral `ReleaseAdapter` contract.
 
@@ -108,7 +108,7 @@ Because different plugins on one site can bundle different `1.x` versions of thi
 
 | Boundary | What stays backwards-compatible across `1.x` |
 | --- | --- |
-| Bootstrap and manifest | `bootstrap.php`, `runtime-copy.json` (`package_version`, `php_floor`, `runtime_file`, `runtime_protocol: 16`, `wordpress_floor`), and optional `json-manifest.php`. When `json-manifest.php` is present in a copy, it must be a regular file and not a symlink; calling `json_manifest()` refuses the declaration if `json-manifest.php` is missing or symlinked. |
+| Bootstrap and manifest | `bootstrap.php`, `runtime-copy.json` (`package_version`, `php_floor`, `runtime_file`, `runtime_protocol: 16`, `wordpress_floor`), and optional `json-manifest.php`. When `json-manifest.php` is present in a copy, it must be a regular file and not a symlink; calling `json_manifest()` refuses the declaration if the plugin's own copy has no `json-manifest.php` (or if it is symlinked), and target activation also fails if the chosen copy has no valid `json-manifest.php`. |
 | Request broker | `RequestBroker`'s public methods (`global_key`, `protocol_version`, `register_candidate`, `activate`, `register_target`, `release_source`, `has_registered_target`, `target_status`, `target_diagnostics`, `refresh_target`, `diagnostics`) and the protocol-scoped broker global `$GLOBALS['ran_wp_release_updater_v1_broker_p16']`. |
 | Selected-copy handoff | `runtime.php` receives the broker's selected state and failure observer and returns a handoff object with `boot`, `register_target`, and `release_source`. |
 | Registrar and handles | `releases()` keeps its required target arguments first (`package_type`, `repository`, `repository_id`), while `plugin()` and `theme()` keep `plugin_file` / `stylesheet_file` first with optional `?string $repository = null` and `?string $repository_id = null` and optional `?string $provider = null` after them. The registrar keeps `with_source()`, `json_manifest()`, `with_release_source()`, `with_allow_mutable_automatic_updates()`, `with_operation_guard()`, `with_native_mutation_callbacks()`, `with_descriptor_admission()`, `has_registered_target()`, and `diagnostics()`, plus the `TargetHandle` (`register()`, `status()`, `diagnostics()`, `refresh()`) and `ReleaseSourceHandle` (`list()`, `inspect()`, `acquire()`) methods. |
@@ -129,21 +129,22 @@ If one plugin on a site has a bad copy of this library, or its release host is c
 - **The highest version that suits the site wins.** The choice depends on the site's PHP and WordPress versions. An inactive plugin's copy takes no part.
 - **A copy that fails the first checks is skipped.** The highest copy that passes is used. The checks need a readable `runtime-copy.json`, `bootstrap.php`, `runtime.php`, and the three files in `src/Runtime/` listed in the next table. None of these, nor `json-manifest.php`, `src/`, or `src/Runtime/`, can be a symlink. If the library's folder itself is a symlink, or is inside one, its real location is used.
 - **The first checks don't cover every file.** A copy with another file missing from `src/`, for example after an incomplete upload, can still be chosen. It then [fails to start](#when-the-newest-copy-has-a-bug).
-- **A damaged copy can still affect its own plugin.** If it's the first copy to load, and one of its three `src/Runtime/` files is missing, broken, or a symlink, its plugin gets no updates through this library for that request. The other plugins still use the highest copy that passed.
+- **A damaged copy can still affect its own plugin.** If it's the first copy to load, and any of its three `src/Runtime/` files is missing, empty, or a symlink, its plugin gets no updates through this library for that request. The other plugins still use the highest copy that passed.
 
 ### What a newer copy fixes
 
-When one active plugin brings a newer copy with a fix, every plugin with an unprefixed copy uses it from the next request. That covers downloading the ZIP, checking it, and everything else that `runtime.php` loads.
+When one active plugin brings a newer copy with a fix, every plugin with an unprefixed copy uses it from the next request. That covers `RequestProtocolValidator`, `SelectedRuntimeState`, `json-manifest.php`, downloading the ZIP, checking it, and everything else that `runtime.php` loads.
 
 These files aren't replaced by another plugin's newer copy:
 
 | File | Whose copy runs | What it does |
 | --- | --- | --- |
 | `bootstrap.php` | Each plugin's own | Takes your settings, queues declarations, and delegates `releases()` calls to the selected runtime. |
-| `json-manifest.php` | Each plugin's own, if it calls `json_manifest()` | Fetches and reads the manifest, and sends your token. |
-| `RequestBroker`, `RequestProtocolValidator`, and `SelectedRuntimeState` in `src/Runtime/` | The first valid copy to load | Choose which copy runs and pass calls to it for the rest of the request. They make no network requests, open no ZIPs, and write nothing to the database. |
+| `RequestBroker` in `src/Runtime/` | The first valid copy to load | Chooses which copy runs, buffers declarations (including unknown optional keys for the chosen copy's validator), and passes calls to the chosen runtime for the rest of the request. It makes no network requests, opens no ZIPs, and writes nothing to the database. |
 
-A fix to `bootstrap.php` or `json-manifest.php` reaches a plugin only when that plugin updates its own copy. A fix to the three `src/Runtime/` files takes effect when the plugin that loads first has it.
+`json-manifest.php`, `RequestProtocolValidator`, and `SelectedRuntimeState` run from the **chosen** copy, not each plugin's own or the first-loaded copy. When a plugin uses `json_manifest()`, its manifest token is read and sent by the chosen copy's `json-manifest.php` (which another active plugin may have supplied).
+
+A fix to `bootstrap.php` reaches a plugin only when that plugin updates its own copy. A fix to `RequestBroker` takes effect when the plugin that loads first has it.
 
 ### When the newest copy has a bug
 
@@ -154,8 +155,8 @@ Sharing works both ways. A bug in the newest copy affects every plugin that shar
 The updater catches errors while it loads and starts the chosen copy, so the plugins keep running. It can't catch:
 
 - a PHP error that always ends the request, such as running out of memory
-- an error in a plugin's own `bootstrap.php` or `json-manifest.php`, or in the first copy's `src/Runtime/` files after they load
-- an error in the chosen copy after it has started, while WordPress checks for or installs updates
+- an error in a plugin's own `bootstrap.php`, or in the first copy's `RequestBroker` after it loads
+- an error in the chosen copy (including its `json-manifest.php`) after it has started, while WordPress checks for or installs updates
 - an error thrown by your own listener on one of the updater's hooks
 
 ### Getting updates working again
@@ -183,7 +184,7 @@ A compromised host can offer updates only for the packages that use it. Each reg
 ### What isn't checked
 
 - **The version is a claim.** `package_version` comes from each copy's own `runtime-copy.json`. It isn't compared with the PHP files on each request, so an altered copy that claims the highest version is used.
-- **The chosen copy handles every plugin's tokens.** It runs the `credentials` and `authorize` callbacks of each plugin that shares it, and sends those tokens to the release hosts.
+- **The chosen copy handles every plugin's tokens.** It runs the `credentials`, `authorize`, and `json_manifest()` callbacks and loaders of each plugin that shares it, and sends those tokens to the release hosts.
 - **Active plugins are trusted.** A plugin that's already running can change files, the database, or this choice. No PHP library can prevent that.
 
 ### Prefixed copies
@@ -192,7 +193,7 @@ A prefixed copy is chosen and run separately. A bug in another plugin's copy doe
 
 ### Keep your own copy up to date
 
-Don't rely on another plugin to bring a newer one. Yours may be the only active plugin that bundles the library, and your `bootstrap.php` and `json-manifest.php` are never replaced.
+Don't rely on another plugin to bring a newer one. Yours may be the only active plugin that bundles the library, and your `bootstrap.php` is never replaced.
 
 ## `rocketsarenostalgic/updater-support`
 

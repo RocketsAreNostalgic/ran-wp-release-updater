@@ -366,7 +366,7 @@ final class ReleaseDownloadTransport {
 		return false !== wp_http_validate_url( $url );
 	}
 
-	/** Checks standard Azure/S3/generic signed download URL expiry parameters when a signature parameter is present. */
+	/** Checks standard Azure/S3/GCS/generic signed download URL expiry parameters when a signature parameter is present. */
 	public static function signed_url_expired( #[\SensitiveParameter] string $query ): bool {
 		if ( '' === $query ) {
 			return false;
@@ -380,7 +380,7 @@ final class ReleaseDownloadTransport {
 				$has_signature = true;
 				continue;
 			}
-			if ( ! in_array( $key, array( 'se', 'expires', 'x-amz-date', 'x-amz-expires' ), true ) ) {
+			if ( ! in_array( $key, array( 'se', 'expires', 'x-amz-date', 'x-amz-expires', 'x-goog-date', 'x-goog-expires' ), true ) ) {
 				continue;
 			}
 			if ( array_key_exists( $key, $values ) ) {
@@ -397,9 +397,12 @@ final class ReleaseDownloadTransport {
 				return true;
 			}
 		}
+		$has_amz  = array_key_exists( 'x-amz-date', $values ) || array_key_exists( 'x-amz-expires', $values );
+		$has_goog = array_key_exists( 'x-goog-date', $values ) || array_key_exists( 'x-goog-expires', $values );
 		$families = ( array_key_exists( 'se', $values ) ? 1 : 0 )
 			+ ( array_key_exists( 'expires', $values ) ? 1 : 0 )
-			+ ( ( array_key_exists( 'x-amz-date', $values ) || array_key_exists( 'x-amz-expires', $values ) ) ? 1 : 0 );
+			+ ( $has_amz ? 1 : 0 )
+			+ ( $has_goog ? 1 : 0 );
 		if ( 1 !== $families ) {
 			return true;
 		}
@@ -415,15 +418,17 @@ final class ReleaseDownloadTransport {
 			$expires = $values['expires'];
 			return ! is_string( $expires ) || 1 !== preg_match( '/\A\d{1,12}\z/D', $expires ) || (int) $expires <= time();
 		}
+		$date_key    = $has_goog ? 'x-goog-date' : 'x-amz-date';
+		$expires_key = $has_goog ? 'x-goog-expires' : 'x-amz-expires';
 		if (
-			! isset( $values['x-amz-date'], $values['x-amz-expires'] )
-			|| 1 !== preg_match( '/\A\d{8}T\d{6}Z\z/D', $values['x-amz-date'] )
-			|| 1 !== preg_match( '/\A\d{1,7}\z/D', $values['x-amz-expires'] )
+			! isset( $values[ $date_key ], $values[ $expires_key ] )
+			|| 1 !== preg_match( '/\A\d{8}T\d{6}Z\z/D', $values[ $date_key ] )
+			|| 1 !== preg_match( '/\A\d{1,7}\z/D', $values[ $expires_key ] )
 		) {
 			return true;
 		}
-		$issued_at = self::exact_utc_date( '!Ymd\THis\Z', $values['x-amz-date'] );
-		return null === $issued_at || $issued_at + (int) $values['x-amz-expires'] <= time();
+		$issued_at = self::exact_utc_date( '!Ymd\THis\Z', $values[ $date_key ] );
+		return null === $issued_at || $issued_at + (int) $values[ $expires_key ] <= time();
 	}
 
 	/**

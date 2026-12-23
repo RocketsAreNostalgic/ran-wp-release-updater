@@ -117,19 +117,21 @@ $health = isset( $tests['direct']['ran_wp_release_updater_status']['test'] )
 	: null;
 
 echo json_encode( [
-	'gh'         => [ $gh_ok, $gh->status()['code'] ],
-	'ws'         => [ $ws_ok, $ws->status()['code'] ],
-	'wrs'        => [ $wrs_ok, $wrs->status()['code'] ],
-	'positional' => [ $pos_ok, $positional->status()['code'] ],
+	'gh'         => [ $gh->status()['declaration_accepted'], $gh->status()['code'], $gh->register() ],
+	'ws'         => [ $ws->status()['declaration_accepted'], $ws->status()['code'], $ws->register() ],
+	'wrs'        => [ $wrs->status()['declaration_accepted'], $wrs->status()['code'], $wrs->register() ],
+	'positional' => [ $positional->status()['declaration_accepted'], $positional->status()['code'], $positional->register() ],
+	'late_gh'    => $r->plugin( $data['plugin'] )->register(),
 	'health'     => $health,
 ] );
 PHP
 		);
 
-		self::assertSame( array( false, 'repository_identity_invalid' ), $res['gh'] );
-		self::assertSame( array( false, 'repository_identity_invalid' ), $res['ws'] );
-		self::assertSame( array( false, 'repository_identity_invalid' ), $res['wrs'] );
-		self::assertSame( array( false, 'repository_identity_invalid' ), $res['positional'] );
+		self::assertSame( array( false, 'repository_identity_invalid', false ), $res['gh'] );
+		self::assertSame( array( false, 'repository_identity_invalid', false ), $res['ws'] );
+		self::assertSame( array( false, 'repository_identity_invalid', false ), $res['wrs'] );
+		self::assertSame( array( false, 'repository_identity_invalid', false ), $res['positional'] );
+		self::assertFalse( $res['late_gh'] );
 		self::assertSame( 'recommended', $res['health']['status'] ?? null );
 		self::assertStringContainsString( 'repository_identity_invalid', (string) ( $res['health']['description'] ?? '' ) );
 	}
@@ -151,22 +153,31 @@ $explicit_subpath = $r->json_manifest(
 	'https://releases.example.com/git/acme/example-plugin/releases.json',
 	canonical_update_uri: 'https://releases.example.com/acme/example-plugin'
 )->plugin( plugin_file: $data['plugin'], repository: 'acme/example-plugin' );
-$oks = [ $empty_repo->register(), $empty_id->register(), $custom_uri->register(), $explicit_subpath->register() ];
+$empty_repo->register();
+$empty_id->register();
+$custom_uri->register();
+$explicit_subpath->register();
 $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+$post_oks = [
+	$m->plugin( plugin_file: $data['plugin'], repository: '', repository_id: 'example-plugin' )->register(),
+	$m->plugin( plugin_file: $data['plugin'], repository: 'acme/example-plugin', repository_id: '' )->register(),
+	$r->json_manifest( 'https://releases.example.com/acme/example-plugin/releases.json', canonical_update_uri: 'https://releases.example.com/custom/path' )->plugin( $data['plugin'] )->register(),
+	$explicit_subpath->register(),
+];
 echo json_encode( [
-	'oks'        => $oks,
-	'empty_repo' => $empty_repo->status()['code'],
-	'empty_id'   => $empty_id->status()['code'],
-	'custom_uri' => $custom_uri->status()['code'],
+	'post_oks'   => $post_oks,
+	'empty_repo' => [ $empty_repo->status()['declaration_accepted'], $empty_repo->status()['code'] ],
+	'empty_id'   => [ $empty_id->status()['declaration_accepted'], $empty_id->status()['code'] ],
+	'custom_uri' => [ $custom_uri->status()['declaration_accepted'], $custom_uri->status()['code'] ],
 	'subpath'    => $explicit_subpath->status()['code'],
 ] );
 PHP
 		);
 
-		self::assertSame( array( false, false, false, true ), $res['oks'] );
-		self::assertSame( 'repository_locator_invalid', $res['empty_repo'] );
-		self::assertSame( 'repository_identity_invalid', $res['empty_id'] );
-		self::assertSame( 'repository_locator_invalid', $res['custom_uri'] );
+		self::assertSame( array( false, false, false, true ), $res['post_oks'] );
+		self::assertSame( array( false, 'repository_locator_invalid' ), $res['empty_repo'] );
+		self::assertSame( array( false, 'repository_identity_invalid' ), $res['empty_id'] );
+		self::assertSame( array( false, 'repository_locator_invalid' ), $res['custom_uri'] );
 		self::assertSame( 'target_active', $res['subpath'] );
 	}
 
@@ -494,7 +505,8 @@ echo json_encode( array(
 	'validator_file' => ( new ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class ) )->getFileName(),
 	'good_queued'    => $good['accepted'],
 	'good_status'    => $broker->target_status( $good['submission_id'] )['code'],
-	'bad_status'     => $broker->target_status( $bad['submission_id'] )['code'],
+	'bad_status'     => $broker->target_status( $bad['submission_id'] ),
+	'logical_count'  => $broker->diagnostics()['logical_target_count'],
 	'loaded'         => $act['loaded'],
 ) );
 PHP
@@ -515,7 +527,71 @@ PHP
 		self::assertTrue( $res['loaded'] );
 		self::assertTrue( $res['good_queued'] );
 		self::assertSame( 'target_active', $res['good_status'] );
-		self::assertSame( 'declaration_invalid', $res['bad_status'] );
+		self::assertSame( 'declaration_invalid', $res['bad_status']['code'] );
+		self::assertFalse( $res['bad_status']['declaration_accepted'] );
+		self::assertFalse( $res['bad_status']['hooks_registered'] );
+		self::assertSame( 1, $res['logical_count'] );
+	}
+
+	public function test_json_manifest_coexists_with_pre_hardening_protocol_16_copy_in_both_load_orders(): void {
+		$copy_old = $this->copy_runtime_tree( 'old-p16', '1.0.0' );
+		$copy_new = $this->copy_runtime_tree( 'new-p16', '1.1.0' );
+		// Simulate an already-released protocol-16 copy whose validator requires source_spec.package_root and loads eagerly.
+		$old_val_path = $copy_old . '/src/Runtime/RequestProtocolValidator.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read copy validator to emulate pre-hardening protocol-16 rule.
+		$old_val_src = (string) file_get_contents( $old_val_path );
+		$old_val_upd = str_replace(
+			"( ! array_key_exists( 'package_root', \$s ) || is_string( \$s['package_root'] ) )",
+			"is_string( \$s['package_root'] ?? null )",
+			$old_val_src
+		);
+		self::assertNotSame( $old_val_src, $old_val_upd );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write emulated pre-hardening protocol-16 validator.
+		file_put_contents( $old_val_path, $old_val_upd );
+		// Also mark winning copy's json-manifest.php to prove runtime_root (not caller package_root) is executed.
+		$new_jm = $copy_new . '/json-manifest.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read winning json-manifest factory for load marker.
+		$new_jm_src = (string) file_get_contents( $new_jm );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Add load marker to winning json-manifest factory.
+		file_put_contents( $new_jm, str_replace( 'declare(strict_types=1);', "declare(strict_types=1);\n\$GLOBALS['ran_new_jm_loaded'] = true;", $new_jm_src ) );
+
+		$this->write_plugin( 'example-plugin', 'https://releases.example.com/acme/example-plugin' );
+		foreach ( array( 'old_first', 'new_first' ) as $order ) {
+			$res = $this->run_probe(
+				<<<'PHP'
+$GLOBALS['ran_new_jm_loaded'] = false;
+if ( 'old_first' === $data['order'] ) {
+	require_once $data['old'] . '/src/Runtime/RequestProtocolValidator.php';
+	$r_old = require $data['old'] . '/bootstrap.php';
+	$r_new = require $data['new'] . '/bootstrap.php';
+} else {
+	$r_new = require $data['new'] . '/bootstrap.php';
+	$r_old = require $data['old'] . '/bootstrap.php';
+}
+$h_old = $r_old->json_manifest( 'https://releases.example.com/releases.json' )->plugin( $data['plugin'] );
+$h_new = $r_new->json_manifest( 'https://releases.example.com/releases.json' )->plugin( $data['plugin'] );
+$h_old->register();
+$h_new->register();
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+echo json_encode( array(
+	'loaded'    => $act['loaded'],
+	'new_jm'    => $GLOBALS['ran_new_jm_loaded'],
+	'old_code'  => $h_old->status()['code'],
+	'new_code'  => $h_new->status()['code'],
+) );
+PHP
+				,
+				array(
+					'old'   => $copy_old,
+					'new'   => $copy_new,
+					'order' => $order,
+				)
+			);
+			self::assertTrue( $res['loaded'], $order );
+			self::assertTrue( $res['new_jm'], $order );
+			self::assertSame( 'target_active', $res['old_code'], $order );
+			self::assertSame( 'target_active', $res['new_code'], $order );
+		}
 	}
 
 	public function test_symlinked_plugin_slug_resolution_and_direct_filesystem_memoization(): void {
@@ -557,6 +633,61 @@ PHP
 		self::assertSame( 'symlinked-plugin', $res['slug'] );
 		self::assertSame( array( true, true, true ), $res['results'] );
 		self::assertSame( 1, $res['fs_calls'] );
+	}
+
+	public function test_custom_source_with_github_provider_keeps_case_sensitive_dedup_and_empty_boot_handles_legacy_state(): void {
+		$copy_old = $this->copy_runtime_tree( 'old-state', '1.0.0' );
+		$copy_new = $this->copy_runtime_tree( 'new-state', '1.1.0' );
+		// Remove rejected_targets() from copy_old's SelectedRuntimeState to emulate an already-loaded pre-hardening copy.
+		$state_path = $copy_old . '/src/Runtime/SelectedRuntimeState.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read legacy SelectedRuntimeState fixture.
+		$state_src = (string) file_get_contents( $state_path );
+		$state_upd = (string) preg_replace( '/public function rejected_targets\(\): array \{.*?\n\t\}/s', '', $state_src );
+		self::assertNotSame( $state_src, $state_upd );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write legacy SelectedRuntimeState fixture without rejected_targets().
+		file_put_contents( $state_path, $state_upd );
+
+		// 1. Empty boot batch (release-only consumer) with preloaded legacy SelectedRuntimeState activates cleanly.
+		$empty = $this->run_probe(
+			<<<'PHP'
+require_once $data['old'] . '/src/Runtime/SelectedRuntimeState.php';
+require $data['old'] . '/bootstrap.php';
+require $data['new'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+echo json_encode( array( 'loaded' => $act['loaded'], 'code' => $act['code'] ) );
+PHP
+			,
+			array(
+				'old' => $copy_old,
+				'new' => $copy_new,
+			)
+		);
+		self::assertTrue( $empty['loaded'] );
+		self::assertSame( 'runtime_active', $empty['code'] );
+
+		// 2. Custom source using provider: 'github' must NOT be treated as built-in GitHub for case-insensitive dedup.
+		$this->write_plugin( 'example-plugin', 'https://git.example.com/Acme/Package' );
+		$conflict = $this->run_probe(
+			<<<'PHP'
+$r    = require $data['bootstrap'];
+$list = static fn (): array => array( 'ok' => true, 'candidates' => array() );
+$resv = static fn (): array => array( 'ok' => false, 'code' => 'release_unavailable' );
+$src  = $r->with_release_source( 'custom-git', 'https://git.example.com', $list, $resv );
+$h1   = $src->plugin( $data['plugin'], repository: 'Acme/Package', repository_id: '55', provider: 'github' );
+$h2   = $src->plugin( $data['plugin'], repository: 'acme/package', repository_id: '55', provider: 'github' );
+$h1->register();
+$h2->register();
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+echo json_encode( array(
+	'loaded' => $act['loaded'],
+	'h1'     => $h1->status()['code'],
+	'h2'     => $h2->status()['code'],
+) );
+PHP
+		);
+		self::assertTrue( $conflict['loaded'] );
+		self::assertSame( 'target_active', $conflict['h1'] );
+		self::assertSame( 'target_declaration_conflict', $conflict['h2'] );
 	}
 
 	private function copy_runtime_tree( string $name, string $version ): string {

@@ -167,6 +167,8 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				array() !== $submissions
 				|| (
 					$this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState
+					// @phpstan-ignore function.alreadyNarrowedType (Older protocol-16 SelectedRuntimeState copies may not define rejected_targets().)
+					&& method_exists( $this->selected_runtime_state, 'rejected_targets' )
 					&& array() !== $this->selected_runtime_state->rejected_targets()
 				)
 			) {
@@ -495,7 +497,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 					return false;
 				}
 			}
-			$is_github_builtin = ! isset( $first['source'], $first['source_spec'] ) && ! isset( $next['source'], $next['source_spec'] ) && 'github' === ( $first['provider_code'] ?? '' );
+			$is_github_builtin = ! isset( $first['source'] ) && ! isset( $first['source_spec'] ) && ! isset( $next['source'] ) && ! isset( $next['source_spec'] ) && 'github' === ( $first['provider_code'] ?? '' );
 			$first_locator     = is_string( $first['repository_locator'] ?? null ) ? ( $is_github_builtin ? strtolower( $first['repository_locator'] ) : $first['repository_locator'] ) : $first['repository_locator'];
 			$next_locator      = is_string( $next['repository_locator'] ?? null ) ? ( $is_github_builtin ? strtolower( $next['repository_locator'] ) : $next['repository_locator'] ) : $next['repository_locator'];
 			if ( $first_locator !== $next_locator ) {

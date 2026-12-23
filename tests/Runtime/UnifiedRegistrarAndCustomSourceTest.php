@@ -399,10 +399,14 @@ final class UnifiedRegistrarAndCustomSourceTest extends TestCase {
 			$h_throw   = $registrar->with_source($throwing_identity)->plugin($plugin_file, 'acme/bad-source', 'pkg-bad');
 			$h_bad_id  = $registrar->with_source($bad_identity)->plugin($plugin_file, 'acme/bad-source', 'pkg-bad');
 
+			$h_missing->register();
+			$h_throw->register();
+			$h_bad_id->register();
+			do_action('after_setup_theme');
 			$r_missing = $h_missing->register();
 			$r_throw   = $h_throw->register();
 			$r_bad_id  = $h_bad_id->register();
-			do_action('after_setup_theme');
+			$r_late    = $registrar->with_source($missing_method)->plugin($plugin_file, 'acme/bad-source', 'pkg-bad')->register();
 
 			$rel_missing = $registrar->with_source($missing_method)->releases('plugin', 'acme/bad-source', 'pkg-bad')->list();
 			$rel_null    = $registrar->with_source($explicit_null_fields)->releases('plugin', 'acme/bad-source', 'pkg-bad');
@@ -416,6 +420,7 @@ final class UnifiedRegistrarAndCustomSourceTest extends TestCase {
 				'c_throw' => $h_throw->status()['code'],
 				'r_bad_id' => $r_bad_id,
 				'c_bad_id' => $h_bad_id->status()['code'],
+				'r_late' => $r_late,
 				'rel_missing_code' => $rel_missing['code'],
 				'null_list_candidates' => $null_list['value']['candidates'] ?? null,
 				'null_list_diagnostics' => $null_list['value']['diagnostics'] ?? null,
@@ -431,6 +436,7 @@ final class UnifiedRegistrarAndCustomSourceTest extends TestCase {
 		self::assertSame( 'declaration_invalid', $result['c_throw'] );
 		self::assertFalse( $result['r_bad_id'] );
 		self::assertSame( 'declaration_invalid', $result['c_bad_id'] );
+		self::assertFalse( $result['r_late'] );
 		self::assertSame( 'invalid_configuration', $result['rel_missing_code'] );
 		self::assertSame( array(), $result['null_list_candidates'], 'Explicit null publication_immutable/prerelease/details_url must NOT be defaulted and must be dropped.' );
 		self::assertSame( 1, $result['null_list_diagnostics']['dropped_count'] ?? null );

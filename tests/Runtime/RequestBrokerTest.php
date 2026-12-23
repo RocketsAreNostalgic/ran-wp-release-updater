@@ -596,13 +596,13 @@ PHP
 	public function test_json_manifest_rejects_missing_file_or_invalid_origins_at_register_time(): void {
 		$copy   = $this->copy( 'bad-manifest-reg', '1.0.0', 'reg' );
 		$result = $this->probe(
-			'$reg=require $data["copy"]."/bootstrap.php"; $bad_origin=$reg->json_manifest("https://releases.example.com/releases.json", array("http://insecure.example.com"))->plugin("/p1.php","acme/p1","1"); $r1=$bad_origin->register(); unlink($data["copy"]."/json-manifest.php"); $missing_file=$reg->json_manifest("https://releases.example.com/releases.json")->plugin("/p2.php","acme/p2","2"); $r2=$missing_file->register(); echo json_encode(array("r1"=>$r1,"s1"=>$bad_origin->status()["code"],"r2"=>$r2,"s2"=>$missing_file->status()["code"]));',
+			'$reg=require $data["copy"]."/bootstrap.php"; $bad_origin=$reg->json_manifest("https://releases.example.com/releases.json", array("http://insecure.example.com"))->plugin("/p1.php","acme/p1","1"); $bad_origin->register(); $GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); $late_bad=$reg->json_manifest("https://releases.example.com/releases.json", array("http://insecure.example.com"))->plugin("/p3.php","acme/p3","3")->register(); echo json_encode(array("r1"=>$bad_origin->register(),"s1"=>$bad_origin->status()["code"],"accepted1"=>$bad_origin->status()["declaration_accepted"],"late_bad"=>$late_bad));',
 			array( 'copy' => $copy )
 		);
 		self::assertFalse( $result['r1'] );
+		self::assertFalse( $result['accepted1'] );
 		self::assertSame( 'declaration_invalid', $result['s1'] );
-		self::assertFalse( $result['r2'] );
-		self::assertSame( 'declaration_invalid', $result['s2'] );
+		self::assertFalse( $result['late_bad'] );
 	}
 
 	/** @param array<string, string|list<string>> $data

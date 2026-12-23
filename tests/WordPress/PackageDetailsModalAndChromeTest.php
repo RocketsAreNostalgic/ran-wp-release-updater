@@ -665,20 +665,22 @@ require $argv[1] . '/tests/bootstrap.php';
 function apply_filters( string $tag, mixed $value, mixed ...$args ): mixed {
 	unset( $args );
 	if ( 'ran_wp_release_updater_package_details_v1' === $tag && is_object( $value ) ) {
-		$value->name         = 'Demo <img src=x onerror=alert(1)>';
+		$value->name         = 'Acme &amp; Co & Partners <img src=x onerror=alert(1)>';
 		$value->requires     = '6.5<script>alert(1)</script>';
 		$value->requires_php = '8.2<svg onload=alert(2)>';
 		$value->tested       = '7.0<b>x</b>';
 		$value->author       = '<img src="http://beacon.invalid/p.gif"><a href="http://phish.invalid">Bad</a> <a href="https://trusted.example">Good</a>';
 		$value->last_updated = '2026-12-23"><script>alert(3)</script>';
 		$value->donate_link  = 'javascript:alert(4)';
+		$value->homepage     = 'https://en.wikipedia.org/wiki/WordPress_(CMS)';
 		$value->contributors = array( 'evil' => 'https://evil.example' );
+		$value->ratings      = array( '5' => '<script>alert(6)</script>' );
 		$value->banners      = array(
 			'low'  => 'https://cdn.example.com/banner.png);background:red;(',
 			'high' => 'https://cdn.example.com/safe-banner.png',
 		);
 		$value->sections['bad"onclick="alert(5)'] = '<p>bad key</p>';
-		$value->sections['faq']                   = '<p>Safe FAQ</p>';
+		$value->sections['faq']                   = '<p><a href="https://en.wikipedia.org/wiki/WordPress_(CMS)">Safe FAQ</a></p>';
 	}
 	return $value;
 }
@@ -743,9 +745,12 @@ echo json_encode(
 		'requires_php'     => $info->requires_php,
 		'tested'           => $info->tested,
 		'author'           => $info->author,
+		'homepage'         => $info->homepage,
+		'faq'              => $info->sections['faq'] ?? '',
 		'has_last_updated' => property_exists( $info, 'last_updated' ),
 		'has_donate_link'  => property_exists( $info, 'donate_link' ),
 		'has_contributors' => property_exists( $info, 'contributors' ),
+		'has_ratings'      => property_exists( $info, 'ratings' ),
 		'banners'          => $info->banners ?? array(),
 		'section_keys'     => array_keys( $info->sections ),
 	),
@@ -765,7 +770,7 @@ PHP;
 		}
 		self::assertSame( 0, $status, implode( "\n", $out ) );
 		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
-		self::assertSame( 'Demo', $res['name'] );
+		self::assertSame( 'Acme &amp; Co &amp; Partners', $res['name'] );
 		self::assertSame( '6.5alert(1)', $res['requires'] );
 		self::assertStringNotContainsString( '<', $res['requires_php'] );
 		self::assertSame( '7.0x', $res['tested'] );
@@ -775,6 +780,9 @@ PHP;
 		self::assertFalse( $res['has_last_updated'] );
 		self::assertFalse( $res['has_donate_link'] );
 		self::assertFalse( $res['has_contributors'] );
+		self::assertFalse( $res['has_ratings'] );
+		self::assertSame( 'https://en.wikipedia.org/wiki/WordPress_(CMS)', $res['homepage'] );
+		self::assertStringContainsString( 'href="https://en.wikipedia.org/wiki/WordPress_(CMS)"', $res['faq'] );
 		self::assertSame( array( 'high' => 'https://cdn.example.com/safe-banner.png' ), $res['banners'] );
 		self::assertContains( 'faq', $res['section_keys'] );
 		self::assertNotContains( 'bad"onclick="alert(5)', $res['section_keys'] );

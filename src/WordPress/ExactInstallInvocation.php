@@ -176,11 +176,15 @@ final class ExactInstallInvocation {
 	}
 
 	/**
-	 * Restores any moved WordPress Core temp backups when a hook threw before Core scheduled restore_temp_backup().
+	 * Restores moved WordPress Core temp backups that Core has not already scheduled in `$temp_restores`.
 	 *
-	 * @return bool|null Null when no backups were moved, true on restore success, false on reflection or restore failure.
+	 * When `$only_backup` is provided, only that exact backup entry is eligible so sibling items on a
+	 * shared bulk upgrader are never rolled back or double-restored.
+	 *
+	 * @param array<string,mixed>|null $only_backup
+	 * @return bool|null Null when no matching unscheduled backups were moved, true on restore success, false on failure.
 	 */
-	public static function restore_unscheduled_temp_backups( \WP_Upgrader $upgrader ): ?bool {
+	public static function restore_unscheduled_temp_backups( \WP_Upgrader $upgrader, ?array $only_backup = null ): ?bool {
 		// @phpstan-ignore function.alreadyNarrowedType (Guard against minimal upgrader stubs that omit restore_temp_backup().)
 		if ( ! method_exists( $upgrader, 'restore_temp_backup' ) ) {
 			return null;
@@ -192,19 +196,34 @@ final class ExactInstallInvocation {
 			if ( ! is_array( $moved ) ) {
 				return false;
 			}
-			if ( array() === $moved ) {
+			$existing = $restores_prop->getValue( $upgrader );
+			if ( ! is_array( $existing ) ) {
+				return false;
+			}
+			$to_restore = array();
+			foreach ( $moved as $entry ) {
+				if ( ! is_array( $entry ) ) {
+					continue;
+				}
+				if ( null !== $only_backup && $entry !== $only_backup ) {
+					continue;
+				}
+				if ( in_array( $entry, $existing, true ) || in_array( $entry, $to_restore, true ) ) {
+					continue;
+				}
+				$to_restore[] = $entry;
+			}
+			if ( array() === $to_restore ) {
 				return null;
 			}
-			$existing = $restores_prop->getValue( $upgrader );
-			$merged   = is_array( $existing ) ? $existing : array();
-			foreach ( $moved as $entry ) {
-				if ( ! in_array( $entry, $merged, true ) ) {
-					$merged[] = $entry;
-				}
+			// Temporarily scope $temp_restores so both WP 6.5 (0-arg) and WP 6.6+ restore only $to_restore.
+			$restores_prop->setValue( $upgrader, $to_restore );
+			try {
+				$restored = $upgrader->restore_temp_backup();
+			} finally {
+				$restores_prop->setValue( $upgrader, $existing );
 			}
-			$restores_prop->setValue( $upgrader, $merged );
-			$restored = $upgrader->restore_temp_backup();
-			return ! ( $restored instanceof \WP_Error );
+			return false !== $restored && ! ( $restored instanceof \WP_Error );
 		} catch ( \Throwable ) {
 			return false;
 		}

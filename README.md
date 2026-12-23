@@ -109,11 +109,12 @@ For any host, [Integrating the release updater](https://github.com/RocketsAreNos
 
 ## When to choose this library vs. Plugin Update Checker
 
-- **Choose `rocketsarenostalgic/wp-release-updater`** when you want strict fail-closed package and identity checks (pinned `repository_id` on GitHub and custom API hosts, host-published SHA-256 verification on GitHub and when provided in JSON manifests, ZIP safety and header continuity checks, safe coexistence across plugins bundling different versions, and host-manager controls). For JSON manifests without `sha256`, manual installs rely on HTTPS transport plus ZIP and header checks, and `package_id` acts as a package mix-up guard.
+- **Choose `rocketsarenostalgic/wp-release-updater`** when you want strict fail-closed package and identity checks (pinned repository IDs, ZIP safety checks, and SHA-256 checks when the host supplies a digest, safe coexistence across plugins bundling different versions, and host-manager controls).
 - **Choose `YahnisElsts/plugin-update-checker`** when you want ready-made GitHub, GitLab, and Bitbucket support, or its simpler JSON file and `readme.txt` parsing, and don't need these checks.
 
 ## Before you rely on it
 
+- **Add `sha256` to your JSON file.** Without it, a manual install relies on HTTPS and the ZIP and header checks.
 - **Automatic updates work with any host, but you may need to opt in.** With `update_policy: 'automatic'`, only immutable releases install by themselves, because files in other releases can be replaced later. On GitHub, turn on immutable releases for the repository. If your host doesn't have them, call [`with_allow_mutable_automatic_updates(true)`](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/other-hosts.md#automatic-updates).
 - **Custom hosts have transport and sign-in limits.** Your host and download links must use HTTPS on the standard port with a real domain name. The package and each release need IDs that don't change. Download sign-in supports only `Authorization` (`Bearer`, `Basic`, or `token`) and `Private-Token` headers.
 - **GitHub's Source code downloads don't work.** The updater accepts only a ZIP you attached yourself.

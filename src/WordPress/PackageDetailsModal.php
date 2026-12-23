@@ -166,7 +166,7 @@ final class PackageDetailsModal {
 				$info->donate_link = $donate;
 			}
 		}
-		unset( $info->contributors );
+		unset( $info->contributors, $info->ratings );
 
 		$clean_sections = array();
 		if ( is_array( $info->sections ?? null ) ) {
@@ -320,15 +320,14 @@ final class PackageDetailsModal {
 		);
 	}
 
-	/** Validates an image URL: allows https:// or same host+port as plugins_url()/content_url() (including http:// for local dev sites). */
+	/** Validates an image URL: allows https:// or same host+port as plugins_url()/content_url() (including http:// for local dev sites), and blocks CSS url() breakout characters. */
 	public static function valid_image_url( mixed $url ): ?string {
-		$https = self::valid_https_url( $url );
-		if ( null !== $https ) {
-			return $https;
-		}
-		$parsed = self::parse_web_url( $url );
-		if ( null === $parsed || 'http' !== $parsed['scheme'] ) {
+		$parsed = self::parse_web_url( $url, true );
+		if ( null === $parsed ) {
 			return null;
+		}
+		if ( 'https' === $parsed['scheme'] ) {
+			return $parsed['url'];
 		}
 		foreach ( self::site_asset_authorities() as $authority ) {
 			if ( $authority['host'] === $parsed['host'] && $authority['port'] === $parsed['port'] ) {
@@ -338,22 +337,23 @@ final class PackageDetailsModal {
 		return null;
 	}
 
-	/** Validates a strict https:// URL (used for homepage and release links). */
+	/** Validates a strict https:// URL (used for homepage, donate_link, release links, and anchors). */
 	public static function valid_https_url( mixed $url ): ?string {
-		$parsed = self::parse_web_url( $url );
+		$parsed = self::parse_web_url( $url, false );
 		return null !== $parsed && 'https' === $parsed['scheme'] ? $parsed['url'] : null;
 	}
 
 	/** @return array{url:string,scheme:'http'|'https',host:string,port:int}|null */
-	private static function parse_web_url( mixed $url ): ?array {
+	private static function parse_web_url( mixed $url, bool $css_safe = false ): ?array {
 		if ( ! is_string( $url ) ) {
 			return null;
 		}
 		$trimmed = trim( $url );
+		$pattern = $css_safe ? '/[\x00-\x1F\x7F()\'";{}<>\s]/' : '/[\x00-\x1F\x7F"<>\s]/';
 		if (
 			'' === $trimmed
 			|| 2048 < strlen( $trimmed )
-			|| 1 === preg_match( '/[\x00-\x1F\x7F()\'";{}<>\s]/', $trimmed )
+			|| 1 === preg_match( $pattern, $trimmed )
 			|| str_contains( $trimmed, '\\' )
 		) {
 			return null;
@@ -492,7 +492,7 @@ final class PackageDetailsModal {
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Strip markup before escaping plain-text fields that WordPress Core echoes unescaped.
 		$plain = trim( (string) preg_replace( '/[\x00-\x1F\x7F]+/', ' ', strip_tags( $value ) ) );
-		return '' === $plain ? '' : self::esc_attr( self::truncate_utf8( $plain, $max_bytes ) );
+		return '' === $plain ? '' : htmlspecialchars( self::truncate_utf8( $plain, $max_bytes ), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', false );
 	}
 
 	private static function esc_attr( string $value ): string {

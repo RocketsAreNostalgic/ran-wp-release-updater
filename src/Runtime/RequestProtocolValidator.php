@@ -269,7 +269,7 @@ final class RequestProtocolValidator {
 		$ok   = is_array( $s ) && match ( $mode ) {
 			'closures' => self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false ) && is_callable( $s['list_releases'] ?? null ) && is_callable( $s['resolve_release'] ?? null ),
 			'object'   => is_object( $s['object'] ?? null ) && self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false ),
-			'manifest' => is_string( $s['manifest_url'] ?? null ) && is_array( $s['allowed_download_origins'] ?? null ) && array_is_list( $s['allowed_download_origins'] ) && self::valid_uri( $s['web_origin'] ?? null, false ) && ( null === ( $s['credentials'] ?? null ) || is_callable( $s['credentials'] ) ),
+			'manifest' => is_string( $s['manifest_url'] ?? null ) && is_array( $s['allowed_download_origins'] ?? null ) && array_is_list( $s['allowed_download_origins'] ) && self::valid_uri( $s['web_origin'] ?? null, false ) && ( null === ( $s['credentials'] ?? null ) || is_callable( $s['credentials'] ) ) && ( ! array_key_exists( 'package_root', $s ) || is_string( $s['package_root'] ) ),
 			default    => false,
 		};
 		if ( ! $ok ) {

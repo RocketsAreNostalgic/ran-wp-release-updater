@@ -46,7 +46,7 @@ For a theme, pass `'theme'` and its stylesheet directory slug. To verify it work
 
 ## Refresh one target's cached offer
 
-`$handle->refresh()` deletes the whole `update_plugins` or `update_themes` site transient, forcing WordPress to query WordPress.org and every other plugin or theme. To refresh only one target, call `ran_wp_release_updater_refresh_target_v1`:
+`$handle->refresh()` clears only this target's cached entries and ETag without contacting the release host, so WordPress fetches fresh metadata on its next update check. To contact the release host immediately for one target and get a structured report back in the same request, call `ran_wp_release_updater_refresh_target_v1`:
 
 ```php
 $report = apply_filters(
