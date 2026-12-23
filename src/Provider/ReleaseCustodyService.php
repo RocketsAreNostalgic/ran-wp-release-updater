@@ -408,13 +408,14 @@ final class ReleaseCustodyService {
 	public function inspect_installed(
 		string $installed_package_identity,
 		string $release_identity,
-		?string $expected_tag = null
+		?string $expected_tag = null,
+		bool $allow_listed_cache = false
 	): IdentityDescriptor {
 		if ( ! IdentityDescriptor::is_bounded_opaque_identity( $installed_package_identity, 255 ) ) {
 			throw new InvalidArgumentException( 'The installed package identity is invalid.' );
 		}
 		list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
-		list( $facts )                           = $this->resolve_facts( $release_identity, $expected_tag, null, true );
+		list( $facts )                           = $this->resolve_facts( $release_identity, $expected_tag, null, true, $allow_listed_cache );
 		return IdentityDescriptor::create(
 			array_merge(
 				$facts,
@@ -570,11 +571,14 @@ final class ReleaseCustodyService {
 		string $expected_release,
 		?string $expected_tag,
 		?array $locked_descriptor_facts = null,
-		bool $throw_invalid_argument = false
+		bool $throw_invalid_argument = false,
+		bool $allow_listed_cache = false
 	): array {
 		$this->assert_live();
 		try {
-			$raw = ( $this->resolve_release_callback )( $expected_release, $expected_tag, $locked_descriptor_facts );
+			$raw = $allow_listed_cache && str_starts_with( $this->binding['source_identity'], 'builtin:' )
+				? ( $this->resolve_release_callback )( $expected_release, $expected_tag, $locked_descriptor_facts, true )
+				: ( $this->resolve_release_callback )( $expected_release, $expected_tag, $locked_descriptor_facts );
 		} catch ( \Throwable $exception ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );

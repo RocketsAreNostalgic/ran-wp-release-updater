@@ -72,7 +72,7 @@ final class GitHubReleaseSource {
 		?callable $liveness_guard = null,
 		?callable $operation_guard = null,
 		private bool $defer_discovery_details = false,
-		private bool $require_commit_on_discovery = false
+		private string $discovery_commit_policy = 'none'
 	) {
 		$this->credentials     = $credentials ?? new GitHubCredentialResolver();
 		$this->liveness_guard  = $liveness_guard;
@@ -195,7 +195,12 @@ final class GitHubReleaseSource {
 				return $fail( 'declaration_invalid' );
 			}
 		}
-		$state  = $selected_runtime_state instanceof SelectedRuntimeState ? $selected_runtime_state : null;
+		$state         = $selected_runtime_state instanceof SelectedRuntimeState ? $selected_runtime_state : null;
+		$commit_policy = match ( true ) {
+			null !== ( $declaration['descriptor_admission'] ?? null ) => 'always',
+			'automatic' === $declaration['update_policy'] && true !== ( $declaration['allow_mutable_automatic_updates'] ?? false ) => 'immutable',
+			default => 'none',
+		};
 		$source = new self(
 			$locator,
 			$repository_id,
@@ -206,7 +211,7 @@ final class GitHubReleaseSource {
 			null === $state ? null : static fn (): ?string => $state->liveness_code(),
 			$declaration['operation_guard'],
 			defer_discovery_details: true,
-			require_commit_on_discovery: 'automatic' === $declaration['update_policy'] && true !== ( $declaration['allow_mutable_automatic_updates'] ?? false )
+			discovery_commit_policy: $commit_policy
 		);
 		return ReleaseCustodyAdapter::compose_target(
 			$declaration,
@@ -392,7 +397,7 @@ final class GitHubReleaseSource {
 					if ( ! isset( $seen[ $candidate['release_identity'] ] ) ) {
 						$seen[ $candidate['release_identity'] ] = true;
 						$candidates[]                           = $candidate;
-						if ( $this->defer_discovery_details && is_array( $release ) && count( $this->listed_releases ) < self::MAX_CANDIDATES ) {
+						if ( $this->defer_discovery_details && is_array( $release ) && count( $this->listed_releases ) < $per_page ) {
 							$this->listed_releases[ $candidate['release_identity'] ] = $release;
 						}
 					}
@@ -425,7 +430,7 @@ final class GitHubReleaseSource {
 	 * @param array<string, mixed>|null $locked_descriptor_facts
 	 * @return array<string, mixed>
 	 */
-	public function resolve_release( string $release_identity, ?string $expected_tag = null, ?array $locked_descriptor_facts = null ): array {
+	public function resolve_release( string $release_identity, ?string $expected_tag = null, ?array $locked_descriptor_facts = null, bool $allow_listed_cache = false ): array {
 		$invalid          = array(
 			'ok'   => false,
 			'code' => 'invalid_release',
@@ -463,7 +468,7 @@ final class GitHubReleaseSource {
 				$this->listed_releases = array();
 				return $this->resolve_locked_facts( $expected_release, $locked_artifact_identity, $locked_descriptor_facts, $token );
 			}
-			if ( $this->defer_discovery_details && isset( $this->listed_releases[ $expected_release ] ) ) {
+			if ( $allow_listed_cache && $this->defer_discovery_details && isset( $this->listed_releases[ $expected_release ] ) ) {
 				$listed = $this->listed_releases[ $expected_release ];
 				unset( $this->listed_releases[ $expected_release ] );
 				return $this->resolve_listed_facts( $listed, $expected_release, $expected_tag, $token );
@@ -471,6 +476,9 @@ final class GitHubReleaseSource {
 			$this->listed_releases = array();
 			return $this->resolve_remote_facts( $expected_release, $expected_tag, $token );
 		} catch ( \Throwable $exception ) {
+			if ( ! $allow_listed_cache || ! ( $exception instanceof ReleaseFailure && null !== $exception->rejection_reason ) ) {
+				$this->listed_releases = array();
+			}
 			return self::exception_envelope( $exception );
 		}
 	}
@@ -514,7 +522,8 @@ final class GitHubReleaseSource {
 	 */
 	private function resolve_listed_facts( array $release, string $expected_release, ?string $expected_tag, #[\SensitiveParameter] ?string $token ): array {
 		$repo_id      = $this->repository_identity( $token );
-		$fetch_commit = $this->require_commit_on_discovery && true === ( $release['immutable'] ?? false );
+		$fetch_commit = 'always' === $this->discovery_commit_policy
+			|| ( 'immutable' === $this->discovery_commit_policy && true === ( $release['immutable'] ?? false ) );
 		return $this->build_release_envelope( $release, $expected_release, $expected_tag, $repo_id, $token, $fetch_commit );
 	}
 

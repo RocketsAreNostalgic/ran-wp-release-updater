@@ -9,7 +9,10 @@ use RAN\WPReleaseUpdater\V1\WordPress\DiscoveryResult;
 use RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt;
 use RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection;
 use ReflectionClass;
+use ReflectionIntersectionType;
 use ReflectionNamedType;
+use ReflectionType;
+use ReflectionUnionType;
 
 final class UpdaterSupportParityTest extends TestCase {
 
@@ -85,15 +88,30 @@ final class UpdaterSupportParityTest extends TestCase {
 	}
 
 	public function test_extracted_wordpress_state_objects_hold_zero_callback_parameters(): void {
+		$assert_no_callback = static function ( ?ReflectionType $type, string $label ): void {
+			if ( null === $type ) {
+				return;
+			}
+			$named = match ( true ) {
+				$type instanceof ReflectionNamedType => array( $type ),
+				$type instanceof ReflectionUnionType, $type instanceof ReflectionIntersectionType => $type->getTypes(),
+				default => array(),
+			};
+			foreach ( $named as $candidate ) {
+				if ( $candidate instanceof ReflectionNamedType ) {
+					self::assertNotSame( 'callable', $candidate->getName(), $label );
+					self::assertNotSame( \Closure::class, $candidate->getName(), $label );
+				}
+			}
+		};
 		foreach ( array( NativeOfferProjection::class, InstallAttempt::class, DiscoveryResult::class ) as $class_name ) {
 			$reflection = new ReflectionClass( $class_name );
+			foreach ( $reflection->getProperties() as $property ) {
+				$assert_no_callback( $property->getType(), $class_name . '::$' . $property->getName() );
+			}
 			foreach ( $reflection->getMethods() as $method ) {
 				foreach ( $method->getParameters() as $parameter ) {
-					$type = $parameter->getType();
-					if ( $type instanceof ReflectionNamedType ) {
-						self::assertNotSame( 'callable', $type->getName(), $class_name . '::' . $method->getName() . '::$' . $parameter->getName() );
-						self::assertNotSame( \Closure::class, $type->getName(), $class_name . '::' . $method->getName() . '::$' . $parameter->getName() );
-					}
+					$assert_no_callback( $parameter->getType(), $class_name . '::' . $method->getName() . '::$' . $parameter->getName() );
 				}
 			}
 		}

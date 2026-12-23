@@ -612,12 +612,16 @@ PHP
 			. '$m = new \ReflectionMethod(\RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, "disable");'
 			. '$b1 = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker(); $m->invoke($b1, "copy_unreadable", "runtime_selection", null, null, null, "1.2.3-beta.4");'
 			. '$b2 = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker(); $m->invoke($b2, "copy_unreadable", "runtime_selection", null, null, null, "not-a-semver\n<script>");'
-			. 'echo json_encode(array("validator_loaded" => class_exists(\RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false), "v1" => $b1->diagnostics()["failing_copy_version"], "v2" => $b2->diagnostics()["failing_copy_version"]));',
+			. '$b3 = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker(); $m->invoke($b3, "copy_unreadable", "runtime_selection", null, null, null, "1.2.3-glpat-secret");'
+			. '$b4 = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker(); $m->invoke($b4, "copy_unreadable", "runtime_selection", null, null, null, "1.2.3-beta." . str_repeat("9", 60));'
+			. 'echo json_encode(array("validator_loaded" => class_exists(\RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false), "v1" => $b1->diagnostics()["failing_copy_version"], "v2" => $b2->diagnostics()["failing_copy_version"], "v3" => $b3->diagnostics()["failing_copy_version"], "v4" => $b4->diagnostics()["failing_copy_version"]));',
 			array( 'copy' => $copy )
 		);
 		self::assertFalse( $result['validator_loaded'] );
 		self::assertSame( '1.2.3-beta.4', $result['v1'] );
 		self::assertNull( $result['v2'] );
+		self::assertNull( $result['v3'] );
+		self::assertNull( $result['v4'] );
 	}
 
 	/** @param array<string, string|list<string>> $data

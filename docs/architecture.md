@@ -199,7 +199,7 @@ Don't rely on another plugin to bring a newer one. Yours may be the only active 
 
 The release updater uses `rocketsarenostalgic/updater-support` differently from the branch updater.
 
-During development/build, shared archive-safety primitives come from the Composer dependency. The release package then generates/reviews a namespace-scoped copy inside its sealed runtime. The distributed runtime therefore does not depend on another production Composer package being loaded in the WordPress request.
+During development/build, shared archive-safety, checked-ZIP inspection, direct-filesystem, and update-lock primitives come from the Composer dependency. The release package then generates/reviews a namespace-scoped copy inside its sealed runtime. The distributed runtime therefore does not depend on another production Composer package being loaded in the WordPress request.
 
 The branch updater can use `rocketsarenostalgic/updater-support` as an ordinary production dependency. This difference reflects their loading/trust models and is not dependency drift that should be normalized away.
 

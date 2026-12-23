@@ -856,7 +856,7 @@ final class RequestBroker {
 		$this->failing_copy_slug = $v_loaded ? RequestProtocolValidator::screen_copy_slug( $raw_slug ) : $raw_slug;
 		$this->failing_copy_ver  = $v_loaded
 			? RequestProtocolValidator::screen_copy_version( $raw_ver )
-			: ( is_string( $raw_ver ) && self::valid_semver( $raw_ver ) ? $raw_ver : null );
+			: ( is_string( $raw_ver ) && strlen( $raw_ver ) <= 64 && 1 === preg_match( '/\A[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?\z/D', $raw_ver ) ? $raw_ver : null );
 		$this->emit_failure( $stage, $code, $reason ?? $code, $detail, null, null, $this->failing_copy_slug, $this->failing_copy_ver ?? $raw_ver );
 		return $this->result( false, $code );
 	}

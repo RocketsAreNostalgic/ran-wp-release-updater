@@ -4627,7 +4627,7 @@ PHP;
 			?callable $operation_guard = null,
 			?callable $liveness_guard = null,
 			bool $defer_discovery_details = false,
-			bool $require_commit_on_discovery = false
+			string $discovery_commit_policy = 'none'
 		): ReleaseCustodyAdapter {
 			$facts = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::normalize_target_binding( $target_binding );
 			if (
@@ -4649,7 +4649,7 @@ PHP;
 				$liveness_guard,
 				$operation_guard,
 				$defer_discovery_details,
-				$require_commit_on_discovery
+				$discovery_commit_policy
 			);
 			return new ReleaseCustodyAdapter( $target_binding, GitHubReleaseSource::WEB_ORIGIN, $source->list_releases( ... ), $source->resolve_release( ... ), $operation_guard, $liveness_guard );
 		}
@@ -4710,7 +4710,7 @@ PHP;
 				1048576,
 				new GitHubCredentialResolver(),
 				defer_discovery_details: true,
-				require_commit_on_discovery: false
+				discovery_commit_policy: 'none'
 			);
 			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
@@ -4724,7 +4724,7 @@ PHP;
 				)
 			);
 			self::assertTrue( $listed['ok'] );
-			$resolved = $source->resolve_release( '7', 'v2.0.0' );
+			$resolved = $source->resolve_release( '7', 'v2.0.0', null, true );
 			self::assertTrue( $resolved['ok'] );
 			self::assertNull( $resolved['commit_identity'] );
 			self::assertCount( 2, $GLOBALS['ran_github_requests'] );
@@ -4740,7 +4740,7 @@ PHP;
 				1048576,
 				new GitHubCredentialResolver(),
 				defer_discovery_details: true,
-				require_commit_on_discovery: true
+				discovery_commit_policy: 'immutable'
 			);
 			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
@@ -4755,11 +4755,82 @@ PHP;
 				)
 			);
 			self::assertTrue( $auto_listed['ok'] );
-			$auto_resolved = $auto_source->resolve_release( '7', 'v2.0.0' );
+			$auto_resolved = $auto_source->resolve_release( '7', 'v2.0.0', null, true );
 			self::assertTrue( $auto_resolved['ok'] );
 			self::assertSame( str_repeat( 'b', 40 ), $auto_resolved['commit_identity'] );
 			self::assertCount( 3, $GLOBALS['ran_github_requests'] );
 			self::assertStringEndsWith( '/commits/v2.0.0', $GLOBALS['ran_github_requests'][2][0] );
+
+			// Policy 'always' (used when descriptor_admission is set) fetches /commits/{tag} even for mutable releases.
+			$mutable                         = $this->release( 8, 'v2.1.0', false, true, false );
+			$admission_source                = new GitHubReleaseSource(
+				'owner/repository',
+				'99',
+				'https://github.com/owner/repository',
+				'stable',
+				1048576,
+				new GitHubCredentialResolver(),
+				defer_discovery_details: true,
+				discovery_commit_policy: 'always'
+			);
+			$GLOBALS['ran_github_requests']  = array();
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $mutable ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				array_replace( $this->response( 200, null ), array( 'body' => str_repeat( 'c', 40 ) ) ),
+			);
+			$admission_listed                = $admission_source->list_releases(
+				array(
+					'etag'          => null,
+					'last_modified' => null,
+				)
+			);
+			self::assertTrue( $admission_listed['ok'] );
+			$admission_resolved = $admission_source->resolve_release( '8', 'v2.1.0', null, true );
+			self::assertTrue( $admission_resolved['ok'] );
+			self::assertSame( str_repeat( 'c', 40 ), $admission_resolved['commit_identity'] );
+			self::assertCount( 3, $GLOBALS['ran_github_requests'] );
+			self::assertStringEndsWith( '/commits/v2.1.0', $GLOBALS['ran_github_requests'][2][0] );
+		}
+
+		public function test_aborted_discovery_does_not_leak_cached_listing_into_subsequent_fresh_inspect(): void {
+			$release_a                       = $this->release( 7, 'v2.0.0', false, true );
+			$release_b                       = $this->release( 8, 'v1.9.0', false, true );
+			$source                          = new GitHubReleaseSource(
+				'owner/repository',
+				'99',
+				'https://github.com/owner/repository',
+				'stable',
+				1048576,
+				new GitHubCredentialResolver(),
+				defer_discovery_details: true,
+				discovery_commit_policy: 'none'
+			);
+			$GLOBALS['ran_github_requests']  = array();
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $release_a, $release_b ) ),
+				$this->response( 500, array( 'message' => 'upstream error' ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $release_b ),
+				array_replace( $this->response( 200, null ), array( 'body' => str_repeat( 'd', 40 ) ) ),
+			);
+			$listed                          = $source->list_releases(
+				array(
+					'etag'          => null,
+					'last_modified' => null,
+				)
+			);
+			self::assertTrue( $listed['ok'] );
+			$aborted = $source->resolve_release( '7', 'v2.0.0', null, true );
+			self::assertFalse( $aborted['ok'] );
+
+			// Install-time inspect (default allow_listed_cache: false) must fetch fresh remote facts and 40-hex commit.
+			$fresh = $source->resolve_release( '8', 'v1.9.0' );
+			self::assertTrue( $fresh['ok'] );
+			self::assertSame( str_repeat( 'd', 40 ), $fresh['commit_identity'] );
+			self::assertCount( 5, $GLOBALS['ran_github_requests'] );
+			self::assertStringEndsWith( '/releases/8', $GLOBALS['ran_github_requests'][3][0] );
+			self::assertStringEndsWith( '/commits/v1.9.0', $GLOBALS['ran_github_requests'][4][0] );
 		}
 
 		private function assert_all_temporary_paths_absent(): void {

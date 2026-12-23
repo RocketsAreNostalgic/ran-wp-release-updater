@@ -670,10 +670,12 @@ final class NativeOfferProjection {
 		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return false;
 		}
-		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
-		$transient = get_site_transient( $name );
+		$name              = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$transient         = get_site_transient( $name );
+		$has_pending_issue = is_array( $this->pending_last_check )
+			&& ( null !== $this->pending_last_check['failure_code'] || null !== $this->pending_last_check['candidate_validation_code'] );
 		if ( ! is_object( $transient ) ) {
-			if ( null === $this->pending_etag ) {
+			if ( null === $this->pending_etag && ! $has_pending_issue ) {
 				$this->pending_last_check = null;
 				return true;
 			}
@@ -703,13 +705,17 @@ final class NativeOfferProjection {
 		if ( true === set_site_transient( $name, $transient ) ) {
 			return true;
 		}
-		// Confirm eviction actually held when set_site_transient() returns false (unchanged vs write failure).
+		// Confirm eviction (and any staged rejection summary) actually held when set_site_transient() returns false.
 		$stored = get_site_transient( $name );
 		if ( ! is_object( $stored ) ) {
-			return true;
+			return ! $has_pending_issue;
 		}
-		$cache_property = self::CACHE_PROPERTY;
-		return null === self::cached_entry( $stored, $this->installed_identity )
+		$cache_property      = self::CACHE_PROPERTY;
+		$last_check_property = self::LAST_CHECK_PROPERTY;
+		$issue_held          = ! $has_pending_issue
+			|| ( is_array( $stored->{$last_check_property} ?? null ) && array_key_exists( $this->installed_identity, $stored->{$last_check_property} ) );
+		return $issue_held
+			&& null === self::cached_entry( $stored, $this->installed_identity )
 			&& ! ( is_array( $stored->no_update ?? null ) && array_key_exists( $this->installed_identity, $stored->no_update ) )
 			&& ! ( is_array( $stored->{$cache_property} ?? null ) && array_key_exists( $this->installed_identity, $stored->{$cache_property} ) );
 	}

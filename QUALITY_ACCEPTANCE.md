@@ -1,6 +1,6 @@
 # PHP quality acceptance
 
-Current-truth quality gates, maintained scope, and reviewed exception boundaries for `rocketsarenostalgic/ran-wp-release-updater`.
+Current-truth quality gates, maintained scope, and reviewed exception boundaries for `rocketsarenostalgic/wp-release-updater`.
 
 ## Maintained scope
 

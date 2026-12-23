@@ -7746,6 +7746,47 @@ PHP;
 			self::assertSame( array(), $database->rows() );
 		}
 
+		public function test_confirmation_changed_refusal_records_runtime_package_identity_invalid_diagnostic_and_outcome(): void {
+			list( $updater, , $database ) = $this->subject();
+			$offer                        = $this->offer( $updater );
+			$extra                        = array(
+				'action' => 'update',
+				'type'   => 'plugin',
+				'plugin' => 'package/package.php',
+			);
+			$archive                      = $updater->filter_pre_download( false, $offer['package'], null, $extra );
+			self::assertIsString( $archive );
+			$fail_pending = new \ReflectionMethod( NativePackageUpdater::class, 'fail_pending' );
+			$result       = $fail_pending->invoke( $updater, 'confirmation_changed', true );
+			self::assertInstanceOf( \WP_Error::class, $result );
+			self::assertSame( 'ran_wp_release_updater_confirmation_changed', $result->get_error_code() );
+			self::assertSame( 'runtime_package_identity_invalid', $updater->status()['last_native_outcome']['outcome'] ?? null );
+			self::assertContains( 'runtime_package_identity_invalid', $updater->diagnostics() );
+			self::assertNotContains( 'outcome_uncertain', $updater->diagnostics() );
+			self::assertSame( array(), $database->rows() );
+		}
+
+		public function test_rejected_refresh_with_absent_transient_and_no_etag_persists_last_check_summary(): void {
+			$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+			$projection = new \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection( 'package/package.php', 'https://updates.example.test/owner/package' );
+			$projection->stage_check_outcome(
+				'plugin',
+				array(
+					'status'                    => 'rejected',
+					'reason'                    => 'candidate_rejected',
+					'installed_version'         => '1.0.0',
+					'offered_version'           => null,
+					'candidate_validation_code' => 'candidate_inspection_failed',
+				),
+				'candidate_rejected'
+			);
+			self::assertTrue( $projection->evict_target_offer( '1.0.0', 'plugin' ) );
+			$persisted = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( 'plugin', 'package/package.php' );
+			self::assertIsArray( $persisted );
+			self::assertSame( 'candidate_inspection_failed', $persisted['candidate_validation_code'] );
+			self::assertNull( $persisted['failure_code'] );
+		}
+
 		private static function assert_value_excludes_string( mixed $value, string $needle ): void {
 			if ( is_string( $value ) ) {
 				self::assertStringNotContainsString( $needle, $value );

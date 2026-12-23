@@ -130,7 +130,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | --- | --- | --- |
 | `policy_blocked` | Target policy is `'disabled'` or `'forced-off'`. | Change policy before updating. |
 | `runtime_liveness_lost` | Runtime or `with_operation_guard()` became inactive, or mutation `begin()` failed. | Re-establish authority and retry in a fresh request. |
-| `binding_fence_lost` | Couldn't acquire, keep, or verify WordPress's `auto_updater.lock` (including when an active or malformed `core_updater.lock` blocks acquisition). An earlier `upgrader_pre_download` `WP_Error` comes back unchanged instead. | Wait for the competing update to finish and retry. |
+| `binding_fence_lost` | Couldn't acquire, keep, or verify WordPress's `auto_updater.lock` (including when an active `core_updater.lock` within its 15-minute window or a malformed `core_updater.lock` blocks acquisition). An earlier `upgrader_pre_download` `WP_Error` comes back unchanged instead. | Wait for the competing update to finish and retry; waiting does not clear a malformed `core_updater.lock`, so inspect or remove a corrupt Core lock option if the failure persists. |
 | `target_is_working_copy` | Target folder contains `.git`, `.svn`, `.hg`, or `.bzr`. | Update via version control; release updates refuse working copies. |
 | `runtime_package_identity_invalid` | Installed package path, version, or `Update URI` no longer matches. | Check installed headers and files. |
 | `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` changed. | Refresh release details and have the operator confirm again. |

@@ -9,6 +9,7 @@ use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
@@ -1611,7 +1612,9 @@ final class NativePackageUpdater {
 			$rejected = true;
 			$reason   = 'candidate_rejected';
 			try {
-				$inspected = $this->adapter->inspect( $candidate['release_identity'], $candidate['tag'] );
+				$inspected = $this->adapter instanceof ReleaseCustodyAdapter
+					? $this->adapter->inspect( $candidate['release_identity'], $candidate['tag'], true )
+					: $this->adapter->inspect( $candidate['release_identity'], $candidate['tag'] );
 				NativeTargetValidator::assert_descriptor_binding( $inspected, $this->target_binding );
 			} catch ( ReleaseFailure $failure ) {
 				if ( NativeFailureCatalog::can_reject_candidate( $failure ) ) {
@@ -1965,15 +1968,10 @@ final class NativePackageUpdater {
 		return self::offer_report( 'release_authorized', $version, $relationship );
 	}
 
-	/** Inspects a target release with full commit proof even if a prior discovery listing cached a lightweight entry. */
+	/** Inspects a target release freshly with full commit proof without reusing discovery-listing cache. */
 	private function inspect_exact_descriptor( string $release_identity, string $tag ): IdentityDescriptor {
 		$descriptor = $this->adapter->inspect( $release_identity, $tag );
 		NativeTargetValidator::assert_descriptor_binding( $descriptor, $this->target_binding );
-		$facts = $descriptor->to_array();
-		if ( null === $facts['commit_identity'] && str_starts_with( (string) ( $this->target_binding['source_identity'] ?? '' ), 'builtin:' ) ) {
-			$descriptor = $this->adapter->inspect( $release_identity, $tag );
-			NativeTargetValidator::assert_descriptor_binding( $descriptor, $this->target_binding );
-		}
 		return $descriptor;
 	}
 
@@ -2760,7 +2758,8 @@ final class NativePackageUpdater {
 		?array $fault = null,
 		?string $wordpress_code = null
 	): mixed {
-		$this->diagnose( $code, null, $record_attempt );
+		// confirmation_changed is an exact-install refusal outside FAILURE_CODES; map it to its native diagnostic code.
+		$this->diagnose( 'confirmation_changed' === $code ? 'runtime_package_identity_invalid' : $code, null, $record_attempt );
 		$resolved_reason  = ( null !== $reason && FailureText::identifier( $reason ) === $reason ) ? $reason : $code;
 		$screened_detail  = null !== $detail ? FailureText::strict( $detail, ReleaseRejection::MAX_DETAIL ) : null;
 		$screened_wp_code = null !== $wordpress_code ? RequestProtocolValidator::screen_wordpress_code( $wordpress_code ) : null;

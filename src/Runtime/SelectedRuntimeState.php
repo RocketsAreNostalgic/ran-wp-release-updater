@@ -180,7 +180,7 @@ final class SelectedRuntimeState {
 		self::load_filesystem_probe();
 		if ( ! function_exists( 'get_filesystem_method' ) && defined( 'ABSPATH' ) ) {
 			$file_api = rtrim( (string) constant( 'ABSPATH' ), '/\\' ) . '/wp-admin/includes/file.php';
-			if ( is_file( $file_api ) ) {
+			if ( is_file( $file_api ) && is_readable( $file_api ) ) {
 				require_once $file_api;
 			}
 		}

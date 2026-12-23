@@ -59,8 +59,8 @@ $report = apply_filters(
 
 It returns the same 8 keys as `check_releases_v1` plus `offered_version` (`?string`), and sets `offered` to `true` only when an eligible metadata offer was written to the site transient. To verify it worked, confirm `is_array($report)` and check `$report['status']` and `$report['offered']`. If the host limited the request, `$report['reason']` is `rate_limited`. `fault['retry_after']` on [`check_completed_v1`](#observation-hooks) says how many seconds to wait, when the host gives a time.
 
-- **What it changes:** Only this target's entry in `update_plugins` or `update_themes`, as the table below shows. It checks release metadata without downloading a ZIP, and emits the check hooks. It also cancels a release you authorized with `offer_release_v1` but haven't installed yet.
-- **What it never changes:** Never calls `delete_site_transient()`. On `policy_disabled`, `policy_forced_off`, `runtime_busy`, rate limits, or transient provider errors, leaves the site transient untouched.
+- **What it changes:** Only this target's cached offer, ETag, and last-check summary in `update_plugins` or `update_themes`, as the table below shows. It checks release metadata without downloading a ZIP, and emits the check hooks. It also cancels a release you authorized with `offer_release_v1` but haven't installed yet.
+- **What it never changes:** Never calls `delete_site_transient()`. On `runtime_busy`, leaves the site transient untouched. On `policy_disabled`, `policy_forced_off`, rate limits, or transient provider errors, leaves this target's cached offer untouched while recording or clearing its bounded last-check summary when needed.
 
 | Result | What happens to this target's cached offer |
 | --- | --- |
@@ -211,7 +211,7 @@ $release_updater->register();
 
 Your callback is called again at discovery, cached-offer reuse, acquisition, staging, and final verification. Return literal `true` to admit; any other value or exception rejects the candidate. Don't cache an earlier acceptance as authority for a later update.
 
-`$descriptor->to_array()` provides: `provider_code`, `target_type`, `installed_package_identity`, `repository_locator`, `repository_identity`, `canonical_update_uri`, `channel`, `release_identity`, `tag`, `version`, `prerelease`, `commit_identity`, `artifact_identity`, `artifact_filename`, `artifact_size`, `artifact_sha256`, `assurance_facts`, and `fingerprint`.
+`$descriptor->to_array()` provides: `provider_code`, `target_type`, `installed_package_identity`, `repository_locator`, `repository_identity`, `canonical_update_uri`, `channel`, `release_identity`, `tag`, `version`, `prerelease`, `commit_identity`, `artifact_identity`, `artifact_filename`, `artifact_size`, `artifact_sha256`, `assurance_facts`, and `fingerprint`. For GitHub targets, `commit_identity` is resolved whenever `with_descriptor_admission()` is configured (and before install); other release hosts may supply `null` when they do not publish a commit hash.
 
 ## Reading the last native update outcome
 
