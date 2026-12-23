@@ -295,56 +295,19 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			#[SensitiveParameter] ?callable $credentials = null,
 			?string $canonical_update_uri = null
 		): object {
-			$file = $this->package_root . DIRECTORY_SEPARATOR . 'json-manifest.php';
-			$real = realpath( $file );
-			if ( ! is_string( $real ) || is_link( $file ) || ! is_file( $real ) || '' === $manifest_url || 2048 < strlen( $manifest_url ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $manifest_url ) || str_contains( $manifest_url, '\\' ) ) {
-				return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
-			}
-			$valid_host = static function ( string $raw ): ?string {
-				$host = strtolower( $raw );
-				if ( strlen( $host ) > 253 || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' )
-					|| 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host ) ) {
-					return null;
-				}
-				foreach ( explode( '.', $host ) as $label ) {
-					if ( str_starts_with( $label, 'xn--' ) || 1 !== preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label ) ) {
-						return null;
-					}
-				}
-				return $host;
-			};
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Derive manifest origin for pre-election URI validation.
-			$parts = parse_url( $manifest_url );
-			if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
-				|| ! is_string( $parts['host'] ?? null ) || ! is_string( $parts['path'] ?? null ) || '' === $parts['path']
-				|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) || isset( $parts['fragment'] ) ) {
-				return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
-			}
-			$manifest_host = $valid_host( $parts['host'] );
-			if ( null === $manifest_host || ! array_is_list( $allowed_download_origins ) ) {
-				return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
-			}
-			$origins = array( 'https://' . $manifest_host => true );
-			foreach ( $allowed_download_origins as $raw_origin ) {
-				if ( ! is_string( $raw_origin ) || '' === $raw_origin || 261 < strlen( $raw_origin )
-					|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $raw_origin ) || str_contains( $raw_origin, '\\' )
-					|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di', $raw_origin, $match ) ) {
-					return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
-				}
-				$host = $valid_host( $match['host'] );
-				if ( null === $host ) {
-					return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
-				}
-				$origins[ 'https://' . $host ] = true;
-			}
-			if ( 8 < count( $origins ) ) {
+			$file      = $this->package_root . DIRECTORY_SEPARATOR . 'json-manifest.php';
+			$real      = realpath( $file );
+			$validated = is_string( $real ) && ! is_link( $file ) && is_file( $real ) && class_exists( RequestProtocolValidator::class, false )
+				? RequestProtocolValidator::manifest_origins( $manifest_url, $allowed_download_origins )
+				: null;
+			if ( null === $validated ) {
 				return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
 			}
 			return $this->set_source(
 				array(
 					'mode'                     => 'manifest',
 					'identity'                 => 'json_manifest',
-					'web_origin'               => 'https://' . $manifest_host,
+					'web_origin'               => $validated['origin'],
 					'package_root'             => $this->package_root,
 					'manifest_url'             => $manifest_url,
 					'allowed_download_origins' => $allowed_download_origins,
@@ -353,10 +316,14 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				$canonical_update_uri
 			);
 		}
-		public function plugin( string $plugin_file, string $repository, string $repository_id, ?string $provider = null, string $channel = 'stable', string $update_policy = 'manual', #[SensitiveParameter] ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800 ): object {
-			return $this->target( 'plugin', $plugin_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes );
+		/**
+		 * @param array<string,string> $icons
+		 * @param array<string,string> $banners
+		 */
+		public function plugin( string $plugin_file, ?string $repository = null, ?string $repository_id = null, ?string $provider = null, string $channel = 'stable', string $update_policy = 'manual', #[SensitiveParameter] ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800, bool $show_check_link = true, array $icons = array(), array $banners = array() ): object {
+			return $this->target( 'plugin', $plugin_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes, $show_check_link, $icons, $banners );
 		}
-		public function theme( string $stylesheet_file, string $repository, string $repository_id, ?string $provider = null, string $channel = 'stable', string $update_policy = 'manual', #[SensitiveParameter] ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800 ): object {
+		public function theme( string $stylesheet_file, ?string $repository = null, ?string $repository_id = null, ?string $provider = null, string $channel = 'stable', string $update_policy = 'manual', #[SensitiveParameter] ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800 ): object {
 			return $this->target( 'theme', $stylesheet_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes );
 		}
 		public function releases( string $package_type, string $repository, string $repository_id, ?string $provider = null, string $channel = 'stable', #[SensitiveParameter] ?callable $credentials = null, mixed $maximum_artifact_bytes = 52428800 ): object {
@@ -498,7 +465,24 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		private function default_provider(): string {
 			return null === $this->source_spec ? 'github' : ( is_string( $this->source_spec['identity'] ?? null ) && '' !== $this->source_spec['identity'] ? $this->source_spec['identity'] : 'custom' );
 		}
-		private function target( string $type, string $file, string $repository, string $repository_id, ?string $provider, string $channel, string $policy, #[SensitiveParameter] ?callable $credentials, mixed $maximum_artifact_bytes ): object {
+		/**
+		 * @param array<string,string> $icons
+		 * @param array<string,string> $banners
+		 */
+		private function target( string $type, string $file, ?string $repository, ?string $repository_id, ?string $provider, string $channel, string $policy, #[SensitiveParameter] ?callable $credentials, mixed $maximum_artifact_bytes, bool $show_check_link = true, array $icons = array(), array $banners = array() ): object {
+			$extra = array();
+			if ( $this->allow_mutable ) {
+				$extra['allow_mutable_automatic_updates'] = true;
+			}
+			if ( 'plugin' === $type && ! $show_check_link ) {
+				$extra['show_check_link'] = false;
+			}
+			if ( 'plugin' === $type && array() !== $icons ) {
+				$extra['icons'] = $icons;
+			}
+			if ( 'plugin' === $type && array() !== $banners ) {
+				$extra['banners'] = $banners;
+			}
 			$declaration = $this->append_optional(
 				array(
 					'target_type'            => $type,
@@ -510,7 +494,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 					'update_policy'          => $policy,
 					'credential_resolver'    => $credentials,
 					'maximum_artifact_bytes' => $maximum_artifact_bytes,
-				) + $this->opts + ( $this->allow_mutable ? array( 'allow_mutable_automatic_updates' => true ) : array() )
+				) + $this->opts + $extra
 			);
 			return new class( $this->broker, $declaration ) {
 				private int $id       = 0;

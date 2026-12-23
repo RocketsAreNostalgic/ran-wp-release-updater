@@ -10,12 +10,12 @@ Core dependency update. The native-operation refinement below was delivered sepa
 
 | Surface | Required evidence |
 | --- | --- |
-| `bootstrap.php`, `runtime.php`, and 42 PHP files under `src/` | All 44 shipped PHP paths are direct PHPStan level-8 roots. `scanDirectories` is additional discovery, not coverage. |
-| Maintained production PHP except the generated helper | PHPCS/PHPCBF use the same shared ruleset and scope. Owned methods and variables are enforced across paths, including new files. |
-| `scripts/` | Syntax and shared standards, with method/variable naming enforced. The helper synchronizer's remaining local name is normalized. |
-| Generated helpers under `src/Dependency/` except `ArchiveSafety.php` | Namespace-only byte parity against the locked `rocketsarenostalgic/updater-support` source (`composer check:updater-support`) and direct level-8 analysis remain required. Unlike ArchiveSafety these pass the shared ruleset, so they are not PHPCS excluded. Never hand-edit these files. |
-| Generated `src/Dependency/ArchiveSafety.php` | PHPCS excluded; namespace-only byte parity against the locked `rocketsarenostalgic/updater-support` source and direct level-8 analysis remain required. Never hand-edit this file. |
-| All `tests/` PHP, including root files and future/nested roots | Owned methods, variables, Yoda conditions, unused parameters and reserved parameter names have no file/root exclusions. Thirty-one PHPUnit lifecycle overrides, twelve unused foreign-stub parameter reports, the existing skin override parameter and native ZipArchive property uses retain exact local exceptions. No test-path exclusions remain. Global-variable prefixing and other fixture-specific exceptions are occurrence-local as listed below. |
+| `bootstrap.php`, `runtime.php`, `json-manifest.php`, and 47 PHP files under `src/` | All 50 shipped PHP paths are direct PHPStan level-8 roots. `scanDirectories` is additional discovery, not coverage. |
+| Maintained production PHP except generated helpers | PHPCS/PHPCBF use the same shared ruleset and scope. Owned methods, variables, and `PrefixAllGlobals` are enforced across all shipped production paths, including new files. |
+| `scripts/` | Syntax and shared standards, with method/variable naming enforced (`PrefixAllGlobals` scoped out of `scripts/` and `tests/` in `.phpcs.xml`). |
+| Generated helpers under `src/Dependency/` (`FailureText`, `HttpTransferPolicy`, `TargetWorkingCopy`, `PackageDirectory`, `InvalidRepositoryPathException`, `RegularFileStat`, `WordPressHeaders`, `RuntimeVersion`, `PluginFileIdentifier`) | Namespace-only byte parity against the locked `rocketsarenostalgic/updater-support` source (`composer check:updater-support`) and direct level-8 analysis remain required. These pass the shared ruleset, so they are not PHPCS excluded. Never hand-edit these files. |
+| Generated `src/Dependency/ArchiveSafety.php` and `src/Dependency/RepositoryRelativePath.php` | PHPCS excluded; namespace-only byte parity against the locked `rocketsarenostalgic/updater-support` source and direct level-8 analysis remain required. Never hand-edit these files. |
+| All `tests/` PHP, including root files and future/nested roots | Owned methods, variables, Yoda conditions, unused parameters and reserved parameter names have no file/root exclusions. `PrefixAllGlobals` is scoped out of `tests/` and `scripts/` in `.phpcs.xml` while remaining enforced across all shipped production code. |
 
 `composer check` retains strict validation, generated-copy parity, live advisory
 audit, syntax, shared standards/compatibility, level-8 analysis, unit tests and

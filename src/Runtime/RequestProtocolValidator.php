@@ -140,6 +140,20 @@ final class RequestProtocolValidator {
 			}
 			$keys[] = 'allow_mutable_automatic_updates';
 		}
+		if ( array_key_exists( 'show_check_link', $value ) ) {
+			if ( 'plugin' !== ( $value['target_type'] ?? null ) || ! is_bool( $value['show_check_link'] ) ) {
+				return 'declaration_invalid';
+			}
+			$keys[] = 'show_check_link';
+		}
+		foreach ( array( 'icons', 'banners' ) as $asset_key ) {
+			if ( array_key_exists( $asset_key, $value ) ) {
+				if ( 'plugin' !== ( $value['target_type'] ?? null ) || ! self::valid_asset_map( $value[ $asset_key ] ) ) {
+					return 'declaration_invalid';
+				}
+				$keys[] = $asset_key;
+			}
+		}
 		$has_custom = self::validate_optional_source( $value, $keys );
 		if ( null === $has_custom || array_keys( $value ) !== $keys || ! in_array( $value['target_type'], array( 'plugin', 'theme' ), true ) ) {
 			return 'declaration_invalid';
@@ -151,7 +165,7 @@ final class RequestProtocolValidator {
 		if ( ! is_string( $file ) || '' === $file || 4096 < strlen( $file ) || ! ( str_starts_with( $norm, '/' ) || 1 === preg_match( '/\A[A-Za-z]:\//D', $norm ) ) || 1 === preg_match( '/[\x00-\x1f\x7f]/', $file ) || ( ! $unc && str_contains( $norm, '//' ) ) || ( $unc && ( 2 > count( $up ) || in_array( '', $up, true ) ) ) || 1 === preg_match( '#/(?:\.?\.?)(?:/|$)#', $unc ? substr( $norm, 1 ) : $norm ) ) {
 			return 'installed_file_invalid';
 		}
-		$common = self::common_field_error( $value, $has_custom );
+		$common = self::common_field_error( $value, $has_custom, true );
 		if ( null !== $common ) {
 			return match ( $common ) {
 				'provider_code'          => 'provider_code_invalid',
@@ -233,21 +247,34 @@ final class RequestProtocolValidator {
 	}
 
 	/** @param array<string,mixed> $value */
-	private static function common_field_error( array $value, bool $has_custom ): ?string {
+	private static function common_field_error( array $value, bool $has_custom, bool $allow_deferred_target_defaults = false ): ?string {
 		if ( ! is_string( $value['provider_code'] ) || 1 !== preg_match( '/\A[a-z][a-z0-9_-]{0,31}\z/D', $value['provider_code'] ) ) {
 			return 'provider_code';
 		}
-		if ( ! self::opaque( $value['repository_locator'], 512 ) ) {
+		$locator = $value['repository_locator'];
+		if ( null === $locator ) {
+			// Only null (never '') defers locator inference, and never when canonical_update_uri is explicitly set.
+			if ( ! $allow_deferred_target_defaults || array_key_exists( 'canonical_update_uri', $value ) ) {
+				return 'repository_locator';
+			}
+		} elseif ( ! self::opaque( $locator, 512 ) ) {
 			return 'repository_locator';
-		}
-		if ( $has_custom && ! array_key_exists( 'canonical_update_uri', $value ) ) {
+		} elseif ( $has_custom && ! array_key_exists( 'canonical_update_uri', $value ) ) {
 			$src    = $value['source'] ?? $value['source_spec'] ?? null;
 			$origin = is_array( $src ) ? ( $src['web_origin'] ?? null ) : null;
-			if ( ! is_string( $origin ) || ! is_string( $value['repository_locator'] ) || ! self::valid_uri( $origin . '/' . $value['repository_locator'], true ) ) {
+			if ( ! is_string( $origin ) || ! is_string( $locator ) || ! self::valid_uri( $origin . '/' . $locator, true ) ) {
 				return 'derived_uri';
 			}
 		}
-		if ( ! self::opaque( $value['repository_identity'], 191 ) ) {
+		$identity    = $value['repository_identity'];
+		$is_manifest = is_array( $value['source_spec'] ?? null ) && 'manifest' === ( $value['source_spec']['mode'] ?? null );
+		$is_manifest = $is_manifest || ( is_array( $value['source'] ?? null ) && 'json_manifest' === ( $value['source']['identity'] ?? null ) );
+		if ( null === $identity ) {
+			// Only json_manifest() targets may default repository_identity to the installed folder name; all other sources fail closed.
+			if ( ! $allow_deferred_target_defaults || ! $is_manifest ) {
+				return 'repository_identity';
+			}
+		} elseif ( ! self::opaque( $identity, 191 ) ) {
 			return 'repository_identity';
 		}
 		if ( ! in_array( $value['channel'], array( 'stable', 'prerelease' ), true ) ) {
@@ -264,21 +291,84 @@ final class RequestProtocolValidator {
 			: null;
 	}
 
+	private static function valid_asset_map( mixed $value ): bool {
+		if ( ! is_array( $value ) || 8 < count( $value ) ) {
+			return false;
+		}
+		foreach ( $value as $key => $url ) {
+			if ( ! is_string( $key ) || '' === $key || 32 < strlen( $key ) || ! is_string( $url ) || '' === $url || 2048 < strlen( $url ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Validates a JSON manifest URL and optional download origins, returning normalized host and sorted origin list.
+	 *
+	 * @param array<mixed> $allowed_download_origins
+	 * @return array{host:string,origin:string,origins:list<string>}|null
+	 */
+	public static function manifest_origins( #[\SensitiveParameter] string $manifest_url, array $allowed_download_origins ): ?array {
+		if ( '' === $manifest_url || 2048 < strlen( $manifest_url ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $manifest_url ) || str_contains( $manifest_url, '\\' ) ) {
+			return null;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate manifest URL without WordPress helpers.
+		$parts = parse_url( $manifest_url );
+		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
+			|| ! is_string( $parts['host'] ?? null ) || ! is_string( $parts['path'] ?? null ) || '' === $parts['path']
+			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) || isset( $parts['fragment'] ) ) {
+			return null;
+		}
+		$manifest_host = self::valid_host( $parts['host'] );
+		if ( null === $manifest_host || ! array_is_list( $allowed_download_origins ) ) {
+			return null;
+		}
+		$manifest_origin = 'https://' . $manifest_host;
+		$origins_map     = array( $manifest_origin => true );
+		foreach ( $allowed_download_origins as $raw_origin ) {
+			if ( ! is_string( $raw_origin ) || '' === $raw_origin || 261 < strlen( $raw_origin )
+				|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $raw_origin ) || str_contains( $raw_origin, '\\' )
+				|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di', $raw_origin, $match ) ) {
+				return null;
+			}
+			$host = self::valid_host( $match['host'] );
+			if ( null === $host ) {
+				return null;
+			}
+			$origins_map[ 'https://' . $host ] = true;
+		}
+		$origins = array_keys( $origins_map );
+		sort( $origins, SORT_STRING );
+		return 8 < count( $origins ) ? null : array(
+			'host'    => $manifest_host,
+			'origin'  => $manifest_origin,
+			'origins' => $origins,
+		);
+	}
+
 	private static function valid_uri( mixed $value, bool $require_path ): bool {
 		$pattern = $require_path ? '#\Ahttps://(?<host>[A-Za-z0-9.-]+)/(?<path>[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?)\z#Di' : '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di';
 		if ( ! is_string( $value ) || '' === $value || ( $require_path ? 500 : 261 ) < strlen( $value ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $value ) || str_contains( $value, '\\' ) || 1 !== preg_match( $pattern, $value, $m ) ) {
 			return false;
 		}
-		$host = strtolower( $m['host'] );
-		if ( 253 < strlen( $host ) || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' ) || 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host ) ) {
+		if ( null === self::valid_host( $m['host'] ) ) {
 			return false;
+		}
+		return ! $require_path || array() === array_intersect( array( '.', '..' ), explode( '/', rtrim( $m['path'] ?? '', '/' ) ) );
+	}
+
+	private static function valid_host( string $raw ): ?string {
+		$host = strtolower( $raw );
+		if ( 253 < strlen( $host ) || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' ) || 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host ) ) {
+			return null;
 		}
 		foreach ( explode( '.', $host ) as $label ) {
 			if ( str_starts_with( $label, 'xn--' ) || 1 !== preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label ) ) {
-				return false;
+				return null;
 			}
 		}
-		return ! $require_path || array() === array_intersect( array( '.', '..' ), explode( '/', rtrim( $m['path'] ?? '', '/' ) ) );
+		return $host;
 	}
 
 	private static function has_credential_prefix( string $value ): bool {

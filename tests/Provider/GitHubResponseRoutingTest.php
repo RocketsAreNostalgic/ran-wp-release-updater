@@ -15,22 +15,14 @@ use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 final class GitHubResponseRoutingTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function setUp(): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_responses'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_temp_paths'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_validate_urls'] = true;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+		$GLOBALS['ran_github_requests']         = array();
+		$GLOBALS['ran_github_responses']        = array();
+		$GLOBALS['ran_github_temp_paths']       = array();
+		$GLOBALS['ran_github_validate_urls']    = true;
 		$GLOBALS['ran_github_request_callback'] = null;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_chmod_failures'] = 0;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+		$GLOBALS['ran_github_chmod_failures']   = 0;
 		$GLOBALS['ran_github_lstat_failure_at'] = 0;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_unlink_failures'] = 0;
+		$GLOBALS['ran_github_unlink_failures']  = 0;
 	}
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function tearDown(): void {
@@ -42,7 +34,6 @@ final class GitHubResponseRoutingTest extends TestCase {
 		}
 	}
 	public function test_listing_rate_facts_stop_on_the_first_and_second_page(): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 429, null, array( 'retry-after' => '12' ) ) );
 		try {
 			$this->service()->list_releases();
@@ -62,9 +53,7 @@ final class GitHubResponseRoutingTest extends TestCase {
 			$release          = $this->release( $id, 'v1.0.' . $id );
 			$release['draft'] = true;
 			$page[]           = $release; }
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+		$GLOBALS['ran_github_requests']  = array();
 		$GLOBALS['ran_github_responses'] = array( $this->response( 200, $page ), $this->response( 429, null, array( 'retry-after' => '13' ) ) );
 		try {
 			$this->service()->list_releases();
@@ -81,13 +70,11 @@ final class GitHubResponseRoutingTest extends TestCase {
 	}
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'inspection_rate_provider' )]
 	public function test_installed_inspection_rate_failures_stop_at_their_endpoint( string $endpoint, int $requests ): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$GLOBALS['ran_github_responses'] = $this->inspection_rate_responses( $endpoint );
 		$this->assert_failure( fn() => $this->service()->inspect_installed( installed_package_identity: 'repository/repository.php', release_identity: '7', expected_tag: 'v1.2.3' ), 'rate_limited', $requests, 60 );
 	}
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'secondary_retry_headers' )]
 	public function test_inspection_recognizes_explicit_secondary_rate_limits( string $retry ): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled HTTP response fixture for this inspection.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 403, null, array( 'retry-after' => $retry ) ) );
 		$this->assert_failure( fn() => $this->service()->inspect_installed( 'repository/repository.php', '7', 'v1.2.3' ), 'rate_limited', 1, null );
 	}
@@ -108,10 +95,8 @@ final class GitHubResponseRoutingTest extends TestCase {
 	}
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'acquisition_rate_provider' )]
 	public function test_installed_acquisition_rate_failures_clean_up_and_stop( string $endpoint, int $requests ): void {
-		$descriptor = $this->descriptor();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+		$descriptor                      = $this->descriptor();
+		$GLOBALS['ran_github_requests']  = array();
 		$GLOBALS['ran_github_responses'] = $this->acquisition_rate_responses( $endpoint );
 		$this->assert_failure( fn() => $this->service()->acquire_installed( $descriptor ), 'rate_limited', $requests, 60, 'complete' );
 		$this->assert_temporary_paths_absent();
@@ -124,40 +109,32 @@ final class GitHubResponseRoutingTest extends TestCase {
 		);
 	}
 	public function test_installed_response_acceptance_and_partial_asset_cleanup(): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 201, array( 'id' => 99 ) ), $this->response( 201, $this->release( 7, 'v1.2.3' ) ), array_replace( $this->response( 201, null ), array( 'body' => str_repeat( 'a', 40 ) ) ) );
 		self::assertInstanceOf( IdentityDescriptor::class, $this->service()->inspect_installed( installed_package_identity: 'repository/repository.php', release_identity: '7', expected_tag: 'v1.2.3' ) );
 		self::assertCount( 3, $GLOBALS['ran_github_requests'] );
 
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+		$GLOBALS['ran_github_requests']  = array();
 		$GLOBALS['ran_github_responses'] = array( $this->response( 204, null ) );
 		$this->assert_failure( fn() => $this->service()->inspect_installed( installed_package_identity: 'repository/repository.php', release_identity: '7', expected_tag: 'v1.2.3' ), 'operation_failed', 1 );
 
-		$descriptor = $this->descriptor();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+		$descriptor                      = $this->descriptor();
+		$GLOBALS['ran_github_requests']  = array();
 		$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $this->response( 206, null, array(), 'zip' ) );
 		$this->assert_failure( fn() => $this->service()->acquire_installed( $descriptor ), 'package_incompatible', 2, null, 'complete' );
 		$this->assert_temporary_paths_absent();
 	}
 
 	public function test_streaming_redirect_truncates_redirect_body_before_following_location(): void {
-		$descriptor = $this->descriptor();
-		$sizes      = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+		$descriptor                             = $this->descriptor();
+		$sizes                                  = array();
+		$GLOBALS['ran_github_requests']         = array();
 		$GLOBALS['ran_github_request_callback'] = static function ( string $url, array $args ) use ( &$sizes ): void {
 			if ( isset( $args['filename'] ) && is_string( $args['filename'] ) ) {
 				clearstatcache( true, $args['filename'] );
 				$sizes[ $url ] = is_file( $args['filename'] ) ? filesize( $args['filename'] ) : null;
 			}
 		};
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_responses'] = array(
+		$GLOBALS['ran_github_responses']        = array(
 			$this->response( 200, array( 'id' => 99 ) ),
 			$this->response( 302, null, array( 'location' => 'https://objects.githubusercontent.com/repository.zip' ), '<html>302 Found redirect body</html>' ),
 			$this->response( 200, null, array(), 'zip-data' ),
@@ -176,10 +153,8 @@ final class GitHubResponseRoutingTest extends TestCase {
 	}
 
 	public function test_metadata_requests_use_short_timeout_and_streamed_downloads_use_extended_timeout(): void {
-		$descriptor = $this->descriptor();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+		$descriptor                      = $this->descriptor();
+		$GLOBALS['ran_github_requests']  = array();
 		$GLOBALS['ran_github_responses'] = array(
 			$this->response( 200, array( 'id' => 99 ) ),
 			$this->response( 302, null, array( 'location' => 'https://objects.githubusercontent.com/repository.zip' ) ),
@@ -202,7 +177,6 @@ final class GitHubResponseRoutingTest extends TestCase {
 	}
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'endpoint_failure_provider' )]
 	public function test_endpoint_failures_use_neutral_codes_and_make_no_later_request( string $operation, string $scenario, string $code, int $requests ): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$GLOBALS['ran_github_responses'] = $this->endpoint_responses( $scenario );
 		$call                            = 'list' === $operation
 			? fn() => $this->service()->list_releases()
@@ -260,7 +234,6 @@ final class GitHubResponseRoutingTest extends TestCase {
 		};
 	}
 	private function descriptor(): IdentityDescriptor {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $this->response( 200, $this->release( 7, 'v1.2.3' ) ), array_replace( $this->response( 200, null ), array( 'body' => str_repeat( 'a', 40 ) ) ) );
 		return $this->service()->inspect_installed( installed_package_identity: 'repository/repository.php', release_identity: '7', expected_tag: 'v1.2.3' );
 	}
@@ -273,9 +246,7 @@ final class GitHubResponseRoutingTest extends TestCase {
 			'other transport' => array( new \WP_Error( 'http_request_failed', 'Connection refused at /etc/passwd' ), 'transport_other' ),
 		);
 		foreach ( $transport_cases as $label => list( $error, $expected_reason ) ) {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_requests'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array( $error );
 			try {
 				$this->service()->list_releases();
@@ -289,7 +260,6 @@ final class GitHubResponseRoutingTest extends TestCase {
 		}
 
 		// Expired signed redirect URL vs unsafe redirect host.
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 302, null, array( 'location' => 'https://objects.githubusercontent.com/repository.zip?se=2020-01-01T00:00:00Z' ) ) );
 		try {
 			$this->service()->list_releases();
@@ -299,7 +269,6 @@ final class GitHubResponseRoutingTest extends TestCase {
 			self::assertSame( 'signed_url_expired', $failure->fault['reason'] ?? null );
 		}
 
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 		$GLOBALS['ran_github_responses'] = array( $this->response( 302, null, array( 'location' => 'https://example.test/repository.zip' ) ) );
 		try {
 			$this->service()->list_releases();
@@ -320,7 +289,6 @@ final class GitHubResponseRoutingTest extends TestCase {
 			'503 server err' => array( $this->service(), 503, 'operation_failed', 'http_5xx', false ),
 		);
 		foreach ( $http_cases as $label => list( $service, $status, $expected_code, $expected_reason, $expected_cred ) ) {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( $status, null ) );
 			try {
 				$service->list_releases();
@@ -365,11 +333,10 @@ final class GitHubResponseRoutingTest extends TestCase {
 	}
 
 	public function test_empty_valid_zip_reaches_caller_with_archive_root_mismatch_on_prospective_inspection(): void {
-		$empty_bytes                    = "PK\x05\x06" . str_repeat( "\x00", 18 );
-		$release                        = $this->release( 7, 'v1.2.3' );
-		$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $empty_bytes );
-		$release['assets'][0]['size']   = strlen( $empty_bytes );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+		$empty_bytes                     = "PK\x05\x06" . str_repeat( "\x00", 18 );
+		$release                         = $this->release( 7, 'v1.2.3' );
+		$release['assets'][0]['digest']  = 'sha256:' . hash( 'sha256', $empty_bytes );
+		$release['assets'][0]['size']    = strlen( $empty_bytes );
 		$GLOBALS['ran_github_responses'] = array(
 			$this->response( 200, array( 'id' => 99 ) ),
 			$this->response( 200, $release ),

@@ -45,22 +45,19 @@ The test profile has no test-path exclusions. Owned free functions, classes and
 constants use the package prefix; owned test namespaces use
 `RAN\WPReleaseUpdater\V1\Tests` without namespace exceptions.
 Foreign signatures and fixture syntax use exact local diagnostic annotations.
-The former fourteen harness/shared-state and two standalone-script global-variable
-spans are removed. Existing process/shared-state assignments retain exact
-occurrence-local prefix exceptions so their identities stay intact; unrelated
-new globals, functions, classes, constants and hooks remain checked. Native
+`WordPress.NamingConventions.PrefixAllGlobals` stays strictly enforced across all production PHP (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and `src/`) and is scoped out of `tests/` and `scripts/` in `.phpcs.xml` so test harnesses and standalone CLI scripts do not carry repetitive global-prefix noise; all other naming, Yoda, unused-parameter, and security sniffs remain enforced everywhere. Native
 JSON, URL parsing, internal exception text, local metadata reads, SQL and opaque
 operation tokens also require exact diagnostic annotations, never severity-zero
 or whole-file rules. The existing coverage guards reject broad/case-variant
-suppressions, local rule exclusions, weakened severity and checker arguments,
+suppressions, unrelated local rule exclusions, weakened severity and checker arguments,
 and exercise real diagnostics immediately outside retained annotations.
-The generated `src/Dependency/ArchiveSafety.php` stays PHPCS-excluded; it, `src/Dependency/FailureText.php`,
-`src/Dependency/TargetWorkingCopy.php`, `src/Dependency/PackageDirectory.php`,
-`src/Dependency/RepositoryRelativePath.php`, `src/Dependency/InvalidRepositoryPathException.php`,
+The generated `src/Dependency/ArchiveSafety.php` and `src/Dependency/RepositoryRelativePath.php` stay PHPCS-excluded; they, `src/Dependency/FailureText.php`,
+`src/Dependency/HttpTransferPolicy.php`, `src/Dependency/TargetWorkingCopy.php`, `src/Dependency/PackageDirectory.php`,
+`src/Dependency/InvalidRepositoryPathException.php`,
 `src/Dependency/RegularFileStat.php`, `src/Dependency/WordPressHeaders.php`,
 `src/Dependency/RuntimeVersion.php` and `src/Dependency/PluginFileIdentifier.php` are namespace-only parity checked
-against the locked upstream package. All 44 shipped PHP files, including those generated
-copies, remain directly analysed at PHPStan level 8.
+against the locked upstream package. All 50 shipped PHP files (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and 47 files under `src/`, including those generated
+copies) remain directly analysed at PHPStan level 8.
 Analysis defaults to the repository root, including new root/nested PHP and the
 generated helper. Root-relative tests/scripts, dependencies and disposable state
 are explicit exclusions; a production subdirectory with the same name is not.

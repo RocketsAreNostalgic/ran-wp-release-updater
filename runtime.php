@@ -44,6 +44,8 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeFailureCatalog' => 'src/WordPress/NativeFailureCatalog.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeTargetValidator' => 'src/WordPress/NativeTargetValidator.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeOfferProjection' => 'src/WordPress/NativeOfferProjection.php',
+		'RAN\\WPReleaseUpdater\\V1\\WordPress\\PackageDetailsModal' => 'src/WordPress/PackageDetailsModal.php',
+		'RAN\\WPReleaseUpdater\\V1\\WordPress\\WordPressAdminChrome' => 'src/WordPress/WordPressAdminChrome.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' => 'src/WordPress/NativePackageUpdater.php',
 		'RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure' => 'src/Runtime/ReleaseFailure.php',
 		'RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseSource' => 'src/Runtime/ReleaseSource.php',
@@ -107,6 +109,10 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			'effective_uri'         => static function ( array $d ): ?string {
 				return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::effective_declaration_uri( $d );
 			},
+			'web_origin'            => \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::WEB_ORIGIN,
+			'valid_locator'         => static function ( string $locator ): bool {
+				return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::valid_locator( $locator );
+			},
 		),
 	);
 
@@ -119,11 +125,22 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 	) {
 		/** @var array<string,array{declaration:array<string,mixed>,handle:object}> */
 		private array $targets = array();
+		/** @var list<array{target_type:?string,slug:?string,code:string}> */
+		private array $failed_targets = array();
 		private ?int $network_id;
+		private ?\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome $admin_chrome = null;
 
-		/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure,effective_uri?:Closure}> $provider_catalog */
+		/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure,effective_uri?:Closure,web_origin?:string,valid_locator?:Closure}> $provider_catalog */
 		public function __construct( private mixed $broker, private mixed $selected_runtime_state, private array $provider_catalog, private ?Closure $emit_failure, private string $broker_key ) {
 			$this->network_id = $this->network_id();
+			if ( $this->broker instanceof \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker ) {
+				$state              = $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ? $this->selected_runtime_state : null;
+				$this->admin_chrome = new \RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome(
+					$this->broker,
+					$state,
+					fn (): array => $this->target_summaries()
+				);
+			}
 		}
 		private function live(): bool {
 			if (
@@ -144,6 +161,12 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		public function boot( array $environment, array $submissions ): array {
 			if ( ! $this->live() ) {
 				throw new RuntimeException( 'Inactive runtime handoff.', 201 );
+			}
+			if (
+				array() !== $submissions
+				|| ( $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState && array() !== $this->selected_runtime_state->rejected_targets() )
+			) {
+				$this->admin_chrome?->register();
 			}
 			$results = array();
 			foreach ( $submissions as $submission ) {
@@ -171,7 +194,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			$target_type = in_array( $d['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $d['target_type'] : null;
 			if ( null === $this->network_id ) {
 				$this->emit( 'target_composition', 'runtime_environment_invalid', 'network_id_invalid', null, $target_type, $id );
-				return $this->failure( $id, 'runtime_environment_invalid' );
+				return $this->failure( $id, 'runtime_environment_invalid', $d );
 			}
 			try {
 				$installed = new \RAN\WPReleaseUpdater\V1\WordPress\InstalledPackageResolver(
@@ -181,7 +204,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				);
 				$resolved  = $installed->resolve_location( $d );
 				if ( 'installed_location_verified' !== ( $resolved['code'] ?? null ) ) {
-					return $this->failure( $id, is_string( $resolved['code'] ?? null ) ? $resolved['code'] : 'installed_file_invalid' );
+					return $this->failure( $id, is_string( $resolved['code'] ?? null ) ? $resolved['code'] : 'installed_file_invalid', $d );
 				}
 				$type             = $d['target_type'];
 				$resolved_file    = $resolved['file'];
@@ -189,7 +212,11 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				$containment_root = $resolved['containment_root'];
 				$header_loader    = static fn (): array => $installed->read_headers( $resolved_file, $type, $canonical_file, $containment_root );
 				$identity         = $resolved['installed_package_identity'];
-				$key              = hash(
+				$normalized_error = $this->normalize_target_defaults( $d, $resolved, $header_loader );
+				if ( null !== $normalized_error ) {
+					return $this->failure( $id, $normalized_error, $d );
+				}
+				$key = hash(
 					'sha256',
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
 					json_encode(
@@ -206,12 +233,12 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 					if ( $this->same_declaration( $target['declaration'], $d ) ) {
 						return $this->accepted( $id, 'target_duplicate', $key, $target['handle'] );
 					}
-					return $this->failure( $id, 'target_declaration_conflict' );
+					return $this->failure( $id, 'target_declaration_conflict', $d );
 				}
 				$raw_d = $d;
 				$d     = $this->materialize_source( $d );
 				if ( null === $d ) {
-					return $this->failure( $id, 'declaration_invalid' );
+					return $this->failure( $id, 'declaration_invalid', $raw_d );
 				}
 				$has_custom_source = isset( $d['source'] ) && is_array( $d['source'] );
 				$provider          = $has_custom_source
@@ -220,7 +247,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				}
 				: ( $this->provider_catalog[ $d['provider_code'] ?? '' ]['native'] ?? null );
 				if ( ! $provider instanceof Closure ) {
-					return $this->failure( $id, 'unsupported_provider' );
+					return $this->failure( $id, 'unsupported_provider', $raw_d );
 				}
 				if (
 				is_object( $this->selected_runtime_state )
@@ -240,7 +267,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				$composition  = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state );
 			} catch ( Throwable $error ) {
 				$this->emit( 'target_composition', 'target_composition_failed', 'target_composition_threw', $this->exception_class( $error ), $target_type, $id );
-				return $this->failure( $id, 'target_composition_failed' );
+				return $this->failure( $id, 'target_composition_failed', $d );
 			}
 			$native = is_array( $composition ) ? ( $composition['native'] ?? null ) : null;
 			if ( ! $native instanceof \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater ) {
@@ -248,7 +275,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				if ( 'target_composition_failed' === $code ) {
 					$this->emit( 'target_composition', $code, $this->composition_failure_reason( $d ), null, $target_type, $id );
 				}
-				return $this->failure( $id, $code );
+				return $this->failure( $id, $code, $raw_d );
 			}
 			$broker_live           = fn (): bool => $this->live();
 			$handle                = new class( $native, $broker_live, $target_state ) {
@@ -321,6 +348,10 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				'declaration' => $raw_d,
 				'handle'      => $handle,
 			);
+			if ( 'plugin' === $type ) {
+				$this->admin_chrome?->register();
+				$this->admin_chrome?->register_plugin_target( $identity, ! isset( $raw_d['show_check_link'] ) || true === $raw_d['show_check_link'] );
+			}
 			return $this->accepted( $id, 'target_active', $key, $handle );
 		}
 		/**
@@ -461,6 +492,12 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			if ( ( true === ( $first['allow_mutable_automatic_updates'] ?? false ) ) !== ( true === ( $next['allow_mutable_automatic_updates'] ?? false ) ) ) {
 				return false;
 			}
+			if ( ( false !== ( $first['show_check_link'] ?? true ) ) !== ( false !== ( $next['show_check_link'] ?? true ) ) ) {
+				return false;
+			}
+			if ( ( $first['icons'] ?? array() ) !== ( $next['icons'] ?? array() ) || ( $first['banners'] ?? array() ) !== ( $next['banners'] ?? array() ) ) {
+				return false;
+			}
 			$first_uri = $this->effective_declaration_uri( $first );
 			$next_uri  = $this->effective_declaration_uri( $next );
 			if ( null === $first_uri || null === $next_uri || ! hash_equals( $first_uri, $next_uri ) ) {
@@ -468,6 +505,71 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			}
 			return ( $first['source'] ?? null ) === ( $next['source'] ?? null )
 				&& ( $first['source_spec'] ?? null ) === ( $next['source_spec'] ?? null );
+		}
+		/**
+		 * Resolves omitted `repository` (from installed `Update URI`) and `json_manifest()`-only
+		 * `repository_id` (from installed package folder slug) prior to duplicate comparison.
+		 *
+		 * @param array<string,mixed>                                                            $declaration
+		 * @param array<string,mixed>                                                            $resolved
+		 * @param Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
+		 */
+		private function normalize_target_defaults( array &$declaration, array $resolved, Closure $header_loader ): ?string {
+			$is_manifest = is_array( $declaration['source_spec'] ?? null ) && 'manifest' === ( $declaration['source_spec']['mode'] ?? null );
+			$is_manifest = $is_manifest || ( is_array( $declaration['source'] ?? null ) && 'json_manifest' === ( $declaration['source']['identity'] ?? null ) );
+			if ( null === ( $declaration['repository_identity'] ?? null ) ) {
+				if ( ! $is_manifest ) {
+					return 'repository_identity_invalid';
+				}
+				$slug = 'plugin' === ( $declaration['target_type'] ?? null )
+					? dirname( (string) ( $resolved['installed_package_identity'] ?? '' ) )
+					: (string) ( $resolved['installed_package_identity'] ?? '' );
+				if ( ! \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::opaque( $slug, 191 ) ) {
+					return 'repository_identity_invalid';
+				}
+				$declaration['repository_identity'] = $slug;
+			}
+			if ( null === ( $declaration['repository_locator'] ?? null ) ) {
+				if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
+					return 'repository_locator_invalid';
+				}
+				$has_custom    = isset( $declaration['source'] ) || isset( $declaration['source_spec'] );
+				$provider_code = is_string( $declaration['provider_code'] ?? null ) ? $declaration['provider_code'] : '';
+				$catalog_entry = $has_custom ? null : ( $this->provider_catalog[ $provider_code ] ?? null );
+				$raw_origin    = $has_custom
+					? ( ( $declaration['source'] ?? $declaration['source_spec'] )['web_origin'] ?? null )
+					: ( $catalog_entry['web_origin'] ?? null );
+				if ( ! is_string( $raw_origin ) ) {
+					return $has_custom ? 'declaration_invalid' : 'unsupported_provider';
+				}
+				$web_origin = \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize_origin( $raw_origin );
+				if ( null === $web_origin ) {
+					return 'declaration_invalid';
+				}
+				$header_result = $header_loader();
+				if ( 'installed_header_verified' !== ( $header_result['code'] ?? null ) || ! is_array( $header_result['headers'] ?? null ) ) {
+					return is_string( $header_result['code'] ?? null ) ? $header_result['code'] : 'installed_header_invalid';
+				}
+				$raw_uri    = $header_result['headers']['UpdateURI'] ?? '';
+				$header_uri = is_string( $raw_uri ) ? \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $raw_uri ) : null;
+				if ( null === $header_uri ) {
+					return 'installed_header_invalid';
+				}
+				$prefix = $web_origin . '/';
+				if ( ! str_starts_with( $header_uri, $prefix ) ) {
+					return 'installed_update_uri_mismatch';
+				}
+				$inferred = substr( $header_uri, strlen( $prefix ) );
+				if ( '' === $inferred || str_ends_with( strtolower( $inferred ), '.git' ) || ! \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::opaque( $inferred, 512 ) ) {
+					return 'installed_update_uri_mismatch';
+				}
+				$locator_validator = is_array( $catalog_entry ) ? ( $catalog_entry['valid_locator'] ?? null ) : null;
+				if ( $locator_validator instanceof Closure && true !== $locator_validator( $inferred ) ) {
+					return 'installed_update_uri_mismatch';
+				}
+				$declaration['repository_locator'] = $inferred;
+			}
+			return null;
 		}
 		/**
 		 * Materializes a deferred `source_spec` from bootstrap.php into the internal `source` contract.
@@ -598,8 +700,56 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				'target_handle' => $handle,
 			);
 		}
-		/** @return array<string,mixed> */
-		private function failure( int $id, string $code ): array {
+		/**
+		 * @return list<array{target_type:?string,slug:?string,state:string,code:string,installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string}>
+		 */
+		private function target_summaries(): array {
+			$summaries = array();
+			foreach ( $this->failed_targets as $failed ) {
+				$summaries[] = array(
+					'target_type'               => $failed['target_type'],
+					'slug'                      => $failed['slug'],
+					'state'                     => 'inactive',
+					'code'                      => $failed['code'],
+					'installed_version'         => null,
+					'offered_version'           => null,
+					'failure_code'              => null,
+					'candidate_validation_code' => null,
+				);
+			}
+			foreach ( $this->targets as $entry ) {
+				$declaration = $entry['declaration'];
+				$handle      = $entry['handle'];
+				$status      = is_callable( array( $handle, 'status' ) ) ? $handle->status() : array();
+				$status      = is_array( $status ) ? $status : array();
+				$native      = is_array( $status['native'] ?? null ) ? $status['native'] : array();
+				$raw_file    = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
+				$summaries[] = array(
+					'target_type'               => in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null,
+					'slug'                      => null !== $raw_file ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
+					'state'                     => is_string( $status['state'] ?? null ) ? $status['state'] : 'inactive',
+					'code'                      => is_string( $status['code'] ?? null ) ? $status['code'] : 'declaration_invalid',
+					'installed_version'         => is_string( $native['installed_version'] ?? null ) ? $native['installed_version'] : null,
+					'offered_version'           => is_string( $native['offered_version'] ?? null ) ? $native['offered_version'] : null,
+					'failure_code'              => is_string( $native['failure_code'] ?? null ) ? $native['failure_code'] : null,
+					'candidate_validation_code' => is_string( $native['candidate_validation_code'] ?? null ) ? $native['candidate_validation_code'] : null,
+				);
+			}
+			return $summaries;
+		}
+		/**
+		 * @param array<string,mixed>|null $declaration
+		 * @return array<string,mixed>
+		 */
+		private function failure( int $id, string $code, ?array $declaration = null ): array {
+			if ( null !== $declaration && 32 > count( $this->failed_targets ) ) {
+				$raw_file               = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
+				$this->failed_targets[] = array(
+					'target_type' => in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null,
+					'slug'        => null !== $raw_file ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
+					'code'        => $code,
+				);
+			}
 			return array(
 				'submission_id' => $id,
 				'accepted'      => false,

@@ -43,21 +43,28 @@ interface Registrar {
 		?string $canonical_update_uri = null
 	): self;
 
+	/**
+	 * @param array<string,string> $icons
+	 * @param array<string,string> $banners
+	 */
 	public function plugin(
 		string $plugin_file,
-		string $repository,
-		string $repository_id,
+		?string $repository = null,
+		?string $repository_id = null,
 		?string $provider = null,
 		string $channel = 'stable',
 		string $update_policy = 'manual',
 		#[\SensitiveParameter] ?callable $credentials = null,
-		mixed $maximum_artifact_bytes = 52428800
+		mixed $maximum_artifact_bytes = 52428800,
+		bool $show_check_link = true,
+		array $icons = array(),
+		array $banners = array()
 	): TargetHandle;
 
 	public function theme(
 		string $stylesheet_file,
-		string $repository,
-		string $repository_id,
+		?string $repository = null,
+		?string $repository_id = null,
 		?string $provider = null,
 		string $channel = 'stable',
 		string $update_policy = 'manual',

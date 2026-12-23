@@ -84,13 +84,7 @@ final class GitHubApiClient {
 			}
 			$credentials_stripped = $resolved['strip_auth'];
 			if ( $credentials_stripped ) {
-				$stripped = HttpTransferPolicy::strip_auth_headers( $headers );
-				$headers  = array();
-				foreach ( $stripped as $name => $value ) {
-					if ( is_string( $value ) ) {
-						$headers[ $name ] = $value;
-					}
-				}
+				$headers = ReleaseDownloadTransport::strip_redirect_headers( $headers );
 			}
 			$current_url = $next_url;
 		}

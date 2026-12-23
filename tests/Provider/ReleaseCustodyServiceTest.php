@@ -29,19 +29,12 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		$this->tmp_dir = sys_get_temp_dir() . '/ran-custody-service-' . bin2hex( random_bytes( 6 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp directory for release custody unit tests.
 		mkdir( $this->tmp_dir, 0700, true );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
-		$GLOBALS['ran_github_responses'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_requests']         = array();
+		$GLOBALS['ran_github_responses']        = array();
 		$GLOBALS['ran_github_request_callback'] = null;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
-		$GLOBALS['ran_github_validate_urls'] = true;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
-		$GLOBALS['ran_github_temp_directory'] = $this->tmp_dir;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
-		$GLOBALS['ran_github_temp_paths'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_validate_urls']    = true;
+		$GLOBALS['ran_github_temp_directory']   = $this->tmp_dir;
+		$GLOBALS['ran_github_temp_paths']       = array();
 		$GLOBALS['ran_github_tempnam_callback'] = null;
 	}
 
@@ -160,7 +153,6 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		$zip_sha256   = hash( 'sha256', $zip_bytes );
 		$auth_invoked = 0;
 
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
 		$GLOBALS['ran_github_responses'] = array(
 			array(
 				'response' => array( 'code' => 303 ),
@@ -381,7 +373,6 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			self::assertSame( 402, $failure->fault['http_status'] ?? null );
 		}
 
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
 		$GLOBALS['ran_github_responses'] = array(
 			array(
 				'response' => array( 'code' => 402 ),
@@ -611,7 +602,6 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		$commit     = str_repeat( 'c', 40 );
 
 		// 1. Omitted assurance_facts defaults publication_immutable/provenance_verified to false and derives the rest.
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
 		$GLOBALS['ran_github_responses'] = array(
 			array(
 				'response' => array( 'code' => 200 ),
@@ -653,7 +643,6 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		);
 
 		// 2. Explicit publication_immutable/provenance_verified true survive with SHA-256 and cap to false when digestless.
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
 		$GLOBALS['ran_github_responses'] = array(
 			array(
 				'response' => array( 'code' => 200 ),
@@ -754,7 +743,6 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		);
 
 		// 1. Hop-1 carries Accept, X-GitHub-Api-Version, and Authorization; Hop-2 on allowlisted CDN strips all three.
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
 		$GLOBALS['ran_github_responses'] = array(
 			array(
 				'response' => array( 'code' => 302 ),
@@ -777,9 +765,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		self::assertSame( array( 'User-Agent' => 'ran-wp-release-updater' ), $GLOBALS['ran_github_requests'][1][1]['headers'] );
 
 		// 2. Non-allowlisted redirect host is refused.
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_requests']  = array();
 		$GLOBALS['ran_github_responses'] = array(
 			array(
 				'response' => array( 'code' => 302 ),
@@ -797,9 +783,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		}
 
 		// 3. Exceeding max_redirects (1) is refused.
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_requests']  = array();
 		$GLOBALS['ran_github_responses'] = array(
 			array(
 				'response' => array( 'code' => 302 ),
@@ -822,7 +806,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		}
 
 		// 5. Omitted redirect_origins defaults to allowed_origins and blocks cross-origin redirects.
-		$defaulted = $this->custody_service(
+		$defaulted                       = $this->custody_service(
 			resolve_release: static fn ( string $id, ?string $tag ): array => array(
 				'ok'                  => true,
 				'repository_identity' => '{repo-uuid-1}',
@@ -840,9 +824,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				),
 			)
 		);
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
-		$GLOBALS['ran_github_requests'] = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
+		$GLOBALS['ran_github_requests']  = array();
 		$GLOBALS['ran_github_responses'] = array(
 			array(
 				'response' => array( 'code' => 302 ),
@@ -929,7 +911,6 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			),
 		);
 		foreach ( $cases as $label => $case ) {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
 			$GLOBALS['ran_github_responses'] = array(
 				array(
 					'response' => array( 'code' => $case[0] ),
@@ -1157,7 +1138,6 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		self::assertCount( 1, $captured );
 		self::assertNull( $captured[0] );
 
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
 		$GLOBALS['ran_github_responses'] = array(
 			array(
 				'response' => array( 'code' => 200 ),
@@ -1233,7 +1213,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		self::assertSame( 3, $listed['diagnostics']['dropped_count'] ?? null );
 
 		// 2. resolve_release(): omitting prerelease and assurance_facts.publication_immutable succeeds with defaults.
-		$service = $this->custody_service(
+		$service                         = $this->custody_service(
 			resolve_release: static fn ( string $id, ?string $tag ): array => array(
 				'ok'                  => true,
 				'repository_identity' => '{repo-uuid-1}',
@@ -1251,7 +1231,6 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				),
 			)
 		);
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reuse existing shared provider HTTP test fixture globals.
 		$GLOBALS['ran_github_responses'] = array(
 			array(
 				'response' => array( 'code' => 200 ),

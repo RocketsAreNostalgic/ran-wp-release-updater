@@ -1,0 +1,453 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\WPReleaseUpdater\V1\Tests\WordPress;
+
+use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
+use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
+use RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal;
+use RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome;
+
+/**
+ * Verifies #317 three-layer changelog rendering, image/filter security invariants,
+ * Site Health status check, Plugins row-meta Check link, and WP-CLI status command.
+ */
+final class PackageDetailsModalAndChromeTest extends TestCase {
+
+	public function test_markdown_subset_escapes_html_and_remote_images_and_truncates_safely(): void {
+		$markdown = "## Release 2.0\n\n- Fixed `cache` bug with **safe** output\n* Link: [Docs](https://docs.example.com/v2)\n- Image attempt: ![pic](https://tracker.example.com/pixel.png)\n- Raw HTML: <img src=\"https://evil.example/x.png\" onerror=\"alert(1)\"><script>alert(1)</script>";
+		$html     = PackageDetailsModal::render_markdown_subset( $markdown, 'https://github.com/acme/plugin/releases/tag/v2.0.0' );
+		$clean    = PackageDetailsModal::sanitize_html( $html, false );
+
+		self::assertStringContainsString( '<h2>Release 2.0</h2>', $clean );
+		self::assertStringContainsString( '<li>Fixed <code>cache</code> bug with <strong>safe</strong> output</li>', $clean );
+		self::assertStringContainsString( '<a href="https://docs.example.com/v2" rel="noopener noreferrer">Docs</a>', $clean );
+		self::assertStringNotContainsString( '<img', $clean );
+		self::assertStringNotContainsString( '<script', $clean );
+		self::assertStringContainsString( '&lt;script&gt;', $clean );
+		self::assertStringContainsString( 'View full release notes', $clean );
+
+		// Oversized UTF-8 notes truncate cleanly without splitting multibyte chars (both directly and through build()).
+		$huge      = str_repeat( "Café release note entry.\n", 900 );
+		$truncated = PackageDetailsModal::render_markdown_subset( $huge, 'https://github.com/acme/plugin/releases/tag/v2.0.0' );
+		self::assertSame( 1, preg_match( '//u', $truncated ) );
+		self::assertStringContainsString( '&hellip;', $truncated );
+		self::assertStringContainsString( 'View full release notes', $truncated );
+
+		$built = PackageDetailsModal::build(
+			$this->make_descriptor(),
+			'plugin',
+			'acme-plugin/acme-plugin.php',
+			'tok',
+			array( 'Name' => 'Acme Plugin' ),
+			null,
+			array(
+				'notes'       => $huge,
+				'release_url' => 'https://github.com/acme/plugin/releases/tag/v2.0.0',
+			)
+		);
+		self::assertStringContainsString( '&hellip;', $built->sections['changelog'] );
+		self::assertStringContainsString( 'View full release notes', $built->sections['changelog'] );
+	}
+
+	public function test_manifest_html_takes_precedence_and_strips_remote_images_and_scripts(): void {
+		$descriptor = $this->make_descriptor();
+		$info       = PackageDetailsModal::build(
+			$descriptor,
+			'plugin',
+			'acme-plugin/acme-plugin.php',
+			'ran-wp-release-updater:metadata:v1:token',
+			array(
+				'Name'        => 'Acme Plugin',
+				'Author'      => 'Acme',
+				'Description' => 'Desc <img src="https://evil.example/d.png">',
+				'PluginURI'   => 'https://acme.example',
+				'RequiresWP'  => '6.5',
+				'RequiresPHP' => '8.2',
+			),
+			null,
+			array(
+				'notes'          => '## Should not be used',
+				'changelog_html' => '<h3>Highlights</h3><p>Ready HTML</p><img src="https://tracker.example/beacon.gif" alt="b" /><script>bad()</script><a href="javascript:alert(1)">bad</a>',
+				'published_at'   => '2026-01-15T12:00:00Z',
+				'release_url'    => 'https://releases.example.com/acme/v2.0.0',
+			)
+		);
+
+		self::assertSame( '2026-01-15T12:00:00Z', $info->last_updated );
+		self::assertStringContainsString( '<h3>Highlights</h3>', $info->sections['changelog'] );
+		self::assertStringContainsString( 'Ready HTML', $info->sections['changelog'] );
+		self::assertStringNotContainsString( 'Should not be used', $info->sections['changelog'] );
+		self::assertStringNotContainsString( '<img', $info->sections['changelog'] );
+		self::assertStringNotContainsString( '<img', $info->sections['description'] );
+		self::assertStringNotContainsString( '<script', $info->sections['changelog'] );
+		self::assertStringNotContainsString( 'javascript:', $info->sections['changelog'] );
+	}
+
+	public function test_package_details_filter_image_rules_immutable_locks_and_package_file_guard(): void {
+		$script = sys_get_temp_dir() . '/ran-modal-filter-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+require $argv[1] . '/tests/bootstrap.php';
+
+$GLOBALS['ran_filters'] = [];
+function plugins_url( string $path = '' ): string { return 'http://example.com/wp-content/plugins' . ( '' !== $path ? '/' . ltrim( $path, '/' ) : '' ); }
+function content_url( string $path = '' ): string { return 'http://example.com/wp-content' . ( '' !== $path ? '/' . ltrim( $path, '/' ) : '' ); }
+function apply_filters( string $tag, mixed $value, mixed ...$args ): mixed {
+	foreach ( $GLOBALS['ran_filters'][ $tag ] ?? [] as $cb ) {
+		$value = $cb( $value, ...$args );
+	}
+	return $value;
+}
+
+$descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create( [
+	'artifact_filename'    => 'acme-2.0.0.zip',
+	'artifact_identity'    => 'asset-200',
+	'artifact_sha256'      => str_repeat( 'a', 64 ),
+	'artifact_size'        => 2048,
+	'assurance_facts'      => [
+		'exact_artifact_identity'       => true,
+		'exact_commit_identity'         => true,
+		'exact_reacquisition_supported' => true,
+		'exact_release_identity'        => true,
+		'provenance_verified'           => false,
+		'publication_immutable'         => true,
+		'repository_identity_stable'    => true,
+		'trusted_digest_source'         => true,
+	],
+	'canonical_update_uri' => 'https://github.com/acme/example-plugin',
+	'channel'              => 'stable',
+	'commit_identity'            => str_repeat( 'b', 40 ),
+	'installed_package_identity' => 'acme/acme.php',
+	'prerelease'                 => false,
+	'provider_code'              => 'github',
+	'release_identity'           => 'rel-200',
+	'repository_identity'  => '123456789',
+	'repository_locator'   => 'acme/example-plugin',
+	'tag'                  => 'v2.0.0',
+	'target_type'          => 'plugin',
+	'version'              => '2.0.0',
+] );
+
+// Register documented package_file-guarded callback + attempt hijacking immutable fields and injecting unsafe URLs.
+$GLOBALS['ran_filters']['ran_wp_release_updater_package_details_v1'][] = static function ( object $details, array $context ): object {
+	if ( 'acme/acme.php' !== $context['package_file'] ) {
+		return $details;
+	}
+	$details->slug          = 'hijacked-slug';
+	$details->version       = '9.9.9';
+	$details->download_link = 'https://evil.example/malware.zip';
+	$details->homepage      = 'http://example.com/local-home';
+	$details->sections['faq'] = '<p>FAQ</p>'
+		. '<img src="https://cdn.example.com/ok.png" alt="HTTPS" onerror="alert(1)" />'
+		. '<img src="' . plugins_url( 'acme/local.png' ) . '" alt="Local" />'
+		. '<img src="http://other.test/remote.png" alt="ForeignHttp" />'
+		. '<img src="http://example.com.other.test/lookalike.png" alt="Lookalike" />'
+		. '<img src="http://example.com:8080/wrong-port.png" alt="WrongPort" />'
+		. '<img src="data:image/png;base64,AAAA" alt="DataUri" />'
+		. '<img src="javascript:alert(1)" alt="JsUri" />';
+	$details->icons = [
+		'1x'        => plugins_url( 'acme/icon-128.png' ),
+		'2x'        => 'https://cdn.example.com/icon-256.png',
+		'bad_host'  => 'http://other.test/icon.png',
+		'lookalike' => 'http://example.com.other.test/icon.png',
+		'bad_port'  => 'http://example.com:8080/icon.png',
+		'data'      => 'data:image/png;base64,AAAA',
+		'js'        => 'javascript:alert(1)',
+	];
+	$details->banners = [
+		'low'  => plugins_url( 'acme/banner.png' ),
+		'bad'  => 'http://other.test/banner.png',
+	];
+	return $details;
+};
+
+$headers = [
+	'Name'        => 'Acme Plugin',
+	'Author'      => 'Acme',
+	'Description' => 'Description',
+	'PluginURI'   => 'https://acme.example',
+	'RequiresWP'  => '6.5',
+	'RequiresPHP' => '8.2',
+];
+$display = [
+	'notes'          => "## Notes\n<img src=\"https://tracker.example/remote.png\" />",
+	'changelog_html' => '<p>From manifest</p><img src="https://tracker.example/manifest.png" />',
+	'release_url'    => 'https://github.com/acme/example-plugin/releases/tag/v2.0.0',
+];
+
+$acme  = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::build( $descriptor, 'plugin', 'acme/acme.php', 'tok-acme', $headers, null, $display );
+$other = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::build( $descriptor, 'plugin', 'other/other.php', 'tok-other', $headers, null, $display );
+
+echo json_encode( [ 'acme' => $acme, 'other' => $other ], JSON_THROW_ON_ERROR );
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess fixture.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated modal filter proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $out, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
+
+		// Immutable fields locked despite callback tampering.
+		self::assertSame( \RAN\WPReleaseUpdater\V1\WordPress\NativeTargetValidator::information_slug( 'plugin', 'acme/acme.php' ), $res['acme']['slug'] );
+		self::assertSame( '2.0.0', $res['acme']['version'] );
+		self::assertSame( 'tok-acme', $res['acme']['download_link'] );
+		// homepage stays https:// only even on an http:// site.
+		self::assertSame( '', $res['acme']['homepage'] );
+		// Remote manifest/notes <img> stripped before callback ran.
+		self::assertStringNotContainsString( '<img', $res['acme']['sections']['changelog'] );
+		self::assertStringNotContainsString( '<img', $res['other']['sections']['changelog'] );
+		// Coexisting plugin modal untouched thanks to $context['package_file'] guard.
+		self::assertArrayNotHasKey( 'faq', $res['other']['sections'] );
+		self::assertSame( 'https://acme.example', $res['other']['homepage'] );
+		// Allowed callback images kept; unsafe/foreign/lookalike/wrong-port/data/js/onerror stripped.
+		$faq = (string) $res['acme']['sections']['faq'];
+		self::assertStringContainsString( 'https://cdn.example.com/ok.png', $faq );
+		self::assertStringContainsString( 'http://example.com/wp-content/plugins/acme/local.png', $faq );
+		self::assertStringNotContainsString( 'onerror', $faq );
+		self::assertStringNotContainsString( 'other.test', $faq );
+		self::assertStringNotContainsString( 'example.com.other.test', $faq );
+		self::assertStringNotContainsString( ':8080', $faq );
+		self::assertStringNotContainsString( 'data:', $faq );
+		self::assertStringNotContainsString( 'javascript:', $faq );
+		self::assertSame(
+			array(
+				'1x' => 'http://example.com/wp-content/plugins/acme/icon-128.png',
+				'2x' => 'https://cdn.example.com/icon-256.png',
+			),
+			$res['acme']['icons']
+		);
+		self::assertSame(
+			array( 'low' => 'http://example.com/wp-content/plugins/acme/banner.png' ),
+			$res['acme']['banners']
+		);
+	}
+
+	public function test_malformed_and_oversized_release_notes_never_block_discovery(): void {
+		$service = new \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService(
+			array(
+				'canonical_repository_locator' => 'acme/example',
+				'canonical_update_uri'         => 'https://releases.example.com/acme/example',
+				'maximum_artifact_bytes'       => 1048576,
+				'php_runtime_version'          => '8.2.0',
+				'provider_code'                => 'json_manifest',
+				'release_channel'              => 'stable',
+				'source_identity'              => 'custom:json_manifest',
+				'stable_repository_identity'   => 'example',
+				'target_type'                  => 'plugin',
+				'web_origin'                   => 'https://releases.example.com',
+				'wordpress_runtime_version'    => '6.8.0',
+			),
+			static fn (): array => array(
+				'ok'         => true,
+				'candidates' => array(),
+			),
+			static fn (): array => array(
+				'ok'                  => true,
+				'repository_identity' => 'example',
+				'release_identity'    => 'rel-99',
+				'tag'                 => 'v2.0.0',
+				'prerelease'          => false,
+				'details_url'         => 'https://releases.example.com/acme/example/v2.0.0',
+				'commit_identity'     => str_repeat( 'c', 40 ),
+				'artifact_filename'   => 'example-2.0.0.zip',
+				'artifact_identity'   => 'asset-99',
+				'artifact_size'       => 1024,
+				'artifact_sha256'     => str_repeat( 'd', 64 ),
+				'release_notes'       => str_repeat( "<script>bad</script>\xFF\xFE", 5000 ),
+				'changelog_html'      => array( 'malformed-not-a-string' ),
+				'assurance_facts'     => array(
+					'publication_immutable' => false,
+					'provenance_verified'   => false,
+				),
+				'download'            => array(
+					'url'             => 'https://releases.example.com/acme/example-2.0.0.zip',
+					'allowed_origins' => array( 'https://releases.example.com' ),
+				),
+			)
+		);
+
+		$descriptor = $service->inspect_installed( 'example/example.php', 'rel-99', 'v2.0.0' );
+		self::assertSame( '2.0.0', $descriptor->to_array()['version'] );
+		$display = $service->release_display_metadata( 'rel-99' );
+		self::assertNull( $display['changelog_html'] );
+		self::assertIsString( $display['notes'] );
+		self::assertLessThanOrEqual( 65536, strlen( $display['notes'] ) );
+	}
+
+	public function test_site_health_plugin_row_meta_and_wp_cli_chrome(): void {
+		$broker_key      = RequestBroker::global_key();
+		$had_prior_state = array_key_exists( $broker_key, $GLOBALS );
+		$prior_broker    = $GLOBALS[ $broker_key ] ?? null;
+		unset( $GLOBALS[ $broker_key ] );
+		try {
+			$state  = new SelectedRuntimeState();
+			$broker = new RequestBroker( false, $state );
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Bind isolated broker into protocol slot for Site Health test.
+			$GLOBALS[ $broker_key ] = $broker;
+			$chrome                 = new WordPressAdminChrome( $broker, $state );
+			$tests                  = $chrome->filter_site_status_tests( array() );
+			self::assertIsArray( $tests );
+			self::assertArrayHasKey( 'ran_wp_release_updater_status', $tests['direct'] );
+
+			$good = $chrome->site_health_test();
+			self::assertSame( 'good', $good['status'] );
+
+			// Rejecting a target without repository_id surfaces cleanly in Site Health.
+			$broker->register_target(
+				array(
+					'target_type'              => 'plugin',
+					'installed_file'           => '/tmp/demo/demo.php',
+					'provider_code'            => 'github',
+					'repository_locator'       => 'acme/demo',
+					'repository_identity'      => null,
+					'channel'                  => 'stable',
+					'update_policy'            => 'manual',
+					'credential_resolver'      => null,
+					'maximum_artifact_bytes'   => 1048576,
+					'operation_guard'          => null,
+					'native_mutation_begin'    => null,
+					'native_mutation_complete' => null,
+					'descriptor_admission'     => null,
+				)
+			);
+			$warn = $chrome->site_health_test();
+			self::assertSame( 'recommended', $warn['status'] );
+			self::assertStringContainsString( 'repository_identity_invalid', $warn['description'] );
+		} finally {
+			if ( $had_prior_state ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore prior broker slot in test teardown.
+				$GLOBALS[ $broker_key ] = $prior_broker;
+			} else {
+				unset( $GLOBALS[ $broker_key ] );
+			}
+		}
+
+		// Subprocess test for plugin_row_meta, opt-out show_check_link: false, check handler, notice, and WP_CLI command.
+		$script = sys_get_temp_dir() . '/ran-admin-chrome-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+require $argv[1] . '/tests/bootstrap.php';
+define( 'WP_CLI', true );
+class WP_CLI {
+	public static array $commands = [];
+	public static array $logs     = [];
+	public static function add_command( string $name, callable $cb ): void { self::$commands[ $name ] = $cb; }
+	public static function log( string $msg ): void { self::$logs[] = $msg; }
+}
+function is_admin(): bool { return true; }
+function current_user_can( string $cap ): bool { return 'update_plugins' === $cap && true === ( $GLOBALS['can_update'] ?? true ); }
+function admin_url( string $p ): string { return 'https://site.example/wp-admin/' . $p; }
+function self_admin_url( string $p ): string { return 'https://site.example/wp-admin/' . $p; }
+function wp_nonce_url( string $url, string $action ): string { return $url . '&_wpnonce=n_' . md5( $action ); }
+function wp_create_nonce( string $action ): string { return 'n_' . md5( $action ); }
+function wp_verify_nonce( string $nonce, string $action ): int|false { return $nonce === 'n_' . md5( $action ) ? 1 : false; }
+function check_admin_referer( string $action ): bool { $GLOBALS['checked_referer'] = $action; return true; }
+function wp_safe_redirect( string $url ): bool { $GLOBALS['redirected_to'] = $url; return true; }
+function apply_filters( string $tag, mixed $value ): mixed {
+	if ( 'ran_wp_release_updater_refresh_target_v1' === $tag ) {
+		return [ 'reason' => 'update_available' ];
+	}
+	return $value;
+}
+function esc_attr( string $s ): string { return htmlspecialchars( $s, ENT_QUOTES, 'UTF-8' ); }
+function esc_html( string $s ): string { return htmlspecialchars( $s, ENT_QUOTES, 'UTF-8' ); }
+
+$state                                                           = new \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState();
+$broker                                                          = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker( false, $state );
+$GLOBALS[ \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::global_key() ] = $broker;
+$chrome                                                          = new \RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome( $broker, $state );
+$chrome->register();
+$chrome->register_plugin_target( 'shown/shown.php', true );
+$chrome->register_plugin_target( 'hidden/hidden.php', false );
+
+$links_shown  = $chrome->filter_plugin_row_meta( [ 'Version 1.0' ], 'shown/shown.php' );
+$links_hidden = $chrome->filter_plugin_row_meta( [ 'Version 1.0' ], 'hidden/hidden.php' );
+
+$_GET['target'] = 'shown/shown.php';
+$handled        = $chrome->handle_check_for_updates( false );
+parse_str( (string) parse_url( (string) $handled['redirect'], PHP_URL_QUERY ), $q );
+$_GET = $q;
+ob_start();
+$chrome->render_check_notice();
+$notice_html = (string) ob_get_clean();
+
+( WP_CLI::$commands['ran-release-updater status'] )();
+
+echo json_encode( [
+	'links_shown'     => $links_shown,
+	'links_hidden'    => $links_hidden,
+	'handled'         => $handled,
+	'checked_referer' => $GLOBALS['checked_referer'] ?? null,
+	'notice_html'     => $notice_html,
+	'cli_registered'  => isset( WP_CLI::$commands['ran-release-updater status'] ),
+	'cli_logs'        => WP_CLI::$logs,
+], JSON_THROW_ON_ERROR );
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated chrome fixture.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated WordPressAdminChrome proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $out, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
+
+		self::assertCount( 2, $res['links_shown'] );
+		self::assertStringContainsString( 'Check for updates', $res['links_shown'][1] );
+		self::assertCount( 1, $res['links_hidden'] );
+		self::assertSame( 'update_available', $res['handled']['result'] );
+		self::assertSame( 'ran_wp_release_updater_check_shown/shown.php', $res['checked_referer'] );
+		self::assertStringContainsString( 'Update available for shown.', $res['notice_html'] );
+		self::assertTrue( $res['cli_registered'] );
+		self::assertNotEmpty( $res['cli_logs'] );
+	}
+
+	private function make_descriptor(): IdentityDescriptor {
+		return IdentityDescriptor::create(
+			array(
+				'artifact_filename'          => 'acme-2.0.0.zip',
+				'artifact_identity'          => 'asset-200',
+				'artifact_sha256'            => str_repeat( 'a', 64 ),
+				'artifact_size'              => 2048,
+				'assurance_facts'            => array(
+					'exact_artifact_identity'       => true,
+					'exact_commit_identity'         => true,
+					'exact_reacquisition_supported' => true,
+					'exact_release_identity'        => true,
+					'provenance_verified'           => false,
+					'publication_immutable'         => true,
+					'repository_identity_stable'    => true,
+					'trusted_digest_source'         => true,
+				),
+				'canonical_update_uri'       => 'https://github.com/acme/example-plugin',
+				'channel'                    => 'stable',
+				'commit_identity'            => str_repeat( 'b', 40 ),
+				'installed_package_identity' => 'acme-plugin/acme-plugin.php',
+				'prerelease'                 => false,
+				'provider_code'              => 'github',
+				'release_identity'           => 'rel-200',
+				'repository_identity'        => '123456789',
+				'repository_locator'         => 'acme/example-plugin',
+				'tag'                        => 'v2.0.0',
+				'target_type'                => 'plugin',
+				'version'                    => '2.0.0',
+			)
+		);
+	}
+}

@@ -51,7 +51,6 @@ final class FailureRedactionContractTest extends TestCase {
 		self::assertNull( $failure->fault['detail'] );
 
 		if ( ! defined( 'FS_METHOD' ) ) {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Supply the WordPress FS_METHOD constant so ReleaseSource inspect() and acquire() pass the direct-filesystem gate.
 			define( 'FS_METHOD', 'direct' );
 		}
 		$state  = new SelectedRuntimeState();

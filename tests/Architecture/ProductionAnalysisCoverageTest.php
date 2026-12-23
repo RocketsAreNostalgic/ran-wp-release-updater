@@ -285,7 +285,24 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		}
 		$local_overrides = $xpath->query( '//rule/exclude | //rule/exclude-pattern | //rule/include-pattern | //*[@phpcs-only or @phpcbf-only]' );
 		self::assertInstanceOf( \DOMNodeList::class, $local_overrides );
-		if ( 0 !== $local_overrides->length ) {
+		$allowed_rule_exclusions = array();
+		foreach ( $local_overrides as $node ) {
+			self::assertInstanceOf( \DOMElement::class, $node );
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes native parentNode and nodeName.
+			$parent = $node->parentNode;
+			if (
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes native nodeName.
+				'exclude-pattern' !== $node->nodeName
+				|| ! $parent instanceof \DOMElement
+				|| 'WordPress.NamingConventions.PrefixAllGlobals' !== $parent->getAttribute( 'ref' )
+			) {
+				return true;
+			}
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes native textContent.
+			$allowed_rule_exclusions[] = $node->getAttribute( 'type' ) . ':' . trim( $node->textContent );
+		}
+		sort( $allowed_rule_exclusions );
+		if ( array( ':/scripts/', ':/tests/' ) !== $allowed_rule_exclusions ) {
 			return true;
 		}
 		$severity_nodes = $xpath->query( '//severity' );
@@ -335,10 +352,10 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 
 	public function test_real_occurrence_exceptions_leave_immediate_neighbors_checked(): void {
 		foreach ( array(
-			array( 'tests/Integration/wordpress-integration.php', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound', '$unrelated_new_global = true;' ),
+			array( 'bootstrap.php', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound', '$unrelated_new_global = true;' ),
 			array( 'src/Provider/GitHub/GitHubReleaseSource.php', 'WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'throw new \\RuntimeException( $unreviewed_message );' ),
 			array( 'src/WordPress/NativeOfferProjection.php', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode', 'json_encode( array() );' ),
-			array( 'bootstrap.php', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', 'parse_url( "https://example.test/" );' ),
+			array( 'src/Runtime/RequestProtocolValidator.php', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', 'parse_url( "https://example.test/" );' ),
 			array( 'src/WordPress/WordPressUpdaterLock.php', 'WordPress.DB.PreparedSQL.NotPrepared', '$wpdb->query( $unprepared_sql );' ),
 			array( 'src/WordPress/NativeOfferProjection.php', 'WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode', 'base64_encode( "unrelated" );' ),
 			array( 'src/Runtime/RequestBroker.php', 'WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents', 'file_get_contents( "/tmp/unrelated" );' ),

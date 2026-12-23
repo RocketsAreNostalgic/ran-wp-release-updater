@@ -38,7 +38,6 @@ $ran_wp_release_updater_test_automatic_runtime            = WP_PLUGIN_DIR . '/' 
 $ran_wp_release_updater_test_automatic_installed_manifest = ran_wp_release_updater_test_automatic_example_directory_manifest( WP_PLUGIN_DIR . '/' . $ran_wp_release_updater_test_automatic_slug );
 $ran_wp_release_updater_test_automatic_archive_manifest   = ran_wp_release_updater_test_automatic_example_archive_manifest( $ran_wp_release_updater_test_automatic_archive, $ran_wp_release_updater_test_automatic_slug );
 global $wpdb;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WordPress exposes its database connection through this named global; verify zero legacy per-target lease rows exist.
 $ran_wp_release_updater_test_automatic_legacy_rows = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE 'ran\\_wp\\_release\\_updater\\_target\\_v1\\_%'" );
 $ran_wp_release_updater_test_automatic_cleanup     = array(
 	'auto_updater_lock_absent'  => false === get_option( 'auto_updater.lock', false ),

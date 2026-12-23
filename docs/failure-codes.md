@@ -33,8 +33,8 @@ Found in `$handle->status()['code']`, `$handle->diagnostics()`, and `$registrar-
 | --- | --- | --- |
 | `declaration_invalid` | Invalid target arguments, guards, mutation callback pair, `canonical_update_uri`, or custom `source`. | Check argument types, pair `begin`/`complete` with `with_operation_guard()`, and verify `json_manifest()`, `with_source()`, or `with_release_source()` inputs. |
 | `provider_code_invalid` | `provider` isn't a valid lowercase identifier (`a–z`, `0–9`, `_`, `-`, max 32 chars). | Pass `'github'` or a valid lowercase code. |
-| `repository_locator_invalid` | `repository` is empty, over 512 bytes, has whitespace/control chars, or invalid format. | Fix `repository` (and `canonical_update_uri` if using a custom host). |
-| `repository_identity_invalid` | `repository_id` is empty, over 191 bytes, or has whitespace/control chars. | Pass a valid stable ID string. |
+| `repository_locator_invalid` | `repository` is `''` (empty), over 512 bytes, has whitespace/control chars, invalid format, or was omitted (`null`) while `canonical_update_uri` was explicitly passed. | Fix `repository` (and pass **both** `repository` and `canonical_update_uri` when using a custom path on your host). |
+| `repository_identity_invalid` | `repository_id` is `''` (empty), over 191 bytes, has whitespace/control chars, or was omitted (`null`) on a source other than `json_manifest()` (GitHub, `with_source()`, or `with_release_source()`). | Pass a valid stable ID string (`repository_id` is required for every source except `json_manifest()`). |
 | `release_channel_invalid` | `channel` isn't `'stable'` or `'prerelease'`. | Pass `'stable'` or `'prerelease'`. |
 | `update_policy_invalid` | `update_policy` isn't `'manual'`, `'automatic'`, `'forced-off'`, or `'disabled'`. | Pass one of the four policy names. |
 | `credential_resolver_invalid` | `credentials` isn't callable, or was passed alongside `json_manifest()`, `with_source()`, or `with_release_source()`. | Pass a callable or `null` (must be `null` with `json_manifest()`, `with_source()`, or `with_release_source()`). |
@@ -62,7 +62,7 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 | `installed_header_missing` | Missing `Plugin Name`/`Theme Name`, `Version`, or `Update URI`. | Add the required headers. |
 | `installed_header_ambiguous` | Duplicate header key in the main file or `style.css`. | Keep each header key once. |
 | `installed_header_invalid` | Header has invalid SemVer, invalid `Template`, or invalid characters/length. | Fix the malformed header value. |
-| `installed_update_uri_mismatch` | Installed `Update URI` doesn't match the registered repository or `canonical_update_uri`. | Make the header match the canonical URL. |
+| `installed_update_uri_mismatch` | Installed `Update URI` doesn't match the registered repository or `canonical_update_uri`, or (when `repository` is omitted) uses a different host than the source's `web_origin`, extra path segments such as `/releases`, or a `.git` suffix. | Make the header match the canonical `<web_origin>/<repository>` URL without extra path parts or `.git`. |
 | `installed_requirement_incompatible` | Installed `Requires PHP` or `Requires at least` isn't valid or isn't met by this site. | Fix the header or upgrade PHP/WordPress. |
 
 ### Runtime selection and target-fault codes
@@ -99,7 +99,7 @@ Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`,
 | `rate_limited` | Release host limited the request. | Wait, then try again. `fault['retry_after']` on `check_completed_v1` says how many seconds, when the host gives a time. |
 | `credential_unavailable` | `credentials` callback threw or returned something that isn't a token. | Fix the callback or the token. |
 | `repository_access_unavailable` | Release host refused access to the repository, or it doesn't exist. | Check the token's access and the repository name. |
-| `repository_identity_changed` | Live repository ID no longer matches `repository_id`. | Stop; check whether the repository was moved or replaced. |
+| `repository_identity_changed` | Live repository ID (or `releases.json` `package_id`) no longer matches `repository_id` (or the installed package's folder name when `repository_id` was omitted on `json_manifest()`). | Stop; check whether the repository was moved or replaced, or verify `package_id` matches your folder name. |
 | `plan_feature_unavailable` | Release host returned HTTP `402`. | Check your release host plan. |
 | `search_exhausted` | The search reached its limit without finding an eligible release. | This doesn't mean the package is up to date. Offer or install a chosen release instead. |
 | `not_modified` | Release host says nothing changed since the last check (`status: 'skipped'`). | No action needed. |
@@ -117,6 +117,8 @@ Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`,
 | `unexpected_failure` | Unclassified error during check or install. | Check error logs and retry. |
 
 When `reason` is `release_list_failed` or `candidate_inspection_failed` in a report, `check_completed_v1` gives the cause instead, in both `reason` and `fault['code']`. It's usually `operation_failed` or `runtime_unavailable`.
+
+**Release notes never block updates:** Malformed, HTML-laden, or oversized release notes or `changelog_html` entries are safely escaped or truncated when rendering **View details** and can never fail discovery, admission, or installation.
 
 ## Native install and `WP_Error` codes
 
@@ -207,7 +209,7 @@ Success codes: `releases_listed`, `releases_not_modified`, `release_inspected`, 
 | `filesystem_unsupported` | `inspect()` or `acquire()` called without `direct` filesystem access. | Requires `direct` filesystem method. |
 | `credential_unavailable` | `credentials` callback or `download.authorize` threw or returned invalid headers/token. | Fix credential callback or token format. |
 | `repository_access_unavailable` | Release host returned HTTP `401`, `403`, or `404` on repository access. | Verify token scopes and repository access. |
-| `repository_identity_changed` | Live repository ID no longer matches `repository_id`. | Stop; verify repository wasn't renamed, moved, or swapped. |
+| `repository_identity_changed` | Live repository ID (or `releases.json` `package_id`) no longer matches `repository_id`. | Stop; verify repository wasn't renamed, moved, or swapped (or check `package_id` matches the value passed to `releases()`). |
 | `release_unavailable` | Release, commit, or asset wasn't found. | Refresh the listing or choose another release. |
 | `package_incompatible` | Release or ZIP violated the package contract. | Read `$result['rejections']` for the exact reasons, listed below. |
 | `rate_limited` | Release host rate-limited the request (`retry_after`: `1`–`86400` seconds or `null`). | Wait before retrying; pass conditional headers when listing. |

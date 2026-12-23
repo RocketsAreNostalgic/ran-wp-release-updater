@@ -91,7 +91,7 @@ final readonly class ProspectiveReleaseInspection {
 	}
 
 	private static function valid_facts( mixed $value ): bool {
-		if ( ! self::exact_keys( $value, self::FACT_KEYS ) || ! self::valid_assurance_facts( $value['assurance_facts'] ) ) {
+		if ( ! IdentityDescriptor::exact_keys( $value, self::FACT_KEYS ) || ! self::valid_assurance_facts( $value['assurance_facts'] ) ) {
 			return false;
 		}
 		$assurance        = $value['assurance_facts'];
@@ -143,7 +143,7 @@ final readonly class ProspectiveReleaseInspection {
 	}
 
 	private static function valid_assurance_facts( mixed $value ): bool {
-		if ( ! self::exact_keys( $value, self::ASSURANCE_FACT_KEYS ) ) {
+		if ( ! IdentityDescriptor::exact_keys( $value, self::ASSURANCE_FACT_KEYS ) ) {
 			return false;
 		}
 		foreach ( self::ASSURANCE_FACT_KEYS as $key ) {
@@ -181,18 +181,5 @@ final readonly class ProspectiveReleaseInspection {
 			$ordered[ $key ] = $value[ $key ];
 		}
 		return $ordered;
-	}
-
-	/** @param list<string> $keys */
-	private static function exact_keys( mixed $value, array $keys ): bool {
-		if ( ! is_array( $value ) || count( $value ) !== count( $keys ) ) {
-			return false;
-		}
-		foreach ( $keys as $key ) {
-			if ( ! array_key_exists( $key, $value ) ) {
-				return false;
-			}
-		}
-		return true;
 	}
 }
