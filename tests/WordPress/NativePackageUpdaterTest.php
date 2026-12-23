@@ -2464,7 +2464,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					self::assertInstanceOf( \WP_Error::class, $outgoing );
 					self::assertNotSame( $original, $outgoing );
 					$bridged = ! $automatic_action && ! $replace_skin;
-					self::assertSame( $bridged ? array() : $original, $stock->result );
+					self::assertSame( $bridged ? null : $original, $stock->result );
 					self::assertSame( $bridged ? 19 : 18, count( $GLOBALS['ran_wp_release_updater_test_hooks'] ) );
 					if ( $bridged ) {
 						self::assertSame(
@@ -2482,7 +2482,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 								'themes' => array( 'package' ),
 							)
 						);
-						self::assertSame( array(), $stock->result );
+						self::assertSame( null, $stock->result );
 					}
 					if ( 'changed_result' === $restore_case ) {
 						$stock->result = 'foreign-result';
@@ -2498,7 +2498,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 							'themes' => array( 'package' ),
 						)
 					);
-					self::assertSame( 'changed_result' === $restore_case ? 'foreign-result' : ( $bridged && 'changed_skin_error' !== $restore_case ? $original : ( $bridged ? array() : $original ) ), $stock->result );
+					self::assertSame( 'changed_result' === $restore_case ? 'foreign-result' : ( $bridged && 'changed_skin_error' !== $restore_case ? $original : ( $bridged ? null : $original ) ), $stock->result );
 					if ( 'second_completion' === $restore_case ) {
 						$stock->result = 'foreign-result';
 						$updater->restore_theme_error_result(

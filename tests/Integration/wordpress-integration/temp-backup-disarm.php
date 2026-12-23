@@ -270,6 +270,7 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		}
 		$state->upgrader = $upgrader;
 	} elseif ( 'automatic-plugin' === $mode ) {
+		/** @var object{slug:string,plugin:string,new_version:string,package:string,autoupdate?:bool}&\stdClass $item */
 		$item = (object) array_merge( $offer, array( 'plugin' => $identity ) );
 		set_site_transient( 'update_plugins', (object) array( 'response' => array( $identity => $item ) ) );
 		WP_Upgrader::create_lock( 'auto_updater' );
