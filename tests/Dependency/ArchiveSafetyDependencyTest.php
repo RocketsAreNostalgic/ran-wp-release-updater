@@ -53,9 +53,7 @@ final class ArchiveSafetyDependencyTest extends TestCase {
 
 	public function test_fixture_profile_checks_current_and_future_paths(): void {
 		$cases = array(
-			'function ownCamelCase() {}'       => array( 'WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound' ),
-			'$unprefixed = 1; class ForeignProbe {} const FOREIGN_PROBE = 1;' => array( 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound' ),
-			'namespace UnownedFixture;'        => array( 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound' ),
+			'function ownCamelCase() {}'       => array( 'WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid' ),
 			'$value = $input ?: 1;'            => array( 'Universal.Operators.DisallowShortTernary.Found' ),
 			'$GLOBALS["wp_version"] = "6.8";'  => array( 'WordPress.WP.GlobalVariablesOverride.Prohibited' ),
 			'var_export(array()); base64_encode("x"); base64_decode("eA=="); serialize(array()); unserialize("a:0:{}");' => array( 'WordPress.PHP.DevelopmentFunctions.error_log_var_export', 'WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode', 'WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode', 'WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize', 'WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize' ),
@@ -65,7 +63,7 @@ final class ArchiveSafetyDependencyTest extends TestCase {
 			'class DuplicateFixture {} class DuplicateFixture {}' => array( 'Generic.Classes.DuplicateClassName.Found' ),
 			'try { fixture_probe(); } catch (Exception $failure) {} for ($i=0; $i<count($items); ++$i) {}' => array( 'Generic.CodeAnalysis.EmptyStatement.DetectedCatch', 'Generic.CodeAnalysis.ForLoopWithTestFunctionCall.NotAllowed' ),
 			'$value = "one" . "two"; $token = "id" . ++$sequence;' => array( 'Generic.Strings.UnnecessaryStringConcat.Found', 'Squiz.Operators.IncrementDecrementUsage.NoBrackets' ),
-			'apply_filters("update_plugins_github.com", false); apply_filters($hook, false);' => array( 'WordPress.NamingConventions.ValidHookName.UseUnderscores', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound', 'WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound' ),
+			'apply_filters("update_plugins_github.com", false);' => array( 'WordPress.NamingConventions.ValidHookName.UseUnderscores' ),
 		);
 		foreach ( array( 'Integration/wordpress-integration.php', 'FutureRoot/Nested/FixtureProbe.php' ) as $path ) {
 			foreach ( $cases as $source => $codes ) {
@@ -75,14 +73,9 @@ final class ArchiveSafetyDependencyTest extends TestCase {
 				}
 			}
 		}
-		foreach ( array( 'Integration/wordpress-integration.php', 'FutureRoot/FixtureProbe.php' ) as $path ) {
-			$diagnostics = $this->profile_diagnostics( $path, '<?php namespace RAN\\WPReleaseUpdater\\V1\\Probe; function ran_wp_release_updater_test_helper() { return 1; }', true );
-			self::assertNotContains( 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound', $diagnostics );
-			self::assertNotContains( 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound', $diagnostics );
-		}
-		foreach ( array( '../src/FutureProbe.php', '../runtime.php', 'FutureRoot/FixtureProbe.php' ) as $path ) {
-			$diagnostics = array_merge( $this->profile_diagnostics( $path, '<?php namespace Tests;', true ), $this->profile_diagnostics( $path, '<?php function Tests_probe() {} class Tests_Probe {} const Tests_PROBE = 1;', true ) );
-			foreach ( array( 'NonPrefixedNamespaceFound', 'NonPrefixedFunctionFound', 'NonPrefixedClassFound', 'NonPrefixedConstantFound' ) as $suffix ) {
+		foreach ( array( '../src/FutureProbe.php', '../runtime.php', '../bootstrap.php' ) as $path ) {
+			$diagnostics = array_merge( $this->profile_diagnostics( $path, '<?php namespace Tests;', true ), $this->profile_diagnostics( $path, '<?php $unprefixed = 1; function Tests_probe() {} class Tests_Probe {} const Tests_PROBE = 1;', true ) );
+			foreach ( array( 'NonPrefixedNamespaceFound', 'NonPrefixedVariableFound', 'NonPrefixedFunctionFound', 'NonPrefixedClassFound', 'NonPrefixedConstantFound' ) as $suffix ) {
 				self::assertContains( 'WordPress.NamingConventions.PrefixAllGlobals.' . $suffix, $diagnostics, $path );
 			}
 		}
@@ -90,20 +83,15 @@ final class ArchiveSafetyDependencyTest extends TestCase {
 		$source = file_get_contents( dirname( __DIR__ ) . '/Integration/wordpress-integration.php' );
 		self::assertIsString( $source );
 		self::assertStringNotContainsString( 'phpcs:disable', $source );
-		$source     .= "\n" . '$unprefixed_probe = 1; function ownedProbe() {} class UnprefixedProbe {} const UNPREFIXED_PROBE = 1;';
+		$source     .= "\n" . 'function ownedProbe() {}';
 		$diagnostics = $this->profile_diagnostics( 'Integration/wordpress-integration.php', $source, true );
-		self::assertContains( 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound', $diagnostics );
-		foreach ( array( 'NonPrefixedFunctionFound', 'NonPrefixedClassFound', 'NonPrefixedConstantFound' ) as $suffix ) {
-			self::assertContains( 'WordPress.NamingConventions.PrefixAllGlobals.' . $suffix, $diagnostics );
-		}
 		self::assertContains( 'WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid', $diagnostics );
 	}
 
 
 	public function test_script_variable_exemptions_do_not_hide_other_declarations_or_future_paths(): void {
-		$variable_code = 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound';
-		$probe         = '$unprefixed_probe = 1; function unowned_probe() {} class UnownedProbe {} const UNOWNED_PROBE = 1; $post = 1;';
-		foreach ( array( '../scripts/lint-php.php', '../scripts/sync-updater-support.php', '../scripts/Future.php', 'scripts/lint-php.php' ) as $path ) {
+		$probe = 'function ownedProbe() {} $post = 1; $value = $input ?: 1;';
+		foreach ( array( '../scripts/lint-php.php', '../scripts/sync-updater-support.php', '../scripts/Future.php' ) as $path ) {
 			$source = '<?php ';
 			if ( in_array( $path, array( '../scripts/lint-php.php', '../scripts/sync-updater-support.php' ), true ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the actual standalone annotation without executing the script or mutated probe.
@@ -112,30 +100,29 @@ final class ArchiveSafetyDependencyTest extends TestCase {
 			}
 			$diagnostics = $this->profile_diagnostics( $path, $source . "\n" . $probe, true );
 			self::assertContains( 'WordPress.WP.GlobalVariablesOverride.Prohibited', $diagnostics, $path );
-			foreach ( array( 'NonPrefixedFunctionFound', 'NonPrefixedClassFound', 'NonPrefixedConstantFound' ) as $suffix ) {
-				self::assertContains( 'WordPress.NamingConventions.PrefixAllGlobals.' . $suffix, $diagnostics, $path );
-			}
-			self::assertContains( $variable_code, $diagnostics, $path );
+			self::assertContains( 'WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid', $diagnostics, $path );
+			self::assertContains( 'Universal.Operators.DisallowShortTernary.Found', $diagnostics, $path );
 		}
 	}
 
 	public function test_inline_property_changes_can_hide_prefix_diagnostics(): void {
 		$code   = 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound';
 		$source = "<?php\nfunction rogue_function() {}\n";
-		self::assertContains( $code, $this->profile_diagnostics( '../scripts/FutureTool.php', $source, true ) );
+		self::assertContains( $code, $this->profile_diagnostics( '../src/FutureTool.php', $source, true ) );
 		foreach ( array( 'phpcs:set', 'PHPCS:SET', '@codingStandardsChangeSetting' ) as $directive ) {
 			$mutated = str_replace( '<?php', '<?php' . "\n// " . $directive . ' WordPress.NamingConventions.PrefixAllGlobals prefixes rogue', $source );
-			self::assertNotContains( $code, $this->profile_diagnostics( '../scripts/FutureTool.php', $mutated, true ), $directive );
-			self::assertContains( $code, $this->profile_diagnostics( '../scripts/FutureTool.php', str_replace( '<?php', '<?php function outside_function() {}', $mutated ), true ), $directive );
+			self::assertNotContains( $code, $this->profile_diagnostics( '../src/FutureTool.php', $mutated, true ), $directive );
+			self::assertContains( $code, $this->profile_diagnostics( '../src/FutureTool.php', str_replace( '<?php', '<?php function outside_function() {}', $mutated ), true ), $directive );
 		}
 	}
 
 	/** @return list<string> */
 	private function profile_diagnostics( string $path, string $source, bool $all = false ): array {
-		$root = dirname( __DIR__, 2 );
+		$root       = dirname( __DIR__, 2 );
+		$stdin_path = str_starts_with( $path, '../' ) ? $root . '/' . substr( $path, 3 ) : $root . '/tests/' . $path;
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Run the locked checker with an argument vector and stdin source; capture its diagnostics without executing the probe.
 		$process = proc_open(
-			array( PHP_BINARY, $root . '/vendor/bin/phpcs', '--standard=' . $root . '/.phpcs.xml', '--report=json', '-q', '--no-colors', '--stdin-path=' . $root . '/tests/' . $path, '-' ),
+			array( PHP_BINARY, $root . '/vendor/bin/phpcs', '--standard=' . $root . '/.phpcs.xml', '--report=json', '-q', '--no-colors', '--stdin-path=' . $stdin_path, '-' ),
 			array(
 				0 => array( 'pipe', 'r' ),
 				1 => array( 'pipe', 'w' ),

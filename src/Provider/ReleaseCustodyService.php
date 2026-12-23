@@ -42,6 +42,8 @@ final class ReleaseCustodyService {
 	private ?Closure $liveness_guard;
 	/** @var null|Closure():bool */
 	private ?Closure $operation_guard;
+	/** @var array<string,array{notes:?string,changelog_html:?string,published_at:?string,release_url:?string}> Bounded display metadata captured non-blockingly on resolve_release(). */
+	private array $release_display = array();
 
 	/** @param array<string, mixed> $configuration */
 	public function __construct(
@@ -58,7 +60,7 @@ final class ReleaseCustodyService {
 			? CanonicalUpdateUri::canonicalize( $configuration['canonical_update_uri'] )
 			: null;
 		if (
-			! self::exact_keys( $configuration, self::CONFIGURATION_KEYS )
+			! IdentityDescriptor::exact_keys( $configuration, self::CONFIGURATION_KEYS )
 			|| null === $web_origin
 			|| null === $canonical_uri
 			|| ! hash_equals( $canonical_uri, $configuration['canonical_update_uri'] )
@@ -668,6 +670,20 @@ final class ReleaseCustodyService {
 
 		$download = ReleaseDownloadTransport::validate_download_descriptor( $data['download'] ?? null );
 
+		// Capture optional display metadata for the plugins_api modal; malformed or oversized notes never fail resolution.
+		if ( 16 <= count( $this->release_display ) ) {
+			$this->release_display = array_slice( $this->release_display, -15, null, true );
+		}
+		$raw_notes                                  = is_string( $data['release_notes'] ?? null ) ? $data['release_notes'] : ( is_string( $data['notes'] ?? null ) ? $data['notes'] : null );
+		$raw_html                                   = is_string( $data['changelog_html'] ?? null ) ? $data['changelog_html'] : null;
+		$raw_published                              = is_string( $data['published_at'] ?? null ) ? substr( trim( $data['published_at'] ), 0, 64 ) : null;
+		$this->release_display[ $release_identity ] = array(
+			'notes'          => null !== $raw_notes ? substr( $raw_notes, 0, 65536 ) : null,
+			'changelog_html' => null !== $raw_html ? substr( $raw_html, 0, 65536 ) : null,
+			'published_at'   => null !== $raw_published && '' !== $raw_published ? $raw_published : null,
+			'release_url'    => is_string( $details_url ) ? $details_url : null,
+		);
+
 		return array(
 			array(
 				'artifact_filename'    => $artifact_filename,
@@ -1080,19 +1096,16 @@ final class ReleaseCustodyService {
 	}
 
 	/**
-	 * @internal Shared strict exact-key array validator.
-	 * @param list<string> $keys
+	 * @internal Returns optional non-blocking display metadata captured for a resolved release.
+	 * @return array{notes:?string,changelog_html:?string,published_at:?string,release_url:?string}
 	 */
-	public static function exact_keys( mixed $value, array $keys ): bool {
-		if ( ! is_array( $value ) || count( $value ) !== count( $keys ) ) {
-			return false;
-		}
-		foreach ( $keys as $key ) {
-			if ( ! array_key_exists( $key, $value ) ) {
-				return false;
-			}
-		}
-		return true;
+	public function release_display_metadata( string $release_identity ): array {
+		return $this->release_display[ $release_identity ] ?? array(
+			'notes'          => null,
+			'changelog_html' => null,
+			'published_at'   => null,
+			'release_url'    => null,
+		);
 	}
 
 	/**

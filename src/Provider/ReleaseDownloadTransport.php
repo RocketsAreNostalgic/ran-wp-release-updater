@@ -856,19 +856,31 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
+	 * Strips auth headers via HttpTransferPolicy and keeps only string header values.
+	 *
+	 * @internal
+	 * @param array<string,mixed> $headers
+	 * @param list<string>        $extra_names
+	 * @return array<string,string>
+	 */
+	public static function strip_redirect_headers( #[\SensitiveParameter] array $headers, array $extra_names = array() ): array {
+		$clean = array();
+		foreach ( HttpTransferPolicy::strip_auth_headers( $headers, $extra_names ) as $name => $value ) {
+			if ( is_string( $value ) ) {
+				$clean[ $name ] = $value;
+			}
+		}
+		return $clean;
+	}
+
+	/**
 	 * Strips credentials and provider-specific headers permanently when leaving the Hop-1 origin.
 	 *
 	 * @param array<string,string> $headers
 	 * @return array<string,string>
 	 */
 	private static function strip_auth_headers( #[\SensitiveParameter] array $headers ): array {
-		$stripped = HttpTransferPolicy::strip_auth_headers( $headers, array( 'Accept', 'X-GitHub-Api-Version' ) );
-		$clean    = array();
-		foreach ( $stripped as $name => $value ) {
-			if ( is_string( $value ) ) {
-				$clean[ $name ] = $value;
-			}
-		}
+		$clean = self::strip_redirect_headers( $headers, array( 'Accept', 'X-GitHub-Api-Version' ) );
 		if ( ! isset( $clean['User-Agent'] ) ) {
 			$clean['User-Agent'] = 'ran-wp-release-updater';
 		}

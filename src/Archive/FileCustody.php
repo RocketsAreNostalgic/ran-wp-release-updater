@@ -15,6 +15,18 @@ use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
  */
 final class FileCustody {
 
+	/** @var 'disk_full'|'permission_denied'|'io_error'|null */
+	private static ?string $last_error_category = null;
+
+	/**
+	 * Returns the non-sensitive OS failure category recorded by the last custody probe, if any.
+	 *
+	 * @return 'disk_full'|'permission_denied'|'io_error'|null
+	 */
+	public static function last_error_category(): ?string {
+		return self::$last_error_category;
+	}
+
 	/**
 	 * @phpstan-impure
 	 * @return array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null
@@ -87,12 +99,23 @@ final class FileCustody {
 	 * @return array{value:T|null,restricted:bool}
 	 */
 	private static function probe( \Closure $operation ): array {
-		$restricted = false;
+		$restricted                = false;
+		self::$last_error_category = null;
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped probe handler restored in finally.
 		set_error_handler(
 			static function ( int $severity, string $message ) use ( &$restricted ): bool {
-				if ( 0 !== ( $severity & ( E_WARNING | E_NOTICE ) ) && str_contains( $message, 'open_basedir' ) ) {
-					$restricted = true;
+				if ( 0 !== ( $severity & ( E_WARNING | E_NOTICE | E_USER_WARNING ) ) ) {
+					if ( str_contains( $message, 'open_basedir' ) ) {
+						$restricted = true;
+						return true;
+					}
+					if ( 1 === preg_match( '/no space left|disk quota/i', $message ) ) {
+						self::$last_error_category = 'disk_full';
+					} elseif ( 1 === preg_match( '/permission denied|operation not permitted/i', $message ) ) {
+						self::$last_error_category = 'permission_denied';
+					} elseif ( 1 === preg_match( '/input\/output error|i\/o error/i', $message ) ) {
+						self::$last_error_category = 'io_error';
+					}
 				}
 				return true;
 			}

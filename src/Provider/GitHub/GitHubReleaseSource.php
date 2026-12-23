@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
+use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
@@ -34,7 +35,7 @@ final class GitHubReleaseSource {
 	private const RELEASE_LIST_BYTES_LIMIT = 2097152;
 	private const RELEASE_RESPONSE_LIMIT   = 1048576;
 	private const COMMIT_RESPONSE_LIMIT    = 16384;
-	private const WEB_ORIGIN               = 'https://github.com';
+	public const WEB_ORIGIN                = 'https://github.com';
 	private const DOWNLOAD_ALLOWED_ORIGINS = array( 'https://api.github.com' );
 	private const DOWNLOAD_REDIRECT_HOSTS  = array(
 		'https://api.github.com',
@@ -86,7 +87,7 @@ final class GitHubReleaseSource {
 		?callable $liveness_guard = null,
 		?callable $operation_guard = null
 	): ReleaseCustodyService {
-		if ( ! ReleaseCustodyService::exact_keys( $configuration, self::CONFIGURATION_KEYS )
+		if ( ! IdentityDescriptor::exact_keys( $configuration, self::CONFIGURATION_KEYS )
 			|| ! self::valid_locator( $configuration['canonical_repository_locator'] )
 			|| ! is_int( $configuration['maximum_artifact_bytes'] ) || 0 >= $configuration['maximum_artifact_bytes']
 			|| ! is_string( $configuration['stable_repository_identity'] )
@@ -142,7 +143,7 @@ final class GitHubReleaseSource {
 		if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
 			$keys[] = 'canonical_update_uri';
 		}
-		if ( ! ReleaseCustodyService::exact_keys( $declaration, $keys ) || 'github' !== $declaration['provider_code'] ) {
+		if ( ! IdentityDescriptor::exact_keys( $declaration, $keys ) || 'github' !== $declaration['provider_code'] ) {
 			throw new InvalidArgumentException( 'The release declaration is invalid.' );
 		}
 		$uri = self::effective_declaration_uri( $declaration );
@@ -587,6 +588,8 @@ final class GitHubReleaseSource {
 			'draft'               => false,
 			'prerelease'          => $release['prerelease'],
 			'details_url'         => $release['html_url'],
+			'published_at'        => is_string( $release['published_at'] ?? null ) ? $release['published_at'] : null,
+			'release_notes'       => is_string( $release['body'] ?? null ) ? $release['body'] : null,
 			'artifact_filename'   => $asset['name'],
 			'artifact_identity'   => $asset['identity'],
 			'artifact_size'       => $asset['size'],
@@ -886,7 +889,8 @@ final class GitHubReleaseSource {
 		);
 	}
 
-	private static function valid_locator( mixed $value ): bool {
+	/** @internal Validates a canonical two-segment GitHub owner/repository locator. */
+	public static function valid_locator( mixed $value ): bool {
 		return is_string( $value ) && 1 === preg_match( '/\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.{1,2}\z)[A-Za-z0-9_.-]{1,100}\z/D', $value );
 	}
 

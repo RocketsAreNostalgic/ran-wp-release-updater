@@ -24,6 +24,9 @@ return static function (
 	/** @var WeakMap<Closure,array<string,array{identity:string,web_origin:string,list_releases:Closure,resolve_release:Closure}>>|null $private_cache */
 	static $private_cache = null;
 
+	if ( '' === $manifest_url || 2048 < strlen( $manifest_url ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $manifest_url ) || str_contains( $manifest_url, '\\' ) ) {
+		return null;
+	}
 	$valid_host = static function ( string $raw ): ?string {
 		$host = strtolower( $raw );
 		if ( strlen( $host ) > 253 || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' )
@@ -37,12 +40,7 @@ return static function (
 		}
 		return $host;
 	};
-
-	if ( '' === $manifest_url || 2048 < strlen( $manifest_url )
-		|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $manifest_url ) || str_contains( $manifest_url, '\\' ) ) {
-		return null;
-	}
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate manifest URL without WordPress helpers.
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Self-contained manifest URL validation without cross-copy runtime dependencies.
 	$parts = parse_url( $manifest_url );
 	if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
 		|| ! is_string( $parts['host'] ?? null ) || ! is_string( $parts['path'] ?? null ) || '' === $parts['path']
@@ -54,15 +52,14 @@ return static function (
 		return null;
 	}
 	$manifest_origin = 'https://' . $manifest_host;
-
-	$origins_map = array( $manifest_origin => true );
+	$origins_map     = array( $manifest_origin => true );
 	foreach ( $allowed_download_origins as $raw_origin ) {
 		if ( ! is_string( $raw_origin ) || '' === $raw_origin || 261 < strlen( $raw_origin )
 			|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $raw_origin ) || str_contains( $raw_origin, '\\' )
-			|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di', $raw_origin, $m ) ) {
+			|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di', $raw_origin, $match ) ) {
 			return null;
 		}
-		$host = $valid_host( $m['host'] );
+		$host = $valid_host( $match['host'] );
 		if ( null === $host ) {
 			return null;
 		}
@@ -350,6 +347,15 @@ return static function (
 				);
 				if ( array_key_exists( 'draft', $item ) ) {
 					$resolved['draft'] = $item['draft'];
+				}
+				if ( is_string( $item['published_at'] ?? null ) ) {
+					$resolved['published_at'] = $item['published_at'];
+				}
+				if ( is_string( $item['notes'] ?? null ) ) {
+					$resolved['release_notes'] = $item['notes'];
+				}
+				if ( is_string( $item['changelog_html'] ?? null ) ) {
+					$resolved['changelog_html'] = $item['changelog_html'];
 				}
 				return $resolved;
 			}

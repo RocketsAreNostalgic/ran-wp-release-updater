@@ -10,20 +10,18 @@ declare(strict_types = 1);
  */
 // phpcs:ignore Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden, Universal.Namespaces.DisallowDeclarationWithoutName.Forbidden -- Keep global WordPress stubs and namespaced test code in the same isolated fixture. WordPress stubs must be declared in the global namespace used by production calls.
 namespace {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound, Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
+	// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
 	final class WP_Error {
 		public function __construct( public string $code, public string $message ) {
 		}
 	}
-	// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
+	// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
 	function is_wp_error( mixed $value ): bool {
 		return $value instanceof WP_Error;
 	}
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 	function get_filesystem_method(): string {
 		return 'direct';
 	}
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 	function get_current_network_id(): int {
 		return 1;
 	}
@@ -31,19 +29,16 @@ namespace {
 	 * @param array<string,mixed> $args
 	 * @return array<string,mixed>
 	 */
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 	function wp_safe_remote_get( string $url, array $args ): array {
 		$response = ran_wp_release_updater_test_native_measure_response( $url );
 		$body     = $response ['body'];
 		++$GLOBALS ['native_measure'] ['http_calls'];
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 		$GLOBALS ['native_measure'] ['body_bytes'] += strlen( $body );
 		if ( isset( $args ['filename'] ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for native discovery measurement fixtures; WordPress helpers would alter the boundary under test.
 			file_put_contents( $args ['filename'], $body );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set real fixture permission bits for archive custody and permission-boundary checks.
 			chmod( $args ['filename'], 0600 );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS ['native_measure'] ['streamed_bytes'] += strlen( $body );
 		}
 		return array(
@@ -55,35 +50,30 @@ namespace {
 	/**
 	 * @param array<string,mixed> $r
 	 */
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 	function wp_remote_retrieve_response_code( array $r ): int {
 		return $r ['response'] ['code'];
 	}
 	/**
 	 * @param array<string,mixed> $r
 	 */
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 	function wp_remote_retrieve_header( array $r, string $name ): mixed {
 		return $r ['headers'] [ strtolower( $name ) ] ?? null;
 	}
 	/**
 	 * @param array<string,mixed> $r
 	 */
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 	function wp_remote_retrieve_body( array $r ): string {
 		return $r ['body'];
 	}
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 	function wp_http_validate_url( string $url ): string {
 		return $url;
 	}
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress requires the filename parameter; this fixture allocates its own temporary filename. WordPress calls this global stub by its exact foreign function name.
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- WordPress requires the filename parameter; this fixture allocates its own temporary filename. WordPress calls this global stub by its exact foreign function name.
 	function wp_tempnam( string $name ): string|false {
 		$path = tempnam( $GLOBALS ['native_measure'] ['temp'], 'asset-' );
 		if ( is_string( $path ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set real fixture permission bits for archive custody and permission-boundary checks.
 			chmod( $path, 0600 );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS ['native_measure'] ['temporary'] [] = $path;
 		}
 		return $path;
@@ -260,10 +250,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 	 */
 	function native_measure_shared_request( array $roots, int $targets, string $scenario, bool $callback_control = false, string $target_type = 'plugin', bool $callback_revoked = false ): array {
 		native_measure_assert( array() !== $roots && count( $roots ) === count( array_unique( $roots ) ), 'Physical runtime roots are not distinct.' );
-		$runtime_protocol = native_measure_current_runtime_protocol( (string) getenv( 'RAN_NATIVE_MEASURE_TRUSTED_ROOT' ), $roots );
-		$temp             = getenv( 'RAN_NATIVE_MEASURE_TEMP' );
-		$temp             = $temp ? $temp : sys_get_temp_dir();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+		$runtime_protocol           = native_measure_current_runtime_protocol( (string) getenv( 'RAN_NATIVE_MEASURE_TRUSTED_ROOT' ), $roots );
+		$temp                       = getenv( 'RAN_NATIVE_MEASURE_TEMP' );
+		$temp                       = $temp ? $temp : sys_get_temp_dir();
 		$GLOBALS ['native_measure'] = array(
 			'temp'             => $temp,
 			'scenario'         => $scenario,
@@ -385,12 +374,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 		$offers = array();
 		if ( 'registration' !== $scenario ) {
 			foreach ( $natives as $index => $item ) {
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 				$GLOBALS ['native_measure'] ['repository'] = $item ['fixture'] ['repository'];
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-				$GLOBALS ['native_measure'] ['zip'] = $item ['fixture'] ['zip'];
-				$before_step                        = native_measure_counters();
-				$offer                              = $item ['native']->filter_update(
+				$GLOBALS ['native_measure'] ['zip']        = $item ['fixture'] ['zip'];
+				$before_step                               = native_measure_counters();
+				$offer                                     = $item ['native']->filter_update(
 					false,
 					array(
 						'Version'   => '1.0.0',
@@ -417,12 +404,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 		}
 		if ( 'repeated' === $scenario ) {
 			foreach ( $natives as $index => $item ) {
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 				$GLOBALS ['native_measure'] ['repository'] = $item ['fixture'] ['repository'];
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-				$GLOBALS ['native_measure'] ['zip'] = $item ['fixture'] ['zip'];
-				$before_step                        = native_measure_counters();
-				$again                              = $item ['native']->filter_update(
+				$GLOBALS ['native_measure'] ['zip']        = $item ['fixture'] ['zip'];
+				$before_step                               = native_measure_counters();
+				$again                                     = $item ['native']->filter_update(
 					false,
 					array(
 						'Version'   => '1.0.0',
@@ -448,11 +433,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 		if ( 'refresh' === $scenario ) {
 			foreach ( $natives as $index => $item ) {
 				native_measure_assert( true === $item ['native']->refresh(), 'Native refresh failed.' );
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 				$GLOBALS ['native_measure'] ['repository'] = $item ['fixture'] ['repository'];
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-				$GLOBALS ['native_measure'] ['zip'] = $item ['fixture'] ['zip'];
-				$before_step                        = native_measure_counters();
+				$GLOBALS ['native_measure'] ['zip']        = $item ['fixture'] ['zip'];
+				$before_step                               = native_measure_counters();
 				native_measure_assert(
 					is_array(
 						$item ['native']->filter_update(
@@ -473,14 +456,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Performance {
 		}
 		if ( 'install' === $scenario || 'changed' === $scenario ) {
 			foreach ( $natives as $index => $item ) {
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-				$GLOBALS ['native_measure'] ['repository'] = $item ['fixture'] ['repository'];
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-				$GLOBALS ['native_measure'] ['zip'] = $item ['fixture'] ['zip'];
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+				$GLOBALS ['native_measure'] ['repository']  = $item ['fixture'] ['repository'];
+				$GLOBALS ['native_measure'] ['zip']         = $item ['fixture'] ['zip'];
 				$GLOBALS ['native_measure'] ['after_offer'] = true;
 				if ( 'changed' === $scenario ) {
-					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 					$GLOBALS ['native_measure'] ['changed'] = true;
 				}
 				$before_step = native_measure_counters();

@@ -179,8 +179,11 @@ final readonly class IdentityDescriptor {
 		return json_encode( $value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 	}
 
-	/** @param list<string> $keys */
-	private static function exact_keys( mixed $value, array $keys ): bool {
+	/**
+	 * @internal Shared strict exact-key array validator.
+	 * @param list<string> $keys
+	 */
+	public static function exact_keys( mixed $value, array $keys ): bool {
 		if ( ! is_array( $value ) || count( $value ) !== count( $keys ) ) {
 			return false;
 		}

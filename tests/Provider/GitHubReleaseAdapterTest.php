@@ -5,7 +5,7 @@ declare(strict_types=1);
 // phpcs:ignore Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden, Universal.Namespaces.DisallowDeclarationWithoutName.Forbidden -- Keep global WordPress stubs and namespaced test code in the same isolated fixture. WordPress stubs must be declared in the global namespace used by production calls.
 namespace {
 	if ( ! class_exists( 'WP_Error' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound, Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
+		// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
 		final class WP_Error {
 
 			public function __construct( public string $code, public string $message, public mixed $data = '' ) {
@@ -23,7 +23,7 @@ namespace {
 	}
 
 	if ( ! function_exists( 'is_wp_error' ) ) {
-		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
+		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
 		function is_wp_error( mixed $value ): bool {
 			return $value instanceof WP_Error;
 		}
@@ -34,9 +34,7 @@ namespace {
 		 * @param array<string,mixed> $args
 		 * @return array<string,mixed>|WP_Error
 		 */
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function wp_safe_remote_get( string $url, array $args ): array|WP_Error {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_requests'][] = array( $url, $args );
 			$callback                         = $GLOBALS['ran_github_request_callback'] ?? null;
 			if ( is_callable( $callback ) ) {
@@ -74,7 +72,6 @@ namespace {
 		/**
 		 * @param array<string,mixed> $response
 		 */
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function wp_remote_retrieve_response_code( array $response ): int|string {
 			return $response['response']['code'];
 		}
@@ -84,7 +81,6 @@ namespace {
 		/**
 		 * @param array<string,mixed> $response
 		 */
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function wp_remote_retrieve_header( array $response, string $name ): mixed {
 			return $response['headers'][ strtolower( $name ) ] ?? null;
 		}
@@ -94,28 +90,24 @@ namespace {
 		/**
 		 * @param array<string,mixed> $response
 		 */
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function wp_remote_retrieve_body( array $response ): string {
 			return $response['body'] ?? '';
 		}
 	}
 
 	if ( ! function_exists( 'wp_http_validate_url' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function wp_http_validate_url( string $url ): string|false {
 			return false === ( $GLOBALS['ran_github_validate_urls'] ?? true ) ? false : $url;
 		}
 	}
 
 	if ( ! function_exists( 'wp_tempnam' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function wp_tempnam( string $filename ): string|false {
 			unset( $filename );
 			$path = tempnam( $GLOBALS['ran_github_temp_directory'] ?? sys_get_temp_dir(), 'ran-github-test-' );
 			if ( is_string( $path ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set real fixture permission bits for archive custody and permission-boundary checks.
 				chmod( $path, 0600 );
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 				$GLOBALS['ran_github_temp_paths'][] = $path;
 				$created                            = $GLOBALS['ran_github_tempnam_callback'] ?? null;
 				if ( is_callable( $created ) ) {
@@ -127,32 +119,27 @@ namespace {
 	}
 
 	if ( ! defined( 'FS_METHOD' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- The fixture supplies the WordPress FS_METHOD constant consumed by the filesystem gate.
 		define( 'FS_METHOD', 'direct' ); }
 
 	if ( ! function_exists( 'add_filter' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function add_filter( string $hook, mixed $callback, int $priority, int $arguments ): void {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'filter', $hook, $callback, $priority, $arguments );
 		}
 	}
 
 	if ( ! function_exists( 'add_action' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 		function add_action( string $hook, mixed $callback, int $priority, int $arguments ): void {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'action', $hook, $callback, $priority, $arguments );
 		}
 	}
 
 	if ( ! function_exists( 'get_current_blog_id' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress site identity seam.
 		function get_current_blog_id(): int {
 			return is_int( $GLOBALS['ran_wp_release_updater_test_blog_id'] ?? null ) ? $GLOBALS['ran_wp_release_updater_test_blog_id'] : 1;
 		}
 	}
 
 	if ( ! function_exists( 'do_action' ) ) {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress observation seam.
 		function do_action( string $hook, mixed ...$arguments ): void {
 			if ( 'ran_wp_release_updater_operation_failed_v1' === $hook ) {
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'][] = array( $hook, ...$arguments );
@@ -240,27 +227,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 		protected function setUp(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_requests'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_temp_paths'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_validate_urls'] = true;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_requests']         = array();
+			$GLOBALS['ran_github_responses']        = array();
+			$GLOBALS['ran_github_temp_paths']       = array();
+			$GLOBALS['ran_github_validate_urls']    = true;
 			$GLOBALS['ran_github_request_callback'] = null;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_chmod_failures'] = 0;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_chmod_failures']   = 0;
 			$GLOBALS['ran_github_lstat_failure_at'] = 0;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_unlink_failures'] = 0;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_unlink_warnings'] = 0;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_temp_directory'] = null;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_unlink_failures']  = 0;
+			$GLOBALS['ran_github_unlink_warnings']  = 0;
+			$GLOBALS['ran_github_temp_directory']   = null;
 			$GLOBALS['ran_github_tempnam_callback'] = null;
 		}
 
@@ -396,7 +372,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$invalid_conditional = $source->list( array( 'etag' => 'invalid' ) );
 			self::assertSame( 'invalid_configuration', $invalid_conditional['code'] );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ) );
 			$result                          = $source->list();
 			self::assertSame(
@@ -412,12 +387,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$result
 			);
 			self::assertSame( array(), $result['value']['candidates'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 304, null, array( 'etag' => '"same"' ) ) );
 			$not_modified                    = $source->list( array( 'etag' => '"old"' ) );
 			self::assertSame( 'releases_not_modified', $not_modified['code'] );
 			self::assertTrue( $not_modified['value']['not_modified'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 429, null, array( 'retry-after' => '12' ) ) );
 			$limited                         = $source->list();
 			self::assertSame(
@@ -440,25 +413,20 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 				$limited
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( new \WP_Error( 'http_request_failed', 'cURL error 6: Could not resolve host: api.github.com' ) );
 			$dns_failure                     = $source->list();
 			self::assertSame( 'operation_failed', $dns_failure['code'] );
 			self::assertSame( 'dns_failed', $dns_failure['fault']['reason'] ?? null );
 			self::assertNull( $dns_failure['fault']['detail'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 403, null, array( 'retry-after' => '8' ) ) );
 			self::assertSame( 8, $source->list()['retry_after'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 404, null ) );
 			self::assertSame( 'repository_access_unavailable', $source->list()['code'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 404, null ),
 			);
 			self::assertSame( 'release_unavailable', $source->inspect( '7', 'v1.2.3' )['code'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $this->release( 7, 'v1.2.3' ) ),
@@ -505,14 +473,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					)
 				)['code']
 			);
-			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
-			$archive = $this->prospective_archive( $header );
-			$source  = $registrar->releases( 'plugin', 'owner/repository', '99', 'github' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
+			$archive                         = $this->prospective_archive( $header );
+			$source                          = $registrar->releases( 'plugin', 'owner/repository', '99', 'github' );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $source->inspect( '7', 'v1.2.3' );
 			self::assertSame( 'release_inspected', $inspection['code'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $this->release( 7, 'v1.2.3' ) ),
@@ -520,21 +486,18 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 404, null ),
 			);
 			self::assertSame( 'release_unavailable', $source->acquire( '7', 'v1.2.3', $inspection['value']['fingerprint'] )['code'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $source->inspect( '7', 'v1.2.3' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$changed                         = $source->acquire( '7', 'v1.2.3', 'v2:' . str_repeat( '0', 64 ) );
 			self::assertSame( 'release_changed', $changed['code'] );
 			self::assertSame( 'complete', $changed['cleanup_status'] );
 			self::assert_all_temporary_paths_absent();
-			$theme                          = $registrar->releases( 'theme', 'owner/repository', '99', 'github' );
-			$invalid                        = 'not-a-zip';
-			$release                        = $this->release( 7, 'v1.2.3' );
-			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $invalid );
-			$release['assets'][0]['size']   = strlen( $invalid );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$theme                           = $registrar->releases( 'theme', 'owner/repository', '99', 'github' );
+			$invalid                         = 'not-a-zip';
+			$release                         = $this->release( 7, 'v1.2.3' );
+			$release['assets'][0]['digest']  = 'sha256:' . hash( 'sha256', $invalid );
+			$release['assets'][0]['size']    = strlen( $invalid );
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $release ),
@@ -548,8 +511,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_public_service_keeps_repository_and_exact_release_failures_distinct(): void {
-			$service = $this->public_service();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$service                         = $this->public_service();
 			$GLOBALS['ran_github_responses'] = array( $this->response( 404, null ) );
 			try {
 				$service->inspect( '7', 'v1.2.3' );
@@ -559,7 +521,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				self::assertSame( 'not_applicable', $failure->cleanup_status );
 			}
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 404, null ),
@@ -584,13 +545,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_public_service_cleans_rate_limited_and_invalid_stream_failures(): void {
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			$service = $this->public_service();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$service                         = $this->public_service();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $service->inspect( '7', 'v1.2.3' );
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $this->release( 7, 'v1.2.3' ) ),
@@ -607,7 +566,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 			$this->assert_all_temporary_paths_absent();
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $this->release( 7, 'v1.2.3' ) ),
@@ -654,19 +612,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_operation_guard_refuses_anonymous_response_after_http_callback(): void {
-			$available = true;
-			$service   = GitHubReleaseSource::create_service(
+			$available                              = true;
+			$service                                = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				operation_guard: static function () use ( &$available ): bool {
 					return $available;
 				}
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Existing isolated transport fixture uses this exact request callback identity.
 			$GLOBALS['ran_github_request_callback'] = static function () use ( &$available ): void {
 				$available = false;
 			};
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Existing isolated transport fixture uses this exact response queue identity.
-			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ) );
+			$GLOBALS['ran_github_responses']        = array( $this->response( 200, array() ) );
 			try {
 				$service->list();
 				self::fail( 'Changed guard must refuse.' );
@@ -677,15 +633,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_native_adapter_guard_stops_next_provider_http_step(): void {
-			$available = true;
-			$adapter   = GitHubReleaseSource::create_adapter(
+			$available                       = true;
+			$adapter                         = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				null,
 				static function () use ( &$available ): bool {
 					return $available;
 				}
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- The existing HTTP fixture reads this exact shared response queue.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ) );
 			$adapter->list_releases();
 			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
@@ -699,8 +654,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 
-			$available = true;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- The existing HTTP fixture reads this exact shared response queue.
+			$available                       = true;
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3', false, true );
 			$descriptor                      = $adapter->inspect( '7', 'v1.2.3' );
 			$count                           = count( $GLOBALS['ran_github_requests'] );
@@ -764,20 +718,18 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_public_service_stops_after_liveness_changes_during_http_callback(): void {
-			$revoked = false;
-			$service = GitHubReleaseSource::create_service(
+			$revoked                                = false;
+			$service                                = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
 				static function () use ( &$revoked ): ?string {
 					/** @var bool $revoked Mutated by the HTTP callback after this closure is created. */
 					return $revoked ? 'runtime_unavailable' : null; }
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_request_callback'] = static function () use ( &$revoked ): void {
 				$revoked = true;
 			};
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ) );
+			$GLOBALS['ran_github_responses']        = array( $this->response( 200, array() ) );
 			try {
 				$service->list();
 				self::fail( 'A revoked runtime must stop after the current HTTP return.' );
@@ -788,8 +740,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_native_adapter_stops_after_runtime_revocation_even_when_host_guard_allows(): void {
-			$revoked = false;
-			$service = GitHubReleaseSource::create_adapter(
+			$revoked                                = false;
+			$service                                = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				null,
 				static fn(): bool => true,
@@ -797,12 +749,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					/** @var bool $revoked Mutated by the HTTP callback after this closure is created. */
 					return $revoked ? 'runtime_unavailable' : null; }
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_request_callback'] = static function () use ( &$revoked ): void {
 				$revoked = true;
 			};
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ) );
+			$GLOBALS['ran_github_responses']        = array( $this->response( 200, array() ) );
 			try {
 				$service->list_releases();
 				self::fail( 'A revoked runtime must stop after the current HTTP return.' );
@@ -813,16 +763,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_public_service_retries_cleanup_once_and_reports_both_outcomes(): void {
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			$service = $this->public_service();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$service                         = $this->public_service();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $service->inspect( '7', 'v1.2.3' );
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_unlink_failures'] = 1;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = $this->invalid_stream_responses();
+			$GLOBALS['ran_github_responses']       = $this->invalid_stream_responses();
 			try {
 				$service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] );
 				self::fail( 'Invalid bytes must fail after cleanup retry.' );
@@ -833,10 +780,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 0, $GLOBALS['ran_github_unlink_failures'] );
 			$this->assert_all_temporary_paths_absent();
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_unlink_failures'] = 2;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = $this->invalid_stream_responses();
+			$GLOBALS['ran_github_responses']       = $this->invalid_stream_responses();
 			try {
 				$service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] );
 				self::fail( 'Invalid bytes must expose an unreleased owned file.' );
@@ -851,16 +796,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_public_service_reports_temporary_allocation_cleanup_for_inspect_and_acquire(): void {
 			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
 
-			$service = $this->public_service();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_unlink_failures'] = 0;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
-			$inspection                      = $service->inspect( '7', 'v1.2.3' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$service                                = $this->public_service();
+			$GLOBALS['ran_github_unlink_failures']  = 0;
+			$GLOBALS['ran_github_responses']        = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$inspection                             = $service->inspect( '7', 'v1.2.3' );
 			$GLOBALS['ran_github_lstat_failure_at'] = 2;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$GLOBALS['ran_github_responses']        = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			try {
 				$service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] );
 				self::fail( 'An identity allocation failure must be structured.' );
@@ -870,11 +811,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 			$this->assert_all_temporary_paths_absent();
 
-			$service = $this->public_service();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$service                                = $this->public_service();
 			$GLOBALS['ran_github_lstat_failure_at'] = 1;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$GLOBALS['ran_github_responses']        = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			try {
 				$service->inspect( '7', 'v1.2.3' );
 				self::fail( 'An unproven temporary file must be structured.' );
@@ -886,9 +825,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_public_services_resolve_independent_credentials_per_operation(): void {
-			$first_calls  = 0;
-			$second_calls = 0;
-			$first        = GitHubReleaseSource::create_service(
+			$first_calls                     = 0;
+			$second_calls                    = 0;
+			$first                           = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				new GitHubCredentialResolver(
 					static function () use ( &$first_calls ): string {
@@ -897,7 +836,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 				static fn (): ?string => null
 			);
-			$second       = GitHubReleaseSource::create_service(
+			$second                          = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				new GitHubCredentialResolver(
 					static function () use ( &$second_calls ): string {
@@ -906,7 +845,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 				static fn (): ?string => null
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ), $this->response( 200, array() ) );
 			$first->list();
 			$second->list();
@@ -917,15 +855,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_public_service_maps_runtime_loss_during_package_inspection(): void {
-			$checks  = 0;
-			$service = GitHubReleaseSource::create_service(
+			$checks                          = 0;
+			$service                         = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
 				static function () use ( &$checks ): ?string {
 					return ++$checks >= 13 ? 'runtime_unavailable' : null; }
 			);
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			try {
 				$service->inspect( '7', 'v1.2.3' );
@@ -938,15 +875,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_credentials_resolve_once_per_top_level_chain_and_fail_before_http(): void {
-			$calls    = 0;
-			$resolver = new GitHubCredentialResolver(
+			$calls                           = 0;
+			$resolver                        = new GitHubCredentialResolver(
 				static function () use ( &$calls ): string {
 					++$calls;
 					return 'private-token';
 				}
 			);
-			$adapter  = GitHubReleaseSource::create_adapter( $this->binding(), $resolver );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding(), $resolver );
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $this->release( 1, 'v1.0.0' ) ) ),
 			);
@@ -972,8 +908,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_null_credential_result_uses_anonymous_request(): void {
-			$calls   = 0;
-			$adapter = GitHubReleaseSource::create_adapter(
+			$calls                           = 0;
+			$adapter                         = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): ?string {
@@ -982,7 +918,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					}
 				)
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $this->release( 1, 'v1.0.0' ) ) ),
 			);
@@ -994,8 +929,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_invalid_caller_input_does_not_resolve_credentials_or_call_git_hub(): void {
-			$valid = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$valid                           = GitHubReleaseSource::create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $valid->inspect( '7' );
 			$facts                           = $descriptor->to_array();
@@ -1014,8 +948,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$digestless_facts['assurance_facts']['provenance_verified']   = false;
 			$digestless_descriptor                                        = IdentityDescriptor::create( $digestless_facts );
 
-			$calls   = 0;
-			$service = $this->service(
+			$calls                          = 0;
+			$service                        = $this->service(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): string {
@@ -1024,7 +958,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					}
 				)
 			);
-			$adapter = GitHubReleaseSource::create_adapter(
+			$adapter                        = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): string {
@@ -1033,7 +967,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					}
 				)
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_requests'] = array();
 
 			foreach (
@@ -1096,7 +1029,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_listing_sorts_stable_numeric_identities_and_returns_release_details(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response(
 					200,
@@ -1140,7 +1072,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_listing_filters_invalid_versions_and_breaks_version_ties_by_identity(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response(
 					200,
@@ -1162,7 +1093,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_listing_accepts_two_part_stable_tags_and_prefers_the_complete_tag_on_a_tie(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response(
 					200,
@@ -1192,7 +1122,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$too_big = 'v1' . str_repeat( '0', 96 ) . '.1';
 			$limit   = 'v1' . str_repeat( '0', 97 ) . '.1';
 			self::assertSame( 98, strlen( substr( $fits, 1 ) ) );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response(
 					200,
@@ -1209,7 +1138,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 			self::assertSame( array( '1', '4' ), array_column( $result['candidates'], 'release_identity' ) );
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( $this->release( 9, $too_big ) ) ) );
 			$single                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( array(), $single['candidates'] );
@@ -1227,7 +1155,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$draft['published_at'] = null;
 			$release               = $this->release( 7, 'v1.2.3' );
 			unset( $release['assets'][0]['digest'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( $draft, $release, $this->release( 8, 'v1.2.4' ) ) ), $this->response( 200, array( 'id' => 99 ) ), $this->response( 200, $release ) );
 			$listed                          = $this->prospective_operation( $source, 'list', array() );
 			self::assertTrue( $listed['ok'] );
@@ -1265,10 +1192,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_listing_reports_drops_without_changing_candidates_or_making_more_requests(): void {
-			$draft                 = $this->release( 1, '1.4.0' );
-			$draft['draft']        = true;
-			$draft['published_at'] = null;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$draft                           = $this->release( 1, '1.4.0' );
+			$draft['draft']                  = true;
+			$draft['published_at']           = null;
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( $draft, $this->release( 2, 'release-next' ), $this->release( 3, 'v1.2' ) ) ) );
 			$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( array( 'v1.2' ), array_column( $result['candidates'], 'tag' ) );
@@ -1311,7 +1237,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				'release_page_invalid'        => array( 'html_url' => 'https://other.invalid/release' ),
 			);
 			foreach ( $cases as $reason => $changes ) {
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 				$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( array_replace( $this->release( 1, 'v1.2.3' ), $changes ) ) ) );
 				$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 				self::assertSame( array(), $result['candidates'], $reason );
@@ -1321,7 +1246,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			for ( $index = 1; $index <= 20; ++$index ) {
 				$rows[] = $this->release( $index, 'release-next' );
 			}
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, $rows ), $this->response( 200, $rows ) );
 			$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( 40, $result['diagnostics']['scanned_count'] );
@@ -1333,10 +1257,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_listing_screens_whole_tags_and_does_not_count_duplicate_or_capped_candidates_as_drops(): void {
 			foreach ( array( '1.2.3', 'Release-Next', 'v1.2.3+build.1', str_repeat( 'x-', 59 ) . 'xx', 'secret_orchid', 'ghp_abc', 'token_expired', '/private/site', '<tag>', str_repeat( 'x-', 60 ) . 'x', 'https://user:pw@example.invalid' ) as $tag ) {
-				$expected       = in_array( $tag, array( '1.2.3', 'Release-Next', 'v1.2.3+build.1', str_repeat( 'x-', 59 ) . 'xx' ), true ) ? $tag : null;
-				$draft          = $this->release( 1, $tag );
-				$draft['draft'] = true;
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$expected                        = in_array( $tag, array( '1.2.3', 'Release-Next', 'v1.2.3+build.1', str_repeat( 'x-', 59 ) . 'xx' ), true ) ? $tag : null;
+				$draft                           = $this->release( 1, $tag );
+				$draft['draft']                  = true;
 				$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( $draft ) ) );
 				$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 				self::assertSame( $expected, $result['diagnostics']['drops'][0]['tag'], $tag );
@@ -1345,7 +1268,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			for ( $index = 1; $index <= 9; ++$index ) {
 				$rows[] = $this->release( $index, 'v1.' . $index . '.0', immutable: false );
 			}
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, $rows ) );
 			$result                          = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame(
@@ -1359,7 +1281,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 			self::assertCount( 8, $result['candidates'] );
 			self::assertTrue( $result['search_exhausted'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 304, array() ) );
 			self::assertNull( ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases()['diagnostics'] );
 		}
@@ -1397,8 +1318,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'hostile_tag_provider' )]
 		public function test_public_rejection_detail_never_echoes_hostile_publisher_text( string $tag, ?string $detail ): void {
-			$source = $this->prospective_source( null, 'plugin' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$source                          = $this->prospective_source( null, 'plugin' );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $this->response( 200, $this->release( 7, $tag ) ) );
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame( 'package_incompatible', $result['code'] );
@@ -1416,10 +1336,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_rejection_detail_drops_a_hostile_update_uri(): void {
-			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://user:pw@github.com/owner/repository?token=abc\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
-			$source  = $this->prospective_source( null, 'plugin' );
-			$archive = $this->prospective_archive( $header );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://user:pw@github.com/owner/repository?token=abc\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
+			$source                          = $this->prospective_source( null, 'plugin' );
+			$archive                         = $this->prospective_archive( $header );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame(
@@ -1436,15 +1355,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_acquire_carries_the_rejection_reason(): void {
-			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
-			$initial = $this->prospective_archive( $header );
-			$hostile = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
-			$source  = $this->prospective_source( null, 'plugin' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
+			$initial                         = $this->prospective_archive( $header );
+			$hostile                         = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
+			$source                          = $this->prospective_source( null, 'plugin' );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $initial );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertTrue( $inspection['ok'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $hostile );
 			$rejected                        = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $inspection['value']['fingerprint'] ) );
 			self::assertSame( 'package_incompatible', $rejected['code'] );
@@ -1465,20 +1382,19 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'prospective_package_type_provider' )]
 		public function test_one_shot_acquisition_runs_the_full_proof_and_returns_a_fresh_fingerprint( string $package_type ): void {
-			$calls   = 0;
-			$header  = ( 'plugin' === $package_type ? 'Plugin Name: Repository' : 'Theme Name: Repository' )
+			$calls                           = 0;
+			$header                          = ( 'plugin' === $package_type ? 'Plugin Name: Repository' : 'Theme Name: Repository' )
 				. "\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n";
-			$archive = 'plugin' === $package_type
+			$archive                         = 'plugin' === $package_type
 				? $this->prospective_archive( "<?php\n/*\n" . $header . '*/' )
 				: $this->prospective_theme_archive( $header );
-			$source  = $this->prospective_source(
+			$source                          = $this->prospective_source(
 				static function () use ( &$calls ): string {
 					++$calls;
 					return 'one-shot-token';
 				},
 				$package_type
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$owned                           = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
 			self::assertTrue( $owned['ok'] );
@@ -1518,7 +1434,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 
 			// The reviewed path accepts the one-shot fingerprint for the same unchanged release.
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$reviewed                        = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $inspection['fingerprint'] ) );
 			self::assertSame( 'release_acquired', $reviewed['code'] );
@@ -1530,9 +1445,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_one_shot_acquisition_defaults_the_fingerprint_to_null(): void {
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			$source  = $this->prospective_source();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$source                          = $this->prospective_source();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$owned                           = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3' ) );
 			self::assertSame( 'release_acquired', $owned['code'] );
@@ -1569,8 +1483,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 0, $older->calls );
 			self::assertFalse( ( new \ReflectionProperty( $source, 'terminal' ) )->getValue( $source ) );
 			$selected->setValue( $source, $current );
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$owned                           = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
 			self::assertSame( 'release_acquired', $owned['code'] );
@@ -1581,19 +1494,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_one_shot_cleanup_of_a_vanished_stream_file_keeps_the_rate_limit_under_a_throwing_handler(): void {
-			$archive                        = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			$release                        = $this->release( 7, 'v1.2.3' );
-			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $archive );
-			$release['assets'][0]['size']   = strlen( $archive );
-			$source                         = $this->prospective_source( null, 'plugin' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_responses'] = array(
+			$archive                                = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$release                                = $this->release( 7, 'v1.2.3' );
+			$release['assets'][0]['digest']         = 'sha256:' . hash( 'sha256', $archive );
+			$release['assets'][0]['size']           = strlen( $archive );
+			$source                                 = $this->prospective_source( null, 'plugin' );
+			$GLOBALS['ran_github_responses']        = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $release ),
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 				$this->response( 429, null, array( 'retry-after' => '30' ) ),
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_request_callback'] = static function ( string $url, array $args ): void {
 				if ( isset( $args['filename'] ) && is_string( $args['filename'] ) ) {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the streamed file before cleanup so the cleanup identity read observes a missing path.
@@ -1694,16 +1605,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				if ( ! $enforced ) {
 					self::markTestSkipped( 'This process bypasses directory permissions.' );
 				}
-				$source = $this->prospective_source( null, 'plugin' );
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-				$GLOBALS['ran_github_responses'] = array(
+				$source                                 = $this->prospective_source( null, 'plugin' );
+				$GLOBALS['ran_github_responses']        = array(
 					$this->response( 200, array( 'id' => 99 ) ),
 					$this->response( 200, $this->release( 7, 'v1.2.3' ) ),
 					$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 				);
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-				$GLOBALS['ran_github_temp_directory'] = $directory;
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$GLOBALS['ran_github_temp_directory']   = $directory;
 				$GLOBALS['ran_github_tempnam_callback'] = static function () use ( $directory ): void {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the temporary directory inaccessible immediately after the file is created.
 					chmod( $directory, 0000 );
@@ -1752,19 +1660,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'throwing_cleanup_provider' )]
 		public function test_one_shot_cleanup_survives_a_throwing_host_error_handler_and_keeps_the_rejection( int $warnings, string $cleanup, bool $remains ): void {
-			$archive                        = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			$release                        = $this->release( 7, 'v1.2.3' );
-			$release['assets'][0]['digest'] = 'sha256:' . hash( 'sha256', $archive );
-			$release['assets'][0]['size']   = strlen( $archive ) + 5;
-			$source                         = $this->prospective_source( null, 'plugin' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_responses'] = array(
+			$archive                               = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$release                               = $this->release( 7, 'v1.2.3' );
+			$release['assets'][0]['digest']        = 'sha256:' . hash( 'sha256', $archive );
+			$release['assets'][0]['size']          = strlen( $archive ) + 5;
+			$source                                = $this->prospective_source( null, 'plugin' );
+			$GLOBALS['ran_github_responses']       = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $release ),
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 				$this->response( 200, null, array(), $archive ),
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_unlink_warnings'] = $warnings;
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
 			set_error_handler(
@@ -1809,8 +1715,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'one_shot_release_rejection_provider' )]
 		public function test_one_shot_acquisition_rejects_release_facts_before_download( string $expected_tag, array $release_changes, string $reason, ?string $detail ): void {
-			$source = $this->prospective_source( null, 'plugin' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$source                          = $this->prospective_source( null, 'plugin' );
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, array_replace( $this->release( 7, 'v1.2.3' ), $release_changes ) ),
@@ -1836,10 +1741,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_one_shot_acquisition_discards_an_invalid_package_and_reports_the_reason(): void {
-			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
-			$hostile = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
-			$source  = $this->prospective_source( null, 'plugin' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
+			$hostile                         = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
+			$source                          = $this->prospective_source( null, 'plugin' );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $hostile );
 			$rejected                        = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
 			self::assertSame( 'package_incompatible', $rejected['code'] );
@@ -1858,9 +1762,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_one_shot_acquisition_discards_the_artifact_when_the_final_liveness_check_fails(): void {
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			$checks  = 0;
-			$counted = GitHubReleaseSource::create_service(
+			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$checks                          = 0;
+			$counted                         = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
 				static function () use ( &$checks ): ?string {
@@ -1868,22 +1772,20 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					return null;
 				}
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$counted_result                  = $counted->acquire( '7', 'v1.2.3', null );
 			self::assertTrue( $counted_result['artifact']->discard() );
 			$total = $checks;
 			self::assertGreaterThan( 1, $total );
 
-			$checks  = 0;
-			$service = GitHubReleaseSource::create_service(
+			$checks                          = 0;
+			$service                         = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
 				static function () use ( &$checks, $total ): ?string {
 					return ++$checks >= $total ? 'runtime_unavailable' : null;
 				}
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			try {
 				$service->acquire( '7', 'v1.2.3', null );
@@ -1958,8 +1860,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_service_still_requires_a_non_null_fingerprint_to_match(): void {
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			try {
 				$this->public_service()->acquire( '7', 'v1.2.3', 'v2:' . str_repeat( '0', 64 ) );
@@ -1996,11 +1897,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_two_part_tag_is_inspected_with_a_matching_two_part_or_complete_header(): void {
 			foreach ( array( '1.2', '1.2.0' ) as $header_version ) {
-				$archive = $this->prospective_archive(
+				$archive                         = $this->prospective_archive(
 					"<?php\n/*\nPlugin Name: Repository\nVersion: " . $header_version . "\n"
 					. "Update URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/"
 				);
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 				$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2', $archive );
 				$facts                           = $this->service( $this->binding() )->inspect_prospective( '7', 'v1.2' )->to_array();
 				self::assertSame( 'v1.2', $facts['tag'], $header_version );
@@ -2009,7 +1909,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_prerelease_listing_keeps_semver_ordering_within_its_channel(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response(
 					200,
@@ -2031,7 +1930,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_listing_rejects_malformed_members_and_oversized_bodies(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $this->release( 1, 'v1.0.0' ), 'invalid-member' ) ),
 			);
@@ -2043,9 +1941,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 			}
 
-			$oversized         = $this->response( 200, null );
-			$oversized['body'] = str_repeat( 'x', 1048577 );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$oversized                       = $this->response( 200, null );
+			$oversized['body']               = str_repeat( 'x', 1048577 );
 			$GLOBALS['ran_github_responses'] = array( $oversized, $oversized, $oversized, $oversized, $oversized, $this->response( 200, array() ) );
 			$listed_after_skip               = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			self::assertSame( array(), $listed_after_skip['candidates'] );
@@ -2060,9 +1957,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			for ( $i = 1; $i <= 10; ++$i ) {
 				$first_ten[] = $this->release( 100 + $i, 'v1.0.' . $i );
 			}
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_requests'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$oversized,
 				$this->response( 200, $first_ten ),
@@ -2074,9 +1969,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertStringContainsString( 'per_page=10&page=1', $GLOBALS['ran_github_requests'][1][0] );
 
 			// 2. When a single release exceeds 1 MiB, halving reaches per_page=1, skips that release, and discovers the next release.
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_requests'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$oversized,
 				$oversized,
@@ -2105,11 +1998,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$page_b[] = $this->release( 320 + $i, 'v3.0.0-beta.' . $i, true );
 				$page_c[] = $this->release( 330 + $i, 'v3.0.0-rc.' . $i, true );
 			}
-			$normal_80k         = $this->release( 399, 'v3.1.0' );
-			$normal_80k['body'] = str_repeat( 'c', 80000 );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_requests'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$normal_80k                      = $this->release( 399, 'v3.1.0' );
+			$normal_80k['body']              = str_repeat( 'c', 80000 );
+			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$oversized,
 				$this->response( 200, $page_a ),
@@ -2138,10 +2029,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			for ( $i = 4; $i <= 19; ++$i ) {
 				$responses[] = $this->response( 200, $two_prereleases ); // 4..19: offset 0..32 (< 40)
 			}
-			$responses[] = $oversized; // 20: 2 -> 1 at MAX_LIST_REQUESTS
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_requests'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$responses[]                     = $oversized; // 20: 2 -> 1 at MAX_LIST_REQUESTS
+			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = $responses;
 			$listed_cap                      = ( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
 			self::assertTrue( $listed_cap['search_exhausted'] );
@@ -2149,7 +2038,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_response_containers_distinguish_operation_and_candidate_failures(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, (object) array() ) );
 			try {
 				( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
@@ -2158,7 +2046,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				self::assertSame( 'operation_failed', $failure->release_code );
 			}
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, (object) array() ),
@@ -2192,7 +2079,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			for ( $index = 21; $index <= 30; ++$index ) {
 				$page_two[] = $this->release( $index, 'v2.0.' . ( $index - 21 ) );
 			}
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, $drafts, array( 'etag' => '"page-one"' ) ),
 				$this->response( 200, $page_two ),
@@ -2216,8 +2102,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_conditional_not_modified_and_rate_limit_remain_closed_provider_state(): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response(
 					304,
@@ -2243,7 +2128,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$GLOBALS['ran_github_requests'][0][1]['headers']['If-None-Match']
 			);
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response(
 					429,
@@ -2305,7 +2189,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 			self::assertNotNull( $updater );
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses']                     = array(
 				$this->response(
 					403,
@@ -2360,7 +2243,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'read_unavailable_status_provider' )]
 		public function test_authenticated_authorization_failures_are_not_rate_limits( int $status ): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( $status, null ) );
 			$this->expectException( ReleaseFailure::class );
 			( GitHubReleaseSource::create_adapter( $this->binding() ) )->list_releases();
@@ -2374,7 +2256,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_transport_and_credential_failures_signal_unavailable_read(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( new \WP_Error( 'transport', 'not connected' ) );
 			$this->expectException( ReleaseFailure::class );
 			try {
@@ -2431,7 +2312,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_server_errors_remain_generic_runtime_failures(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 500, null ) );
 			$this->expectException( ReleaseFailure::class );
 			try {
@@ -2442,8 +2322,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_inspection_binds_exact_numeric_repository_release_commit_and_asset(): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses(
 				7,
 				'v1.2.3',
@@ -2470,12 +2349,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_commit_lookup_avoids_large_json_response(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3', false, true );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses']        = $this->inspection_responses( 7, 'v1.2.3', false, true );
 			$GLOBALS['ran_github_request_callback'] = static function ( string $url, array $args ): void {
 				if ( str_contains( $url, '/commits/' ) ) {
-					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 					$GLOBALS['ran_github_responses'][0]['body'] = 'application/vnd.github.sha' === ( $args['headers']['Accept'] ?? null )
 						? str_repeat( 'a', 40 )
 						: '{"sha":"' . str_repeat( 'a', 40 ) . '","details":"' . str_repeat( 'x', 17000 ) . '"}';
@@ -2488,9 +2364,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'invalid_sha_response_provider' )]
 		public function test_commit_sha_response_rejects_invalid_bytes( string $body ): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3', false, true );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses']    = $this->inspection_responses( 7, 'v1.2.3', false, true );
 			$GLOBALS['ran_github_responses'][2] = $this->raw_response( 200, $body );
 			try {
 				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' );
@@ -2513,9 +2387,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		/** @param array<string,string> $headers */
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'commit_failure_provider' )]
 		public function test_commit_response_preserves_status_mapping( int $status, string $failure, array $headers, ?int $retry ): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3', false, true );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_responses']    = $this->inspection_responses( 7, 'v1.2.3', false, true );
 			$GLOBALS['ran_github_responses'][2] = $this->response( $status, array( 'message' => str_repeat( 'Error details ', 10 ) ), $headers );
 			try {
 				( GitHubReleaseSource::create_adapter( $this->binding() ) )->inspect( '7' );
@@ -2540,7 +2412,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			string $expected_code,
 			int $expected_requests
 		): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = match ( $scenario ) {
 				'repository_access_denied' => array( $this->response( 401, null ) ),
 				'concrete_release_unavailable' => array(
@@ -2611,7 +2482,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					$release['assets'][0]['state'] = 'new';
 					break;
 			}
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $release ),
@@ -2642,7 +2512,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_inspection_treats_missing_concrete_release_as_generic_candidate_failure(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 404, null ),
@@ -2665,7 +2534,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_inspection_treats_missing_concrete_commit_as_generic_candidate_failure(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $this->release( 7, 'v1.2.3' ) ),
@@ -2690,7 +2558,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_inspection_rejects_locator_that_does_not_match_stable_repository_identity(): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 100 ) ),
 			);
@@ -2712,14 +2579,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_acquisition_rejects_locator_that_does_not_match_stable_repository_identity(): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7', 'v1.2.3' );
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			$GLOBALS['ran_github_requests'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 100 ) ),
 			);
@@ -2746,8 +2610,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$source = $this->prospective_source( null, 'plugin' );
 
 			// Matching repository ID succeeds cleanly.
-			$archive = $this->prospective_archive( $this->rejection_header() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$ok                              = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertTrue( $ok['ok'] );
@@ -2755,7 +2618,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$fingerprint = $ok['value']['fingerprint'];
 
 			// Live repository ID mismatch emits repository_identity_changed on inspect.
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 100 ) ) );
 			$inspect_mismatch                = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame(
@@ -2780,7 +2642,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			// Live repository ID mismatch emits repository_identity_changed on acquire.
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 100 ) ) );
 			$acquire_mismatch                = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $fingerprint ) );
 			self::assertSame(
@@ -2805,12 +2666,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			// Unrelated malformed repository ID and HTTP 500 remain operation_failed.
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => null ) ) );
 			$malformed                       = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame( 'operation_failed', $malformed['code'] );
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 500, null ) );
 			$server_error                    = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame( 'operation_failed', $server_error['code'] );
@@ -2851,8 +2710,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertNotNull( $updater );
 
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_responses'] = array(
+			$GLOBALS['ran_github_responses']                     = array(
 				$this->response( 200, array( $this->release( 7, 'v2.0.0' ) ) ),
 				$this->response( 200, array( 'id' => 100 ) ),
 			);
@@ -2928,8 +2786,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 			// 1. Multi-rejection from real ReleaseCustodyService wrapping GitHubReleaseSource captures only closed reason codes from the newest candidate.
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_responses'] = array(
+			$GLOBALS['ran_github_responses']                     = array(
 				$this->response( 200, array( $oversized_release, $no_zip_release ) ),
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $oversized_release ),
@@ -2977,8 +2834,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 			// 2. When the newest candidate disappears (HTTP 404 release_unavailable), older 2.0.0 reasons must not leak.
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_responses'] = array(
+			$GLOBALS['ran_github_responses']                     = array(
 				$this->response( 200, array( $oversized_release, $no_zip_release ) ),
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 404, array( 'message' => 'Not Found' ) ),
@@ -3009,8 +2865,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			// 3. When an older release is valid and offered, the earlier rejected candidate's reasons are cleared.
 			$valid_older = $this->release( 7, 'v2.0.0' );
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_responses'] = array(
+			$GLOBALS['ran_github_responses']                     = array(
 				$this->response( 200, array( $oversized_release, $valid_older ) ),
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $oversized_release ),
@@ -3037,8 +2892,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_mutable_release_remains_manual_only_and_prerelease_theme_is_bound(): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding( 'prerelease', 'theme' ) );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding( 'prerelease', 'theme' ) );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses(
 				7,
 				'v2.0.0-beta.1',
@@ -3056,9 +2910,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_inspection_preserves_uppercase_zip_suffix_identity(): void {
-			$release                      = $this->release( 7, 'v1.2.3', false, true );
-			$release['assets'][0]['name'] = 'Repository.ZIP';
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$release                         = $this->release( 7, 'v1.2.3', false, true );
+			$release['assets'][0]['name']    = 'Repository.ZIP';
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $release ),
@@ -3071,11 +2924,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_inspection_accepts_native_integer_identity_and_size_boundaries(): void {
-			$identity                     = PHP_INT_MAX;
-			$release                      = $this->release( $identity, 'v1.2.3', false, true );
-			$release['assets'][0]['id']   = $identity;
-			$release['assets'][0]['size'] = 52_428_800;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$identity                        = PHP_INT_MAX;
+			$release                         = $this->release( $identity, 'v1.2.3', false, true );
+			$release['assets'][0]['id']      = $identity;
+			$release['assets'][0]['size']    = 52_428_800;
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => $identity ) ),
 				$this->response( 200, $release ),
@@ -3093,10 +2945,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_custom_binding_accepts_its_exact_larger_asset_metadata(): void {
-			$limit                        = 52_428_800 + 1;
-			$release                      = $this->release( 7, 'v1.2.3' );
-			$release['assets'][0]['size'] = $limit;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$limit                           = 52_428_800 + 1;
+			$release                         = $this->release( 7, 'v1.2.3' );
+			$release['assets'][0]['size']    = $limit;
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $release ),
@@ -3114,7 +2965,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$repository = array( 'id' => 99 );
 			$commit     = array( 'sha' => str_repeat( 'a', 40 ) );
 			$mutate( $repository, $release, $commit );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, $repository ),
 				$this->response( 200, $release ),
@@ -3284,8 +3134,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_private_credential_is_stripped_on_asset_redirect_and_custody_transfers_once(): void {
-			$calls   = 0;
-			$adapter = GitHubReleaseSource::create_adapter(
+			$calls                           = 0;
+			$adapter                         = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): string {
@@ -3294,12 +3144,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					}
 				)
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			self::assertSame( 1, $calls );
 			self::assertCount( 3, $GLOBALS['ran_github_requests'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response(
@@ -3336,13 +3184,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_prospective_inspection_keeps_release_and_descriptor_facts_then_discards(): void {
-			$calls   = 0;
-			$archive = $this->prospective_archive(
+			$calls                           = 0;
+			$archive                         = $this->prospective_archive(
 				"<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\n"
 				. "Update URI: https://github.com/owner/repository\n"
 				. "Requires PHP: 8.2\nRequires at least: 6.8\n*/"
 			);
-			$service = $this->service(
+			$service                         = $this->service(
 				$this->binding(),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): string {
@@ -3351,7 +3199,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					}
 				)
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses(
 				7,
 				'v1.2.3',
@@ -3372,8 +3219,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_private_theme_prospective_flow_resolves_once_per_chain_and_discards(): void {
-			$calls   = 0;
-			$service = $this->service(
+			$calls                           = 0;
+			$service                         = $this->service(
 				$this->binding( 'stable', 'theme' ),
 				new GitHubCredentialResolver(
 					static function () use ( &$calls ): string {
@@ -3382,7 +3229,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					}
 				)
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $this->release( 7, 'v1.2.3' ) ) ),
 			);
@@ -3390,12 +3236,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 1, $calls );
 			self::assertSame( '7', $candidate['release_identity'] );
 
-			$archive = $this->prospective_theme_archive(
+			$archive                         = $this->prospective_theme_archive(
 				"/*\nTheme Name: Repository\nVersion: 1.2.3\n"
 				. "Update URI: https://github.com/owner/repository\n"
 				. "Requires PHP: 8.2\nRequires at least: 6.8\n*/"
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses(
 				7,
 				'v1.2.3',
@@ -3418,12 +3263,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_public_plugin_prospective_flow_sends_no_authorization(): void {
-			$archive = $this->prospective_archive(
+			$archive                         = $this->prospective_archive(
 				"<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\n"
 				. "Update URI: https://github.com/owner/repository\n"
 				. "Requires PHP: 8.2\nRequires at least: 6.8\n*/"
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 
 			$inspection = $this->service( $this->binding() )->inspect_prospective( '7', 'v1.2.3' );
@@ -3436,7 +3280,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_prospective_inspection_rejects_archive_and_still_discards(): void {
-			$archive = $this->prospective_archive(
+			$archive                         = $this->prospective_archive(
 				"<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\n"
 				. "Update URI: https://github.com/owner/repository\n*/",
 				array(
@@ -3444,8 +3288,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 						. "Update URI: https://github.com/owner/repository\n*/",
 				)
 			);
-			$service = $this->service( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$service                         = $this->service( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses(
 				7,
 				'v1.2.3',
@@ -3469,29 +3312,27 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'prospective_package_type_provider' )]
 		public function test_prospective_acquisition_repeats_proof_and_retains_public_custody( string $package_type ): void {
-			$calls   = 0;
-			$token   = 'inspection-token';
-			$header  = ( 'plugin' === $package_type ? 'Plugin Name: Repository' : 'Theme Name: Repository' )
+			$calls                           = 0;
+			$token                           = 'inspection-token';
+			$header                          = ( 'plugin' === $package_type ? 'Plugin Name: Repository' : 'Theme Name: Repository' )
 				. "\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n";
-			$archive = 'plugin' === $package_type
+			$archive                         = 'plugin' === $package_type
 				? $this->prospective_archive( "<?php\n/*\n" . $header . '*/' )
 				: $this->prospective_theme_archive( $header );
-			$source  = $this->prospective_source(
+			$source                          = $this->prospective_source(
 				static function () use ( &$calls, &$token ): string {
 					++$calls;
 					return $token;
 				},
 				$package_type
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame( 'release_inspected', $inspection['code'] );
 			self::assertSame( 'complete', $inspection['cleanup_status'] );
 			$this->assert_all_temporary_paths_absent();
-			$inspected_path = $GLOBALS['ran_github_temp_paths'][0];
-			$token          = 'acquisition-token';
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$inspected_path                  = $GLOBALS['ran_github_temp_paths'][0];
+			$token                           = 'acquisition-token';
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$owned                           = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $inspection['value']['fingerprint'] ) );
 			self::assertTrue( $owned['ok'] );
@@ -3552,22 +3393,20 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_acquisition_discards_a_changed_archive_proof(): void {
-			$calls   = 0;
-			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\n"
+			$calls                           = 0;
+			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\n"
 				. "Update URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
-			$initial = $this->prospective_archive( $header );
-			$changed = $this->prospective_archive( $header, array( 'repository/payload.php' => '<?php return true;' ) );
-			$source  = $this->prospective_source(
+			$initial                         = $this->prospective_archive( $header );
+			$changed                         = $this->prospective_archive( $header, array( 'repository/payload.php' => '<?php return true;' ) );
+			$source                          = $this->prospective_source(
 				static function () use ( &$calls ): string {
 					++$calls;
 					return 'private-token';
 				}
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $initial );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertTrue( $inspection['ok'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $changed );
 			$rejected                        = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $inspection['value']['fingerprint'] ) );
 			self::assertFalse( $rejected['ok'] );
@@ -3581,15 +3420,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_acquisition_discards_changed_release_facts(): void {
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			$source  = $this->prospective_source();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$source                          = $this->prospective_source();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertTrue( $inspection['ok'] );
-			$responses    = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
-			$responses[2] = $this->raw_response( 200, str_repeat( 'b', 40 ) );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$responses                       = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
+			$responses[2]                    = $this->raw_response( 200, str_repeat( 'b', 40 ) );
 			$GLOBALS['ran_github_responses'] = $responses;
 			$rejected                        = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $inspection['value']['fingerprint'] ) );
 			self::assertFalse( $rejected['ok'] );
@@ -3602,15 +3439,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_acquisition_discards_a_changed_hostile_archive(): void {
-			$header  = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
-			$initial = $this->prospective_archive( $header );
-			$hostile = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
-			$source  = $this->prospective_source();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
+			$initial                         = $this->prospective_archive( $header );
+			$hostile                         = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
+			$source                          = $this->prospective_source();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $initial );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertTrue( $inspection['ok'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $hostile );
 			$rejected                        = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $inspection['value']['fingerprint'] ) );
 			self::assertFalse( $rejected['ok'] );
@@ -3623,9 +3458,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_inspection_fingerprint_binds_runtime_package_and_public_reacquisition(): void {
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			$source  = $this->prospective_source();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$source                          = $this->prospective_source();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertTrue( $inspection['ok'] );
@@ -3635,8 +3469,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$changed_root    = ProspectiveReleaseInspection::create( array_replace( $facts, array( 'package_root' => 'renamed' ) ) );
 			self::assertNotSame( $inspection['value']['fingerprint'], $changed_runtime->fingerprint_value() );
 			self::assertNotSame( $inspection['value']['fingerprint'], $changed_root->fingerprint_value() );
-			$changed_main = ProspectiveReleaseInspection::create( array_replace( $facts, array( 'main_file' => 'other.php' ) ) );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$changed_main                    = ProspectiveReleaseInspection::create( array_replace( $facts, array( 'main_file' => 'other.php' ) ) );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$rejected                        = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $changed_main->fingerprint_value() ) );
 			self::assertFalse( $rejected['ok'] );
@@ -3649,9 +3482,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_inspection_uses_exact_keys_and_immutable_public_facts(): void {
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
-			$source  = $this->prospective_source();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$source                          = $this->prospective_source();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertTrue( $inspection['ok'] );
@@ -3685,13 +3517,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'unsafe_redirect_provider' )]
 		public function test_unsafe_expired_and_excess_redirects_fail_closed( string $location ): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 302, null, array( 'location' => $location ) ),
@@ -3729,11 +3557,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_second_redirect_and_downloaded_digest_mismatch_clean_owned_file(): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response(
@@ -3755,7 +3581,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->assert_all_temporary_paths_absent();
 			}
 
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, null, array(), 'changed!' ),
@@ -3769,12 +3594,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_stream_redirect_fails_closed_when_stream_target_cannot_be_reset(): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
-			$descriptor                      = $adapter->inspect( '7' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_responses'] = array(
+			$adapter                                = GitHubReleaseSource::create_adapter( $this->binding() );
+			$GLOBALS['ran_github_responses']        = $this->inspection_responses( 7, 'v1.2.3' );
+			$descriptor                             = $adapter->inspect( '7' );
+			$GLOBALS['ran_github_responses']        = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response(
 					302,
@@ -3783,7 +3606,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 				$this->response( 200, null, array(), 'zip-data' ),
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture callback removes the stream target before redirect reset.
 			$GLOBALS['ran_github_request_callback'] = static function ( string $url, array $args ): void {
 				unset( $url );
 				if ( isset( $args['filename'] ) && is_string( $args['filename'] ) && file_exists( $args['filename'] ) ) {
@@ -3798,7 +3620,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				self::assertSame( 'operation_failed', $error->release_code );
 				$this->assert_all_temporary_paths_absent();
 			} finally {
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Reset controlled shared provider fixture callback.
 				$GLOBALS['ran_github_request_callback'] = null;
 			}
 		}
@@ -3888,11 +3709,9 @@ PHP;
 		}
 
 		public function test_acquisition_rate_limit_is_distinct_and_cleans_owned_file(): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 429, null, array( 'retry-after' => '30' ) ),
@@ -3907,11 +3726,9 @@ PHP;
 		}
 
 		public function test_acquisition_asset_not_found_is_generic_and_cleans_owned_file(): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 404, null ),
@@ -3935,13 +3752,11 @@ PHP;
 		}
 
 		public function test_oversized_stream_is_rejected_and_cleaned_before_digesting(): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			$oversized                       = $this->response( 200, null );
 			$oversized['file_size']          = 52_428_800 + 1;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$oversized,
@@ -3956,14 +3771,12 @@ PHP;
 		}
 
 		public function test_custom_limit_bounds_the_download_and_rejects_an_over_custom_actual_size(): void {
-			$limit   = 83886080;
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: $limit ) );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$limit                           = 83886080;
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: $limit ) );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
 			$oversized                       = $this->response( 200, null );
 			$oversized['file_size']          = $limit + 1;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $oversized );
 			try {
 				$adapter->acquire( $descriptor );
@@ -3976,17 +3789,14 @@ PHP;
 		}
 
 		public function test_maximum_integer_limit_does_not_overflow_the_download_response_limit(): void {
-			$service = $this->service( $this->binding( maximum_artifact_bytes: PHP_INT_MAX ) );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$service                         = $this->service( $this->binding( maximum_artifact_bytes: PHP_INT_MAX ) );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ) );
 			$service->list_releases();
 			self::assertSame( 1048577, $GLOBALS['ran_github_requests'][0][1]['limit_response_size'] );
 			// The artifact request is the only request sized from the target limit; invoke its private boundary through acquisition setup below.
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: PHP_INT_MAX ) );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding( maximum_artifact_bytes: PHP_INT_MAX ) );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $this->response( 500, null ) );
 			try {
 				// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The deliberately failing acquisition only sets up the subsequent request-limit observation.
@@ -3996,11 +3806,9 @@ PHP;
 		}
 
 		public function test_temporary_artifact_rejects_replacement_and_never_deletes_unowned_bytes(): void {
-			$adapter = GitHubReleaseSource::create_adapter( $this->binding() );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
+			$adapter                         = GitHubReleaseSource::create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled CLI or shared fixture state retains its existing variable identity; this occurrence does not authorize new globals.
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, null, array(), 'zip-data' ),
@@ -4034,9 +3842,8 @@ PHP;
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'rejection_reason_provider' )]
 		public function test_public_inspection_reports_each_exact_rejection_reason( string $name ): void {
-			$case   = $this->rejection_case( $name );
-			$source = $this->prospective_source( null, $case['type'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$case                            = $this->rejection_case( $name );
+			$source                          = $this->prospective_source( null, $case['type'] );
 			$GLOBALS['ran_github_responses'] = $case['responses'];
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', $case['expected'] ) );
 			self::assertFalse( $result['ok'] );
@@ -4061,12 +3868,11 @@ PHP;
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_theme_inspection_reports_package_type_mismatch_for_plugin_zip_with_plain_style_css(): void {
-			$archive = $this->prospective_archive(
+			$archive                         = $this->prospective_archive(
 				$this->rejection_header(),
 				array( 'repository/style.css' => "/* Plain plugin styles */\nbody { color: #111; }\n" )
 			);
-			$source  = $this->prospective_source( null, 'theme' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$source                          = $this->prospective_source( null, 'theme' );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertFalse( $result['ok'] );
@@ -4115,7 +3921,6 @@ PHP;
 				array( 'inspect', array( '7', 'v1.2.3' ) ),
 				array( 'acquire', array( '7', 'v1.2.3', null ) ),
 			) as [$operation, $arguments] ) {
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 				$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 				$result                          = $this->prospective_operation( $source, $operation, $arguments );
 				self::assertFalse( $result['ok'], $operation );
@@ -4126,11 +3931,10 @@ PHP;
 			}
 
 			// Hostile Update URI detail is dropped without dropping valid sibling header rejections.
-			$hostile_archive = $this->prospective_archive(
+			$hostile_archive                 = $this->prospective_archive(
 				"<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.0\n"
 				. "Update URI: https://user:pw@github.com/owner/other?token=abc\nRequires PHP: 9.0\nRequires at least: 7.9\n*/"
 			);
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $hostile_archive );
 			$screened                        = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			$expected[0]['detail']           = null;
@@ -4233,11 +4037,9 @@ PHP;
 			);
 
 			foreach ( $cases as $label => [$mutate_asset, $expected] ) {
-				$release              = $this->release( 7, 'v1.2.3' );
-				$release['assets'][0] = $mutate_asset( $release['assets'][0] );
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-				$GLOBALS['ran_github_requests'] = array();
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+				$release                         = $this->release( 7, 'v1.2.3' );
+				$release['assets'][0]            = $mutate_asset( $release['assets'][0] );
+				$GLOBALS['ran_github_requests']  = array();
 				$GLOBALS['ran_github_responses'] = array(
 					$this->response( 200, array( 'id' => 99 ) ),
 					$this->response( 200, $release ),
@@ -4263,9 +4065,7 @@ PHP;
 			$draft['assets'][0]['size']  = 52428801;
 			$draft['assets'][0]['state'] = 'starter';
 			unset( $draft['assets'][0]['digest'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_requests'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $draft ),
@@ -4287,10 +4087,8 @@ PHP;
 			$multi['assets'][0]['size']  = 52428801;
 			$multi['assets'][0]['state'] = 'starter';
 			unset( $multi['assets'][0]['digest'] );
-			$multi['assets'][] = array_replace( $multi['assets'][0], array( 'name' => 'other.zip' ) );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
-			$GLOBALS['ran_github_requests'] = array();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$multi['assets'][]               = array_replace( $multi['assets'][0], array( 'name' => 'other.zip' ) );
+			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $multi ),
@@ -4311,9 +4109,8 @@ PHP;
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_rejection_key_is_always_present_on_default_source(): void {
-			$case   = $this->rejection_case( 'multiple_package_zips' );
-			$source = $this->prospective_source();
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$case                            = $this->rejection_case( 'multiple_package_zips' );
+			$source                          = $this->prospective_source();
 			$GLOBALS['ran_github_responses'] = $case['responses'];
 			$result                          = $this->prospective_operation( $source, 'inspect', array( '7', $case['expected'] ) );
 			self::assertSame( array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status', 'rejections', 'fault' ), array_keys( $result ) );
@@ -4325,14 +4122,12 @@ PHP;
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_opted_in_success_and_unrelated_failure_carry_a_null_rejection(): void {
-			$archive = $this->prospective_archive( $this->rejection_header() );
-			$source  = $this->prospective_source( null, 'plugin' );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
+			$source                          = $this->prospective_source( null, 'plugin' );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$ok                              = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertTrue( $ok['ok'] );
 			self::assertNull( $ok['rejections'] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $this->response( 404, null ) );
 			$missing                         = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertFalse( $missing['ok'] );
@@ -4358,8 +4153,7 @@ PHP;
 						unset( $corpus[ $group ][ $label ] );
 						continue;
 					}
-					$responses = $case['responses'];
-					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
+					$responses                       = $case['responses'];
 					$GLOBALS['ran_github_responses'] = array_replace( $responses, array( 1 => $this->response( 200, $this->release( 7, $value ) ) ) );
 					$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 					self::assertFalse( $result['ok'], $group . ' ' . $label );
@@ -4372,7 +4166,6 @@ PHP;
 			}
 			self::assertSame( array_map( 'count', array_intersect_key( $corpus, $reached ) ), $reached );
 			foreach ( array( 'authorisation hunter2', 'hunter2 authorisation', 'Authorisation: abc', 'hunter2 is the password' ) as $value ) {
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Controlled shared provider fixture state retains its established global identity.
 				$GLOBALS['ran_github_responses'] = array_replace( $case['responses'], array( 1 => $this->response( 200, $this->release( 7, $value ) ) ) );
 				$result                          = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 				self::assertSame( 'tag_not_version', $result['rejections'][0]['reason'] ?? null, $value );

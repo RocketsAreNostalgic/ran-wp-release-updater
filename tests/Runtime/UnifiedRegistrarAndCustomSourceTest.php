@@ -62,21 +62,24 @@ final class UnifiedRegistrarAndCustomSourceTest extends TestCase {
 		self::assertSame(
 			array(
 				array( 'plugin_file', false, null ),
-				array( 'repository', false, null ),
-				array( 'repository_id', false, null ),
+				array( 'repository', true, null ),
+				array( 'repository_id', true, null ),
 				array( 'provider', true, null ),
 				array( 'channel', true, 'stable' ),
 				array( 'update_policy', true, 'manual' ),
 				array( 'credentials', true, null ),
 				array( 'maximum_artifact_bytes', true, 52428800 ),
+				array( 'show_check_link', true, true ),
+				array( 'icons', true, array() ),
+				array( 'banners', true, array() ),
 			),
 			$plugin_params
 		);
 		self::assertSame(
 			array(
 				array( 'stylesheet_file', false, null ),
-				array( 'repository', false, null ),
-				array( 'repository_id', false, null ),
+				array( 'repository', true, null ),
+				array( 'repository_id', true, null ),
 				array( 'provider', true, null ),
 				array( 'channel', true, 'stable' ),
 				array( 'update_policy', true, 'manual' ),

@@ -20,7 +20,7 @@ Publish a `releases.json` file on HTTPS:
 
 ```json
 {
-  "package_id": "pkg-example-plugin",
+  "package_id": "example-plugin",
   "releases": [
     {
       "id": "rel-200",
@@ -32,7 +32,8 @@ Publish a `releases.json` file on HTTPS:
       "filename": "example-plugin-2.0.0.zip",
       "size": 48213,
       "sha256": "<64 lowercase hex characters>",
-      "zip_url": "https://cdn.example.com/acme/example-plugin-2.0.0.zip"
+      "zip_url": "https://cdn.example.com/acme/example-plugin-2.0.0.zip",
+      "notes": "## Highlights\n\n- Faster updates."
     }
   ]
 }
@@ -55,11 +56,7 @@ $release_updater = $registrar
             return is_string( $token ) && '' !== trim( $token ) ? trim( $token ) : null;
         }
     )
-    ->plugin(
-        plugin_file: __FILE__,
-        repository: 'acme/example-plugin',
-        repository_id: 'pkg-example-plugin'
-    );
+    ->plugin( __FILE__ );
 
 $release_updater->register();
 ```
@@ -79,7 +76,7 @@ $registrar->json_manifest(
 
 #### Manifest fields
 
-At the top level, `package_id` (string) and `releases` (JSON array) are required. `package_id` must match the `repository_id` you pass to `plugin()`, `theme()`, or `releases()`, or every check fails with `repository_identity_changed`.
+At the top level, `package_id` (string) and `releases` (JSON array) are required. `package_id` must match the `repository_id` you pass to `plugin()`, `theme()`, or `releases()`, or every check fails with `repository_identity_changed`. If you leave out `repository_id`, `package_id` must be the plugin's or theme's folder name. `releases()` has no default and needs the same value passed in.
 
 Each object in `releases` uses these fields:
 
@@ -97,12 +94,15 @@ Each object in `releases` uses these fields:
 | `sha256` | No | 64 lowercase hex characters, or `null`. |
 | `commit_identity` | No | Optional commit ID string, or `null`. |
 | `draft` | No | Boolean. Defaults to `false`; `true` skips the release. |
+| `notes` | No | Optional Markdown release notes (max 16 KiB rendered through the safe subset; no `<img>`). |
+| `changelog_html` | No | Optional pre-rendered changelog HTML (max 16 KiB, sanitized through the strict no-`<img>` allowlist: `h2`, `h3`, `h4`, `p`, `ul`, `ol`, `li`, `code`, `pre`, `strong`, `em`, `blockquote`, `br`, `https://` `a[href]`). When non-empty, takes precedence over `notes`. |
 
 To get a default, leave the field out. Don't set it to `null`: a release with `null` for `prerelease`, `details_url`, or `draft` is skipped, and one with `null` for `asset_id` is listed but can't be installed.
 
 #### `Update URI`, download hosts, and tokens
 
-- **`Update URI` and custom domains:** Your plugin or theme header's `Update URI` must use the same HTTPS host as `$manifest_url`. By default it is `<manifest-origin>/<repository>`; pass `$canonical_update_uri` if you use another path on that host. Put S3 or R2 buckets behind your own custom domain rather than shared `s3.amazonaws.com` or `*.r2.dev` hosts, so `Update URI` stays on a host you control.
+- **`Update URI` and custom domains:** Your plugin or theme header's `Update URI` must use the same HTTPS host as `$manifest_url` (cross-domain `Update URI` values aren't supported). By default `repository` is inferred by stripping `<web_origin>/` from `Update URI`; for sub-path-mounted hosts or custom paths on the same host, pass **both** `repository` and `canonical_update_uri`. Put S3 or R2 buckets behind your own custom domain rather than shared `s3.amazonaws.com` or `*.r2.dev` hosts, so `Update URI` stays on a host you control.
+- **`repository_id` rule:** `repository_id` is required for every source except `json_manifest()` (including GitHub, `with_source()`, and `with_release_source()`).
 - **Allowed download hosts:** The manifest's own host is always allowed for ZIP downloads. List any extra download or redirect target hosts (such as a CDN) in `allowed_download_origins`, up to 8 unique HTTPS origins in total; redirects to unlisted origins fail with `redirect_blocked`.
 - **Where your token goes:** If you pass `credentials`, the updater sends `Authorization: Bearer <token>` when fetching `$manifest_url`. For a ZIP, it sends the token **only** when `zip_url` is on the same host as `$manifest_url`, has no port, and isn't a presigned link (one with `X-Amz-*`, `X-Goog-*`, `se`, `Expires`, `Signature`, `sig`, or `AWSAccessKeyId` in its query). The token stays with a redirect to the same host. It's dropped when a redirect goes anywhere else, so it's never sent to a CDN or another host.
 - **Default `provider` and automatic updates:** `provider` defaults to `'json_manifest'`. Static manifests never claim immutable releases or verified build provenance, so automatic updates require the opt-in below.
@@ -134,7 +134,7 @@ $release_updater = $registrar
     ->plugin(
         plugin_file: __FILE__,
         repository: 'acme/example-plugin',
-        repository_id: 'pkg-example-plugin',
+        repository_id: 'example-plugin',
         update_policy: 'automatic'
     );
 
@@ -263,7 +263,7 @@ $release_updater = $registrar
     ->plugin(
         plugin_file: __FILE__,
         repository: 'acme/example-plugin',
-        repository_id: 'pkg-example-plugin'
+        repository_id: 'example-plugin'
     );
 
 $release_updater->register();
@@ -383,6 +383,9 @@ A failure can also use `package_incompatible` or `invalid_release`. With `packag
 | `artifact_size`, `artifact_sha256` | Optional positive `int` (<= `maximum_artifact_bytes`) and 64-char lowercase hex, or `null`. |
 | `download` | Required array, [below](#download-and-redirects). |
 | `assurance_facts` | Optional array, below. |
+| `release_notes` | Optional Markdown release notes string for the **View version … details** modal (max 16 KiB rendered through the safe subset; no `<img>`). Never blocks discovery or install if invalid or oversized. |
+| `changelog_html` | Optional pre-rendered changelog HTML string (max 16 KiB, sanitized through the strict no-`<img>` allowlist). Takes precedence over `release_notes` when non-empty. |
+| `published_at` | Optional ISO-8601 timestamp string used to populate `last_updated` in the details modal. |
 
 ### `assurance_facts`
 

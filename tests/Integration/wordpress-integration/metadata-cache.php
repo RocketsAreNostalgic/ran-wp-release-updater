@@ -141,11 +141,9 @@ Requires PHP: 8.2
 			$proof['projected'] = is_object( $view ) && ( $view->response[ $identity ]->package ?? null ) === $package && '1.0.0' === ( $view->checked[ $identity ] ?? null );
 			set_site_transient( 'update_plugins', $view );
 		} else {
-			$proof['hidden'] = is_object( $view ) && ! isset( $view->response[ $identity ] ) && ! isset( $view->checked[ $identity ] );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise Core's exact automatic update decision hook.
+			$proof['hidden']            = is_object( $view ) && ! isset( $view->response[ $identity ] ) && ! isset( $view->checked[ $identity ] );
 			$proof['automatic_refused'] = is_object( $old ) && false === apply_filters( 'auto_update_plugin', true, $old );
 			$reply                      = is_string( $package ) ? apply_filters(
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise Core's exact native download admission hook.
 				'upgrader_pre_download',
 				false,
 				$package,
@@ -156,7 +154,7 @@ Requires PHP: 8.2
 					'plugin' => $identity,
 				)
 			) : null;
-			$proof['download_refused'] = $reply instanceof WP_Error && 'ran_wp_release_updater_unverified_pre_download' === $reply->get_error_code();
+			$proof['download_refused']  = $reply instanceof WP_Error && 'ran_wp_release_updater_unverified_pre_download' === $reply->get_error_code();
 		}
 		$proof['no_provider_calls_until_new_check'] = 0 === $provider_calls;
 	}
@@ -221,7 +219,6 @@ Requires PHP: 8.2
 		}
 		$before_install = $zip_calls;
 		$preinstall     = 0;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Observe Core's unmodified installation boundary.
 		add_filter(
 			'upgrader_pre_install',
 			static function ( mixed $result, array $extra ) use ( $identity, &$preinstall ): mixed {
@@ -234,7 +231,6 @@ Requires PHP: 8.2
 			2
 		);
 		$activation_writes = 0;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Observe writes to the actual WordPress activation option.
 		add_action(
 			'update_option_active_plugins',
 			static function () use ( &$activation_writes ): void {
@@ -242,7 +238,6 @@ Requires PHP: 8.2
 			}
 		);
 		$results = array();
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Observe Core's real automatic update results for the fixture target.
 		add_action(
 			'automatic_updates_complete',
 			static function ( array $updates ) use ( &$results ): void {
@@ -251,7 +246,6 @@ Requires PHP: 8.2
 		);
 		add_filter( 'pre_wp_mail', '__return_true' );
 		$vcs_checkout = 'unchecked';
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Record Core's actual VCS admission without overriding it.
 		add_filter(
 			'automatic_updates_is_vcs_checkout',
 			static function ( bool $checkout, string $context ) use ( &$vcs_checkout ): bool {
@@ -264,7 +258,6 @@ Requires PHP: 8.2
 			2
 		);
 		$automatic_decision = null;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Observe the automatic decision without modifying it.
 		add_filter(
 			'auto_update_plugin',
 			static function ( ?bool $decision, object $item ) use ( $identity, &$automatic_decision ): ?bool {
@@ -277,7 +270,6 @@ Requires PHP: 8.2
 			2
 		);
 		$download_error = null;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Observe the native reply before older Core discards the download error.
 		add_filter(
 			'upgrader_pre_download',
 			static function ( mixed $reply, string $package, mixed $upgrader, array $extra ) use ( $identity, &$download_error ): mixed {
@@ -291,7 +283,6 @@ Requires PHP: 8.2
 			4
 		);
 		add_filter( 'wp_doing_cron', '__return_true' );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Dispatch the same Core action as the scheduled automatic updater.
 		do_action( 'wp_maybe_auto_update' );
 		$proof['core_vcs_checkout']       = $vcs_checkout;
 		$proof['core_automatic_decision'] = $automatic_decision;

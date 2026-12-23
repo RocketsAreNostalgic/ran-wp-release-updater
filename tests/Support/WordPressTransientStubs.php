@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 if ( ! function_exists( 'delete_site_transient' ) ) {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress update-check cache seam.
 	function delete_site_transient( string $transient ): bool {
 		$GLOBALS['ran_wp_release_updater_test_deleted_transients'][] = $transient;
 		unset( $GLOBALS['ran_wp_release_updater_test_site_transients'][ $transient ] );
@@ -11,7 +10,6 @@ if ( ! function_exists( 'delete_site_transient' ) ) {
 	}
 }
 if ( ! function_exists( 'get_site_transient' ) ) {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress update-check cache read seam.
 	function get_site_transient( string $transient ): mixed {
 		$value = $GLOBALS['ran_wp_release_updater_test_site_transients'][ $transient ] ?? false;
 		if ( is_object( $value ) ) {
@@ -24,7 +22,6 @@ if ( ! function_exists( 'get_site_transient' ) ) {
 	}
 }
 if ( ! function_exists( 'set_site_transient' ) ) {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Exercise the native WordPress update-check cache write seam.
 	function set_site_transient( string $transient, mixed $value, int $expiration = 0 ): bool {
 		unset( $expiration );
 		$GLOBALS['ran_wp_release_updater_test_set_transients'][] = $transient;
@@ -40,7 +37,6 @@ if ( ! function_exists( 'set_site_transient' ) ) {
 	}
 }
 if ( ! function_exists( 'get_filesystem_method' ) ) {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress calls this global stub by its exact foreign function name.
 	function get_filesystem_method(): string {
 		return $GLOBALS['ran_wp_release_updater_test_filesystem_method'] ?? 'direct';
 	}

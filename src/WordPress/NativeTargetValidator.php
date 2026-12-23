@@ -154,9 +154,9 @@ final class NativeTargetValidator {
 		$headers  = $configuration['headers'] ?? null;
 		$deferred = $lazy_headers && null === $headers;
 		if (
-			! self::exact_keys( $configuration, self::CONFIGURATION_KEYS )
+			! IdentityDescriptor::exact_keys( $configuration, self::CONFIGURATION_KEYS )
 			|| ! is_string( $configuration['installed_directory'] )
-			|| ( ! $deferred && ( ! is_array( $headers ) || ! self::exact_keys( $headers, self::HEADER_KEYS ) ) )
+			|| ( ! $deferred && ( ! is_array( $headers ) || ! IdentityDescriptor::exact_keys( $headers, self::HEADER_KEYS ) ) )
 			|| ! is_string( $configuration['update_uri'] )
 			|| ! in_array( $configuration['policy'], array( 'disabled', 'forced-off', 'manual', 'automatic' ), true )
 			|| ! self::valid_native_identity( $configuration['target_type'], $configuration['installed_package_identity'] )
@@ -606,18 +606,5 @@ final class NativeTargetValidator {
 		}
 		$suffix = substr( $code, strlen( $prefix ) );
 		return 'confirmation_changed' === $suffix || RequestProtocolValidator::is_native_failure_code( $suffix );
-	}
-
-	/** @param list<string> $keys */
-	public static function exact_keys( mixed $value, array $keys ): bool {
-		if ( ! is_array( $value ) || count( $value ) !== count( $keys ) ) {
-			return false;
-		}
-		foreach ( $keys as $key ) {
-			if ( ! array_key_exists( $key, $value ) ) {
-				return false;
-			}
-		}
-		return true;
 	}
 }

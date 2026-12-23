@@ -34,6 +34,10 @@
     "ext-json": "*",
     "ext-zip": "*"
   },
+  "suggest": {
+    "ext-mbstring": "Improves multibyte string handling in WordPress admin environments.",
+    "ext-intl": "Optional internationalized domain and locale helpers when used by host sites."
+  },
   "require-dev": {
     "phpcompatibility/php-compatibility": "10.0.0-alpha2",
     "phpcompatibility/phpcompatibility-paragonie": "2.0.0-alpha2",

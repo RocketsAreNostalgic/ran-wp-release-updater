@@ -17,7 +17,6 @@ $registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/b
 
 $release_updater = $registrar->plugin(
     plugin_file: __FILE__,
-    repository: 'acme/example-plugin',
     repository_id: '123456789'
 );
 
@@ -31,7 +30,6 @@ $registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/b
 
 $release_updater = $registrar->theme(
     stylesheet_file: __DIR__ . '/style.css',
-    repository: 'acme/example-theme',
     repository_id: '987654321'
 );
 
@@ -51,17 +49,22 @@ An inactive theme doesn't run its own PHP, so register it from an active plugin 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `plugin_file` / `stylesheet_file` | `string` | required | Absolute path to your plugin's main `.php` file or theme's `style.css`. |
-| `repository` | `string` | required | Repository locator (`owner/repo` on GitHub; up to 512 bytes for custom sources). |
-| `repository_id` | `string` | required | Stable repository ID as a string (GitHub's numeric ID, not `owner/repo`). |
+| `repository` | `?string` | `null` | Read from the installed package's `Update URI`. Pass it, with `canonical_update_uri`, if that address isn't your host's address followed by the repository (for example, a sub-path-mounted Git host). |
+| `repository_id` | `?string` | `null` | Required, except with `json_manifest()`, where it defaults to the package's folder name. |
 | `provider` | `?string` | `null` | Optional. Defaults to `'github'`, or `'json_manifest'` with `json_manifest()`, or your source's identity with `with_source()` or `with_release_source()`. |
 | `channel` | `string` | `'stable'` | `'stable'` or `'prerelease'`. |
 | `update_policy` | `string` | `'manual'` | `'manual'`, `'automatic'`, `'forced-off'`, or `'disabled'`. |
 | `credentials` | `?callable` | `null` | Request-local callback returning `?string` token. Must be `null` with `json_manifest()`, `with_source()`, or `with_release_source()`. |
 | `maximum_artifact_bytes` | `int` | `52428800` | Maximum compressed ZIP size in bytes (50 MiB). |
+| `show_check_link` (`plugin()` only) | `bool` | `true` | Shows a capability- and nonce-checked **Check for updates** link in the Plugins screen row meta. Set `false` if your host plugin provides its own UI. |
+| `icons` (`plugin()` only) | `array<string,string>` | `[]` | Optional icon URLs (`'1x'`, `'2x'`, `'svg'`) for **View details**. Allows `https://` or same-site `plugins_url()` / `content_url()` URLs (recommended: `plugins_url(...)`). |
+| `banners` (`plugin()` only) | `array<string,string>` | `[]` | Optional banner URLs (`'low'`, `'high'`) for **View details**. Uses the same URL rules as `icons`. |
+
+Use named arguments whenever you pass options (except single-argument `plugin( __FILE__ )` with `json_manifest()`). Only `null` triggers inference/defaulting; passing `''` fails closed immediately. Optional PHP extensions `ext-mbstring` and `ext-intl` are not required, though `ext-mbstring` helps multibyte handling in WordPress admin environments.
 
 A plugin or theme folder that's a version-control checkout is never overwritten.
 
-For GitHub, get `repository_id` as a string:
+For GitHub, get `repository_id` as a string (needs the GitHub CLI, signed in for a private repo):
 
 ```sh
 gh api repos/acme/example-plugin --jq '.id | tostring'
@@ -224,6 +227,49 @@ Set `php-version` to the version in your `Requires PHP` header. A ZIP built on a
 Copy any extra plugin directories (such as `includes/` or `assets/`) into `$STAGE/$PLUGIN_SLUG/` in the `cp` line, and make sure the ZIP contains no symlinks.
 
 To check that it worked, open the release on GitHub and confirm that one `example-plugin-<version>.zip` is attached. Download it and run `unzip -l example-plugin-<version>.zip` to confirm that every entry starts with `example-plugin/` and includes `vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php`.
+
+## Release notes, View details modal, and admin tools
+
+### Default View details modal
+
+When an update is available for a registered plugin, clicking **View version … details** in the update notice (`plugins_api`) populates the modal with plugin headers, `last_updated`, optional `icons`/`banners`, and a formatted `sections['changelog']` with zero external dependencies (plugins only):
+
+- **Supported Markdown subset:** `##`, `###`, and `####` headings, `-` and `*` bullet lists, paragraphs, inline `` `code` ``, `**bold**`, and `https://` links (`[text](https://...)` with `rel="noopener noreferrer"`).
+- **Unsupported syntax and raw HTML:** Escaped as literal plain text.
+- **Size limit and truncation:** Release notes (and `releases.json` `changelog_html`) are capped at **16,384 bytes (16 KiB)** and truncate cleanly on a UTF-8 boundary with an ellipsis (`…`). When a valid `https://` release link is present, Markdown notes always include a **View full release notes** link; `changelog_html` appends it only when truncated. Because `details_url` defaults to your `Update URI` when omitted, set `details_url` to a real release page if you want that link to point there.
+- **Remote images blocked by default:** `<img>` tags in remote release notes and `releases.json` `changelog_html` are always stripped before any filter runs so viewing details never triggers unconsented requests to third-party servers.
+- **Never blocks updates:** Malformed, HTML-laden, or oversized release notes never fail discovery, admission, or installation.
+
+### Enriching View details (`ran_wp_release_updater_package_details_v1`)
+
+To add custom tabs (such as an FAQ), richer Markdown rendering, or icons/banners from PHP code installed on the site, hook `ran_wp_release_updater_package_details_v1`:
+
+```php
+add_filter(
+    'ran_wp_release_updater_package_details_v1',
+    static function ( object $details, array $context ): object {
+        if ( 'acme/acme.php' !== $context['package_file'] ) {
+            return $details;
+        }
+        $details->sections['faq'] = '<p>FAQ</p><img src="' . plugins_url( 'acme/local.png' ) . '" alt="Local" />';
+        $details->icons           = array( '1x' => plugins_url( 'acme/icon-128.png' ) );
+        return $details;
+    },
+    10,
+    2
+);
+```
+
+- **Arguments and timing:** Runs inside WordPress's `plugins_api` (`plugin_information`) request with `( object $details, array $context )`. `$context` is read-only and contains `package_type`, `package_file`, `slug`, `version`, `release_url`, and `raw_notes`. Always guard on `$context['package_file']` so coexisting plugins bundling this library don't alter each other's modals.
+- **Post-filter sanitization:** Every string in `$details->sections` is re-sanitized through `wp_kses()` with the allowlist `h2`, `h3`, `h4`, `p`, `ul`, `ol`, `li`, `code`, `pre`, `strong`, `em`, `blockquote`, `br`, `a[href]` (`https://` links only, with `rel="noopener noreferrer"` enforced and other attributes stripped), plus `img[src,alt]` from callback sections.
+- **Images, icons, banners, and homepage:** Callback `<img>` `src` values and `icons`/`banners` accept `https://` URLs or URLs on the site's own host and port (`plugins_url()` / `content_url()`, including `http://` on local development sites). Use `plugins_url()` for local icons and banners. Base64 `data:` images don't work because WordPress's `wp_kses()` strips them, and `homepage` stays `https://` only. Note that a callback which runs `$context['raw_notes']` through its own Markdown parser will also render any `https://` images present in those notes, causing the admin's browser to contact the servers hosting them.
+- **Immutable fields:** After the filter runs, the updater always restores `slug`, `version`, `download_link`, and `external = true`.
+
+### Site Health, Plugins Check link, and WP-CLI
+
+- **Site Health:** Registers one direct status test (`ran_wp_release_updater_status`) under **Tools → Site Health** reporting runtime conflicts, inactive or rejected targets (such as a missing `repository_id`), and the code from each package's last failed check. An install failure shows here only until the next check; use `ran_wp_release_updater_operation_failed_v1` to keep a record of those.
+- **Plugins row link:** Adds a capability- and nonce-checked **Check for updates** link in the Plugins list table row meta (pass `show_check_link: false` to `plugin()` to hide it).
+- **WP-CLI:** When `WP_CLI` is active, registers `wp ran-release-updater status` (zero overhead on web requests) to print the elected runtime copy and enrolled target status table.
 
 ## IDE and PHPStan support
 

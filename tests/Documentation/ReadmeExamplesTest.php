@@ -50,29 +50,31 @@ final class ReadmeExamplesTest extends TestCase {
 		self::assertStringContainsString( 'json_manifest(', $examples[2] );
 
 		$this->assert_script( 'header.php', $examples[0], 'echo json_encode(["header" => true]);', array( 'header' => true ) );
-		$this->assert_plugin( $examples[1], false );
-		$this->assert_custom_plugin( $examples[2], 'https://releases.example.com/acme/example-plugin', false );
+		$this->assert_plugin( $examples[1], false, false, true );
+		$this->assert_custom_plugin( $examples[2], 'https://releases.example.com/acme/example-plugin', false, false, 'manifest', true );
 
 		$integration = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/integration.md' );
-		self::assertCount( 4, $integration, 'Integration guide examples changed without updating their executable proof.' );
+		self::assertCount( 5, $integration, 'Integration guide examples changed without updating their executable proof.' );
 		self::assertStringContainsString( '$registrar->plugin(', $integration[0] );
 		self::assertStringContainsString( '$registrar->theme(', $integration[1] );
 		self::assertStringContainsString( 'EXAMPLE_PLUGIN_GITHUB_TOKEN', $integration[2] );
-		self::assertStringContainsString( '$release_updater->status()', $integration[3] );
-		$this->assert_plugin( $integration[0], false );
-		$this->assert_theme( $integration[1] );
+		self::assertStringContainsString( 'ran_wp_release_updater_package_details_v1', $integration[3] );
+		self::assertStringContainsString( '$release_updater->status()', $integration[4] );
+		$this->assert_plugin( $integration[0], false, false, true );
+		$this->assert_theme( $integration[1], true );
 		$this->assert_plugin( $integration[2], true );
-		$this->assert_status_methods( $integration[0], $integration[3] );
+		$this->assert_details_filter_example( $integration[3] );
+		$this->assert_status_methods( $integration[0], $integration[4], true );
 
 		$other_hosts = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/other-hosts.md' );
 		self::assertCount( 3, $other_hosts, 'Other-hosts guide examples changed without updating their executable proof.' );
 		self::assertStringContainsString( 'json_manifest(', $other_hosts[0] );
-		$this->assert_custom_plugin( $other_hosts[0], 'https://releases.example.com/acme/example-plugin', true, false, 'manifest' );
+		$this->assert_custom_plugin( $other_hosts[0], 'https://releases.example.com/acme/example-plugin', true, false, 'manifest', true );
 		self::assertStringContainsString( 'with_allow_mutable_automatic_updates( true )', $other_hosts[1] );
 		self::assertStringContainsString( "update_policy: 'automatic'", $other_hosts[1] );
-		$this->assert_custom_plugin( "\$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';\n" . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true, 'manifest' );
+		$this->assert_custom_plugin( "\$registrar = require __DIR__ . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';\n" . $other_hosts[1], 'https://releases.example.com/acme/example-plugin', true, true, 'manifest', false );
 		self::assertStringContainsString( 'with_source(', $other_hosts[2] );
-		$this->assert_custom_plugin( $other_hosts[2], 'https://releases.example.com/acme/example-plugin', true, false, 'object' );
+		$this->assert_custom_plugin( $other_hosts[2], 'https://releases.example.com/acme/example-plugin', true, false, 'object', false );
 
 		$controlling = $this->php_fences( dirname( __DIR__, 2 ) . '/docs/controlling-updates.md' );
 		self::assertCount( 7, $controlling, 'Controlling-updates guide examples changed without updating their executable proof.' );
@@ -166,7 +168,7 @@ final class ReadmeExamplesTest extends TestCase {
 		return $match[1];
 	}
 
-	private function assert_custom_plugin( string $example, string $update_uri, bool $run_full_flow, bool $automatic = false, string $kind = 'manifest' ): void {
+	private function assert_custom_plugin( string $example, string $update_uri, bool $run_full_flow, bool $automatic = false, string $kind = 'manifest', bool $inferred_repo = false ): void {
 		$header = '/* Plugin Name: Example Plugin' . "\n" . 'Version: 1.2.3' . "\n" . 'Update URI: ' . $update_uri . "\n" . '*/';
 		$stubs  = 'final class WP_Error {}'
 			. 'function is_wp_error(mixed $v): bool { return $v instanceof WP_Error; }'
@@ -191,8 +193,8 @@ final class ReadmeExamplesTest extends TestCase {
 		$tail   = '$before = readmeSnapshot($registrar); runAfterSetupTheme();';
 		if ( $run_full_flow ) {
 			$release_source_expr = 'object' === $kind
-				? '$registrar->with_source($source)->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "pkg-example-plugin")'
-				: '$registrar->json_manifest(manifest_url: "https://releases.example.com/acme/example-plugin/releases.json", allowed_download_origins: ["https://cdn.example.com"])->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "pkg-example-plugin")';
+				? '$registrar->with_source($source)->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "example-plugin")'
+				: '$registrar->json_manifest(manifest_url: "https://releases.example.com/acme/example-plugin/releases.json", allowed_download_origins: ["https://cdn.example.com"])->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "example-plugin")';
 			$tail               .= '$zip_path = sys_get_temp_dir() . "/custom-release.zip";'
 				. '$zip = new ZipArchive(); $zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE);'
 				. '$zip->addFromString("example-plugin/example-plugin.php", "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 2.0.0\nUpdate URI: https://releases.example.com/acme/example-plugin\nRequires at least: 6.5\nRequires PHP: 8.2\n*/");'
@@ -215,18 +217,19 @@ final class ReadmeExamplesTest extends TestCase {
 				. '$discarded = $acquired["ok"] ? $acquired["value"]["artifact"]->discard() : false;'
 				. '$manifest_auth = array_values(array_unique(array_map(static fn(array $r): ?string => $r["headers"]["Authorization"] ?? null, array_filter($GLOBALS["oh_requests"] ?? [], static fn(array $r): bool => str_contains($r["url"], "releases.json")))));'
 				. '$cdn_auth = array_values(array_unique(array_map(static fn(array $r): ?string => $r["headers"]["Authorization"] ?? null, array_filter($GLOBALS["oh_requests"] ?? [], static fn(array $r): bool => str_contains($r["url"], "cdn.example.com")))));'
-				. 'echo json_encode(["before" => $before, "registered" => $release_updater->register(), "status" => $release_updater->status(), "diagnostics" => $release_updater->diagnostics(),'
+				. '$broker = $GLOBALS["ran_wp_release_updater_v1_broker_p16"];'
+				. 'echo json_encode(["before" => $before, "registered" => isset($release_updater) ? $release_updater->register() : true, "status" => isset($release_updater) ? $release_updater->status() : $broker->target_status(1), "diagnostics" => isset($release_updater) ? $release_updater->diagnostics() : $broker->target_diagnostics(1),'
 				. '  "offer_version" => $update_offer["version"] ?? null, "offer_automatic" => $update_offer["autoupdate"] ?? null, "listed_ok" => $listed["ok"], "inspected_ok" => $inspected["ok"], "acquired_ok" => $acquired["ok"], "discarded" => $discarded,'
 				. '  "manifest_auth" => $manifest_auth, "cdn_auth" => $cdn_auth,'
 				. '  "redirections" => array_values(array_unique(array_column($GLOBALS["oh_requests"] ?? [], "redirection")))]);';
 		} else {
-			$tail .= 'echo json_encode(["before" => $before, "registered" => $release_updater->register(), "status" => $release_updater->status(), "diagnostics" => $release_updater->diagnostics()]);';
+			$tail .= '$broker = $GLOBALS["ran_wp_release_updater_v1_broker_p16"]; echo json_encode(["before" => $before, "registered" => isset($release_updater) ? $release_updater->register() : true, "status" => isset($release_updater) ? $release_updater->status() : $broker->target_status(1), "diagnostics" => isset($release_updater) ? $release_updater->diagnostics() : $broker->target_diagnostics(1)]);';
 		}
 		$result = $this->execute_example( 'example-plugin.php', $header . "\n" . $stubs . "\n" . $example . "\n" . $tail, $this->root . '/plugins/example-plugin' );
 		self::assertTrue( $result['registered'] );
 		self::assertSame( 'target_active', $result['status']['code'] );
 		self::assertSame( 'active', $result['diagnostics']['state'] );
-		$this->assert_activation_ordering( $result, 'plugin', 'example-plugin.php', 'acme/example-plugin' );
+		$this->assert_activation_ordering( $result, 'plugin', 'example-plugin.php', $inferred_repo ? null : 'acme/example-plugin' );
 		if ( $run_full_flow ) {
 			self::assertSame( '2.0.0', $result['offer_version'] );
 			self::assertSame( $automatic, $result['offer_automatic'] );
@@ -415,7 +418,7 @@ final class ReadmeExamplesTest extends TestCase {
 		return $command;
 	}
 
-	private function assert_plugin( string $example, bool $is_private, bool $expects_descriptor_admission = false ): void {
+	private function assert_plugin( string $example, bool $is_private, bool $expects_descriptor_admission = false, bool $inferred_repo = false ): void {
 		if ( $is_private ) {
 			$needle            = "static fn (): ?string => getenv('EXAMPLE_PLUGIN_GITHUB_TOKEN') ?: null";
 			$replacement_count = 0;
@@ -429,8 +432,8 @@ final class ReadmeExamplesTest extends TestCase {
 			$example = '$registrar = require __DIR__ . \'/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php\';' . "\n\n" . $instrumented;
 		}
 		$body   = $this->plugin_header() . "\n" . $example . "\n"
-			. '$before=readmeSnapshot($registrar);$status=$release_updater->status();$diagnostics=$release_updater->diagnostics();$refresh=$release_updater->refresh();'
-			. 'runAfterSetupTheme();$submissions=(new ReflectionProperty($GLOBALS["ran_wp_release_updater_v1_broker_p16"],"submissions"))->getValue($GLOBALS["ran_wp_release_updater_v1_broker_p16"]);echo json_encode(["before"=>$before,"registered"=>$release_updater->register(),"status"=>$release_updater->status(),"diagnostics"=>$release_updater->diagnostics(),"refresh"=>$refresh,"credential_calls"=>$GLOBALS["readme_credential_calls"],"descriptor_admission"=>is_callable($submissions[1]["declaration"]["descriptor_admission"]??null)]);';
+			. '$broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"];$before=readmeSnapshot($registrar);$refresh=isset($release_updater)?$release_updater->refresh():$broker->refresh_target(1);'
+			. 'runAfterSetupTheme();$submissions=(new ReflectionProperty($broker,"submissions"))->getValue($broker);echo json_encode(["before"=>$before,"registered"=>isset($release_updater)?$release_updater->register():true,"status"=>isset($release_updater)?$release_updater->status():$broker->target_status(1),"diagnostics"=>isset($release_updater)?$release_updater->diagnostics():$broker->target_diagnostics(1),"refresh"=>$refresh,"credential_calls"=>$GLOBALS["readme_credential_calls"],"descriptor_admission"=>is_callable($submissions[1]["declaration"]["descriptor_admission"]??null)]);';
 		$result = $this->execute_example( 'example-plugin.php', $body, $this->root . '/plugins/example-plugin' );
 		self::assertTrue( $result['registered'] );
 		self::assertSame( 'target_active', $result['status']['code'] );
@@ -438,27 +441,40 @@ final class ReadmeExamplesTest extends TestCase {
 		self::assertIsBool( $result['refresh'] );
 		self::assertSame( 0, $result['credential_calls'] );
 		self::assertSame( $expects_descriptor_admission, $result['descriptor_admission'] );
-		$this->assert_activation_ordering( $result, 'plugin', 'example-plugin.php', 'acme/example-plugin' );
+		$this->assert_activation_ordering( $result, 'plugin', 'example-plugin.php', $inferred_repo ? null : 'acme/example-plugin' );
 	}
 
-	private function assert_theme( string $example ): void {
+	private function assert_theme( string $example, bool $inferred_repo = false ): void {
 		$body   = $example . "\n"
 			. '$before=readmeSnapshot($registrar);runAfterSetupTheme();echo json_encode(["before"=>$before,"registered"=>$release_updater->register(),"status"=>$release_updater->status(),"diagnostics"=>$release_updater->diagnostics()]);';
 		$result = $this->execute_example( 'active-theme.php', $body, $this->root . '/themes/example-theme' );
 		self::assertTrue( $result['registered'] );
 		self::assertSame( 'target_active', $result['status']['code'] );
 		self::assertSame( 'active', $result['diagnostics']['state'] );
-		$this->assert_activation_ordering( $result, 'theme', 'example-theme/style.css', 'acme/example-theme' );
+		$this->assert_activation_ordering( $result, 'theme', 'example-theme/style.css', $inferred_repo ? null : 'acme/example-theme' );
 	}
 
-	private function assert_status_methods( string $registration, string $example ): void {
+	private function assert_status_methods( string $registration, string $example, bool $inferred_repo = false ): void {
 		$body   = $this->plugin_header() . "\n" . $registration . "\n"
 			. '$before=readmeSnapshot($registrar);runAfterSetupTheme();' . "\n" . $example . "\n" . 'echo json_encode(["before"=>$before,"status"=>$release_updater->status(),"diagnostics"=>$release_updater->diagnostics(),"refresh"=>$release_updater->refresh()]);';
 		$result = $this->execute_example( 'example-plugin.php', $body, $this->root . '/plugins/example-plugin' );
 		self::assertSame( 'target_active', $result['status']['code'] );
 		self::assertSame( 'active', $result['diagnostics']['state'] );
 		self::assertIsBool( $result['refresh'] );
-		$this->assert_activation_ordering( $result, 'plugin', 'example-plugin.php', 'acme/example-plugin' );
+		$this->assert_activation_ordering( $result, 'plugin', 'example-plugin.php', $inferred_repo ? null : 'acme/example-plugin' );
+	}
+
+	private function assert_details_filter_example( string $example ): void {
+		$tail   = 'function plugins_url(string $p = ""): string { return "https://site.example/wp-content/plugins/" . ltrim($p, "/"); }'
+			. 'function apply_filters(string $tag, mixed $val, mixed ...$args): mixed { foreach ($GLOBALS["readme_hooks"] as $h) { if ($h["hook"] === $tag) { $val = ($h["callback"])($val, ...$args); } } return $val; }'
+			. '$d = (object) ["sections" => []];'
+			. '$own = apply_filters("ran_wp_release_updater_package_details_v1", clone $d, ["package_file" => "acme/acme.php"]);'
+			. '$other = apply_filters("ran_wp_release_updater_package_details_v1", clone $d, ["package_file" => "other/other.php"]);'
+			. 'echo json_encode(["own_faq" => isset($own->sections["faq"]), "own_icon" => $own->icons["1x"] ?? null, "other_faq" => isset($other->sections["faq"])]);';
+		$result = $this->execute_example( 'details-filter.php', $example . "\n" . $tail, $this->root . '/plugins/example-plugin' );
+		self::assertTrue( $result['own_faq'] );
+		self::assertSame( 'https://site.example/wp-content/plugins/acme/icon-128.png', $result['own_icon'] );
+		self::assertFalse( $result['other_faq'] );
 	}
 
 
@@ -472,7 +488,7 @@ final class ReadmeExamplesTest extends TestCase {
 	}
 
 	/** @param array<string,mixed> $result */
-	private function assert_activation_ordering( array $result, string $type, string $file, string $repository ): void {
+	private function assert_activation_ordering( array $result, string $type, string $file, ?string $repository ): void {
 		self::assertSame( 'collecting', $result['before']['broker']['state'] );
 		self::assertSame( 1, $result['before']['broker']['submission_count'] );
 		self::assertSame(

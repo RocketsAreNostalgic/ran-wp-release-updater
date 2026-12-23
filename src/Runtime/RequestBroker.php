@@ -151,6 +151,14 @@ final class RequestBroker {
 		}
 		$code = RequestProtocolValidator::declaration_code( $declaration );
 		if ( null !== $code ) {
+			if ( null !== $this->selected_runtime_state && in_array( 'record_rejected_target', get_class_methods( $this->selected_runtime_state ), true ) ) {
+				$raw_file = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
+				$this->selected_runtime_state->record_rejected_target(
+					in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null,
+					null !== $raw_file ? RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
+					$code
+				);
+			}
 			return array(
 				'accepted'      => false,
 				'submission_id' => 0,
@@ -350,7 +358,10 @@ final class RequestBroker {
 		}
 		$this->selected_root     = $selected['source_root'];
 		$this->selected_copy_ver = RequestProtocolValidator::screen_copy_version( $selected['package_version'] );
-		$entrypoint              = $selected['runtime_file'];
+		if ( null !== $this->selected_runtime_state && null !== $this->selected_copy_ver && in_array( 'set_runtime_version', get_class_methods( $this->selected_runtime_state ), true ) ) {
+			$this->selected_runtime_state->set_runtime_version( $this->selected_copy_ver );
+		}
+		$entrypoint = $selected['runtime_file'];
 		if ( is_link( $entrypoint ) || ! is_file( $entrypoint ) ) {
 			return $this->disable( 'runtime_load_failed', 'runtime_load', is_link( $entrypoint ) ? 'symlink_in_runtime' : 'candidate_unreadable' );
 		}

@@ -330,6 +330,47 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		self::assertSame( '3.0.0', $upgraded['version'] );
 	}
 
+	public function test_etag_saved_under_older_runtime_version_is_evicted_and_refetches_unconditionally(): void {
+		$descriptor = $this->make_descriptor( '2.0.0', 'v2.0.0', 'rel-2' );
+		$adapter    = $this->make_adapter( $descriptor );
+		$updater    = $this->make_updater( $adapter, '1.0.0' );
+		$this->wire_transient_filters( $updater );
+
+		$etag                  = '"etag-runtime-v2"';
+		$candidates            = array( $this->candidate_from( $descriptor ) );
+		$adapter->list_handler = fn ( array $cond ): array => ( $cond['etag'] ?? null ) === $etag
+			? $this->list_response( array(), true, $etag )
+			: $this->list_response( $candidates, false, $etag );
+
+		// 1. Initial check stores ETag stamped with the current runtime version.
+		$first = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $first );
+		self::assertSame( '2.0.0', $first['version'] );
+		$cond_prop = NativeOfferProjection::CONDITIONAL_PROPERTY;
+		$stored    = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{$cond_prop}[ self::IDENTITY ] ?? null;
+		self::assertIsArray( $stored );
+		self::assertIsString( $stored['runtime_version'] ?? null );
+		$current_ver = $stored['runtime_version'];
+
+		// 2. Matching runtime version continues reusing 304 Not Modified.
+		$adapter->list_conditionals = array();
+		$second                     = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $second );
+		self::assertSame( array( array( 'etag' => $etag ) ), $adapter->list_conditionals );
+
+		// 3. Simulate an ETag persisted by an older elected runtime copy: must evict and fetch unconditionally.
+		$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{$cond_prop}[ self::IDENTITY ]['runtime_version'] = '0.9.0-beta.1';
+		$adapter->list_conditionals = array();
+		$third                      = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $third );
+		self::assertSame( '2.0.0', $third['version'] );
+		self::assertSame( array( array() ), $adapter->list_conditionals );
+		self::assertSame(
+			$current_ver,
+			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{$cond_prop}[ self::IDENTITY ]['runtime_version'] ?? null
+		);
+	}
+
 	private function wire_pre_set_filter( NativePackageUpdater $updater ): void {
 		$this->wire_transient_filters( $updater );
 	}
