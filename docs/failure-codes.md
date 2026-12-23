@@ -19,7 +19,7 @@ Found in `$handle->status()['code']`, `$handle->diagnostics()`, and `$registrar-
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `target_unregistered` | `register()` hasn't been called yet. | Call `$release_updater->register()`. |
-| `target_queued` | Accepted; waiting for `after_setup_theme`. | No action needed; recheck after `after_setup_theme`. |
+| `target_queued` | Queued; settings are checked at `after_setup_theme`. | No action needed; recheck after `after_setup_theme`. |
 | `target_active` | Target is live and hooks are registered. | Normal active state. |
 | `target_duplicate` | Same target registered again with identical settings. | Reuse the existing handle or remove the duplicate call. |
 | `declaration_deferred_operation_started` | Registered after an update operation already began for this package type. | Register earlier (before `plugins_loaded`). |

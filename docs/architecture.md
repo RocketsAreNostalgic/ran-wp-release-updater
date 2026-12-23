@@ -108,7 +108,7 @@ Because different plugins on one site can bundle different `1.x` versions of thi
 
 | Boundary | What stays backwards-compatible across `1.x` |
 | --- | --- |
-| Bootstrap and manifest | `bootstrap.php`, `runtime-copy.json` (`package_version`, `php_floor`, `runtime_file`, `runtime_protocol: 16`, `wordpress_floor`), and optional `json-manifest.php`. When `json-manifest.php` is present in a copy, it must be a regular file and not a symlink; calling `json_manifest()` refuses the declaration if the plugin's own copy has no `json-manifest.php` (or if it is symlinked), and target activation also fails if the chosen copy has no valid `json-manifest.php`. |
+| Bootstrap and manifest | `bootstrap.php`, `runtime-copy.json` (`package_version`, `php_floor`, `runtime_file`, `runtime_protocol: 16`, `wordpress_floor`), and optional `json-manifest.php`. When `json-manifest.php` is present in a copy, it must be a regular file and not a symlink. A target that uses `json_manifest()` is rejected at activation if the chosen copy has no valid `json-manifest.php`. |
 | Request broker | `RequestBroker`'s public methods (`global_key`, `protocol_version`, `register_candidate`, `activate`, `register_target`, `release_source`, `has_registered_target`, `target_status`, `target_diagnostics`, `refresh_target`, `diagnostics`) and the protocol-scoped broker global `$GLOBALS['ran_wp_release_updater_v1_broker_p16']`. |
 | Selected-copy handoff | `runtime.php` receives the broker's selected state and failure observer and returns a handoff object with `boot`, `register_target`, and `release_source`. |
 | Registrar and handles | `releases()` keeps its required target arguments first (`package_type`, `repository`, `repository_id`), while `plugin()` and `theme()` keep `plugin_file` / `stylesheet_file` first with optional `?string $repository = null` and `?string $repository_id = null` and optional `?string $provider = null` after them. The registrar keeps `with_source()`, `json_manifest()`, `with_release_source()`, `with_allow_mutable_automatic_updates()`, `with_operation_guard()`, `with_native_mutation_callbacks()`, `with_descriptor_admission()`, `has_registered_target()`, and `diagnostics()`, plus the `TargetHandle` (`register()`, `status()`, `diagnostics()`, `refresh()`) and `ReleaseSourceHandle` (`list()`, `inspect()`, `acquire()`) methods. |
@@ -184,7 +184,7 @@ A compromised host can offer updates only for the packages that use it. Each reg
 ### What isn't checked
 
 - **The version is a claim.** `package_version` comes from each copy's own `runtime-copy.json`. It isn't compared with the PHP files on each request, so an altered copy that claims the highest version is used.
-- **The chosen copy handles every plugin's tokens.** It runs the `credentials`, `authorize`, and `json_manifest()` callbacks and loaders of each plugin that shares it, and sends those tokens to the release hosts.
+- **The chosen copy handles every plugin's tokens.** It runs each plugin's `credentials` and `authorize` callbacks, reads its JSON manifest, and sends its tokens to the release hosts.
 - **Active plugins are trusted.** A plugin that's already running can change files, the database, or this choice. No PHP library can prevent that.
 
 ### Prefixed copies

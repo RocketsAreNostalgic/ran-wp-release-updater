@@ -109,7 +109,7 @@ For any host, [Integrating the release updater](https://github.com/RocketsAreNos
 
 ## When to choose this library vs. Plugin Update Checker
 
-- **Choose `rocketsarenostalgic/wp-release-updater`** when you want strict fail-closed package and identity checks (pinned repository IDs, ZIP safety checks, and SHA-256 checks when the host supplies a digest, safe coexistence across plugins bundling different versions, and host-manager controls).
+- **Choose `rocketsarenostalgic/wp-release-updater`** when you want strict fail-closed package and identity checks (pinned repository IDs, ZIP safety and header checks, SHA-256 checks when the host supplies a digest, safe coexistence across plugins bundling different versions, and host-manager controls).
 - **Choose `YahnisElsts/plugin-update-checker`** when you want ready-made GitHub, GitLab, and Bitbucket support, or its simpler JSON file and `readme.txt` parsing, and don't need these checks.
 
 ## Before you rely on it
