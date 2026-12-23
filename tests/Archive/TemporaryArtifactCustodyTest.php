@@ -87,20 +87,19 @@ final class TemporaryArtifactCustodyTest extends TestCase {
 	}
 
 	public function test_liveness_is_checked_before_and_after_successful_reader(): void {
-		$live     = true;
+		$state    = new class() {
+			public bool $live = true;
+		};
 		$artifact = $this->artifact(
 			'original',
-			function () use ( &$live ): ?string {
-				/** @var bool $live Mutated by the reader callback after this closure is created. */
-				return $live ? null : 'runtime_revoked';
-			}
+			static fn(): ?string => $state->live ? null : 'runtime_revoked'
 		);
 
 		$this->expectException( \RuntimeException::class );
 		$this->expectExceptionCode( 1002 );
 		$artifact->inspect(
-			function () use ( &$live ): string {
-				$live = false;
+			static function () use ( $state ): string {
+				$state->live = false;
 				return 'must not escape';
 			}
 		);
@@ -213,13 +212,15 @@ final class TemporaryArtifactCustodyTest extends TestCase {
 		$class    = TemporaryArtifact::class;
 		$payload  = sprintf( 'O:%d:"%s":0:{}', strlen( $class ), $class );
 
+		$denied = false;
 		try {
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Deliberately deserialize a locally constructed payload with an exact class allowlist to prove rejection preserves the original artifact.
 			unserialize( $payload, array( 'allowed_classes' => array( $class ) ) );
-			self::fail( 'Unserialization must be denied.' );
-		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The expected artifact denial is followed by assertions that the original remains usable.
-		} catch ( \LogicException ) {
+		} catch ( \Throwable $error ) {
+			self::assertInstanceOf( \LogicException::class, $error );
+			$denied = true;
 		}
+		self::assertTrue( $denied, 'Unserialization must be denied.' );
 
 		self::assertSame( 'ok', $artifact->inspect( static fn(): string => 'ok' ) );
 		self::assertTrue( $artifact->discard() );

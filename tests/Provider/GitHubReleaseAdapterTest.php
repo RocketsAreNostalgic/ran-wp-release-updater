@@ -718,16 +718,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_public_service_stops_after_liveness_changes_during_http_callback(): void {
-			$revoked                                = false;
+			$state                                  = new class() {
+				public bool $revoked = false;
+			};
 			$service                                = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
-				static function () use ( &$revoked ): ?string {
-					/** @var bool $revoked Mutated by the HTTP callback after this closure is created. */
-					return $revoked ? 'runtime_unavailable' : null; }
+				static fn(): ?string => $state->revoked ? 'runtime_unavailable' : null
 			);
-			$GLOBALS['ran_github_request_callback'] = static function () use ( &$revoked ): void {
-				$revoked = true;
+			$GLOBALS['ran_github_request_callback'] = static function () use ( $state ): void {
+				$state->revoked = true;
 			};
 			$GLOBALS['ran_github_responses']        = array( $this->response( 200, array() ) );
 			try {
@@ -740,17 +740,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_native_adapter_stops_after_runtime_revocation_even_when_host_guard_allows(): void {
-			$revoked                                = false;
+			$state                                  = new class() {
+				public bool $revoked = false;
+			};
 			$service                                = GitHubReleaseSource::create_adapter(
 				$this->binding(),
 				null,
 				static fn(): bool => true,
-				static function () use ( &$revoked ): ?string {
-					/** @var bool $revoked Mutated by the HTTP callback after this closure is created. */
-					return $revoked ? 'runtime_unavailable' : null; }
+				static fn(): ?string => $state->revoked ? 'runtime_unavailable' : null
 			);
-			$GLOBALS['ran_github_request_callback'] = static function () use ( &$revoked ): void {
-				$revoked = true;
+			$GLOBALS['ran_github_request_callback'] = static function () use ( $state ): void {
+				$state->revoked = true;
 			};
 			$GLOBALS['ran_github_responses']        = array( $this->response( 200, array() ) );
 			try {

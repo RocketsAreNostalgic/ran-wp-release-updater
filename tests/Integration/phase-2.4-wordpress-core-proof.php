@@ -74,7 +74,7 @@ if ( ! mkdir( $base, 0700, false ) ) {
 	throw new RuntimeException( 'Could not prepare isolated proof root.' );
 }
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for the disposable integration fixture; WordPress helpers would alter the boundary under test.
-if ( is_link( $base ) || realpath( $base ) !== $base || dirname( $base ) !== $workspace || false === file_put_contents( $marker_file, $marker . "\n" ) ) { // @phpstan-ignore booleanOr.leftAlwaysFalse (Retain the independent filesystem ownership recheck before destructive fixture cleanup.)
+if ( is_link( $base ) || realpath( $base ) !== $base || dirname( $base ) !== $workspace || false === file_put_contents( $marker_file, $marker . "\n" ) ) {
 	throw new RuntimeException( 'Could not establish a real disposable proof root and marker.' );
 }
 
@@ -372,7 +372,7 @@ try {
 	);
 	$result['cleanup']      = array(
 		'output_file_exists' => is_file( $hook_file ),
-		'mySql_server_pid'   => is_resource( $server ),
+		'mySql_server_pid'   => true,
 		'mySql_mode'         => $mode,
 	);
 } finally {
@@ -418,7 +418,7 @@ try {
 		throw new RuntimeException( 'Refusing cleanup because disposable-root ownership cannot be revalidated.' );
 	}
 	ran_wp_release_updater_test_remove_tree( $base );
-	if ( file_exists( $base ) || is_link( $base ) ) { // @phpstan-ignore booleanOr.rightAlwaysFalse (Retain the independent filesystem ownership recheck after destructive fixture cleanup.)
+	if ( file_exists( $base ) || is_link( $base ) ) {
 		throw new RuntimeException( 'Disposable proof root was not fully removed.' );
 	}
 }

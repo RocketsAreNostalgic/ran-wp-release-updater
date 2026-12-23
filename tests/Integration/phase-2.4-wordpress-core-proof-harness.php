@@ -24,7 +24,11 @@ if ( ! class_exists( 'WP_Automatic_Updater' ) ) {
 }
 
 final class RAN_WP_RELEASE_UPDATER_Test_Phase24AutomaticUpdater extends WP_Automatic_Updater {
-	public function update_one( string $type, object $item ): mixed {
+	/**
+	 * @param 'plugin'|'theme' $type
+	 * @param (object{slug:string,plugin:string,new_version:string,package:string,autoupdate?:bool}&\stdClass)|(object{theme:string,slug:string,new_version:string,package:string,autoupdate?:bool}&\stdClass) $item
+	 */
+	public function update_one( string $type, \stdClass $item ): mixed {
 		return $this->update( $type, $item );
 	}
 }
@@ -400,7 +404,7 @@ function ran_wp_release_updater_test_run_core_upgrade_failure_scenario( array $t
  * @return array<string,mixed>
  */
 function ran_wp_release_updater_test_execute_core_upgrade( array $target ): array {
-	$type                          = $target['type'];
+	$type                          = 'plugin' === $target['type'] ? 'plugin' : 'theme';
 	$identity                      = $target['identity'];
 	$item                          = ran_wp_release_updater_test_prime_core_offer( $target );
 	$cron_context                  = wp_doing_cron();
@@ -432,10 +436,13 @@ function ran_wp_release_updater_test_execute_core_upgrade( array $target ): arra
 	);
 }
 
-/** @param array<string,mixed> $target */
-function ran_wp_release_updater_test_prime_core_offer( array $target ): object {
-	$identity             = $target['identity'];
-	$offer                = $target['offer'];
+/**
+ * @param array<string,mixed> $target
+ * @return (object{slug:string,plugin:string,new_version:string,package:string,autoupdate?:bool}&\stdClass)|(object{theme:string,slug:string,new_version:string,package:string,autoupdate?:bool}&\stdClass)
+ */
+function ran_wp_release_updater_test_prime_core_offer( array $target ): \stdClass {
+	$identity             = is_string( $target['identity'] ?? null ) ? $target['identity'] : '';
+	$offer                = is_array( $target['offer'] ?? null ) ? $target['offer'] : array();
 	$offer['new_version'] = $offer['version'];
 	$transient            = (object) array(
 		'last_checked' => time(),
@@ -446,19 +453,23 @@ function ran_wp_release_updater_test_prime_core_offer( array $target ): object {
 		foreach ( get_plugins() as $file => $plugin ) {
 			$transient->checked[ $file ] = $plugin['Version'];
 		}
-		$offer['plugin']                  = $identity;
-		$transient->response[ $identity ] = (object) $offer;
+		$offer['plugin'] = $identity;
+		/** @var object{slug:string,plugin:string,new_version:string,package:string,autoupdate?:bool}&\stdClass $item */
+		$item                             = (object) $offer;
+		$transient->response[ $identity ] = $item;
 		set_site_transient( 'update_plugins', $transient, 60 );
-		return $transient->response[ $identity ];
+		return $item;
 	}
-	foreach ( wp_get_themes() as $slug => $theme ) {
-		$transient->checked[ $slug ] = $theme->get( 'Version' );
+	foreach ( wp_get_themes() as $theme_slug => $theme ) {
+		$transient->checked[ $theme_slug ] = $theme->get( 'Version' );
 	}
 	$offer['theme']                   = $identity;
 	$offer['slug']                    = $identity;
 	$transient->response[ $identity ] = $offer;
 	set_site_transient( 'update_themes', $transient, 60 );
-	return (object) $offer;
+	/** @var object{theme:string,slug:string,new_version:string,package:string,autoupdate?:bool}&\stdClass $item */
+	$item = (object) $offer;
+	return $item;
 }
 
 /**

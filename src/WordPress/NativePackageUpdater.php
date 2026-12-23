@@ -900,7 +900,7 @@ final class NativePackageUpdater {
 					$this->theme_error_original = $result;
 					$this->theme_error_outgoing = $outgoing;
 					add_action( 'upgrader_process_complete', array( $this, 'restore_theme_error_result' ), PHP_INT_MIN, 2 );
-					$upgrader->result = array();
+					$upgrader->result = null;
 					return $outgoing;
 				}
 				$this->clear_pending();
@@ -930,7 +930,7 @@ final class NativePackageUpdater {
 			$this->theme_error_original instanceof \WP_Error
 			&& $this->theme_error_outgoing instanceof \WP_Error
 			&& $this->matches_theme_skin( $upgrader )
-			&& array() === $upgrader->result
+			&& null === $upgrader->result
 			&& $upgrader->skin->result === $this->theme_error_outgoing
 		) {
 			$upgrader->result = $this->theme_error_original;
