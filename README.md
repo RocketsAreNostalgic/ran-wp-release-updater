@@ -16,7 +16,7 @@ It's in beta. Use a tagged version, and test a full update of your own plugin or
 - **Shows updates in the usual places:** **Plugins**, **Themes**, and **Dashboard → Updates**, with a **Check for updates** row link, a Site Health status check, and a `wp ran-release-updater status` WP-CLI command.
 - **Populates View details for plugins automatically:** When a plugin update is available, **View version … details** in the update notice shows your formatted release notes (safe Markdown subset with no remote images) and a link to the release page with zero extra setup, plus a `ran_wp_release_updater_package_details_v1` filter when you want custom tabs or icons.
 - **Checks each release before and after install:** right repository, safe ZIP, matching version and headers, and a verified installed package.
-- **Coexists across plugins.** When several plugins bundle different versions, the newest copy that suits the site's PHP and WordPress handles them all. See [Security when plugins share a copy](docs/architecture.md#security-when-plugins-share-a-copy).
+- **Coexists across plugins.** When several plugins bundle different versions, the newest copy that suits the site's PHP and WordPress handles them all. See [Security when plugins share a copy](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/architecture.md#security-when-plugins-share-a-copy).
 - **Supports private repositories** and reading releases without installing them.
 
 ## Requirements and install
@@ -103,18 +103,18 @@ $registrar
 
 Pass `allowed_download_origins: array( 'https://cdn.example.com' )` to `json_manifest()` if your ZIPs are served from a separate CDN host.
 
-[Using another release host](docs/other-hosts.md) shows what goes in `releases.json`, how to keep it private, and how to connect a host with its own API, such as GitLab, Bitbucket, Gitea, or a private registry.
+[Using another release host](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/other-hosts.md) shows what goes in `releases.json`, how to keep it private, and how to connect a host with its own API, such as GitLab, Bitbucket, Gitea, or a private registry.
 
-For any host, [Integrating the release updater](docs/integration.md) covers the release ZIP, the settings, **View details** formatting, and what to check when no update appears. If your plugin manages updates for other plugins or themes, start at [Controlling updates from a manager plugin](docs/controlling-updates.md).
+For any host, [Integrating the release updater](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/integration.md) covers the release ZIP, the settings, **View details** formatting, and what to check when no update appears. If your plugin manages updates for other plugins or themes, start at [Controlling updates from a manager plugin](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/controlling-updates.md).
 
 ## When to choose this library vs. Plugin Update Checker
 
-- **Choose `rocketsarenostalgic/wp-release-updater`** when you want strict fail-closed package and identity checks (pinned `repository_id`, SHA-256 and ZIP safety verification, header continuity, safe coexistence across plugins bundling different versions, and host-manager controls).
+- **Choose `rocketsarenostalgic/wp-release-updater`** when you want strict fail-closed package and identity checks (pinned `repository_id` on GitHub and custom API hosts, host-published SHA-256 verification on GitHub and when provided in JSON manifests, ZIP safety and header continuity checks, safe coexistence across plugins bundling different versions, and host-manager controls). For JSON manifests without `sha256`, manual installs rely on HTTPS transport plus ZIP and header checks, and `package_id` acts as a package mix-up guard.
 - **Choose `YahnisElsts/plugin-update-checker`** when you want ready-made GitHub, GitLab, and Bitbucket support, or its simpler JSON file and `readme.txt` parsing, and don't need these checks.
 
 ## Before you rely on it
 
-- **Automatic updates work with any host, but you may need to opt in.** With `update_policy: 'automatic'`, only immutable releases install by themselves, because files in other releases can be replaced later. On GitHub, turn on immutable releases for the repository. If your host doesn't have them, call [`with_allow_mutable_automatic_updates(true)`](docs/other-hosts.md#automatic-updates).
+- **Automatic updates work with any host, but you may need to opt in.** With `update_policy: 'automatic'`, only immutable releases install by themselves, because files in other releases can be replaced later. On GitHub, turn on immutable releases for the repository. If your host doesn't have them, call [`with_allow_mutable_automatic_updates(true)`](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/other-hosts.md#automatic-updates).
 - **Custom hosts have transport and sign-in limits.** Your host and download links must use HTTPS on the standard port with a real domain name. The package and each release need IDs that don't change. Download sign-in supports only `Authorization` (`Bearer`, `Basic`, or `token`) and `Private-Token` headers.
 - **GitHub's Source code downloads don't work.** The updater accepts only a ZIP you attached yourself.
 - **FTP and SSH sites get no updates.** The updater stays passive and never asks for credentials.
@@ -126,16 +126,16 @@ For any host, [Integrating the release updater](docs/integration.md) covers the 
 
 | If you want to | Start here |
 | --- | --- |
-| Add updates to your plugin or theme | [Integrating the release updater](docs/integration.md) |
-| Publish releases from a host other than GitHub | [Using another release host](docs/other-hosts.md) |
-| List, inspect, or download releases without installing them | [Release-source API](docs/release-sources.md) |
-| Control updates or listen to hooks from a manager plugin | [Controlling updates from a manager plugin](docs/controlling-updates.md) |
-| Look up a status, diagnostic, or error code | [Failure codes](docs/failure-codes.md) |
-| See how the parts fit together | [Architecture and package relationships](docs/architecture.md) |
-| Run the tests | [Testing](docs/testing.md) and [Testing on a WordPress site](docs/testing-on-wordpress.md) |
+| Add updates to your plugin or theme | [Integrating the release updater](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/integration.md) |
+| Publish releases from a host other than GitHub | [Using another release host](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/other-hosts.md) |
+| List, inspect, or download releases without installing them | [Release-source API](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/release-sources.md) |
+| Control updates or listen to hooks from a manager plugin | [Controlling updates from a manager plugin](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/controlling-updates.md) |
+| Look up a status, diagnostic, or error code | [Failure codes](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/failure-codes.md) |
+| See how the parts fit together | [Architecture and package relationships](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/architecture.md) |
+| Run the tests | [Testing](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/testing.md) and [Testing on a WordPress site](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/testing-on-wordpress.md) |
 | Install releases with Booster | [RAN Booster](https://github.com/RocketsAreNostalgic/ran-booster) |
 | Ask a question | [Support](https://github.com/RocketsAreNostalgic/.github/blob/main/SUPPORT.md) |
-| Report a bug, suggest a change, or work on the code | [Contributing](CONTRIBUTING.md) |
+| Report a bug, suggest a change, or work on the code | [Contributing](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/CONTRIBUTING.md) |
 | Report a security problem | [Security](SECURITY.md), in private |
 
 Licensed under [GPL-2.0-or-later](LICENSE), with no warranty. It's up to you to test each release ZIP before you publish it.

@@ -137,6 +137,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | `descriptor_admission_rejected` | `with_descriptor_admission()` refused the release. | Check your admission policy. |
 | `unverified_pre_download` | Pre-download check failed (`reason`: `filesystem_unsupported`, `download_token_invalid`, `descriptor_admission_rejected`, `download_version_not_admitted`, `candidate_not_eligible`, `exact_token_unexpected`, `runtime_liveness_lost`). | Refresh updates and retry from a fresh offer. |
 | `unverified_pre_download_result` | Another `upgrader_pre_download` filter returned an unexpected value. | Check conflicting plugins hooking `upgrader_pre_download`. |
+| `unverified_pre_unzip_result` | Another `pre_unzip_file` filter returned an unexpected non-null value for an owned archive. | Check conflicting plugins hooking `pre_unzip_file`. |
 | `acquisition_failed` | Couldn't inspect, download, or copy the ZIP (`reason` may be a transport/HTTP fault or `temp_unwritable`). | Check host connectivity, credentials, and temp directory permissions. |
 | `release_changed` | Release metadata or asset changed after it was offered. | Refresh updates to inspect the updated release. |
 | `download_digest_mismatch` | Downloaded bytes didn't match the expected SHA-256 digest. | Retry; if persistent, check the published asset. |
@@ -155,7 +156,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `archive_unreadable` | ZIP couldn't be opened or streamed (`reason`: `zip_not_archive`, `zip_inconsistent`, `zip_crc_error`, `zip_file_missing`, `zip_open_error`, `zip_read_error`, `zip_seek_error`, `zip_memory_error`, `zip_exists_error`, or `archive_open_failed`). | Rebuild and re-upload a valid ZIP. |
+| `archive_unreadable` | ZIP couldn't be opened with `ZipArchive::CHECKCONS \| ZipArchive::RDONLY` or streamed (`reason`: `zip_not_archive`, `zip_inconsistent`, `zip_crc_error`, `zip_file_missing`, `zip_open_error`, `zip_read_error`, `zip_seek_error`, `zip_memory_error`, `zip_exists_error`, or `archive_open_failed`). | Rebuild and re-upload a valid ZIP. |
 | `archive_zip_extension_unavailable` | PHP `zip` extension (`ZipArchive`) isn't loaded. | Enable PHP `ext-zip`. |
 | `archive_encrypted` | ZIP contains encrypted entries. | Build an unencrypted ZIP. |
 | `archive_entry_limit` | ZIP exceeds 10,000 entries. | Trim unnecessary files from the release ZIP. |
@@ -187,7 +188,7 @@ Returned by `ran_wp_release_updater_offer_release_v1` and `ran_wp_release_update
 | `release_unavailable` | Release couldn't be resolved or bound. | Refresh the release list and verify the release still exists. |
 | `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` was missing or didn't match. | Re-inspect and have the operator confirm again. |
 | `wordpress_unavailable` | Required WordPress upgrader/skin classes aren't loaded. | Require `wp-admin/includes/file.php` and `class-wp-upgrader.php` first. |
-| `backup_restore_pending` | WordPress scheduled temporary backup restoration at shutdown (`status: 'pending'`). | Wait for shutdown; verify package state on the next request. |
+| `backup_restore_pending` | Synchronous temporary backup restoration failed or remained pending (`status: 'pending'`). | Verify package state on the next request before retrying. |
 | `cleanup_failed` | The updater couldn't remove its temporary ZIP. | Inspect `finalization['commit']` and clean temp storage. |
 | `host_completion_failed` | Your `complete()` mutation callback threw. | Inspect `finalization['commit']` and reconcile your host marker. |
 | `lease_release_failed` | Standalone `auto_updater.lock` couldn't be released. | Check database health and lock option state. |

@@ -172,6 +172,175 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		self::assertSame( array(), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
 	}
 
+	public function test_pre_unzip_file_refuses_foreign_pre_result_and_inconsistent_polyglot_zip(): void {
+		$updater = $this->make_updater( 'plugin' );
+		// Build a two-view polyglot ZIP and verify filter_pre_unzip_file refuses BOTH foreign non-null $pre and inconsistent ZIPs.
+		$local_name   = 'target-slug/CON.php';
+		$central_name = 'target-slug/target-slug.php';
+		$body         = "<?php\n/*\nPlugin Name: Target Fixture\nVersion: 2.0.0\nUpdate URI: https://github.com/example/target-slug\n*/\n";
+		$crc          = crc32( $body );
+		$size         = strlen( $body );
+		$local        = pack( 'VvvvvvVVVvv', 0x04034b50, 20, 0, 0, 0, 0, $crc, $size, $size, strlen( $local_name ), 0 ) . $local_name . $body;
+		$cd_offset    = strlen( $local );
+		$central      = pack( 'VvvvvvvVVVvvvvvVV', 0x02014b50, 20, 20, 0, 0, 0, 0, $crc, $size, $size, strlen( $central_name ), 0, 0, 0, 0, 0, 0 ) . $central_name;
+		$eocd         = pack( 'VvvvvVVv', 0x06054b50, 0, 0, 1, 1, strlen( $central ), $cd_offset, 0 );
+		$dir          = (string) realpath( sys_get_temp_dir() ) . '/ran-pre-unzip-polyglot-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp fixture directory.
+		mkdir( $dir, 0700, true );
+		$zip_path = $dir . '/package.zip';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write polyglot ZIP bytes for pre_unzip_file CHECKCONS test.
+		file_put_contents( $zip_path, $local . $central . $eocd );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match OwnedArchiveStore read-only mode.
+		chmod( $zip_path, 0400 );
+		clearstatcache( true, $zip_path );
+		try {
+			$pending       = ( new \ReflectionProperty( NativePackageUpdater::class, 'pending_install' ) )->getValue( $updater );
+			$archive_store = ( new \ReflectionProperty( NativePackageUpdater::class, 'archive_store' ) )->getValue( $updater );
+			$descriptor    = IdentityDescriptor::create(
+				array(
+					'artifact_filename'          => 'package.zip',
+					'artifact_identity'          => 'asset:1',
+					'artifact_sha256'            => hash_file( 'sha256', $zip_path ),
+					'artifact_size'              => (int) filesize( $zip_path ),
+					'assurance_facts'            => array(
+						'exact_artifact_identity'       => true,
+						'exact_commit_identity'         => true,
+						'exact_reacquisition_supported' => true,
+						'exact_release_identity'        => true,
+						'provenance_verified'           => false,
+						'publication_immutable'         => true,
+						'repository_identity_stable'    => true,
+						'trusted_digest_source'         => true,
+					),
+					'canonical_update_uri'       => 'https://github.com/example/target-slug',
+					'channel'                    => 'stable',
+					'commit_identity'            => str_repeat( 'a', 40 ),
+					'installed_package_identity' => 'target-slug/target-slug.php',
+					'prerelease'                 => false,
+					'provider_code'              => 'github',
+					'release_identity'           => 'rel:2',
+					'repository_identity'        => '101',
+					'repository_locator'         => 'example/target-slug',
+					'tag'                        => 'v2.0.0',
+					'target_type'                => 'plugin',
+					'version'                    => '2.0.0',
+				)
+			);
+			$identity      = $archive_store->stat_identity( $zip_path, $descriptor, (int) filesize( $zip_path ) );
+			self::assertIsArray( $identity );
+			$proof       = \RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage::ready(
+				array(
+					'archive_root'           => 'target-slug',
+					'author'                 => 'Fixture',
+					'description'            => 'Fixture',
+					'header_file'            => 'target-slug.php',
+					'metadata_name'          => 'Target Fixture',
+					'package_type'           => 'plugin',
+					'package_uri'            => 'https://github.com/example/target-slug',
+					'requires_php'           => '8.2',
+					'requires_wp'            => '6.5',
+					'descriptor_fingerprint' => $descriptor->fingerprint_value(),
+					'sha256'                 => (string) hash_file( 'sha256', $zip_path ),
+					'size'                   => (int) filesize( $zip_path ),
+					'update_uri'             => 'https://github.com/example/target-slug',
+				)
+			);
+			$db          = ( new \ReflectionProperty( NativePackageUpdater::class, 'updater_lock' ) )->getValue( $updater );
+			$valid_token = $db->acquire();
+			self::assertIsString( $valid_token );
+			( new \ReflectionProperty( NativePackageUpdater::class, 'descriptor' ) )->setValue( $updater, $descriptor );
+			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_token' ) )->setValue( $updater, $valid_token );
+			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_owned' ) )->setValue( $updater, true );
+			$pending->begin( $zip_path, $dir, $identity, $proof->to_array(), false );
+			if ( ! defined( 'FS_METHOD' ) ) {
+				define( 'FS_METHOD', 'direct' );
+			}
+
+			$foreign = $updater->filter_pre_unzip_file( true, $zip_path, '/tmp/dest', array(), 0.0 );
+			self::assertInstanceOf( \WP_Error::class, $foreign );
+			self::assertSame( 'ran_wp_release_updater_unverified_pre_unzip_result', $foreign->get_error_code() );
+
+			// Re-arm pending state (clear_pending removed the archive and dir on foreign refusal) to exercise the CHECKCONS rejection path.
+			if ( ! is_dir( $dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Recreate fixture directory cleared by foreign-$pre refusal.
+				mkdir( $dir, 0700, true );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Rewrite polyglot ZIP fixture for second filter_pre_unzip_file assertion.
+			file_put_contents( $zip_path, $local . $central . $eocd );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match OwnedArchiveStore read-only mode so CHECKCONS check is reached.
+			chmod( $zip_path, 0400 );
+			clearstatcache( true, $zip_path );
+			$identity2 = $archive_store->stat_identity( $zip_path, $descriptor, (int) filesize( $zip_path ) );
+			self::assertIsArray( $identity2 );
+			$valid_token2 = $db->acquire();
+			self::assertIsString( $valid_token2 );
+			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_token' ) )->setValue( $updater, $valid_token2 );
+			( new \ReflectionProperty( NativePackageUpdater::class, 'lock_owned' ) )->setValue( $updater, true );
+			$pending->begin( $zip_path, $dir, $identity2, $proof->to_array(), false );
+
+			$res = $updater->filter_pre_unzip_file( null, $zip_path, '/tmp/dest', array(), 0.0 );
+			self::assertInstanceOf( \WP_Error::class, $res );
+			self::assertSame( 'ran_wp_release_updater_archive_unreadable', $res->get_error_code() );
+		} finally {
+			if ( file_exists( $zip_path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore write bit before unlinking fixture ZIP.
+				chmod( $zip_path, 0600 );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture ZIP.
+				unlink( $zip_path );
+			}
+			if ( is_dir( $dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Cleanup fixture dir.
+				rmdir( $dir );
+			}
+		}
+	}
+
+	public function test_standalone_post_move_failure_retains_lock_until_shutdown_and_crash_guard_restores(): void {
+		$updater                          = $this->make_updater( 'plugin' );
+		$upgrader                         = new \Plugin_Upgrader();
+		list( $backup, $extra, $options ) = $this->scenario_context( 'plugin', false );
+
+		// Part 1: standalone post-move failure retains auto_updater.lock until finalize_pending_install() at shutdown.
+		$db_lock = ( new \ReflectionProperty( NativePackageUpdater::class, 'updater_lock' ) )->getValue( $updater );
+		$fake_db = ( new \ReflectionProperty( $db_lock, 'wpdb' ) )->getValue( $db_lock );
+		$token   = '1000.' . str_repeat( '2', 27 );
+		$fake_db->seed_option( 'auto_updater.lock', $token );
+		( new \ReflectionProperty( NativePackageUpdater::class, 'lock_token' ) )->setValue( $updater, $token );
+		( new \ReflectionProperty( NativePackageUpdater::class, 'lock_owned' ) )->setValue( $updater, true );
+		( new \ReflectionProperty( NativePackageUpdater::class, 'temp_backup_upgrader' ) )->setValue( $updater, $upgrader );
+		$pending = ( new \ReflectionProperty( NativePackageUpdater::class, 'pending_install' ) )->getValue( $updater );
+		( new \ReflectionProperty( $pending, 'active' ) )->setValue( $pending, true );
+		( new \ReflectionProperty( $pending, 'staging_verified' ) )->setValue( $pending, true );
+
+		$this->record_moved_backup( $upgrader, $backup );
+		$this->queue_failed_restore( $upgrader, $backup );
+
+		$err = $updater->capture_install_package_result( new \WP_Error( 'copy_failed', 'Copy failed after move.' ), $extra );
+		self::assertInstanceOf( \WP_Error::class, $err );
+		// Lock must STILL be held while Core's shutdown:10 restore_temp_backup is pending.
+		self::assertArrayHasKey( 'auto_updater.lock', $fake_db->rows() );
+
+		// Shutdown runs restore_temp_backup (10), delete_temp_backup (100), then finalize_pending_install (PHP_INT_MAX) which releases lock.
+		do_action( 'shutdown' );
+		self::assertSame( array( $backup ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
+		self::assertSame( array(), $fake_db->rows() );
+
+		// Part 2: mid-copy abort where Core moved temp_backups but never scheduled shutdown:10 restore_temp_backup.
+		$GLOBALS['ran_wp_release_updater_test_tbd_hooks']    = array();
+		$GLOBALS['ran_wp_release_updater_test_tbd_restored'] = array();
+		$updater2  = $this->make_updater( 'plugin' );
+		$upgrader2 = new \Plugin_Upgrader();
+		$this->record_moved_backup( $upgrader2, $backup );
+		( new \ReflectionProperty( NativePackageUpdater::class, 'temp_backup_upgrader' ) )->setValue( $updater2, $upgrader2 );
+		$pending2 = ( new \ReflectionProperty( NativePackageUpdater::class, 'pending_install' ) )->getValue( $updater2 );
+		( new \ReflectionProperty( $pending2, 'active' ) )->setValue( $pending2, true );
+		( new \ReflectionProperty( $pending2, 'staging_verified' ) )->setValue( $pending2, true );
+
+		$updater2->recover_aborted_temp_backup();
+		self::assertSame( array( $backup ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
+		unset( $options );
+	}
+
 	/** @param array{slug:string,src:string,dir:string} $backup */
 	private function record_moved_backup( \WP_Upgrader $upgrader, array $backup ): void {
 		$property = new \ReflectionProperty( \WP_Upgrader::class, 'temp_backups' );

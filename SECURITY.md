@@ -17,5 +17,5 @@ provider and affected update operation, but redact repository and site
 identities when they are not needed to reproduce the problem.
 
 Several plugins on one site can share one copy of this library.
-[Security when plugins share a copy](docs/architecture.md#security-when-plugins-share-a-copy)
+[Security when plugins share a copy](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/architecture.md#security-when-plugins-share-a-copy)
 explains what that protects and what it doesn't.

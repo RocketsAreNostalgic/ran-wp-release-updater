@@ -707,6 +707,36 @@ final class NativeOfferProjection {
 			&& ! ( is_array( $stored->{$cache_property} ?? null ) && array_key_exists( $this->installed_identity, $stored->{$cache_property} ) );
 	}
 
+	/** Evicts only this target's cached transient offer, checked entry, metadata, and ETag without clearing peer plugins. */
+	public function evict_for_refresh( string $target_type ): void {
+		$this->evict_stored_etag( $target_type );
+		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
+			return;
+		}
+		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$transient = get_site_transient( $name );
+		if ( ! is_object( $transient ) ) {
+			return;
+		}
+		$changed = false;
+		foreach ( array( 'response', 'no_update', 'checked' ) as $prop ) {
+			if ( is_array( $transient->{$prop} ?? null ) && array_key_exists( $this->installed_identity, $transient->{$prop} ) ) {
+				$map = $transient->{$prop};
+				unset( $map[ $this->installed_identity ] );
+				self::set_transient_property( $transient, $prop, $map );
+				$changed = true;
+			}
+		}
+		$cache_property = self::CACHE_PROPERTY;
+		if ( is_array( $transient->{$cache_property} ?? null ) && array_key_exists( $this->installed_identity, $transient->{$cache_property} ) ) {
+			$this->forget_metadata( $transient );
+			$changed = true;
+		}
+		if ( $changed ) {
+			set_site_transient( $name, $transient );
+		}
+	}
+
 	/** @param TargetBinding $target_binding */
 	public function cached_offer_descriptor( string $target_type, string $binding_hash, array $target_binding ): ?IdentityDescriptor {
 		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
@@ -855,6 +885,29 @@ final class NativeOfferProjection {
 					'checked_at'                => $now,
 				);
 			}
+			self::persist_last_check_entry( $map, $key, $old, $entry );
+		} catch ( \Throwable ) {
+			return;
+		}
+	}
+
+	/** @internal Clears any stale failure/offer summary after a verified install so Site Health reflects the updated version. */
+	public static function record_install_success( string $target_type, string $installed_identity, string $installed_version ): void {
+		if ( ! function_exists( 'get_site_option' ) || ! function_exists( 'update_site_option' ) ) {
+			return;
+		}
+		$key = $target_type . ':' . $installed_identity;
+		try {
+			$all   = get_site_option( self::LAST_CHECK_OPTION, array() );
+			$map   = is_array( $all ) ? $all : array();
+			$old   = is_array( $map[ $key ] ?? null ) ? $map[ $key ] : array();
+			$entry = array(
+				'installed_version'         => FailureText::strict( $installed_version, 64 ),
+				'offered_version'           => null,
+				'failure_code'              => null,
+				'candidate_validation_code' => null,
+				'checked_at'                => time(),
+			);
 			self::persist_last_check_entry( $map, $key, $old, $entry );
 		} catch ( \Throwable ) {
 			return;

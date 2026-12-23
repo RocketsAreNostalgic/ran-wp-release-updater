@@ -260,7 +260,7 @@ final class GitHubResponseRoutingTest extends TestCase {
 		}
 
 		// Expired signed redirect URL vs unsafe redirect host.
-		$GLOBALS['ran_github_responses'] = array( $this->response( 302, null, array( 'location' => 'https://objects.githubusercontent.com/repository.zip?se=2020-01-01T00:00:00Z' ) ) );
+		$GLOBALS['ran_github_responses'] = array( $this->response( 302, null, array( 'location' => 'https://objects.githubusercontent.com/repository.zip?se=2020-01-01T00:00:00Z&sig=abc123' ) ) );
 		try {
 			$this->service()->list_releases();
 			self::fail( 'Expected expired signed URL failure.' );

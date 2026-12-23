@@ -24,10 +24,7 @@ test('JavaScript audit retains only the approved temporary advisory exception', 
 		readFileSync(new URL('../package.json', import.meta.url), 'utf8')
 	);
 	assert.equal(development.scripts.audit, 'pnpm audit --audit-level=high');
-	assert.match(
-		development.scripts.check,
-		/^pnpm audit && pnpm run audit && /
-	);
+	assert.match(development.scripts.check, /^pnpm run audit && /);
 	assert.match(ci, /run: pnpm check$/m);
 	const auditConfig = execSync('pnpm config get auditConfig --json', {
 		cwd: new URL('..', import.meta.url),

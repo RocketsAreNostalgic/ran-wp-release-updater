@@ -114,13 +114,28 @@ final class HttpTransferPolicyDelegationTest extends TestCase {
 		$origins = array( 'https://objects.githubusercontent.com' );
 		$reason  = null;
 		$expired = ReleaseDownloadTransport::validated_https_url(
-			'https://objects.githubusercontent.com/asset.zip?X-Amz-Date=20200101T000000Z&X-Amz-Expires=60',
+			'https://objects.githubusercontent.com/asset.zip?X-Amz-Date=20200101T000000Z&X-Amz-Expires=60&X-Amz-Signature=deadbeef',
 			$origins,
 			$reason,
 			false
 		);
 		self::assertNull( $expired );
 		self::assertSame( 'signed_url_expired', $reason );
+
+		// Unsigned query strings with coincidental se/expires parameters are not treated as expired signed URLs.
+		foreach ( array(
+			'https://objects.githubusercontent.com/asset.zip?se=1',
+			'https://objects.githubusercontent.com/asset.zip?expires=never',
+			'https://objects.githubusercontent.com/asset.zip?session=1&se=en',
+		) as $unsigned_url ) {
+			$reason = null;
+			self::assertSame(
+				$unsigned_url,
+				ReleaseDownloadTransport::validated_https_url( $unsigned_url, $origins, $reason, false ),
+				$unsigned_url
+			);
+			self::assertNull( $reason, $unsigned_url );
+		}
 
 		$reason = null;
 		$valid  = ReleaseDownloadTransport::validated_https_url(

@@ -151,11 +151,11 @@ Bind all three to your authorized request. If one is missing, or no longer match
 
 - `refused` stopped before WordPress touched files (missing upgrader classes return `wordpress_unavailable`; policy, working copy, or busy checks refuse early).
 - `failed` ran after WordPress started, or hit a post-commit error (`cleanup_failed`, `host_completion_failed`, `lease_release_failed`, `install_commit_failed`). When `finalization['commit']` is `'completed'`, the update itself succeeded and only the cleanup, your `complete()` callback, or the lock release failed. Check your own plugin's state before you report a clean update.
-- `pending` (`backup_restore_pending` or an interrupted invocation) means WordPress Core's backup restoration or the updater's finalization still runs at shutdown.
+- `pending` (`backup_restore_pending` or an unsettled invocation) means synchronous backup restoration failed or the updater's finalization still runs at shutdown.
 
-What it changes: acquires and verifies the ZIP into private custody, runs WordPress's `Plugin_Upgrader::bulk_upgrade()` or `Theme_Upgrader::upgrade()` with output buffered (no response flushing) and async translation updates deferred, verifies the installed destination and headers, and cleans up custody. WordPress Core owns temporary backup, rollback, and `.maintenance` mode.
+What it changes: acquires and verifies the ZIP into private custody, runs WordPress's `Plugin_Upgrader::bulk_upgrade()` or `Theme_Upgrader::upgrade()` with output buffered (no response flushing) and async translation updates deferred, executes WordPress Core's temporary backup restoration and cleanup synchronously while the update lock is still held, verifies the installed destination and headers, and cleans up custody. WordPress Core owns temporary backup directories and `.maintenance` mode.
 
-**An unexpected PHP error in the middle of an install can leave the package half replaced, without WordPress restoring its backup.** An active plugin's site can also stay in maintenance mode for up to 10 minutes. Tell the operator to check the installed package before they try again.
+**A fatal PHP error or process crash mid-install can still leave the package half replaced if PHP exits before recovery runs.** An active plugin's site can also stay in maintenance mode for up to 10 minutes. Tell the operator to check the installed package before they try again.
 
 ## Guarding operations, custom locks, and candidate admission
 

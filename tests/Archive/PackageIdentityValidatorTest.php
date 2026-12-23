@@ -1934,6 +1934,60 @@ PHP;
 		self::assertSame( 'header_duplicate', $dup_result->reason() );
 	}
 
+	public function test_two_view_polyglot_zip_rejected_with_checkcons(): void {
+		// Construct a deterministic two-view ZIP whose local file header names plugin/CON.php while the central directory names plugin/ok1.php.
+		$local_name   = 'plugin/CON.php';
+		$central_name = 'plugin/ok1.php';
+		$body         = "<?php\n/*\nPlugin Name: Demo\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\n";
+		$crc          = crc32( $body );
+		$size         = strlen( $body );
+		$local        = pack( 'VvvvvvVVVvv', 0x04034b50, 20, 0, 0, 0, 0, $crc, $size, $size, strlen( $local_name ), 0 ) . $local_name . $body;
+		$cd_offset    = strlen( $local );
+		$central      = pack( 'VvvvvvvVVVvvvvvVV', 0x02014b50, 20, 20, 0, 0, 0, 0, $crc, $size, $size, strlen( $central_name ), 0, 0, 0, 0, 0, 0 ) . $central_name;
+		$eocd         = pack( 'VvvvvVVv', 0x06054b50, 0, 0, 1, 1, strlen( $central ), $cd_offset, 0 );
+		$path         = tempnam( sys_get_temp_dir(), 'ran-polyglot-' );
+		self::assertIsString( $path );
+		$this->archives[] = $path;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write raw polyglot ZIP fixture bytes for CHECKCONS regression test.
+		file_put_contents( $path, $local . $central . $eocd );
+
+		$validator = new PackageIdentityValidator();
+		$policy    = $this->policy( 'plugin', 'plugin', 'ok1.php', 'Demo' );
+		$result    = $validator->validate( $this->descriptor( $path, 'plugin', 'plugin/ok1.php' ), $policy, $path );
+		self::assertFalse( $result->is_valid() );
+		self::assertSame( 'archive_unreadable', $result->code() );
+
+		$prospective = $this->prospective_plugin( $path );
+		self::assertIsArray( $prospective );
+		self::assertArrayHasKey( 'rejections', $prospective );
+		self::assertSame( 'archive_unreadable', $prospective['rejections'][0]['reason'] ?? null );
+	}
+
+	public function test_line_one_utf8_bom_plugin_and_theme_headers_are_rejected(): void {
+		$validator = new PackageIdentityValidator();
+		$bom       = "\xEF\xBB\xBF";
+
+		$plugin_zip    = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => $bom . "Plugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n",
+			)
+		);
+		$plugin_policy = $this->policy( 'plugin', 'example-plugin', 'example-plugin.php', 'Example Plugin' );
+		$plugin_result = $validator->validate( $this->descriptor( $plugin_zip, 'plugin', 'example-plugin/example-plugin.php' ), $plugin_policy, $plugin_zip );
+		self::assertFalse( $plugin_result->is_valid() );
+		self::assertSame( 'archive_metadata_identity_mismatch', $plugin_result->code() );
+
+		$theme_zip    = $this->archive(
+			array(
+				'example-theme/style.css' => $bom . "Theme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n",
+			)
+		);
+		$theme_policy = $this->policy( 'theme', 'example-theme', 'style.css', 'Example Theme' );
+		$theme_result = $validator->validate( $this->descriptor( $theme_zip, 'theme', 'example-theme' ), $theme_policy, $theme_zip );
+		self::assertFalse( $theme_result->is_valid() );
+		self::assertSame( 'archive_metadata_identity_mismatch', $theme_result->code() );
+	}
+
 	/** @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null */
 	private function prospective_plugin( string $archive ): ?array {
 		return ( new PackageIdentityValidator() )->inspect_prospective(

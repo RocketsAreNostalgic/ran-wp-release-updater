@@ -35,8 +35,8 @@
     "ext-zip": "*"
   },
   "suggest": {
-    "ext-mbstring": "Improves multibyte string handling in WordPress admin environments.",
-    "ext-intl": "Optional internationalized domain and locale helpers when used by host sites."
+    "ext-intl": "Lets ArchiveSafety::collision_key() handle non-ASCII ZIP paths that need Unicode normalization, such as combining accents.",
+    "ext-mbstring": "Needed by ArchiveSafety::collision_key() for non-ASCII ZIP paths."
   },
   "require-dev": {
     "phpcompatibility/php-compatibility": "10.0.0-alpha2",
@@ -85,13 +85,17 @@
     "test:no-dev-consumer": "php tests/Integration/no-dev-consumer.php",
     "test:wordpress-integration": "@php tests/Integration/wordpress-integration.php",
     "test:wordpress-automatic-example": "@php tests/Integration/wordpress-integration.php --scenario=automatic-example",
-    "validate:strict": "composer validate --strict --no-check-publish",
+    "validate:strict": "composer validate --strict",
     "sync:updater-support": "php scripts/sync-updater-support.php",
     "check:updater-support": "php scripts/sync-updater-support.php --check"
   },
   "config": {
     "platform": {
       "php": "8.2.0"
+    },
+    "preferred-install": {
+      "rocketsarenostalgic/updater-support": "source",
+      "*": "dist"
     },
     "allow-plugins": {
       "dealerdirect/phpcodesniffer-composer-installer": true

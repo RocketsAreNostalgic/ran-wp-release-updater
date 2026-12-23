@@ -12,7 +12,7 @@ Choose the option that fits your host:
 2. **Write a small PHP class (`with_source()`):** For another host's API (such as GitLab, Bitbucket, Gitea, or a private registry) when you want a reusable provider class. It's a plain PHP class with four public methods and no imports from this library.
 3. **Pass two functions (`with_release_source()`):** The same as a class, without writing one. One function lists your releases, and one describes a single release.
 
-With all three, the updater handles downloading, stripping credentials on redirects to another host, SHA-256 verification, ZIP safety checks, header matching, and temporary-file cleanup.
+With all three, the updater handles downloading, stripping credentials on redirects to another host, SHA-256 verification when a digest is supplied, ZIP safety checks, header matching, and temporary-file cleanup.
 
 ## Static JSON manifest (`json_manifest()`)
 
@@ -91,7 +91,7 @@ Each object in `releases` uses these fields:
 | `details_url` | No | HTTPS page on the manifest's host. Defaults to the target's `Update URI` when omitted. |
 | `asset_id` | No | Stable asset ID. Defaults to `'manifest:' . hash('sha256', "$id\0$filename")` when omitted. |
 | `size` | No | Expected ZIP size in bytes, or `null`. A whole number above 0, up to `maximum_artifact_bytes`. |
-| `sha256` | No | 64 lowercase hex characters, or `null`. |
+| `sha256` | No | 64 lowercase hex characters, or `null`. Without `sha256`, manual installs rely on HTTPS transport plus ZIP and header checks; `package_id` acts as a package mix-up guard rather than a host-takeover control. |
 | `commit_identity` | No | Optional commit ID string, or `null`. |
 | `draft` | No | Boolean. Defaults to `false`; `true` skips the release. |
 | `notes` | No | Optional Markdown release notes (max 16 KiB rendered through the safe subset; no `<img>`). |

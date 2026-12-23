@@ -122,6 +122,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		$provider_catalog,
 		$emit_runtime_failure,
 		$broker_key,
+		$runtime_root,
 	) {
 		/** @var array<string,array{declaration:array<string,mixed>,handle:object,identity:string}> */
 		private array $targets = array();
@@ -131,7 +132,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		private ?\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome $admin_chrome = null;
 
 		/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure,effective_uri?:Closure,web_origin?:string,valid_locator?:Closure}> $provider_catalog */
-		public function __construct( private mixed $broker, private mixed $selected_runtime_state, private array $provider_catalog, private ?Closure $emit_failure, private string $broker_key ) {
+		public function __construct( private mixed $broker, private mixed $selected_runtime_state, private array $provider_catalog, private ?Closure $emit_failure, private string $broker_key, private string $runtime_root ) {
 			$this->network_id = $this->network_id();
 			if ( $this->broker instanceof \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker ) {
 				$state              = $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ? $this->selected_runtime_state : null;
@@ -166,7 +167,6 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				array() !== $submissions
 				|| (
 					$this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState
-					&& in_array( 'rejected_targets', get_class_methods( $this->selected_runtime_state ), true )
 					&& array() !== $this->selected_runtime_state->rejected_targets()
 				)
 			) {
@@ -490,10 +490,16 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		 * @param array<string,mixed> $next
 		 */
 		private function same_declaration( array $first, array $next ): bool {
-			foreach ( array( 'target_type', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'update_policy', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard', 'native_mutation_begin', 'native_mutation_complete', 'descriptor_admission' ) as $fact ) {
+			foreach ( array( 'target_type', 'provider_code', 'repository_identity', 'channel', 'update_policy', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard', 'native_mutation_begin', 'native_mutation_complete', 'descriptor_admission' ) as $fact ) {
 				if ( $first[ $fact ] !== $next[ $fact ] ) {
 					return false;
 				}
+			}
+			$is_github_builtin = ! isset( $first['source'], $first['source_spec'] ) && ! isset( $next['source'], $next['source_spec'] ) && 'github' === ( $first['provider_code'] ?? '' );
+			$first_locator     = is_string( $first['repository_locator'] ?? null ) ? ( $is_github_builtin ? strtolower( $first['repository_locator'] ) : $first['repository_locator'] ) : $first['repository_locator'];
+			$next_locator      = is_string( $next['repository_locator'] ?? null ) ? ( $is_github_builtin ? strtolower( $next['repository_locator'] ) : $next['repository_locator'] ) : $next['repository_locator'];
+			if ( $first_locator !== $next_locator ) {
+				return false;
 			}
 			if ( ( true === ( $first['allow_mutable_automatic_updates'] ?? false ) ) !== ( true === ( $next['allow_mutable_automatic_updates'] ?? false ) ) ) {
 				return false;
@@ -506,11 +512,41 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			}
 			$first_uri = $this->effective_declaration_uri( $first );
 			$next_uri  = $this->effective_declaration_uri( $next );
-			if ( null === $first_uri || null === $next_uri || ! hash_equals( $first_uri, $next_uri ) ) {
+			if ( null === $first_uri || null === $next_uri ) {
+				return false;
+			}
+			$cmp_first = $is_github_builtin ? strtolower( $first_uri ) : $first_uri;
+			$cmp_next  = $is_github_builtin ? strtolower( $next_uri ) : $next_uri;
+			if ( ! hash_equals( $cmp_first, $cmp_next ) ) {
 				return false;
 			}
 			return ( $first['source'] ?? null ) === ( $next['source'] ?? null )
-				&& ( $first['source_spec'] ?? null ) === ( $next['source_spec'] ?? null );
+				&& $this->canonical_source_spec( $first['source_spec'] ?? null ) === $this->canonical_source_spec( $next['source_spec'] ?? null );
+		}
+		/**
+		 * Canonicalizes manifest `source_spec` for duplicate detection across copies and origin ordering/case variants.
+		 *
+		 * @return mixed
+		 */
+		private function canonical_source_spec( mixed $spec ): mixed {
+			if ( ! is_array( $spec ) || 'manifest' !== ( $spec['mode'] ?? null ) ) {
+				return $spec;
+			}
+			unset( $spec['package_root'] );
+			$web_origin = is_string( $spec['web_origin'] ?? null ) ? strtolower( $spec['web_origin'] ) : '';
+			$origins    = '' !== $web_origin ? array( $web_origin => true ) : array();
+			if ( is_array( $spec['allowed_download_origins'] ?? null ) ) {
+				foreach ( $spec['allowed_download_origins'] as $origin ) {
+					if ( is_string( $origin ) && '' !== $origin ) {
+						$origins[ strtolower( $origin ) ] = true;
+					}
+				}
+			}
+			$list = array_keys( $origins );
+			sort( $list, SORT_STRING );
+			$spec['web_origin']               = $web_origin;
+			$spec['allowed_download_origins'] = $list;
+			return $spec;
 		}
 		/**
 		 * Resolves omitted `repository` (from installed `Update URI`) and `json_manifest()`-only
@@ -597,9 +633,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			$raw_uri     = is_string( $declaration['canonical_update_uri'] ?? null ) ? $declaration['canonical_update_uri'] : ( $web_origin . '/' . $repository );
 			$details_url = \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $raw_uri );
 			if ( 'manifest' === $spec['mode'] ) {
-				$file = (string) ( $spec['package_root'] ?? '' ) . DIRECTORY_SEPARATOR . 'json-manifest.php';
+				$file = $this->runtime_root . DIRECTORY_SEPARATOR . 'json-manifest.php';
 				$real = realpath( $file );
-				if ( ! is_string( $real ) || is_link( $file ) || ! is_file( $real ) ) {
+				if ( ! is_string( $real ) || is_link( $file ) || ! hash_equals( $file, $real ) || ! is_file( $real ) ) {
 					return null;
 				}
 				/** @var array<string,Closure> $factories */
@@ -752,6 +788,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		 * @return array<string,mixed>
 		 */
 		private function failure( int $id, string $code, ?array $declaration = null ): array {
+			$this->admin_chrome?->register();
 			if ( null !== $declaration && 32 > count( $this->failed_targets ) ) {
 				$raw_file               = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
 				$this->failed_targets[] = array(

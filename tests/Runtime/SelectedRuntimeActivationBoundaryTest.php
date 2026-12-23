@@ -417,17 +417,24 @@ PHP
 		self::assertSame( array( 'activate', 'diagnostics', 'global_key', 'has_registered_target', 'protocol_version', 'refresh_target', 'register_candidate', 'register_target', 'release_source', 'target_diagnostics', 'target_status' ), $result );
 	}
 
-	public function test_bootstrap_state_stays_with_the_first_protocol_cell_while_the_selected_runtime_comes_from_the_winning_copy(): void {
+	public function test_selected_runtime_and_protocol_classes_come_from_the_winning_copy(): void {
 		$first  = $this->package_copy( 'first', '0.1.0-beta.1' );
 		$winner = $this->package_copy( 'winner', '0.1.0-beta.2' );
 		$result = $this->probe(
 			<<<'PHP'
 require $data['first'] . '/bootstrap.php';
 require $data['winner'] . '/bootstrap.php';
+$loaded_before = array(
+	'broker'    => class_exists(RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, false),
+	'validator' => class_exists(RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false),
+	'state'     => class_exists(RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::class, false),
+);
 do_action('after_setup_theme');
 $state = new ReflectionClass(RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::class);
+$broker_cls = new ReflectionClass(RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class);
+$validator = new ReflectionClass(RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class);
 $runtime = new ReflectionClass(RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::class);
-echo json_encode(array('state_file' => $state->getFileName(), 'runtime_file' => $runtime->getFileName(), 'broker_state' => $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['state']));
+echo json_encode(array('loaded_before' => $loaded_before, 'state_file' => $state->getFileName(), 'broker_file' => $broker_cls->getFileName(), 'validator_file' => $validator->getFileName(), 'runtime_file' => $runtime->getFileName(), 'broker_state' => $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['state']));
 PHP,
 			array(
 				'first'  => $first,
@@ -435,7 +442,17 @@ PHP,
 			)
 		);
 
-		self::assertSame( $first . '/src/Runtime/SelectedRuntimeState.php', $result['state_file'] );
+		self::assertSame(
+			array(
+				'broker'    => true,
+				'validator' => false,
+				'state'     => false,
+			),
+			$result['loaded_before']
+		);
+		self::assertSame( $winner . '/src/Runtime/SelectedRuntimeState.php', $result['state_file'] );
+		self::assertSame( $first . '/src/Runtime/RequestBroker.php', $result['broker_file'] );
+		self::assertSame( $winner . '/src/Runtime/RequestProtocolValidator.php', $result['validator_file'] );
 		self::assertSame( $winner . '/src/Contract/CanonicalUpdateUri.php', $result['runtime_file'] );
 		self::assertSame( 'active', $result['broker_state'] );
 	}

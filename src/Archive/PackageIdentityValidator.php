@@ -71,7 +71,7 @@ final class PackageIdentityValidator {
 			return null;
 		}
 		$zip = new \ZipArchive();
-		if ( true !== $zip->open( $archive_path ) ) {
+		if ( true !== $zip->open( $archive_path, \ZipArchive::CHECKCONS | \ZipArchive::RDONLY ) ) {
 			return self::rejected( 'archive_unreadable' );
 		}
 		try {
@@ -296,7 +296,7 @@ final class PackageIdentityValidator {
 		}
 
 		$zip    = new \ZipArchive();
-		$opened = $zip->open( $archive_path );
+		$opened = $zip->open( $archive_path, \ZipArchive::CHECKCONS | \ZipArchive::RDONLY );
 		if ( true !== $opened ) {
 			return ValidatedPackage::blocked( 'archive_unreadable', self::zip_open_failure_reason( $opened ) );
 		}
@@ -811,9 +811,6 @@ final class PackageIdentityValidator {
 	 * @return array{labels:array<string,string>,matches:array<string,list<string>>}
 	 */
 	private static function extract_scoped_headers( string $contents, string $type ): array {
-		if ( str_starts_with( $contents, "\xEF\xBB\xBF" ) ) {
-			$contents = substr( $contents, 3 );
-		}
 		$contents             = str_replace(
 			array( "\r\n", "\r" ),
 			"\n",

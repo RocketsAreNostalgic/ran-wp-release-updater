@@ -16,7 +16,7 @@ final class RequestProtocolValidator {
 	public const PROTOCOL_VERSION = 16;
 
 	private const CANDIDATE_VALIDATION_CODES = array( 'archive_encrypted', 'archive_entry_limit', 'archive_entry_unreadable', 'archive_file_identity_mismatch', 'archive_header_duplicate', 'archive_header_missing', 'archive_header_unreadable', 'archive_identity_verified', 'archive_metadata_identity_mismatch', 'archive_path_duplicate', 'archive_path_unsafe', 'archive_php_requirement_incompatible', 'archive_root_mismatch', 'archive_size_limit', 'archive_target_policy_invalid', 'archive_unreadable', 'archive_update_uri_mismatch', 'archive_version_mismatch', 'archive_wordpress_requirement_incompatible', 'archive_zip_extension_unavailable', 'candidate_admission_rejected', 'candidate_descriptor_mismatch', 'candidate_inspection_failed', 'candidate_invalid', 'candidate_list_invalid', 'candidate_not_newer', 'candidate_validation_failed', 'credential_unavailable', 'plan_feature_unavailable', 'rate_limited', 'release_list_failed', 'repository_access_unavailable', 'repository_identity_changed', 'search_exhausted' );
-	private const FAILURE_CODES              = array( 'acquisition_failed', 'acquisition_identity_invalid', 'archive_changed_before_extraction', 'archive_encrypted', 'archive_entry_limit', 'archive_entry_unreadable', 'archive_file_identity_mismatch', 'archive_header_duplicate', 'archive_header_missing', 'archive_header_unreadable', 'archive_metadata_identity_mismatch', 'archive_path_duplicate', 'archive_path_unsafe', 'archive_php_requirement_incompatible', 'archive_root_mismatch', 'archive_size_limit', 'archive_target_policy_invalid', 'archive_unreadable', 'archive_update_uri_mismatch', 'archive_version_mismatch', 'archive_wordpress_requirement_incompatible', 'archive_zip_extension_unavailable', 'binding_fence_lost', 'descriptor_admission_rejected', 'download_digest_mismatch', 'download_size_mismatch', 'installed_file_changed', 'installed_file_missing', 'installed_file_not_regular', 'installed_file_outside_root', 'installed_file_symlink', 'installed_file_unreadable', 'installed_header_ambiguous', 'installed_header_invalid', 'installed_header_missing', 'installed_requirement_incompatible', 'installed_update_uri_mismatch', 'outcome_uncertain', 'plan_feature_unavailable', 'policy_blocked', 'release_changed', 'runtime_liveness_lost', 'runtime_package_identity_invalid', 'staged_package_identity_invalid', 'target_is_working_copy', 'unverified_install_result', 'unverified_pre_download', 'unverified_pre_download_result', 'unverified_pre_install' );
+	private const FAILURE_CODES              = array( 'acquisition_failed', 'acquisition_identity_invalid', 'archive_changed_before_extraction', 'archive_encrypted', 'archive_entry_limit', 'archive_entry_unreadable', 'archive_file_identity_mismatch', 'archive_header_duplicate', 'archive_header_missing', 'archive_header_unreadable', 'archive_metadata_identity_mismatch', 'archive_path_duplicate', 'archive_path_unsafe', 'archive_php_requirement_incompatible', 'archive_root_mismatch', 'archive_size_limit', 'archive_target_policy_invalid', 'archive_unreadable', 'archive_update_uri_mismatch', 'archive_version_mismatch', 'archive_wordpress_requirement_incompatible', 'archive_zip_extension_unavailable', 'binding_fence_lost', 'descriptor_admission_rejected', 'download_digest_mismatch', 'download_size_mismatch', 'installed_file_changed', 'installed_file_missing', 'installed_file_not_regular', 'installed_file_outside_root', 'installed_file_symlink', 'installed_file_unreadable', 'installed_header_ambiguous', 'installed_header_invalid', 'installed_header_missing', 'installed_requirement_incompatible', 'installed_update_uri_mismatch', 'outcome_uncertain', 'plan_feature_unavailable', 'policy_blocked', 'release_changed', 'runtime_liveness_lost', 'runtime_package_identity_invalid', 'staged_package_identity_invalid', 'target_is_working_copy', 'unverified_install_result', 'unverified_pre_download', 'unverified_pre_download_result', 'unverified_pre_install', 'unverified_pre_unzip_result' );
 	private const PRESELECTION_DETAILS       = array( 'anonymous', 'package_version', 'php_floor', 'wordpress_floor', 'declaration_keys', 'target_type', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'maximum_artifact_bytes', 'operation_guard', 'credential_resolver', 'canonical_update_uri', 'source', 'allow_mutable_automatic_updates' );
 
 	/** @var \WeakReference<\Throwable>|null */
@@ -69,11 +69,38 @@ final class RequestProtocolValidator {
 	}
 
 	public static function copy_slug_from_path( ?string $path ): ?string {
-		$real = null !== $path && '' !== $path && ! str_contains( $path, "\0" ) ? realpath( $path ) : false;
-		if ( ! is_string( $real ) ) {
+		if ( null === $path || '' === $path || str_contains( $path, "\0" ) ) {
 			return null;
 		}
-		$norm  = rtrim( str_replace( '\\', '/', $real ), '/' );
+		$candidates = array();
+		$logical    = rtrim( str_replace( '\\', '/', $path ), '/' );
+		$real       = realpath( $path );
+		if ( is_string( $real ) ) {
+			$norm_real    = rtrim( str_replace( '\\', '/', $real ), '/' );
+			$candidates[] = $norm_real;
+			if ( is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ) {
+				foreach ( $GLOBALS['wp_plugin_paths'] as $alias => $target ) {
+					if ( ! is_string( $alias ) || ! is_string( $target ) || '' === $alias || '' === $target ) {
+						continue;
+					}
+					$norm_alias = rtrim( str_replace( '\\', '/', $alias ), '/' );
+					$targets    = array( rtrim( str_replace( '\\', '/', $target ), '/' ) );
+					$real_t     = str_contains( $target, "\0" ) ? false : realpath( $target );
+					if ( is_string( $real_t ) ) {
+						$targets[] = rtrim( str_replace( '\\', '/', $real_t ), '/' );
+					}
+					foreach ( array_unique( $targets ) as $norm_target ) {
+						if ( $norm_real === $norm_target || str_starts_with( $norm_real, $norm_target . '/' ) ) {
+							$candidates[] = $norm_alias . substr( $norm_real, strlen( $norm_target ) );
+							break;
+						}
+					}
+				}
+			}
+		}
+		if ( ! in_array( $logical, $candidates, true ) ) {
+			$candidates[] = $logical;
+		}
 		$roots = array_filter(
 			array(
 				defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : null,
@@ -98,6 +125,10 @@ final class RequestProtocolValidator {
 		}
 		$sorted = array();
 		foreach ( $roots as $root ) {
+			$nl = rtrim( str_replace( '\\', '/', $root ), '/' );
+			if ( '' !== $nl ) {
+				$sorted[ $nl ] = true;
+			}
 			$rr = str_contains( $root, "\0" ) ? false : realpath( $root );
 			$nr = is_string( $rr ) ? rtrim( str_replace( '\\', '/', $rr ), '/' ) : '';
 			if ( '' !== $nr ) {
@@ -106,10 +137,12 @@ final class RequestProtocolValidator {
 		}
 		$list = array_keys( $sorted );
 		usort( $list, static fn ( string $a, string $b ): int => strlen( $b ) <=> strlen( $a ) );
-		foreach ( $list as $root ) {
-			$prefix = $root . '/';
-			if ( '\\' === DIRECTORY_SEPARATOR ? 0 === stripos( $norm, $prefix ) : str_starts_with( $norm, $prefix ) ) {
-				return self::screen_copy_slug( explode( '/', substr( $norm, strlen( $prefix ) ), 2 )[0] );
+		foreach ( $candidates as $norm ) {
+			foreach ( $list as $root ) {
+				$prefix = $root . '/';
+				if ( '\\' === DIRECTORY_SEPARATOR ? 0 === stripos( $norm, $prefix ) : str_starts_with( $norm, $prefix ) ) {
+					return self::screen_copy_slug( explode( '/', substr( $norm, strlen( $prefix ) ), 2 )[0] );
+				}
 			}
 		}
 		return null;
@@ -236,7 +269,7 @@ final class RequestProtocolValidator {
 		$ok   = is_array( $s ) && match ( $mode ) {
 			'closures' => self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false ) && is_callable( $s['list_releases'] ?? null ) && is_callable( $s['resolve_release'] ?? null ),
 			'object'   => is_object( $s['object'] ?? null ) && self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false ),
-			'manifest' => is_string( $s['package_root'] ?? null ) && is_string( $s['manifest_url'] ?? null ) && is_array( $s['allowed_download_origins'] ?? null ) && array_is_list( $s['allowed_download_origins'] ) && self::valid_uri( $s['web_origin'] ?? null, false ) && ( null === ( $s['credentials'] ?? null ) || is_callable( $s['credentials'] ) ),
+			'manifest' => is_string( $s['manifest_url'] ?? null ) && is_array( $s['allowed_download_origins'] ?? null ) && array_is_list( $s['allowed_download_origins'] ) && self::valid_uri( $s['web_origin'] ?? null, false ) && ( null === ( $s['credentials'] ?? null ) || is_callable( $s['credentials'] ) ),
 			default    => false,
 		};
 		if ( ! $ok ) {

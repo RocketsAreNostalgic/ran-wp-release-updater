@@ -385,6 +385,209 @@ PHP
 		self::assertSame( 'good', $req3['health']['status'] ?? null );
 	}
 
+	public function test_two_copy_json_manifest_loads_from_winner_and_deduplicates_origins_and_github_case(): void {
+		$copy_low  = $this->copy_runtime_tree( 'low-jm', '1.0.0' );
+		$copy_high = $this->copy_runtime_tree( 'high-jm', '1.1.0' );
+		// Make the losing copy's json-manifest.php throw if ever required.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Inject sentinel in losing copy json-manifest.php to prove winner-root loading.
+		file_put_contents( $copy_low . '/json-manifest.php', "<?php throw new RuntimeException('losing-copy-manifest-loaded');\n" );
+		// Record a marker when the winning copy's json-manifest.php is required.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read winning copy json-manifest.php to append test sentinel.
+		$high_jm = (string) file_get_contents( $copy_high . '/json-manifest.php' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Mark winning copy json-manifest.php execution.
+		file_put_contents( $copy_high . '/json-manifest.php', str_replace( 'declare(strict_types=1);', "declare(strict_types=1);\n\$GLOBALS['ran_winner_jm_loaded'] = true;", $high_jm ) );
+
+		$this->write_plugin( 'example-plugin', 'https://releases.example.com/acme/example-plugin' );
+		// Also write a second plugin with mixed-case GitHub Update URI.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated second plugin directory.
+		mkdir( $this->root . '/plugins/gh-case', 0700, true );
+		$this->write_plugin( 'gh-case', 'https://github.com/Acme/GH-Case' );
+
+		$res = $this->run_probe(
+			<<<'PHP'
+$GLOBALS['ran_winner_jm_loaded'] = false;
+$r_low  = require $data['low'] . '/bootstrap.php';
+$r_high = require $data['high'] . '/bootstrap.php';
+
+// Register the same json_manifest target via both copies with reversed/mixed-case allowed_download_origins.
+$h1 = $r_low->json_manifest( 'https://releases.example.com/releases.json', [ 'https://CDN-B.example.com', 'https://cdn-a.example.com' ] )->plugin( $data['plugin'] );
+$h2 = $r_high->json_manifest( 'https://releases.example.com/releases.json', [ 'https://cdn-a.example.com', 'https://cdn-b.example.com' ] )->plugin( $data['plugin'] );
+$h1->register();
+$h2->register();
+
+// Register mixed-case GitHub Update URI (inferred) alongside explicit lowercase repository.
+$g1 = $r_low->plugin( $data['plugins'] . '/gh-case/gh-case.php', repository_id: '555' );
+$g2 = $r_high->plugin( $data['plugins'] . '/gh-case/gh-case.php', repository: 'acme/gh-case', repository_id: '555' );
+$g1->register();
+$g2->register();
+
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+echo json_encode( [
+	'loaded'    => $act['loaded'],
+	'winner_jm' => $GLOBALS['ran_winner_jm_loaded'],
+	'h1'        => $h1->status()['code'],
+	'h2'        => $h2->status()['code'],
+	'g1'        => $g1->status()['code'],
+	'g2'        => $g2->status()['code'],
+] );
+PHP
+			,
+			array(
+				'low'  => $copy_low,
+				'high' => $copy_high,
+			)
+		);
+		self::assertTrue( $res['loaded'] );
+		self::assertTrue( $res['winner_jm'] );
+		self::assertSame( 'target_active', $res['h1'] );
+		self::assertSame( 'target_active', $res['h2'] );
+		self::assertSame( 'target_active', $res['g1'] );
+		self::assertSame( 'target_active', $res['g2'] );
+	}
+
+	public function test_older_copy_buffers_new_optional_declaration_key_for_elected_newer_validator(): void {
+		$copy_low  = $this->copy_runtime_tree( 'low-opt', '1.0.0' );
+		$copy_high = $this->copy_runtime_tree( 'high-opt', '1.1.0' );
+		// Add a future optional declaration key ONLY in copy_high's RequestProtocolValidator.
+		$val_path = $copy_high . '/src/Runtime/RequestProtocolValidator.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read winning copy validator for future-key test fixture.
+		$val_src = (string) file_get_contents( $val_path );
+		$updated = str_replace(
+			'$has_custom = self::validate_optional_source( $value, $keys );',
+			"if ( array_key_exists( 'future_1_1_flag', \$value ) ) { \$keys[] = 'future_1_1_flag'; }\n\t\t\$has_custom = self::validate_optional_source( \$value, \$keys );",
+			$val_src
+		);
+		self::assertNotSame( $val_src, $updated );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write winning copy validator fixture with future optional key.
+		file_put_contents( $val_path, $updated );
+
+		$this->write_plugin( 'example-plugin', 'https://github.com/acme/example-plugin' );
+		$res = $this->run_probe(
+			<<<'PHP'
+$r_low  = require $data['low'] . '/bootstrap.php';
+$r_high = require $data['high'] . '/bootstrap.php';
+$before_loaded = array(
+	'validator' => class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false ),
+	'state'     => class_exists( \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::class, false ),
+);
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$base = array(
+	'target_type'              => 'plugin',
+	'installed_file'           => $data['plugin'],
+	'provider_code'            => 'github',
+	'repository_locator'       => 'acme/example-plugin',
+	'repository_identity'      => '123',
+	'channel'                  => 'stable',
+	'update_policy'            => 'manual',
+	'credential_resolver'      => null,
+	'maximum_artifact_bytes'   => 52428800,
+	'operation_guard'          => null,
+	'native_mutation_begin'    => null,
+	'native_mutation_complete' => null,
+	'descriptor_admission'     => null,
+);
+$good = $broker->register_target( $base + array( 'future_1_1_flag' => true ) );
+$bad  = $broker->register_target( $base + array( 'unknown_bogus_key' => true ) );
+$act  = $broker->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+echo json_encode( array(
+	'before_loaded'  => $before_loaded,
+	'validator_file' => ( new ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class ) )->getFileName(),
+	'good_queued'    => $good['accepted'],
+	'good_status'    => $broker->target_status( $good['submission_id'] )['code'],
+	'bad_status'     => $broker->target_status( $bad['submission_id'] )['code'],
+	'loaded'         => $act['loaded'],
+) );
+PHP
+			,
+			array(
+				'low'  => $copy_low,
+				'high' => $copy_high,
+			)
+		);
+		self::assertSame(
+			array(
+				'validator' => false,
+				'state'     => false,
+			),
+			$res['before_loaded']
+		);
+		self::assertSame( realpath( $copy_high . '/src/Runtime/RequestProtocolValidator.php' ), realpath( (string) $res['validator_file'] ) );
+		self::assertTrue( $res['loaded'] );
+		self::assertTrue( $res['good_queued'] );
+		self::assertSame( 'target_active', $res['good_status'] );
+		self::assertSame( 'declaration_invalid', $res['bad_status'] );
+	}
+
+	public function test_symlinked_plugin_slug_resolution_and_direct_filesystem_memoization(): void {
+		$real_dir = $this->root . '/external-plugins/symlinked-plugin';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real target directory for symlinked plugin slug test.
+		mkdir( $real_dir . '/vendor/ran-wp-release-updater', 0700, true );
+		$link_dir = $this->root . '/plugins/symlinked-plugin';
+		symlink( $real_dir, $link_dir );
+
+		$res = $this->run_probe(
+			<<<'PHP'
+require_once dirname( $data['bootstrap'] ) . '/src/Runtime/RequestProtocolValidator.php';
+require_once dirname( $data['bootstrap'] ) . '/src/Runtime/SelectedRuntimeState.php';
+$GLOBALS['wp_plugin_paths'] = array( $data['link_dir'] => $data['real_dir'] );
+$slug_from_real = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::copy_slug_from_path( $data['real_dir'] . '/vendor/ran-wp-release-updater' );
+
+$GLOBALS['ran_fs_calls'] = 0;
+function get_filesystem_method(): string {
+	++$GLOBALS['ran_fs_calls'];
+	return 'direct';
+}
+\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::reset_direct_filesystem_cache();
+$a = \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::direct_filesystem_available();
+$b = \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::direct_filesystem_available();
+$c = \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::direct_filesystem_available();
+
+echo json_encode( array(
+	'slug'     => $slug_from_real,
+	'results'  => array( $a, $b, $c ),
+	'fs_calls' => $GLOBALS['ran_fs_calls'],
+) );
+PHP
+			,
+			array(
+				'link_dir' => $link_dir,
+				'real_dir' => $real_dir,
+			)
+		);
+		self::assertSame( 'symlinked-plugin', $res['slug'] );
+		self::assertSame( array( true, true, true ), $res['results'] );
+		self::assertSame( 1, $res['fs_calls'] );
+	}
+
+	private function copy_runtime_tree( string $name, string $version ): string {
+		$dest = $this->root . '/' . $name;
+		$repo = dirname( __DIR__, 2 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated runtime copy directory.
+		mkdir( $dest, 0700, true );
+		$files = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php', 'runtime-copy.json' );
+		$it    = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $repo . '/src', \FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $it as $file ) {
+			if ( $file instanceof \SplFileInfo && $file->isFile() && str_ends_with( $file->getFilename(), '.php' ) ) {
+				$files[] = str_replace( DIRECTORY_SEPARATOR, '/', substr( $file->getPathname(), strlen( $repo ) + 1 ) );
+			}
+		}
+		foreach ( $files as $rel ) {
+			$target = $dest . '/' . $rel;
+			if ( ! is_dir( dirname( $target ) ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create runtime copy subdirectory.
+				mkdir( dirname( $target ), 0700, true );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Copy exact shipped runtime bytes.
+			file_put_contents( $target, (string) file_get_contents( $repo . '/' . $rel ) );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read copied runtime-copy.json.
+		$manifest                    = json_decode( (string) file_get_contents( $dest . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
+		$manifest['package_version'] = $version;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write test manifest copy.
+		file_put_contents( $dest . '/runtime-copy.json', json_encode( $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n" );
+		return $dest;
+	}
+
 	private function write_plugin( string $slug, string $update_uri ): void {
 		$content = "<?php\n/**\n * Plugin Name: Example Plugin\n * Version: 1.0.0\n * Update URI: {$update_uri}\n */\n";
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated plugin header fixture.
