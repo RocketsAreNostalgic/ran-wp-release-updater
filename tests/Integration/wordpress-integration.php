@@ -1569,15 +1569,16 @@ function ran_wp_release_updater_test_installed_temp_backup_disarm( string $sourc
 				'temp-backup-disarm-next-request-recovery'
 			);
 			$next      = json_decode( trim( $next_json ), true, 16, JSON_THROW_ON_ERROR );
+			ran_wp_release_updater_test_require_fact( is_array( $next ), 'Next-request active-plugin crash-recovery check did not return a JSON object.' );
+			// Preserve decoded next-request facts on the evidence object before asserting.
+			$proofs['next_request_active_plugin_recovery'] = $next;
 			ran_wp_release_updater_test_require_fact(
-				is_array( $next )
-					&& '1.0.0' === ( $next['version'] ?? null )
+				'1.0.0' === ( $next['version'] ?? null )
 					&& true === ( $next['active'] ?? null )
 					&& true === ( $next['lock_clear'] ?? null )
 					&& true === ( $next['maintenance_clear'] ?? null ),
 				'Next-request active-plugin crash-recovery check failed after Core rollback.'
 			);
-			$proofs['next_request_active_plugin_recovery'] = $next;
 			ran_wp_release_updater_test_command( array_merge( $arguments, array( 'plugin', 'deactivate', 'tbd-plugin' ) ), $site, 'temp-backup-disarm-deactivate-after-recovery' );
 		}
 	}

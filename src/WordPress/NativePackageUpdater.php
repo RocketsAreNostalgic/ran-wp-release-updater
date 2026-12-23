@@ -3077,6 +3077,9 @@ final class NativePackageUpdater {
 	}
 
 	private function runtime_version(): string {
-		return $this->selected_runtime_state?->runtime_version() ?? SelectedRuntimeState::packaged_runtime_version();
+		$elected = null !== $this->selected_runtime_state && in_array( 'runtime_version', get_class_methods( $this->selected_runtime_state ), true )
+			? $this->selected_runtime_state->runtime_version()
+			: null;
+		return is_string( $elected ) && '' !== $elected ? $elected : NativeOfferProjection::packaged_runtime_version();
 	}
 }

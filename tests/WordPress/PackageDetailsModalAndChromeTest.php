@@ -349,17 +349,18 @@ function is_admin(): bool { return true; }
 function current_user_can( string $cap ): bool { return 'update_plugins' === $cap && true === ( $GLOBALS['can_update'] ?? true ); }
 function admin_url( string $p ): string { return 'https://site.example/wp-admin/' . $p; }
 function self_admin_url( string $p ): string { return 'https://site.example/wp-admin/' . $p; }
-function wp_nonce_url( string $url, string $action ): string { return $url . '&_wpnonce=n_' . md5( $action ); }
 function wp_create_nonce( string $action ): string { return 'n_' . md5( $action ); }
 function wp_verify_nonce( string $nonce, string $action ): int|false { return $nonce === 'n_' . md5( $action ) ? 1 : false; }
 function check_admin_referer( string $action ): bool { $GLOBALS['checked_referer'] = $action; return true; }
 function wp_safe_redirect( string $url ): bool { $GLOBALS['redirected_to'] = $url; return true; }
+function get_site_transient( string $name ): mixed { return $GLOBALS['ran_test_transients'][ $name ] ?? false; }
 function apply_filters( string $tag, mixed $value ): mixed {
 	if ( 'ran_wp_release_updater_refresh_target_v1' === $tag ) {
-		return [ 'reason' => 'update_available' ];
+		return [ 'reason' => $GLOBALS['ran_test_refresh_reason'] ?? 'update_available' ];
 	}
 	return $value;
 }
+function esc_url( string $url ): string { return htmlspecialchars( $url, ENT_QUOTES, 'UTF-8' ); }
 function esc_attr( string $s ): string { return htmlspecialchars( $s, ENT_QUOTES, 'UTF-8' ); }
 function esc_html( string $s ): string { return htmlspecialchars( $s, ENT_QUOTES, 'UTF-8' ); }
 
@@ -382,16 +383,35 @@ ob_start();
 $chrome->render_check_notice();
 $notice_html = (string) ob_get_clean();
 
+// 304 Not Modified WITH a preserved cached update offer must still report update_available.
+$GLOBALS['ran_test_refresh_reason'] = 'not_modified';
+$GLOBALS['ran_test_transients']     = [ 'update_plugins' => (object) [ 'response' => [ 'shown/shown.php' => (object) [ 'new_version' => '2.0.0' ] ] ] ];
+$_GET                               = [ 'target' => 'shown/shown.php' ];
+$not_mod_with_offer                 = $chrome->handle_check_for_updates( false );
+
+// 304 Not Modified WITHOUT a cached offer reports unchanged rather than misleadingly claiming up_to_date.
+$GLOBALS['ran_test_transients'] = [ 'update_plugins' => (object) [ 'response' => [] ] ];
+$_GET                           = [ 'target' => 'shown/shown.php' ];
+$not_mod_no_offer               = $chrome->handle_check_for_updates( false );
+parse_str( (string) parse_url( (string) $not_mod_no_offer['redirect'], PHP_URL_QUERY ), $q2 );
+$_GET = $q2;
+ob_start();
+$chrome->render_check_notice();
+$unchanged_notice = (string) ob_get_clean();
+
 ( WP_CLI::$commands['ran-release-updater status'] )();
 
 echo json_encode( [
-	'links_shown'     => $links_shown,
-	'links_hidden'    => $links_hidden,
-	'handled'         => $handled,
-	'checked_referer' => $GLOBALS['checked_referer'] ?? null,
-	'notice_html'     => $notice_html,
-	'cli_registered'  => isset( WP_CLI::$commands['ran-release-updater status'] ),
-	'cli_logs'        => WP_CLI::$logs,
+	'links_shown'        => $links_shown,
+	'links_hidden'       => $links_hidden,
+	'handled'            => $handled,
+	'not_mod_with_offer' => $not_mod_with_offer,
+	'not_mod_no_offer'   => $not_mod_no_offer,
+	'unchanged_notice'   => $unchanged_notice,
+	'checked_referer'    => $GLOBALS['checked_referer'] ?? null,
+	'notice_html'        => $notice_html,
+	'cli_registered'     => isset( WP_CLI::$commands['ran-release-updater status'] ),
+	'cli_logs'           => WP_CLI::$logs,
 ], JSON_THROW_ON_ERROR );
 PHP;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated chrome fixture.
@@ -410,8 +430,13 @@ PHP;
 
 		self::assertCount( 2, $res['links_shown'] );
 		self::assertStringContainsString( 'Check for updates', $res['links_shown'][1] );
+		self::assertStringContainsString( '&amp;target=shown%2Fshown.php&amp;_wpnonce=', $res['links_shown'][1] );
+		self::assertStringNotContainsString( '&amp;amp;', $res['links_shown'][1] );
 		self::assertCount( 1, $res['links_hidden'] );
 		self::assertSame( 'update_available', $res['handled']['result'] );
+		self::assertSame( 'update_available', $res['not_mod_with_offer']['result'] );
+		self::assertSame( 'unchanged', $res['not_mod_no_offer']['result'] );
+		self::assertStringContainsString( 'No release changes found for shown since the last check.', $res['unchanged_notice'] );
 		self::assertSame( 'ran_wp_release_updater_check_shown/shown.php', $res['checked_referer'] );
 		self::assertStringContainsString( 'Update available for shown.', $res['notice_html'] );
 		self::assertTrue( $res['cli_registered'] );

@@ -204,6 +204,55 @@ PHP
 		self::assertSame( 'installed_update_uri_mismatch', $manifest_res['code'] );
 	}
 
+	public function test_older_protocol_16_bootstrap_classes_coexist_with_newer_json_manifest_and_runtime(): void {
+		$this->write_plugin( 'example-plugin', 'https://releases.example.com/acme/example-plugin' );
+		$repo    = dirname( __DIR__, 2 );
+		$old_dir = $this->root . '/older-p16';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create synthetic older protocol-16 bootstrap copy lacking newer helper methods.
+		mkdir( $old_dir, 0700, true );
+		// Strip newly added methods from SelectedRuntimeState to simulate an older protocol-16 first-loaded copy.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read current SelectedRuntimeState source to build an exact older protocol-16 subset.
+		$state_src = (string) file_get_contents( $repo . '/src/Runtime/SelectedRuntimeState.php' );
+		$older_src = (string) preg_replace(
+			'/public function (?:record_rejected_target|rejected_targets|set_runtime_version|runtime_version)\b.*?\n\t\}/s',
+			'',
+			$state_src
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write older protocol-16 SelectedRuntimeState fixture.
+		file_put_contents( $old_dir . '/SelectedRuntimeState.php', $older_src );
+
+		$res = $this->run_probe(
+			<<<'PHP'
+require $data['older_state'];
+$r = require $data['bootstrap'];
+$h = $r->json_manifest( 'https://releases.example.com/acme/example-plugin/releases.json' )
+	->plugin( plugin_file: $data['plugin'], repository: 'acme/example-plugin', repository_id: 'example-plugin' );
+$ok = $h->register();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+$tests = [];
+foreach ( $GLOBALS['ran_test_hooks']['site_status_tests'] ?? [] as $cb ) {
+	$tests = $cb( $tests );
+}
+$health = isset( $tests['direct']['ran_wp_release_updater_status']['test'] )
+	? ( $tests['direct']['ran_wp_release_updater_status']['test'] )()
+	: null;
+echo json_encode( [
+	'has_old_state' => ! method_exists( \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::class, 'runtime_version' ),
+	'ok'            => $ok,
+	'code'          => $h->status()['code'],
+	'health_status' => $health['status'] ?? null,
+] );
+PHP
+			,
+			array( 'older_state' => $old_dir . '/SelectedRuntimeState.php' )
+		);
+
+		self::assertTrue( $res['has_old_state'] );
+		self::assertTrue( $res['ok'] );
+		self::assertSame( 'target_active', $res['code'] );
+		self::assertSame( 'good', $res['health_status'] );
+	}
+
 	private function write_plugin( string $slug, string $update_uri ): void {
 		$content = "<?php\n/**\n * Plugin Name: Example Plugin\n * Version: 1.0.0\n * Update URI: {$update_uri}\n */\n";
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated plugin header fixture.
@@ -216,15 +265,21 @@ PHP
 		file_put_contents( $this->root . '/themes/' . $slug . '/style.css', $content );
 	}
 
-	/** @return array<string,mixed> */
-	private function run_probe( string $body ): array {
+	/**
+	 * @param array<string,string> $extra
+	 * @return array<string,mixed>
+	 */
+	private function run_probe( string $body, array $extra = array() ): array {
 		$script = $this->root . '/probe-' . bin2hex( random_bytes( 4 ) ) . '.php';
-		$data   = array(
-			'bootstrap' => dirname( __DIR__, 2 ) . '/bootstrap.php',
-			'plugin'    => $this->root . '/plugins/example-plugin/example-plugin.php',
-			'theme'     => $this->root . '/themes/example-theme/style.css',
-			'plugins'   => $this->root . '/plugins',
-			'themes'    => $this->root . '/themes',
+		$data   = array_merge(
+			array(
+				'bootstrap' => dirname( __DIR__, 2 ) . '/bootstrap.php',
+				'plugin'    => $this->root . '/plugins/example-plugin/example-plugin.php',
+				'theme'     => $this->root . '/themes/example-theme/style.css',
+				'plugins'   => $this->root . '/plugins',
+				'themes'    => $this->root . '/themes',
+			),
+			$extra
 		);
 		$code   = "<?php\n"
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode, WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Pass fixture paths into isolated subprocess.

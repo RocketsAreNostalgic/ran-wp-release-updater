@@ -7,6 +7,7 @@ namespace RAN\WPReleaseUpdater\V1\WordPress;
 use RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
+use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 
 /**
  * Owns update-transient metadata caching, opaque token encoding/parsing, conditional ETag sidecar,
@@ -802,5 +803,21 @@ final class NativeOfferProjection {
 		}
 		$this->forget_metadata( $transient );
 		return false;
+	}
+
+	/** @internal Returns this selected runtime copy's packaged version from runtime-copy.json (cached once per process). */
+	public static function packaged_runtime_version(): string {
+		static $packaged = null;
+		if ( null === $packaged ) {
+			$path = dirname( __DIR__, 2 ) . '/runtime-copy.json';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local runtime-copy.json version for ETag sidecar binding and diagnostics.
+			$raw      = is_file( $path ) && ! is_link( $path ) ? file_get_contents( $path ) : false;
+			$decoded  = is_string( $raw ) ? json_decode( $raw, true ) : null;
+			$ver      = is_array( $decoded ) && is_string( $decoded['package_version'] ?? null ) && class_exists( RequestProtocolValidator::class, false )
+				? RequestProtocolValidator::screen_copy_version( $decoded['package_version'] )
+				: null;
+			$packaged = $ver ?? 'unknown';
+		}
+		return $packaged;
 	}
 }

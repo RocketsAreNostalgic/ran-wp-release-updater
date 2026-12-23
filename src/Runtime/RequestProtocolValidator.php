@@ -303,50 +303,6 @@ final class RequestProtocolValidator {
 		return true;
 	}
 
-	/**
-	 * Validates a JSON manifest URL and optional download origins, returning normalized host and sorted origin list.
-	 *
-	 * @param array<mixed> $allowed_download_origins
-	 * @return array{host:string,origin:string,origins:list<string>}|null
-	 */
-	public static function manifest_origins( #[\SensitiveParameter] string $manifest_url, array $allowed_download_origins ): ?array {
-		if ( '' === $manifest_url || 2048 < strlen( $manifest_url ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $manifest_url ) || str_contains( $manifest_url, '\\' ) ) {
-			return null;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validate manifest URL without WordPress helpers.
-		$parts = parse_url( $manifest_url );
-		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
-			|| ! is_string( $parts['host'] ?? null ) || ! is_string( $parts['path'] ?? null ) || '' === $parts['path']
-			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) || isset( $parts['fragment'] ) ) {
-			return null;
-		}
-		$manifest_host = self::valid_host( $parts['host'] );
-		if ( null === $manifest_host || ! array_is_list( $allowed_download_origins ) ) {
-			return null;
-		}
-		$manifest_origin = 'https://' . $manifest_host;
-		$origins_map     = array( $manifest_origin => true );
-		foreach ( $allowed_download_origins as $raw_origin ) {
-			if ( ! is_string( $raw_origin ) || '' === $raw_origin || 261 < strlen( $raw_origin )
-				|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $raw_origin ) || str_contains( $raw_origin, '\\' )
-				|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di', $raw_origin, $match ) ) {
-				return null;
-			}
-			$host = self::valid_host( $match['host'] );
-			if ( null === $host ) {
-				return null;
-			}
-			$origins_map[ 'https://' . $host ] = true;
-		}
-		$origins = array_keys( $origins_map );
-		sort( $origins, SORT_STRING );
-		return 8 < count( $origins ) ? null : array(
-			'host'    => $manifest_host,
-			'origin'  => $manifest_origin,
-			'origins' => $origins,
-		);
-	}
-
 	private static function valid_uri( mixed $value, bool $require_path ): bool {
 		$pattern = $require_path ? '#\Ahttps://(?<host>[A-Za-z0-9.-]+)/(?<path>[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?)\z#Di' : '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di';
 		if ( ! is_string( $value ) || '' === $value || ( $require_path ? 500 : 261 ) < strlen( $value ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $value ) || str_contains( $value, '\\' ) || 1 !== preg_match( $pattern, $value, $m ) ) {

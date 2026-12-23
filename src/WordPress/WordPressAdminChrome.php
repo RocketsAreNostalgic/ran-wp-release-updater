@@ -174,13 +174,14 @@ final class WordPressAdminChrome {
 			|| ! function_exists( 'current_user_can' )
 			|| ! current_user_can( 'update_plugins' )
 			|| ! function_exists( 'admin_url' )
-			|| ! function_exists( 'wp_nonce_url' )
+			|| ! function_exists( 'wp_create_nonce' )
 		) {
 			return $links;
 		}
-		$url     = admin_url( 'admin-post.php?action=' . self::ACTION_CHECK . '&target=' . rawurlencode( $plugin_file ) );
-		$nonced  = wp_nonce_url( $url, self::ACTION_CHECK . '_' . $plugin_file );
-		$links[] = '<a href="' . self::esc_attr( (string) $nonced ) . '">Check for updates</a>';
+		$nonce   = (string) wp_create_nonce( self::ACTION_CHECK . '_' . $plugin_file );
+		$url     = admin_url( 'admin-post.php?action=' . self::ACTION_CHECK . '&target=' . rawurlencode( $plugin_file ) . '&_wpnonce=' . rawurlencode( $nonce ) );
+		$href    = function_exists( 'esc_url' ) ? esc_url( $url ) : self::esc_attr( $url );
+		$links[] = '<a href="' . $href . '">Check for updates</a>';
 		return $links;
 	}
 
@@ -222,13 +223,22 @@ final class WordPressAdminChrome {
 			check_admin_referer( self::ACTION_CHECK . '_' . $target );
 		}
 
-		$report = function_exists( 'apply_filters' )
+		$report           = function_exists( 'apply_filters' )
 			? apply_filters( 'ran_wp_release_updater_refresh_target_v1', null, 'plugin', $target )
 			: null;
-		$reason = is_array( $report ) && is_string( $report['reason'] ?? null ) ? $report['reason'] : 'unexpected_failure';
+		$reason           = is_array( $report ) && is_string( $report['reason'] ?? null ) ? $report['reason'] : 'unexpected_failure';
+		$has_cached_offer = false;
+		if ( 'not_modified' === $reason && function_exists( 'get_site_transient' ) ) {
+			$transient        = get_site_transient( 'update_plugins' );
+			$has_cached_offer = is_object( $transient )
+				&& isset( $transient->response )
+				&& is_array( $transient->response )
+				&& isset( $transient->response[ $target ] );
+		}
 		$result = match ( true ) {
-			'update_available' === $reason => 'update_available',
-			in_array( $reason, array( 'no_candidates', 'no_newer_candidate', 'not_modified' ), true ) => 'up_to_date',
+			'update_available' === $reason || ( 'not_modified' === $reason && $has_cached_offer ) => 'update_available',
+			in_array( $reason, array( 'no_candidates', 'no_newer_candidate' ), true ) => 'up_to_date',
+			'not_modified' === $reason => 'unchanged',
 			default => 'failed',
 		};
 		$safe_reason = FailureText::strict( $reason, 64 ) ?? 'unexpected_failure';
@@ -286,6 +296,7 @@ final class WordPressAdminChrome {
 		$message = match ( $result ) {
 			'update_available' => 'Update available for ' . $target . '.',
 			'up_to_date'       => $target . ' is up to date.',
+			'unchanged'        => 'No release changes found for ' . $target . ' since the last check.',
 			'failed'           => 'Update check failed for ' . $target . ' (' . $reason . ').',
 			default            => '',
 		};
@@ -341,7 +352,10 @@ final class WordPressAdminChrome {
 	}
 
 	private function selected_runtime_version(): string {
-		return $this->selected_state?->runtime_version() ?? SelectedRuntimeState::packaged_runtime_version();
+		$elected = null !== $this->selected_state && in_array( 'runtime_version', get_class_methods( $this->selected_state ), true )
+			? $this->selected_state->runtime_version()
+			: null;
+		return is_string( $elected ) && '' !== $elected ? $elected : NativeOfferProjection::packaged_runtime_version();
 	}
 
 	/**
@@ -349,12 +363,15 @@ final class WordPressAdminChrome {
 	 */
 	private function collect_target_summaries(): array {
 		$summaries = array();
-		foreach ( $this->selected_state?->rejected_targets() ?? array() as $rejected ) {
+		$rejected  = null !== $this->selected_state && in_array( 'rejected_targets', get_class_methods( $this->selected_state ), true )
+			? $this->selected_state->rejected_targets()
+			: array();
+		foreach ( $rejected as $entry ) {
 			$summaries[] = array(
-				'target_type'               => $rejected['target_type'],
-				'slug'                      => $rejected['slug'],
+				'target_type'               => $entry['target_type'],
+				'slug'                      => $entry['slug'],
 				'state'                     => 'inactive',
-				'code'                      => $rejected['code'],
+				'code'                      => $entry['code'],
 				'installed_version'         => null,
 				'offered_version'           => null,
 				'failure_code'              => null,

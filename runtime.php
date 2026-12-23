@@ -164,7 +164,11 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			}
 			if (
 				array() !== $submissions
-				|| ( $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState && array() !== $this->selected_runtime_state->rejected_targets() )
+				|| (
+					$this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState
+					&& in_array( 'rejected_targets', get_class_methods( $this->selected_runtime_state ), true )
+					&& array() !== $this->selected_runtime_state->rejected_targets()
+				)
 			) {
 				$this->admin_chrome?->register();
 			}

@@ -11,7 +11,6 @@ declare(strict_types=1);
 
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
-use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 
 return static function (
 	#[SensitiveParameter] string $manifest_url,
@@ -25,7 +24,7 @@ return static function (
 	/** @var WeakMap<Closure,array<string,array{identity:string,web_origin:string,list_releases:Closure,resolve_release:Closure}>>|null $private_cache */
 	static $private_cache = null;
 
-	$validated_origins = RequestProtocolValidator::manifest_origins( $manifest_url, $allowed_download_origins );
+	$validated_origins = ReleaseCustodyService::manifest_origins( $manifest_url, $allowed_download_origins );
 	if ( null === $validated_origins ) {
 		return null;
 	}

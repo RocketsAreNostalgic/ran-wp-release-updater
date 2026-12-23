@@ -294,6 +294,16 @@ require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		);
 		do_action( 'wp_maybe_auto_update' );
 		WP_Upgrader::release_lock( 'auto_updater' );
+	} elseif ( 'post-move-managed-restore' === $mode ) {
+		set_site_transient( 'update_plugins', (object) array( 'response' => array( $identity => (object) array_merge( $offer, array( 'plugin' => $identity ) ) ) ) );
+		$upgrader = new Plugin_Upgrader( $skin );
+		ob_start();
+		try {
+			$upgrader->bulk_upgrade( array( $identity ) );
+		} finally {
+			ob_end_clean();
+		}
+		$state->upgrader = $upgrader;
 	} else {
 		set_site_transient( 'update_plugins', (object) array( 'response' => array( $identity => (object) array_merge( $offer, array( 'plugin' => $identity ) ) ) ) );
 		$upgrader = new Plugin_Upgrader( $skin );

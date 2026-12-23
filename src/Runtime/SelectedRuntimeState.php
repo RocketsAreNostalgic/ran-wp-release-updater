@@ -67,20 +67,6 @@ final class SelectedRuntimeState {
 		return $owner->runtime_version;
 	}
 
-	/** @internal Returns this copy's packaged version from runtime-copy.json (cached once per process). */
-	public static function packaged_runtime_version(): string {
-		static $packaged = null;
-		if ( null === $packaged ) {
-			$path = dirname( __DIR__, 2 ) . '/runtime-copy.json';
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local runtime-copy.json version for ETag sidecar binding.
-			$raw      = is_file( $path ) && ! is_link( $path ) ? file_get_contents( $path ) : false;
-			$decoded  = is_string( $raw ) ? json_decode( $raw, true ) : null;
-			$ver      = is_array( $decoded ) && is_string( $decoded['package_version'] ?? null ) ? RequestProtocolValidator::screen_copy_version( $decoded['package_version'] ) : null;
-			$packaged = $ver ?? 'unknown';
-		}
-		return $packaged;
-	}
-
 	/** @internal Marks one logical target key contained and returns false when never scoped via for_target(). */
 	public function contain_target( string $key ): bool {
 		$owner                            = $this->parent ?? $this;
