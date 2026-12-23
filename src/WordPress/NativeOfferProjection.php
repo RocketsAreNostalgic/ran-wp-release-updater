@@ -670,10 +670,14 @@ final class NativeOfferProjection {
 		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return false;
 		}
-		$name              = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
-		$transient         = get_site_transient( $name );
-		$has_pending_issue = is_array( $this->pending_last_check )
-			&& ( null !== $this->pending_last_check['failure_code'] || null !== $this->pending_last_check['candidate_validation_code'] );
+		$name                = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$transient           = get_site_transient( $name );
+		$expected_last_check = $this->pending_last_check;
+		$has_pending_issue   = is_array( $expected_last_check )
+			&& (
+				null !== $expected_last_check['failure_code']
+				|| ( null !== $expected_last_check['candidate_validation_code'] && 'candidate_not_newer' !== $expected_last_check['candidate_validation_code'] )
+			);
 		if ( ! is_object( $transient ) ) {
 			if ( null === $this->pending_etag && ! $has_pending_issue ) {
 				$this->pending_last_check = null;
@@ -712,8 +716,14 @@ final class NativeOfferProjection {
 		}
 		$cache_property      = self::CACHE_PROPERTY;
 		$last_check_property = self::LAST_CHECK_PROPERTY;
+		$stored_last_check   = is_array( $stored->{$last_check_property} ?? null ) ? ( $stored->{$last_check_property}[ $this->installed_identity ] ?? null ) : null;
 		$issue_held          = ! $has_pending_issue
-			|| ( is_array( $stored->{$last_check_property} ?? null ) && array_key_exists( $this->installed_identity, $stored->{$last_check_property} ) );
+			|| (
+				is_array( $expected_last_check )
+				&& is_array( $stored_last_check )
+				&& ( $stored_last_check['failure_code'] ?? null ) === $expected_last_check['failure_code']
+				&& ( $stored_last_check['candidate_validation_code'] ?? null ) === $expected_last_check['candidate_validation_code']
+			);
 		return $issue_held
 			&& null === self::cached_entry( $stored, $this->installed_identity )
 			&& ! ( is_array( $stored->no_update ?? null ) && array_key_exists( $this->installed_identity, $stored->no_update ) )

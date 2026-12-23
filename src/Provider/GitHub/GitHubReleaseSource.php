@@ -397,7 +397,7 @@ final class GitHubReleaseSource {
 					if ( ! isset( $seen[ $candidate['release_identity'] ] ) ) {
 						$seen[ $candidate['release_identity'] ] = true;
 						$candidates[]                           = $candidate;
-						if ( $this->defer_discovery_details && is_array( $release ) && count( $this->listed_releases ) < $per_page ) {
+						if ( $this->defer_discovery_details && is_array( $release ) && count( $this->listed_releases ) < $max_items ) {
 							$this->listed_releases[ $candidate['release_identity'] ] = $release;
 						}
 					}

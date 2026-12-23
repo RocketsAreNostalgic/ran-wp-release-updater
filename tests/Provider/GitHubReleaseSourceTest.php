@@ -4833,6 +4833,164 @@ PHP;
 			self::assertStringEndsWith( '/commits/v1.9.0', $GLOBALS['ran_github_requests'][4][0] );
 		}
 
+		public function test_successful_discovery_does_not_leak_cached_sibling_into_default_inspect(): void {
+			$release_a                       = $this->release( 7, 'v2.0.0', false, true );
+			$release_b                       = $this->release( 8, 'v1.9.0', false, true );
+			$source                          = new GitHubReleaseSource(
+				'owner/repository',
+				'99',
+				'https://github.com/owner/repository',
+				'stable',
+				1048576,
+				new GitHubCredentialResolver(),
+				defer_discovery_details: true,
+				discovery_commit_policy: 'none'
+			);
+			$GLOBALS['ran_github_requests']  = array();
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 200, array( $release_a, $release_b ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, array( 'id' => 99 ) ),
+				$this->response( 200, $release_b ),
+				array_replace( $this->response( 200, null ), array( 'body' => str_repeat( 'e', 40 ) ) ),
+			);
+			$listed                          = $source->list_releases(
+				array(
+					'etag'          => null,
+					'last_modified' => null,
+				)
+			);
+			self::assertTrue( $listed['ok'] );
+			$discovered = $source->resolve_release( '7', 'v2.0.0', null, true );
+			self::assertTrue( $discovered['ok'] );
+			self::assertNull( $discovered['commit_identity'] );
+			self::assertCount( 2, $GLOBALS['ran_github_requests'] );
+
+			// Release B remains in $listed_releases after A succeeded, yet default inspect() must fetch fresh detail + commit.
+			$fresh = $source->resolve_release( '8', 'v1.9.0' );
+			self::assertTrue( $fresh['ok'] );
+			self::assertSame( str_repeat( 'e', 40 ), $fresh['commit_identity'] );
+			self::assertCount( 5, $GLOBALS['ran_github_requests'] );
+			self::assertStringEndsWith( '/repos/owner/repository', $GLOBALS['ran_github_requests'][2][0] );
+			self::assertStringEndsWith( '/releases/8', $GLOBALS['ran_github_requests'][3][0] );
+			self::assertStringEndsWith( '/commits/v1.9.0', $GLOBALS['ran_github_requests'][4][0] );
+		}
+
+		public function test_compose_from_declaration_honors_deferred_discovery_and_admission_commit_policy(): void {
+			$previous_wpdb       = $GLOBALS['wpdb'] ?? null;
+			$previous_wp_version = $GLOBALS['wp_version'] ?? null;
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Set isolated WordPress fixture globals for composition test.
+			$GLOBALS['wpdb'] = new \stdClass();
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Set isolated WordPress fixture globals for composition test.
+			$GLOBALS['wp_version'] = '6.5';
+			$headers               = static fn (): array => array(
+				'code'    => 'installed_header_verified',
+				'headers' => array(
+					'Author'      => 'Author',
+					'Description' => 'Description',
+					'Name'        => 'Fixture Plugin',
+					'PackageURI'  => 'https://github.com/owner/repository',
+					'RequiresPHP' => '8.2',
+					'RequiresWP'  => '6.5',
+					'Template'    => '',
+					'UpdateURI'   => 'https://github.com/owner/repository',
+					'Version'     => '1.0.0',
+				),
+			);
+			$base_declaration      = array(
+				'installed_file'           => (string) realpath( sys_get_temp_dir() ) . '/fixture.php',
+				'target_type'              => 'plugin',
+				'repository_locator'       => 'owner/repository',
+				'repository_identity'      => '99',
+				'channel'                  => 'stable',
+				'update_policy'            => 'manual',
+				'maximum_artifact_bytes'   => 1048576,
+				'credential_resolver'      => null,
+				'descriptor_admission'     => null,
+				'operation_guard'          => static fn (): bool => true,
+				'native_mutation_begin'    => null,
+				'native_mutation_complete' => null,
+			);
+			$resolved              = array(
+				'archive_root' => 'fixture',
+				'header_file'  => 'fixture.php',
+			);
+			try {
+				// 1. Default manual policy without descriptor_admission discovers in 2 HTTP calls (list + repo).
+				$composed = GitHubReleaseSource::compose_from_declaration(
+					$base_declaration,
+					$resolved,
+					$headers,
+					'fixture/fixture.php',
+					1,
+					null
+				);
+				self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, $composed['native'] );
+				$GLOBALS['ran_github_requests']  = array();
+				$GLOBALS['ran_github_responses'] = array(
+					$this->response( 200, array( $this->release( 7, 'v2.0.0', false, true, false ) ) ),
+					$this->response( 200, array( 'id' => 99 ) ),
+				);
+				$offer                           = $composed['native']->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => 'https://github.com/owner/repository',
+					),
+					'fixture/fixture.php',
+					array()
+				);
+				self::assertIsArray( $offer );
+				self::assertSame( '2.0.0', $offer['version'] ?? null );
+				self::assertCount( 2, $GLOBALS['ran_github_requests'] );
+				self::assertStringEndsWith( '/releases?per_page=20&page=1', $GLOBALS['ran_github_requests'][0][0] );
+				self::assertStringEndsWith( '/repos/owner/repository', $GLOBALS['ran_github_requests'][1][0] );
+
+				// 2. Manual policy with descriptor_admission resolves 40-hex commit_identity even for a mutable release (3 HTTP calls).
+				$admitted_commits                              = array();
+				$admission_declaration                         = $base_declaration;
+				$admission_declaration['descriptor_admission'] = static function ( \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor $descriptor ) use ( &$admitted_commits ): bool {
+					$commit             = $descriptor->to_array()['commit_identity'] ?? null;
+					$admitted_commits[] = $commit;
+					return str_repeat( 'f', 40 ) === $commit;
+				};
+				$composed_admission                            = GitHubReleaseSource::compose_from_declaration(
+					$admission_declaration,
+					$resolved,
+					$headers,
+					'fixture/fixture.php',
+					1,
+					null
+				);
+				self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, $composed_admission['native'] );
+				$GLOBALS['ran_github_requests']  = array();
+				$GLOBALS['ran_github_responses'] = array(
+					$this->response( 200, array( $this->release( 8, 'v2.1.0', false, true, false ) ) ),
+					$this->response( 200, array( 'id' => 99 ) ),
+					array_replace( $this->response( 200, null ), array( 'body' => str_repeat( 'f', 40 ) ) ),
+				);
+				$admitted_offer                  = $composed_admission['native']->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => 'https://github.com/owner/repository',
+					),
+					'fixture/fixture.php',
+					array()
+				);
+				self::assertIsArray( $admitted_offer );
+				self::assertSame( '2.1.0', $admitted_offer['version'] ?? null );
+				self::assertSame( array( str_repeat( 'f', 40 ) ), $admitted_commits );
+				self::assertCount( 3, $GLOBALS['ran_github_requests'] );
+				self::assertStringEndsWith( '/commits/v2.1.0', $GLOBALS['ran_github_requests'][2][0] );
+			} finally {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore isolated WordPress fixture globals after composition test.
+				$GLOBALS['wpdb'] = $previous_wpdb;
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore isolated WordPress fixture globals after composition test.
+				$GLOBALS['wp_version'] = $previous_wp_version;
+			}
+		}
+
 		private function assert_all_temporary_paths_absent(): void {
 			self::assertNotEmpty( $GLOBALS['ran_github_temp_paths'] );
 			foreach ( $GLOBALS['ran_github_temp_paths'] as $path ) {

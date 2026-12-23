@@ -7785,6 +7785,41 @@ PHP;
 			self::assertIsArray( $persisted );
 			self::assertSame( 'candidate_inspection_failed', $persisted['candidate_validation_code'] );
 			self::assertNull( $persisted['failure_code'] );
+
+			// Failed write with a stale prior entry must report false rather than mistaking the old summary for the new rejection.
+			$projection->stage_check_outcome(
+				'plugin',
+				array(
+					'status'                    => 'rejected',
+					'reason'                    => 'candidate_rejected',
+					'installed_version'         => '1.0.0',
+					'offered_version'           => null,
+					'candidate_validation_code' => 'candidate_admission_rejected',
+				),
+				'candidate_rejected'
+			);
+			$GLOBALS['ran_wp_release_updater_test_set_transient_mode'] = 'fail';
+			try {
+				self::assertFalse( $projection->evict_target_offer( '1.0.0', 'plugin' ) );
+			} finally {
+				$GLOBALS['ran_wp_release_updater_test_set_transient_mode'] = 'write';
+			}
+
+			// Routine up-to-date check (candidate_not_newer) with no transient must not fabricate an empty update transient.
+			$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+			$projection->stage_check_outcome(
+				'plugin',
+				array(
+					'status'                    => 'succeeded',
+					'reason'                    => 'no_newer_candidate',
+					'installed_version'         => '1.0.0',
+					'offered_version'           => null,
+					'candidate_validation_code' => 'candidate_not_newer',
+				),
+				'no_newer_candidate'
+			);
+			self::assertTrue( $projection->evict_target_offer( '1.0.0', 'plugin' ) );
+			self::assertArrayNotHasKey( 'update_plugins', $GLOBALS['ran_wp_release_updater_test_site_transients'] );
 		}
 
 		private static function assert_value_excludes_string( mixed $value, string $needle ): void {

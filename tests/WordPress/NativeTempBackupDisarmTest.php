@@ -190,7 +190,7 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$zip_path = $dir . '/package.zip';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write polyglot ZIP bytes for pre_unzip_file CHECKCONS test.
 		file_put_contents( $zip_path, $local . $central . $eocd );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match OwnedArchiveStore read-only mode.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match private read-only archive fixture mode.
 		chmod( $zip_path, 0400 );
 		clearstatcache( true, $zip_path );
 		try {
