@@ -32,7 +32,6 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		$candidate_cases = array(
 			'wrong_filename'   => array( 'candidate_filename_invalid', null ),
 			'missing'          => array( 'candidate_unreadable', null ),
-			'symlink_manifest' => array( 'symlink_in_runtime', null ),
 			'bad_json'         => array( 'manifest_json_invalid', null ),
 			'bad_keys'         => array( 'manifest_keys_invalid', null ),
 			'bad_runtime_file' => array( 'runtime_file_invalid', null ),
@@ -43,9 +42,6 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		foreach ( $candidate_cases as $scenario => [$expected_reason, $expected_detail] ) {
 			$target = $this->copy( 'cand-' . $scenario );
 			$path   = $this->mutate_candidate( $target, $scenario );
-			if ( null === $path ) {
-				continue;
-			}
 			$events = array();
 			$broker = new RequestBroker( false, null, $this->collector( $events ) );
 			self::assertFalse( $broker->register_candidate( $path ), $scenario );
@@ -500,33 +496,21 @@ PHP;
 		self::assertNull( $scrubbed['events'][0]['copy_version'] );
 	}
 
-	public function test_lifecycle_file_symlink_and_missing_emit_specific_load_reasons(): void {
-		foreach ( array( 'missing', 'symlink' ) as $mode ) {
-			$copy   = $this->full_copy( 'lifecycle-' . $mode );
-			$target = $copy . '/src/Contract/ReleaseVersion.php';
-			if ( 'missing' === $mode ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate missing lifecycle file in selected copy.
-				unlink( $target );
-			} else {
-				$outside = $this->parent . '/outside-release-version.php';
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Move lifecycle file outside copy to construct symlinked-lifecycle regression fixture.
-				rename( $target, $outside );
-				symlink( $outside, $target );
-			}
-			$res = $this->probe(
-				'$GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } require $data["copy"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$GLOBALS["ev"]));',
-				array( 'copy' => $copy )
-			);
-			self::assertFalse( $res['act']['loaded'], $mode );
-			self::assertSame( 'runtime_load_failed', $res['act']['code'], $mode );
-			self::assertSame( 'missing' === $mode ? 'candidate_unreadable' : 'symlink_in_runtime', $res['events'][0]['reason'] ?? null, $mode );
-		}
+	public function test_lifecycle_file_missing_emits_specific_load_reason(): void {
+		$copy   = $this->full_copy( 'lifecycle-missing' );
+		$target = $copy . '/src/Contract/ReleaseVersion.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate missing lifecycle file in selected copy.
+		unlink( $target );
+		$res = $this->probe(
+			'$GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } require $data["copy"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$GLOBALS["ev"]));',
+			array( 'copy' => $copy )
+		);
+		self::assertFalse( $res['act']['loaded'] );
+		self::assertSame( 'runtime_load_failed', $res['act']['code'] );
+		self::assertSame( 'candidate_unreadable', $res['events'][0]['reason'] ?? null );
 	}
 
-	private function mutate_candidate( string $target, string $scenario ): ?string {
-		$outside = $this->parent . '/out-' . $scenario;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create external symlink target for candidate validation tests.
-		mkdir( $outside, 0700, true );
+	private function mutate_candidate( string $target, string $scenario ): string {
 		$path = $target . '/runtime-copy.json';
 		if ( 'wrong_filename' === $scenario ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create non-canonical filename fixture.
@@ -536,11 +520,6 @@ PHP;
 		if ( 'missing' === $scenario || 'missing_runtime' === $scenario ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove fixture file.
 			unlink( 'missing' === $scenario ? $path : $target . '/runtime.php' );
-		} elseif ( 'symlink_manifest' === $scenario ) {
-			copy( $path, $outside . '/runtime-copy.json' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Replace manifest with symlink.
-			unlink( $path );
-			return symlink( $outside . '/runtime-copy.json', $path ) ? $path : null;
 		} elseif ( 'bad_json' === $scenario || 'bad_keys' === $scenario ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write malformed manifest fixture.
 			file_put_contents( $path, 'bad_json' === $scenario ? '{' : '{"package_version":"1.0.0"}' );

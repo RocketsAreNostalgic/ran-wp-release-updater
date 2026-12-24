@@ -32,9 +32,10 @@ final class PackageIdentityValidator {
 
 	/**
 	 * @param array<string,mixed> $policy
+	 * @param bool                $digest_verified True only when caller already verified SHA-256 on the exact TemporaryArtifact inode.
 	 * @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null A package, ordered closed rejection reasons, or null for a failure with no safe reason.
 	 */
-	public function inspect_prospective( array $policy, string $archive_path ): ?array {
+	public function inspect_prospective( array $policy, string $archive_path, bool $digest_verified = false ): ?array {
 		if ( count( $policy ) !== count( self::PROSPECTIVE_POLICY_KEYS ) ) {
 			return null;
 		}
@@ -77,7 +78,7 @@ final class PackageIdentityValidator {
 			if ( null !== $this->after_open ) {
 				( $this->after_open )( $archive_path );
 			}
-			if ( ! $this->matches_archive_identity( $archive_path, $facts, $identity ) ) {
+			if ( ! $this->matches_opened_archive( $archive_path, $facts, $identity, $digest_verified ) ) {
 				return null;
 			}
 			$maximum_expanded_bytes = self::maximum_expanded_bytes( $policy['maximum_artifact_bytes'] );
@@ -270,14 +271,16 @@ final class PackageIdentityValidator {
 	}
 
 	/**
-	 * @param array<string, mixed> $policy Exact target and archive policy, not caller-controlled discovery hints.
+	 * @param array<string, mixed> $policy          Exact target and archive policy, not caller-controlled discovery hints.
+	 * @param bool                 $digest_verified True only when caller already verified SHA-256 on the exact TemporaryArtifact inode.
 	 */
 	public function validate(
 		IdentityDescriptor $descriptor,
 		array $policy,
 		string $archive_path,
 		?string $observed_sha256 = null,
-		?int $observed_size = null
+		?int $observed_size = null,
+		bool $digest_verified = false
 	): ValidatedPackage {
 		$descriptor_facts = $descriptor->to_array();
 		if ( ! $this->valid_policy( $descriptor, $policy ) ) {
@@ -303,7 +306,7 @@ final class PackageIdentityValidator {
 				: ValidatedPackage::blocked( 'archive_unreadable', $open_failure );
 		}
 		try {
-			$outcome = $this->validate_opened_archive( $zip, $descriptor, $effective_facts, $policy, $archive_path, $identity );
+			$outcome = $this->validate_opened_archive( $zip, $descriptor, $effective_facts, $policy, $archive_path, $identity, $digest_verified );
 		} finally {
 			$zip->close();
 		}
@@ -325,12 +328,13 @@ final class PackageIdentityValidator {
 		array $descriptor_facts,
 		array $policy,
 		string $archive_path,
-		array $identity
+		array $identity,
+		bool $digest_verified = false
 	): ValidatedPackage|array {
 		if ( null !== $this->after_open ) {
 			( $this->after_open )( $archive_path );
 		}
-		if ( ! $this->matches_archive_identity( $archive_path, $descriptor_facts, $identity ) ) {
+		if ( ! $this->matches_opened_archive( $archive_path, $descriptor_facts, $identity, $digest_verified ) ) {
 			return ValidatedPackage::blocked( 'archive_file_identity_mismatch' );
 		}
 		$maximum_expanded_bytes = self::maximum_expanded_bytes( $policy['maximum_artifact_bytes'] );
@@ -521,6 +525,17 @@ final class PackageIdentityValidator {
 	 * @param array<string,mixed> $facts
 	 * @param array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int} $identity
 	 */
+	private function matches_opened_archive( string $path, array $facts, array $identity, bool $digest_verified ): bool {
+		return $digest_verified && 0 !== $identity['ino']
+			? $this->matches_archive_stat( $path, $facts, $identity )
+			: $this->matches_archive_identity( $path, $facts, $identity );
+	}
+
+	/**
+	 * @phpstan-impure
+	 * @param array<string,mixed> $facts
+	 * @param array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int} $identity
+	 */
 	private function matches_archive_identity( string $path, array $facts, array $identity ): bool {
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Hash local bytes; failure rejects quietly.
 		$digest = @hash_file( 'sha256', $path );
@@ -665,14 +680,12 @@ final class PackageIdentityValidator {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
 			return array( 'code' => 'installed_header_invalid' );
 		}
-		$scoped    = self::extract_scoped_headers( $contents, $type );
-		$labels    = $scoped['labels'];
-		$extracted = $scoped['matches'];
-		$result    = array();
-		$present   = array();
-		foreach ( $labels as $key => $label ) {
+		$scoped      = self::extract_scoped_headers( $contents, $type );
+		$raw_headers = array();
+		$present     = array();
+		foreach ( $scoped['labels'] as $key => $label ) {
 			unset( $label );
-			$matches = $extracted[ $key ] ?? array();
+			$matches = $scoped['matches'][ $key ] ?? array();
 			$count   = count( $matches );
 			if ( 1 < $count ) {
 				return array(
@@ -680,56 +693,19 @@ final class PackageIdentityValidator {
 					'header' => $key,
 				);
 			}
-			$value = 1 === $count ? $matches[0] : '';
-			if (
-				! preg_match( '//u', $value )
-				|| strlen( $value ) > 500
-				|| 1 === preg_match( '/[\\p{Cc}\\p{Cf}]/u', $value )
-			) {
-				return array(
-					'code'   => 'installed_header_invalid',
-					'header' => $key,
-				);
-			}
-			$result[ $key ]  = $value;
-			$present[ $key ] = 1 === $count;
+			$raw_headers[ $key ] = 1 === $count ? $matches[0] : '';
+			$present[ $key ]     = 1 === $count;
 		}
 		if ( 'plugin' === $type ) {
-			$result['Template']  = '';
 			$present['Template'] = false;
-			ksort( $result, SORT_STRING );
 			ksort( $present, SORT_STRING );
 		}
-		foreach ( array( 'Name', 'Version', 'UpdateURI' ) as $key ) {
-			if ( '' === $result[ $key ] ) {
-				return array(
-					'code'   => 'installed_header_missing',
-					'header' => $key,
-				);
-			}
+		$validated = self::validate_extracted_headers( $raw_headers, $type );
+		if ( 'installed_header_verified' !== $validated['code'] ) {
+			return $validated;
 		}
-		if ( null === ReleaseVersion::normalize_header( $result['Version'] ) ) {
-			return array(
-				'code'   => 'installed_header_invalid',
-				'header' => 'Version',
-			);
-		}
-		if (
-			'theme' === $type
-			&& isset( $result['Template'] )
-			&& '' !== $result['Template']
-			&& ! PackageDirectory::is_valid_name( $result['Template'] )
-		) {
-			return array(
-				'code'   => 'installed_header_invalid',
-				'header' => 'Template',
-			);
-		}
-		return array(
-			'code'    => 'installed_header_verified',
-			'headers' => $result,
-			'present' => $present,
-		);
+		$validated['present'] = $present;
+		return $validated;
 	}
 
 	/**

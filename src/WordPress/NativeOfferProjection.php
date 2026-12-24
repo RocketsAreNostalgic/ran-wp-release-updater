@@ -113,9 +113,14 @@ final class NativeOfferProjection {
 		}
 	}
 
-	/** Checks whether a transient or cached offer object can be cloned safely without throwing Error. */
-	public static function is_cloneable_object( object $value ): bool {
-		return $value instanceof \stdClass || ( new \ReflectionObject( $value ) )->isCloneable();
+	/** Clones a transient or cached offer object without reflection, returning null when uncloneable. */
+	public static function try_clone( object $value ): ?object {
+		try {
+			return clone $value;
+			// @phpstan-ignore catch.neverThrown (Cloning an object with a non-public __clone() throws Error at runtime.)
+		} catch ( \Error ) {
+			return null;
+		}
 	}
 
 	/** Accepts stdClass and custom WordPress transient objects that support dynamic or magic properties. */
@@ -421,7 +426,7 @@ final class NativeOfferProjection {
 			$this->displaced_ordinary_offer = null;
 			$view                           = (object) array( 'response' => array() );
 		} else {
-			$view = self::is_cloneable_object( $transient ) ? clone $transient : $transient;
+			$view = self::try_clone( $transient ) ?? $transient;
 			if ( ! isset( $view->response ) && ( $view instanceof \stdClass || property_exists( $view, 'response' ) ) ) {
 				self::set_transient_property( $view, 'response', array() );
 			}
@@ -438,7 +443,7 @@ final class NativeOfferProjection {
 			&& ! ( is_string( $existing_package ) && str_starts_with( $existing_package, self::EXACT_TOKEN_PREFIX ) )
 		) {
 			$this->displaced_ordinary_offer = array(
-				'entry'   => is_object( $existing ) && self::is_cloneable_object( $existing ) ? clone $existing : $existing,
+				'entry'   => is_object( $existing ) ? ( self::try_clone( $existing ) ?? $existing ) : $existing,
 				'checked' => is_array( $view->checked ?? null ) && is_string( $view->checked[ $this->installed_identity ] ?? null ) ? $view->checked[ $this->installed_identity ] : null,
 			);
 		}
@@ -454,15 +459,16 @@ final class NativeOfferProjection {
 	 * @param array{offer:object|array<string,mixed>,checked:string} $cached
 	 */
 	public function project_metadata_entry( object $transient, array $cached ): object {
-		$offer = $cached['offer'];
-		if ( ! self::is_cloneable_object( $transient ) || ( is_object( $offer ) && ! self::is_cloneable_object( $offer ) ) ) {
+		$offer        = $cached['offer'];
+		$view         = self::try_clone( $transient );
+		$cloned_offer = is_object( $offer ) ? self::try_clone( $offer ) : $offer;
+		if ( null === $view || null === $cloned_offer ) {
 			return $transient;
 		}
 		$property                                 = self::CACHE_PROPERTY;
-		$view                                     = clone $transient;
 		$response                                 = is_array( $view->response ?? null ) ? $view->response : array();
 		$checked_map                              = is_array( $view->checked ?? null ) ? $view->checked : array();
-		$response[ $this->installed_identity ]    = is_object( $offer ) ? clone $offer : $offer;
+		$response[ $this->installed_identity ]    = $cloned_offer;
 		$checked_map[ $this->installed_identity ] = $cached['checked'];
 		self::set_transient_property( $view, 'response', $response );
 		self::set_transient_property( $view, 'checked', $checked_map );
@@ -548,7 +554,7 @@ final class NativeOfferProjection {
 			if ( $is_authorized ) {
 				if ( null !== $this->displaced_ordinary_offer ) {
 					$restored_entry   = $this->displaced_ordinary_offer['entry'];
-					$restored_entry   = is_object( $restored_entry ) && self::is_cloneable_object( $restored_entry ) ? clone $restored_entry : $restored_entry;
+					$restored_entry   = is_object( $restored_entry ) ? ( self::try_clone( $restored_entry ) ?? $restored_entry ) : $restored_entry;
 					$restored_checked = $this->displaced_ordinary_offer['checked'];
 					$restored_package = self::entry_package( $restored_entry );
 					if ( null !== $restored_checked ) {
@@ -843,7 +849,7 @@ final class NativeOfferProjection {
 		$property   = self::CACHE_PROPERTY;
 		if (
 			self::supports_metadata_cache( $transient )
-			&& ( ! is_object( $entry ) || self::is_cloneable_object( $entry ) )
+			&& ( ! is_object( $entry ) || null !== self::try_clone( $entry ) )
 			&& '' !== $checked
 			&& null !== $descriptor
 			&& $can_store
@@ -1075,7 +1081,7 @@ final class NativeOfferProjection {
 		if ( null === $packaged ) {
 			$path = dirname( __DIR__, 2 ) . '/runtime-copy.json';
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local runtime-copy.json version for ETag sidecar binding and diagnostics.
-			$raw      = is_file( $path ) && ! is_link( $path ) ? file_get_contents( $path ) : false;
+			$raw      = is_file( $path ) ? file_get_contents( $path ) : false;
 			$decoded  = is_string( $raw ) ? json_decode( $raw, true ) : null;
 			$ver      = is_array( $decoded ) && is_string( $decoded['package_version'] ?? null ) && class_exists( RequestProtocolValidator::class, false )
 				? RequestProtocolValidator::screen_copy_version( $decoded['package_version'] )

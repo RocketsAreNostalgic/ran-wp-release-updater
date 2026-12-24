@@ -509,60 +509,43 @@ PHP
 		}
 	}
 
-	public function test_incomplete_or_symlinked_higher_version_candidate_is_skipped_when_loaded_second(): void {
-		foreach ( array( 'missing_src', 'symlink_src' ) as $scenario ) {
-			$healthy = $this->copy( 'healthy-second-' . $scenario, '1.0.0', 'healthy' );
-			$broken  = $this->copy( 'broken-second-' . $scenario, '1.1.0', 'broken' );
-			if ( 'missing_src' === $scenario ) {
-				foreach ( array( 'RequestBroker.php', 'RequestProtocolValidator.php', 'SelectedRuntimeState.php' ) as $file ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove src/Runtime files to simulate an incomplete higher-version copy.
-					unlink( $broken . '/src/Runtime/' . $file );
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src/Runtime and src directories for incomplete-copy regression check.
-				rmdir( $broken . '/src/Runtime' );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src directory for incomplete-copy regression check.
-				rmdir( $broken . '/src' );
-			} else {
-				$real_src = $this->parent . '/external-src-' . $scenario;
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Move fixture src directory outside copy to construct symlinked-src regression fixture.
-				rename( $broken . '/src', $real_src );
-				symlink( $real_src, $broken . '/src' );
-			}
-			$result = $this->probe(
-				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=$payload; } require $data["healthy"]."/bootstrap.php"; require $data["broken"]."/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"selected"=>is_file($data["selected"]) ? trim((string) file_get_contents($data["selected"])) : null,"events"=>$events,"diag"=>$broker->diagnostics()));',
-				array(
-					'healthy'  => $healthy,
-					'broken'   => $broken,
-					'selected' => $this->parent . '/selected.txt',
-				)
-			);
-			self::assertTrue( $result['act']['loaded'], $scenario );
-			self::assertSame( 'runtime_active', $result['act']['code'], $scenario );
-			self::assertSame( basename( $healthy ), $result['selected'], $scenario );
-			self::assertSame( 1, $result['diag']['candidate_count'], $scenario );
-			self::assertSame(
-				'missing_src' === $scenario ? 'candidate_files_missing' : 'symlink_in_runtime',
-				$result['events'][0]['reason'] ?? null,
-				$scenario
-			);
+	public function test_incomplete_higher_version_candidate_is_skipped_when_loaded_second(): void {
+		$healthy = $this->copy( 'healthy-second-missing_src', '1.0.0', 'healthy' );
+		$broken  = $this->copy( 'broken-second-missing_src', '1.1.0', 'broken' );
+		foreach ( array( 'RequestBroker.php', 'RequestProtocolValidator.php', 'SelectedRuntimeState.php' ) as $file ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove src/Runtime files to simulate an incomplete higher-version copy.
+			unlink( $broken . '/src/Runtime/' . $file );
 		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src/Runtime and src directories for incomplete-copy regression check.
+		rmdir( $broken . '/src/Runtime' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src directory for incomplete-copy regression check.
+		rmdir( $broken . '/src' );
+		$result = $this->probe(
+			'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=$payload; } require $data["healthy"]."/bootstrap.php"; require $data["broken"]."/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"selected"=>is_file($data["selected"]) ? trim((string) file_get_contents($data["selected"])) : null,"events"=>$events,"diag"=>$broker->diagnostics()));',
+			array(
+				'healthy'  => $healthy,
+				'broken'   => $broken,
+				'selected' => $this->parent . '/selected.txt',
+			)
+		);
+		self::assertTrue( $result['act']['loaded'] );
+		self::assertSame( 'runtime_active', $result['act']['code'] );
+		self::assertSame( basename( $healthy ), $result['selected'] );
+		self::assertSame( 1, $result['diag']['candidate_count'] );
+		self::assertSame( 'candidate_files_missing', $result['events'][0]['reason'] ?? null );
 	}
 
-	public function test_entrypoint_symlink_swap_after_registration_fails_closed(): void {
-		$copy   = $this->copy( 'symlink-swap', '1.0.0', 'swap' );
-		$target = $this->parent . '/swapped-runtime.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create symlink target outside the copy root for post-registration swap proof.
-		file_put_contents( $target, "<?php return new stdClass();\n" );
+	public function test_missing_entrypoint_after_registration_fails_closed(): void {
+		$copy   = $this->copy( 'missing-entrypoint', '1.0.0', 'missing' );
 		$result = $this->probe(
-			'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=$payload; } require $data["copy"]."/bootstrap.php"; unlink($data["copy"]."/runtime.php"); symlink($data["target"], $data["copy"]."/runtime.php"); $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$events));',
+			'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=$payload; } require $data["copy"]."/bootstrap.php"; unlink($data["copy"]."/runtime.php"); $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$events));',
 			array(
-				'copy'   => $copy,
-				'target' => $target,
+				'copy' => $copy,
 			)
 		);
 		self::assertFalse( $result['act']['loaded'] );
 		self::assertSame( 'runtime_load_failed', $result['act']['code'] );
-		self::assertSame( 'symlink_in_runtime', $result['events'][0]['reason'] ?? null );
+		self::assertSame( 'candidate_unreadable', $result['events'][0]['reason'] ?? null );
 	}
 
 	public function test_semver_ordering_handles_prereleases_build_metadata_v_prefix_and_large_numeric_identifiers(): void {

@@ -2594,21 +2594,22 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		public function test_theme_error_bridge_admission_excludes_automatic_and_nonstock_upgraders_or_skins(): void {
 			list( $updater ) = $this->subject();
 			( new \ReflectionProperty( $updater, 'target_type' ) )->setValue( $updater, 'theme' );
-			$attempt               = ( new \ReflectionProperty( $updater, 'attempt' ) )->getValue( $updater );
-			$attempt->native_owner = 'owner';
-			$extra                 = array( 'action' => 'update' );
+			$attempt = ( new \ReflectionProperty( $updater, 'attempt' ) )->getValue( $updater );
+			$attempt->bind_native_owner( 'owner' );
+			$extra = array( 'action' => 'update' );
 
+			$theme_prop = new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, 'theme_upgrader' );
 			$GLOBALS['ran_wp_release_updater_test_doing_action'] = 'wp_maybe_auto_update';
 			$attempt->admit_theme_error_bridge( new \Theme_Upgrader(), $extra, 'theme' );
-			self::assertNull( $attempt->theme_upgrader );
+			self::assertNull( $theme_prop->getValue( $attempt ) );
 			$GLOBALS['ran_wp_release_updater_test_doing_action'] = null;
 
 			$attempt->admit_theme_error_bridge( new class() extends \Theme_Upgrader {}, $extra, 'theme' );
-			self::assertNull( $attempt->theme_upgrader );
+			self::assertNull( $theme_prop->getValue( $attempt ) );
 			$nonstock_skin       = new \Theme_Upgrader();
 			$nonstock_skin->skin = new class() extends \Theme_Upgrader_Skin {};
 			$attempt->admit_theme_error_bridge( $nonstock_skin, $extra, 'theme' );
-			self::assertNull( $attempt->theme_upgrader );
+			self::assertNull( $theme_prop->getValue( $attempt ) );
 		}
 		public function test_rediscovered_same_release_cannot_replace_an_admitted_receipt_authority(): void {
 			list( $updater, $adapter, , $descriptor ) = $this->subject();
@@ -3342,11 +3343,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				'native_owner'     => 'owner',
 			);
 			foreach ( $busy_states as $property_name => $busy_value ) {
-				$attempt->$property_name = $busy_value;
+				$prop = new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, $property_name );
+				$prop->setValue( $attempt, $busy_value );
 				try {
 					$busy = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 				} finally {
-					$attempt->$property_name = 'native_beginning' === $property_name ? false : null;
+					$prop->setValue( $attempt, 'native_beginning' === $property_name ? false : null );
 				}
 				self::assertIsArray( $busy, $property_name );
 				self::assertSame( 'failed', $busy['status'], $property_name );
@@ -5013,7 +5015,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertInstanceOf( \WP_Error::class, $result );
 			self::assertSame( 'ran_wp_release_updater_runtime_liveness_lost', $result->get_error_code() );
 			self::assertSame( array( array( 'owner-lost-fence', 'plugin', 'package/package.php', 'uncertain' ) ), $completions );
-			self::assertNull( ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater )->native_owner );
+			self::assertNull( ( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, 'native_owner' ) )->getValue( ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater ) ) );
 			self::assertFileDoesNotExist( $owned_archive );
 		}
 
@@ -5034,12 +5036,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertInstanceOf( \WP_Error::class, $second );
 			self::assertSame( 'ran_wp_release_updater_runtime_liveness_lost', $second->get_error_code() );
 			self::assertSame( array(), $completions );
-			self::assertSame( 'owner-in-flight', ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater )->native_owner );
+			self::assertSame( 'owner-in-flight', ( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, 'native_owner' ) )->getValue( ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater ) ) );
 			self::assertCount( 0, $database->rows() );
 
 			$updater->finalize_pending_install();
 			self::assertSame( array( array( 'owner-in-flight', 'plugin', 'package/package.php', 'verified_success' ) ), $completions );
-			self::assertNull( ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater )->native_owner );
+			self::assertNull( ( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, 'native_owner' ) )->getValue( ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater ) ) );
 			self::assertCount( 0, $database->rows() );
 		}
 
@@ -5869,10 +5871,9 @@ PHP;
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock::class, $lock_obj );
 			$lock_token = $lock_obj->acquire();
 			self::assertIsString( $lock_token );
-			$attempt2             = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater2 );
-			$attempt2->lock_token = $lock_token;
-			$attempt2->lock_owned = true;
-			$both_lock_names      = array_keys( $database_both->rows() );
+			$attempt2 = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater2 );
+			$attempt2->bind_lock( $lock_token, true, false );
+			$both_lock_names = array_keys( $database_both->rows() );
 			self::assertCount( 1, $both_lock_names );
 			$database_both->fail_next_write( $both_lock_names[0] );
 
@@ -5899,9 +5900,8 @@ PHP;
 			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock::class, $lock_obj_ok );
 			$ok_token = $lock_obj_ok->acquire();
 			self::assertIsString( $ok_token );
-			$attempt3             = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater3 );
-			$attempt3->lock_token = $ok_token;
-			$attempt3->lock_owned = true;
+			$attempt3 = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater3 );
+			$attempt3->bind_lock( $ok_token, true, false );
 			self::assertCount( 1, $database_ok->rows() );
 
 			$updater3->finalize_pending_install();
@@ -7426,13 +7426,13 @@ PHP;
 				chmod( $locked_dir, 0700 );
 				$exact->artifact_cleanup_failed = true;
 				$attempt_exact                  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
-				$attempt_exact->exact           = $exact;
-				$attempt_exact->native_outcome  = 'verified_success';
-				$attempt_exact->finalizing      = true;
+				$attempt_exact->arm_exact( $exact );
+				( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, 'native_outcome' ) )->setValue( $attempt_exact, 'verified_success' );
+				( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, 'finalizing' ) )->setValue( $attempt_exact, true );
 				( new \ReflectionMethod( NativePackageUpdater::class, 'clear_pending' ) )->invoke( $updater );
-				$attempt_exact->exact      = null;
-				$attempt_exact->finalizing = false;
-				$exact_report              = ( new \ReflectionMethod( NativePackageUpdater::class, 'exact_report' ) )->invoke( $updater, 'update_completed', $exact );
+				$attempt_exact->disarm_exact();
+				( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, 'finalizing' ) )->setValue( $attempt_exact, false );
+				$exact_report = ( new \ReflectionMethod( NativePackageUpdater::class, 'exact_report' ) )->invoke( $updater, 'update_completed', $exact );
 				self::assertSame( 'installed', $exact_report['status'] );
 				self::assertSame( 'update_completed', $exact_report['code'] );
 				self::assertSame( 'completed', $exact_report['finalization']['commit'] ?? null );
@@ -7526,9 +7526,9 @@ PHP;
 				);
 				$liveness_attempt         = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $liveness_updater );
 				if ( 'native_beginning' === $mode ) {
-					$liveness_attempt->native_beginning = true;
+					$liveness_attempt->enter_native_mutation();
 				} elseif ( 'native_owner' === $mode ) {
-					$liveness_attempt->native_owner = 'owner-1';
+					$liveness_attempt->bind_native_owner( 'owner-1' );
 				}
 				$incoming = new \WP_Error( 'earlier_filter_error', 'Earlier filter refused.' );
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();

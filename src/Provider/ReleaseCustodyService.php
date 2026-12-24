@@ -507,7 +507,8 @@ final class ReleaseCustodyService {
 						'version'                   => $release['version'],
 						'wordpress_runtime_version' => $binding['wordpress_runtime_version'],
 					),
-					$path
+					$path,
+					true
 				)
 			);
 			if ( ! is_array( $package ) ) {

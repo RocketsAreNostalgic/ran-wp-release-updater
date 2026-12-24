@@ -36,31 +36,31 @@ final class InstallAttempt {
 	private bool $completion_observed     = false;
 	private bool $multi_run               = false;
 
-	public ?string $lock_token              = null;
-	public bool $lock_owned                 = false;
-	public bool $lock_multi_run             = false;
-	public bool $lock_deferred_to_shutdown  = false;
-	public bool $queued_multi_run           = false;
-	public bool $shutdown_scheduled         = false;
-	public ?string $native_owner            = null;
-	public bool $native_beginning           = false;
-	public bool $finalizing                 = false;
-	public string $native_outcome           = 'uncertain';
-	public ?\Theme_Upgrader $theme_upgrader = null;
-	public ?\WP_Error $theme_original_error = null;
-	public ?\WP_Error $theme_outgoing_error = null;
-	public ?\WP_Error $preserved_error      = null;
-	public ?IdentityDescriptor $descriptor  = null;
+	private ?string $lock_token              = null;
+	private bool $lock_owned                 = false;
+	private bool $lock_multi_run             = false;
+	private bool $lock_deferred_to_shutdown  = false;
+	private bool $queued_multi_run           = false;
+	private bool $shutdown_scheduled         = false;
+	private ?string $native_owner            = null;
+	private bool $native_beginning           = false;
+	private bool $finalizing                 = false;
+	private string $native_outcome           = 'uncertain';
+	private ?\Theme_Upgrader $theme_upgrader = null;
+	private ?\WP_Error $theme_original_error = null;
+	private ?\WP_Error $theme_outgoing_error = null;
+	private ?\WP_Error $preserved_error      = null;
+	private ?IdentityDescriptor $descriptor  = null;
 	/** @var AttemptOutcome|null */
-	public ?array $outcome                = null;
-	public ?ExactInstallInvocation $exact = null;
-	public ?\WP_Upgrader $backup_upgrader = null;
+	private ?array $outcome                = null;
+	private ?ExactInstallInvocation $exact = null;
+	private ?\WP_Upgrader $backup_upgrader = null;
 	/** @var array<string,mixed>|null */
-	public ?array $pending_temp_backup = null;
+	private ?array $pending_temp_backup = null;
 	/** @var list<array{upgrader:?\WP_Upgrader,backup:array<string,mixed>}> */
-	public array $disarmed_temp_restores      = array();
-	public bool $temp_backup_disarm_scheduled = false;
-	public bool $crash_guard_scheduled        = false;
+	private array $disarmed_temp_restores      = array();
+	private bool $temp_backup_disarm_scheduled = false;
+	private bool $crash_guard_scheduled        = false;
 
 	/**
 	 * @param ArchiveIdentity $identity
@@ -169,10 +169,6 @@ final class InstallAttempt {
 	public function archive(): ?string {
 		return $this->archive;
 	}
-	/** @return ArchiveIdentity|null */
-	public function archive_identity(): ?array {
-		return $this->archive_identity;
-	}
 	/** @return ArchiveProof|null */
 	public function archive_proof(): ?array {
 		return $this->archive_proof;
@@ -194,6 +190,210 @@ final class InstallAttempt {
 	}
 	public function multi_run(): bool {
 		return $this->multi_run;
+	}
+	public function exact(): ?ExactInstallInvocation {
+		return $this->exact;
+	}
+	public function arm_exact( ExactInstallInvocation $exact ): void {
+		$this->exact = $exact;
+	}
+	public function disarm_exact(): bool {
+		$remove = null !== $this->exact && $this->exact->lease_claimed && $this->shutdown_scheduled;
+		if ( $remove ) {
+			$this->shutdown_scheduled = false;
+		}
+		$this->exact = null;
+		return $remove;
+	}
+	public function matches_active_descriptor( IdentityDescriptor $token ): bool {
+		return $this->descriptor === $token;
+	}
+	public function refresh_descriptor( IdentityDescriptor $fresh ): void {
+		$this->descriptor = $fresh;
+	}
+	public function can_observe_automatic_result(): bool {
+		return null !== $this->outcome && is_array( $this->install_result );
+	}
+	public function preserve_error( ?\WP_Error $error ): void {
+		$this->preserved_error = $error;
+	}
+	public function matches_preserved_error( mixed $result ): bool {
+		$preserved             = $this->preserved_error;
+		$this->preserved_error = null;
+		return null !== $preserved && $result === $preserved;
+	}
+	public function bind_lock( string $token, bool $owned, bool $multi_run ): void {
+		$this->lock_token     = $token;
+		$this->lock_owned     = $owned;
+		$this->lock_multi_run = $multi_run;
+	}
+	public function lock_token(): ?string {
+		return $this->lock_token;
+	}
+	public function can_acquire_lock(): bool {
+		return ! $this->lock_deferred_to_shutdown;
+	}
+	public function lock_token_to_settle(): ?string {
+		return $this->multi_run && $this->lock_owned && $this->lock_multi_run ? $this->lock_token : null;
+	}
+	public function can_finalize_auto_update(): bool {
+		return null === $this->exact && ! $this->lock_owned && null !== $this->lock_token && $this->shutdown_scheduled && $this->active;
+	}
+	public function can_settle_bulk_unpack_failure(): bool {
+		return $this->lock_multi_run && $this->active && ! $this->staging_verified && ! $this->install_result_captured;
+	}
+	public function queue_multi_run( bool $multi_run ): void {
+		$this->queued_multi_run = $multi_run;
+	}
+	public function consume_queued_multi_run(): bool {
+		$queued                 = $this->queued_multi_run;
+		$this->queued_multi_run = false;
+		return $queued;
+	}
+	public function schedule_shutdown(): bool {
+		if ( $this->shutdown_scheduled ) {
+			return false;
+		}
+		$this->shutdown_scheduled = true;
+		return true;
+	}
+	public function has_native_owner(): bool {
+		return null !== $this->native_owner;
+	}
+	public function is_native_blocked(): bool {
+		return $this->native_beginning || null !== $this->native_owner;
+	}
+	public function enter_native_mutation(): bool {
+		if ( $this->is_native_blocked() ) {
+			return false;
+		}
+		$this->native_beginning = true;
+		return true;
+	}
+	public function bind_native_owner( string $owner ): void {
+		$this->native_owner = $owner;
+	}
+	public function leave_native_mutation(): void {
+		$this->native_beginning = false;
+	}
+	/** @return 'skip'|'interrupted'|'entered' */
+	public function enter_finalization( bool $shutdown ): string {
+		if ( ! $this->shutdown_scheduled || ( null !== $this->exact && ! $this->exact->ready_to_commit && ! $shutdown ) ) {
+			return 'skip';
+		}
+		if ( $this->finalizing ) {
+			if ( $shutdown ) {
+				$this->native_outcome = 'uncertain';
+			}
+			return 'interrupted';
+		}
+		$this->finalizing = true;
+		return 'entered';
+	}
+	public function mark_verified_success(): bool {
+		// phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- Preserve exact lowercase source wire value.
+		if ( 'wordpress' === ( $this->outcome['source'] ?? null ) ) {
+			return false;
+		}
+		$this->native_outcome = 'verified_success';
+		return true;
+	}
+	public function leave_finalization(): bool {
+		$this->finalizing = false;
+		if ( null === $this->exact && $this->shutdown_scheduled ) {
+			$this->shutdown_scheduled = false;
+			return true;
+		}
+		return false;
+	}
+	/**
+	 * Evaluates clear_pending() gates and snapshots attempt custody before state reset.
+	 *
+	 * @return array{exact:?ExactInstallInvocation,owner:?string,artifact:?TemporaryArtifact,record:?array{outcome:string,source:string,wordpress_code:string|null,release_identity:string,version:string,last_observed_step:string|null,recorded_at:int},release:bool,lock_token:?string,lock_owned:bool,lock_multi:bool,defer_lock:bool,remove_crash_guard:bool,native_outcome:string}|null
+	 */
+	public function prepare_clear( bool $release, bool $force, bool $shutdown ): ?array {
+		$exact = $this->exact;
+		if ( null !== $exact?->finalization
+			|| ( $this->native_beginning && ( ! $shutdown || ! $this->finalizing ) )
+			|| ( ! $force && ! $this->finalizing && ( null !== $this->native_owner || ( null !== $exact && $this->staging_verified ) ) )
+		) {
+			return null;
+		}
+		$remove_crash_guard          = $this->crash_guard_scheduled;
+		$this->crash_guard_scheduled = false;
+		$record                      = $this->build_outcome_record();
+		$release                     = $release || null !== $record;
+		$defer_lock                  = null === $exact && ! $force && ! $this->finalizing && $release && $this->lock_owned && null !== $this->lock_token && ( $this->lock_deferred_to_shutdown || ( $this->staging_verified && $this->has_pending_core_temp_backup() ) );
+		if ( $defer_lock ) {
+			$release                         = false;
+			$this->lock_deferred_to_shutdown = true;
+		}
+		return array(
+			'exact'              => $exact,
+			'owner'              => $this->native_owner,
+			'artifact'           => $this->artifact ?? $exact?->archive['artifact'] ?? null,
+			'record'             => $record,
+			'release'            => $release,
+			'lock_token'         => $this->lock_token,
+			'lock_owned'         => $this->lock_owned,
+			'lock_multi'         => $this->lock_multi_run,
+			'defer_lock'         => $defer_lock,
+			'remove_crash_guard' => $remove_crash_guard,
+			'native_outcome'     => $this->native_outcome,
+		);
+	}
+	/** @param array<string,mixed>|null $temp_backup */
+	public function set_backup_context( ?\WP_Upgrader $upgrader, ?array $temp_backup = null ): void {
+		$this->backup_upgrader     = $upgrader;
+		$this->pending_temp_backup = $temp_backup;
+	}
+	public function has_disarmed_temp_restores(): bool {
+		return array() !== $this->disarmed_temp_restores;
+	}
+	public function mark_temp_backup_disarm_scheduled(): void {
+		$this->temp_backup_disarm_scheduled = true;
+	}
+	public function schedule_crash_guard(): bool {
+		if ( null !== $this->exact || ! $this->backup_upgrader instanceof \WP_Upgrader || null === $this->pending_temp_backup || $this->crash_guard_scheduled ) {
+			return false;
+		}
+		$this->crash_guard_scheduled = true;
+		return true;
+	}
+	/** @return array{upgrader:\WP_Upgrader,backup:array<string,mixed>}|null */
+	public function take_aborted_temp_backup(): ?array {
+		$this->crash_guard_scheduled = false;
+		return null === $this->exact && $this->active && $this->staging_verified && ! $this->install_result_captured && $this->backup_upgrader instanceof \WP_Upgrader && null !== $this->pending_temp_backup
+			? array(
+				'upgrader' => $this->backup_upgrader,
+				'backup'   => $this->pending_temp_backup,
+			)
+			: null;
+	}
+	public function arm_theme_error_bridge( \WP_Error $original, \WP_Error $outgoing ): bool {
+		if ( ! $this->can_bridge_theme_error( $original ) || ! $this->theme_upgrader instanceof \Theme_Upgrader ) {
+			return false;
+		}
+		$this->theme_original_error   = $original;
+		$this->theme_outgoing_error   = $outgoing;
+		$this->theme_upgrader->result = null;
+		return true;
+	}
+	public function restore_theme_error_result( mixed $upgrader ): bool {
+		if ( ! $upgrader instanceof \Theme_Upgrader || $upgrader !== $this->theme_upgrader ) {
+			return false;
+		}
+		if (
+			$this->theme_original_error instanceof \WP_Error
+			&& $this->theme_outgoing_error instanceof \WP_Error
+			&& $this->matches_theme_skin( $upgrader )
+			&& null === $upgrader->result
+			&& $upgrader->skin->result === $this->theme_outgoing_error
+		) {
+			$upgrader->result = $this->theme_original_error;
+		}
+		$this->disarm_theme_error_bridge();
+		return true;
 	}
 
 	public function matches_descriptor( IdentityDescriptor $descriptor ): bool {
@@ -332,7 +532,7 @@ final class InstallAttempt {
 		$this->theme_upgrader = $upgrader;
 	}
 
-	public function can_bridge_theme_error( \WP_Error $result ): bool {
+	private function can_bridge_theme_error( \WP_Error $result ): bool {
 		$upgrader = $this->theme_upgrader;
 		return $upgrader instanceof \Theme_Upgrader
 			&& ( null !== $this->native_owner || $this->exact?->upgrader === $upgrader )
@@ -346,7 +546,7 @@ final class InstallAttempt {
 			&& $upgrader->result === $result;
 	}
 
-	public function matches_theme_skin( \Theme_Upgrader $upgrader ): bool {
+	private function matches_theme_skin( \Theme_Upgrader $upgrader ): bool {
 		return $upgrader->skin instanceof \Theme_Upgrader_Skin
 			&& ( ( \Theme_Upgrader::class === get_class( $upgrader ) && \Theme_Upgrader_Skin::class === get_class( $upgrader->skin ) )
 			|| ( $this->exact?->upgrader === $upgrader && $this->exact->uses_original_skin() ) );
@@ -359,7 +559,7 @@ final class InstallAttempt {
 	}
 
 	/** Reports whether Core's captured WP_Upgrader still has a pending temp-backup restore or cleanup at shutdown. */
-	public function has_pending_core_temp_backup(): bool {
+	private function has_pending_core_temp_backup(): bool {
 		$upgrader = $this->backup_upgrader;
 		if ( ! $upgrader instanceof \WP_Upgrader ) {
 			return false;
@@ -440,7 +640,11 @@ final class InstallAttempt {
 			}
 		}
 		$this->disarmed_temp_restores = $on_shutdown ? array() : $remaining;
-		return array() === $this->disarmed_temp_restores && $this->temp_backup_disarm_scheduled;
+		if ( array() === $this->disarmed_temp_restores && $this->temp_backup_disarm_scheduled ) {
+			$this->temp_backup_disarm_scheduled = false;
+			return true;
+		}
+		return false;
 	}
 
 	/** @param list<array<string,mixed>> $disarmed_backups */

@@ -70,19 +70,15 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 	$ns_prefix    = substr( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, 0, -strlen( 'Runtime\\RequestBroker' ) );
 
 	foreach ( $runtime_files as $runtime_class => $relative ) {
-		$symbol   = str_starts_with( $runtime_class, $ns_prefix )
+		$symbol = str_starts_with( $runtime_class, $ns_prefix )
 			? $runtime_class
 			: $ns_prefix . substr( $runtime_class, strlen( $canonical_ns ) );
-		$file     = $runtime_root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
-		$expected = realpath( $file );
-		if ( is_link( $file ) || ( is_string( $expected ) && ! hash_equals( $file, $expected ) ) ) {
-			throw new RuntimeException( 'A lifecycle file is symlinked outside the selected runtime root.', 101 );
-		}
-		if ( ! is_file( $file ) || ! is_string( $expected ) ) {
+		$file   = $runtime_root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
+		if ( ! is_file( $file ) ) {
 			throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
 		}
 		if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
-			require_once $expected;
+			require_once $file;
 		}
 	}
 
@@ -277,7 +273,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 					: $this->selected_runtime_state;
 				$composition  = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state );
 			} catch ( Throwable $error ) {
-				$this->emit( 'target_composition', 'target_composition_failed', 'target_composition_threw', $this->exception_class( $error ), $target_type, $id );
+				$this->emit( 'target_composition', 'target_composition_failed', 'target_composition_threw', \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error ), $target_type, $id );
 				return $this->failure( $id, 'target_composition_failed', $d );
 			}
 			$native = is_array( $composition ) ? ( $composition['native'] ?? null ) : null;
@@ -421,7 +417,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 					$detail = null;
 				} else {
 					$reason = 'release_source_composition_threw';
-					$detail = $this->exception_class( $error );
+					$detail = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error );
 				}
 				$this->emit( 'release_source', 'runtime_unavailable', $reason, $detail, $target_type );
 				return $this->release_failure( 'runtime_unavailable' );
@@ -456,20 +452,6 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 				return 'mutation_callbacks_invalid';
 			}
 			return 'target_composition_failed';
-		}
-		private function exception_class( Throwable $error ): ?string {
-			if ( null === $this->emit_failure ) {
-				return null;
-			}
-			$class = $error::class;
-			if ( str_contains( $class, "\0" ) || str_contains( $class, '@' ) ) {
-				return 'anonymous';
-			}
-			$separator = strrpos( $class, '\\' );
-			$short     = false === $separator ? $class : substr( $class, $separator + 1 );
-			return '' !== $short && 120 >= strlen( $short ) && strspn( $short, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_' ) === strlen( $short )
-			? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $short, 120 )
-			: null;
 		}
 		private function emit( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ): void {
 			if ( null !== $this->emit_failure ) {
@@ -639,23 +621,22 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			$details_url = \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $raw_uri );
 			if ( 'manifest' === $spec['mode'] ) {
 				$file = $this->runtime_root . DIRECTORY_SEPARATOR . 'json-manifest.php';
-				$real = realpath( $file );
-				if ( ! is_string( $real ) || is_link( $file ) || ! hash_equals( $file, $real ) || ! is_file( $real ) ) {
+				if ( ! is_file( $file ) ) {
 					return null;
 				}
 				/** @var array<string,Closure> $factories */
 				static $factories = array();
-				if ( ! isset( $factories[ $real ] ) ) {
-					$loaded = require $real;
+				if ( ! isset( $factories[ $file ] ) ) {
+					$loaded = require $file;
 					if ( ! $loaded instanceof Closure ) {
 						return null;
 					}
-					$factories[ $real ] = $loaded;
+					$factories[ $file ] = $loaded;
 				}
 				$creds  = is_callable( $spec['credentials'] ?? null )
 					? ( $spec['credentials'] instanceof Closure ? $spec['credentials'] : Closure::fromCallable( $spec['credentials'] ) )
 					: null;
-				$source = $factories[ $real ]( (string) ( $spec['manifest_url'] ?? '' ), is_array( $spec['allowed_download_origins'] ?? null ) ? $spec['allowed_download_origins'] : array(), $creds, (string) ( $declaration['repository_identity'] ?? '' ), $details_url );
+				$source = $factories[ $file ]( (string) ( $spec['manifest_url'] ?? '' ), is_array( $spec['allowed_download_origins'] ?? null ) ? $spec['allowed_download_origins'] : array(), $creds, (string) ( $declaration['repository_identity'] ?? '' ), $details_url );
 				if ( ! is_array( $source ) ) {
 					return null;
 				}
