@@ -5110,9 +5110,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed the controlled WordPress $wp_plugin_paths map for symlinked plugin resolution.
 			$GLOBALS['wp_plugin_paths'] = array( $symlink_dir => $real_dir );
 			try {
-				list( $updater ) = $this->subject();
-				$offer           = $this->offer( $updater );
-				$result          = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+				// Register the resolved real directory (non-symlink) so only the $wp_plugin_paths alias loop detects the symlink.
+				$archive_path                  = $this->archive();
+				$descriptor                    = $this->descriptor( $archive_path );
+				$binding                       = $this->binding( 'manual' );
+				$config                        = $this->config( 'manual' );
+				$config['installed_directory'] = $real_dir;
+				$adapter                       = new ControllableReleaseAdapter( $descriptor, $archive_path, $this->temporary_directory );
+				$updater                       = NativePackageUpdater::from_configuration( $config, $binding, $adapter, new FakeOptionDatabase( 100 ), $this->policy() );
+				self::assertInstanceOf( NativePackageUpdater::class, $updater );
+				$offer  = $this->offer( $updater );
+				$result = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
 
 				self::assertInstanceOf( \WP_Error::class, $result );
 				self::assertSame( 'ran_wp_release_updater_target_is_working_copy', $result->code );

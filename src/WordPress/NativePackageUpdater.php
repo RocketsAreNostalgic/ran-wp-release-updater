@@ -486,8 +486,9 @@ final class NativePackageUpdater {
 		}
 		$this->offer_projection->reset_for_refresh();
 		$this->attempt->preserve_error( null );
-		$this->diagnostics = array();
-		$this->descriptor  = null;
+		$this->diagnostics         = array();
+		$this->last_failure_reason = null;
+		$this->descriptor          = null;
 		if ( null !== $this->header_loader ) {
 			$this->headers             = null;
 			$this->header_failure_code = null;
@@ -1074,8 +1075,9 @@ final class NativePackageUpdater {
 			$this->clear_pending();
 			return false;
 		}
-		$this->diagnostics = array();
-		$this->status      = self::EMPTY_STATUS;
+		$this->diagnostics         = array();
+		$this->last_failure_reason = null;
+		$this->status              = self::EMPTY_STATUS;
 		if ( null !== $this->header_loader ) {
 			$this->headers             = null;
 			$this->header_failure_code = null;
@@ -2051,7 +2053,7 @@ final class NativePackageUpdater {
 	): string {
 		$this->begin_operation();
 		if ( ! $this->acquire_mutation_lock( false ) ) {
-			return 'binding_fence_lost';
+			return $this->fail_exact_binding_fence();
 		}
 		$exact->lease_claimed = true;
 		$this->schedule_finalization();
@@ -2081,7 +2083,7 @@ final class NativePackageUpdater {
 			return 'candidate_not_eligible';
 		}
 		if ( ! $this->live() || ! $this->verify_mutation_lock() ) {
-			return 'binding_fence_lost';
+			return $this->fail_exact_binding_fence();
 		}
 		$failure = $this->acquire_validated_archive( $descriptor, $exact->archive, $exact );
 		if ( null !== $failure || null === $exact->archive ) {
@@ -2098,7 +2100,7 @@ final class NativePackageUpdater {
 		}
 		$exact->archive_identity = $exact->archive['identity'];
 		if ( ! $this->live() || ! $this->descriptor_admitted( $descriptor ) || ! $this->verify_mutation_lock() ) {
-			return 'binding_fence_lost';
+			return $this->fail_exact_binding_fence();
 		}
 
 		$offer  = $this->offer_projection->offer_entry(
@@ -2133,6 +2135,12 @@ final class NativePackageUpdater {
 		$exact->ready_to_commit = true;
 		$this->finalize_pending_install();
 		return 'update_completed';
+	}
+
+	/** Records the lock failure reason on exact-install pre-Core binding-fence refusals. */
+	private function fail_exact_binding_fence(): string {
+		$this->failure( 'binding_fence_lost', false, $this->updater_lock->last_failure_reason() );
+		return 'binding_fence_lost';
 	}
 
 	/** @param array<string,mixed> $offer */

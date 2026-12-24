@@ -155,7 +155,7 @@ Bind all three to your authorized request. If one is missing, or no longer match
 
 What it changes: acquires and verifies the ZIP into private custody, runs WordPress's `Plugin_Upgrader::bulk_upgrade()` or `Theme_Upgrader::upgrade()` with output buffered (no response flushing) and async translation updates deferred, executes WordPress Core's temporary backup restoration and cleanup synchronously while the update lock is still held, verifies the installed destination and headers, and cleans up custody. WordPress Core owns temporary backup directories and `.maintenance` mode.
 
-**A fatal PHP error or process crash mid-install can still leave the package half replaced if PHP exits before recovery runs.** An active plugin's site can also stay in maintenance mode for up to 10 minutes. Tell the operator to check the installed package before they try again.
+**Fatal PHP error or process crash mid-install:** Shutdown recovery (`shutdown:9`) covers exact installs as well as ordinary installs. If PHP reaches shutdown after WordPress moved the old files to `wp-content/upgrade-temp-backup/`, recovery restores that target's backup, removes the consumed backup entry, and clears `.maintenance` when no sibling restore remains pending. If restoration fails, the old files remain in `wp-content/upgrade-temp-backup/`, `.maintenance` is left as it was (up to 10 minutes), and `auto_updater.lock` is kept on purpose so other updates are refused until it expires after an hour. If PHP exits before shutdown recovery runs, the package can still be left half replaced. Tell the operator to check the installed files before retrying.
 
 ## Guarding operations, custom locks, and candidate admission
 

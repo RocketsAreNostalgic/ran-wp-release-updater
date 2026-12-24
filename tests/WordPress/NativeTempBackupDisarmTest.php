@@ -770,9 +770,10 @@ $GLOBALS['ran_hooks']      = array();
 $GLOBALS['ran_doing']      = null;
 $GLOBALS['ran_use_zip']    = true;
 $GLOBALS['ran_mode']       = 'restore_ok';
-$GLOBALS['ran_restored']   = array();
-$GLOBALS['ran_deleted']    = array();
-$GLOBALS['ran_maint_off']  = 0;
+$GLOBALS['ran_restored']       = array();
+$GLOBALS['ran_deleted']        = array();
+$GLOBALS['ran_maint_off']      = 0;
+$GLOBALS['ran_pre_unzip_calls'] = 0;
 
 function add_filter( string $hook, mixed $callback, int $priority = 10, int $args = 1 ): bool {
 	$GLOBALS['ran_hooks'][ $hook ][ $priority ][] = array( 'cb' => $callback, 'args' => $args );
@@ -883,10 +884,12 @@ class Plugin_Upgrader extends WP_Upgrader {
 		}
 		if ( 'unzip_disabled' === $GLOBALS['ran_mode'] ) {
 			$GLOBALS['ran_use_zip'] = false;
+			++$GLOBALS['ran_pre_unzip_calls'];
 			$unzip                  = apply_filters( 'pre_unzip_file', null, $owned, $GLOBALS['ran_tmp'], array(), 0.0 );
 			$GLOBALS['ran_use_zip'] = true;
 			return array( $plugin => $unzip );
 		}
+		++$GLOBALS['ran_pre_unzip_calls'];
 		$unzip = apply_filters( 'pre_unzip_file', null, $owned, $GLOBALS['ran_tmp'], array(), 0.0 );
 		if ( $unzip instanceof WP_Error ) {
 			return array( $plugin => $unzip );
@@ -919,17 +922,21 @@ $zip->close();
 $sha256 = (string) hash_file( 'sha256', $zip_path );
 $size   = (int) filesize( $zip_path );
 
-$make_case = static function ( string $mode, bool $disable_pre_download = false ) use ( $tmp_root, $zip_path, $sha256, $size ): array {
-	$GLOBALS['ran_hooks']     = array();
-	$GLOBALS['ran_restored']  = array();
-	$GLOBALS['ran_deleted']   = array();
-	$GLOBALS['ran_maint_off'] = 0;
-	$GLOBALS['ran_mode']      = $mode;
-	$GLOBALS['ran_use_zip']   = ! $disable_pre_download;
+$make_case = static function ( string $mode, bool $disable_pre_download = false, ?string $seed_core_lock = null ) use ( $tmp_root, $zip_path, $sha256, $size ): array {
+	$GLOBALS['ran_hooks']           = array();
+	$GLOBALS['ran_restored']        = array();
+	$GLOBALS['ran_deleted']         = array();
+	$GLOBALS['ran_maint_off']       = 0;
+	$GLOBALS['ran_pre_unzip_calls'] = 0;
+	$GLOBALS['ran_mode']            = $mode;
+	$GLOBALS['ran_use_zip']         = ! $disable_pre_download;
 	if ( is_file( ABSPATH . '.maintenance' ) ) {
 		unlink( ABSPATH . '.maintenance' );
 	}
-	$db      = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase();
+	$db = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase();
+	if ( null !== $seed_core_lock ) {
+		$db->seed_option( \RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock::CORE_OPTION_NAME, $seed_core_lock, 'off' );
+	}
 	$uri     = 'https://github.com/example/demo';
 	$headers = array(
 		'Author'      => 'Fixture',
@@ -1019,6 +1026,41 @@ $make_case = static function ( string $mode, bool $disable_pre_download = false 
 		new \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator()
 	);
 	$updater->register();
+	if ( 'ordinary_zip_off' === $mode ) {
+		$offer = $updater->filter_update(
+			false,
+			array( 'Version' => '1.0.0', 'UpdateURI' => $uri ),
+			'demo/demo.php',
+			array()
+		);
+		$err = $updater->filter_pre_download( false, $offer['package'], null, array( 'plugin' => 'demo/demo.php', 'type' => 'plugin', 'action' => 'update' ) );
+		return array(
+			'code'            => $err instanceof WP_Error ? $err->get_error_code() : null,
+			'acquire_calls'   => $adapter->acquire_calls,
+			'pre_unzip_calls' => $GLOBALS['ran_pre_unzip_calls'],
+		);
+	}
+	if ( 'sibling_bulk' === $mode ) {
+		$sibling = array( 'slug' => 'sibling', 'src' => ABSPATH . 'plugins', 'dir' => 'plugins' );
+		$target  = array( 'slug' => 'demo', 'src' => ABSPATH . 'plugins', 'dir' => 'plugins' );
+		$up      = new Plugin_Upgrader( new Bulk_Plugin_Upgrader_Skin() );
+		$up->seed_backup( $sibling );
+		$up->seed_backup( $target );
+		file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . ';' );
+		add_action( 'shutdown', array( $up, 'restore_temp_backup' ), 10, 0 );
+		$attempt = ( new ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+		$attempt->set_backup_context( $up, $target );
+		( new ReflectionProperty( $attempt, 'active' ) )->setValue( $attempt, true );
+		( new ReflectionProperty( $attempt, 'staging_verified' ) )->setValue( $attempt, true );
+		$updater->recover_aborted_temp_backup();
+		$remaining_backups = ( new ReflectionProperty( WP_Upgrader::class, 'temp_backups' ) )->getValue( $up );
+		return array(
+			'restored'          => $GLOBALS['ran_restored'],
+			'deleted'           => $GLOBALS['ran_deleted'],
+			'remaining_backups' => $remaining_backups,
+			'maint_exists'      => is_file( ABSPATH . '.maintenance' ),
+		);
+	}
 	$report = $updater->filter_install_exact_release(
 		null,
 		'plugin',
@@ -1030,13 +1072,15 @@ $make_case = static function ( string $mode, bool $disable_pre_download = false 
 		array( 'artifact_identity' => 'asset-200', 'artifact_sha256' => $sha256, 'installed_version' => '1.0.0' )
 	);
 	return array(
-		'code'         => $report['code'] ?? null,
-		'restored'     => count( $GLOBALS['ran_restored'] ),
-		'deleted'      => count( $GLOBALS['ran_deleted'] ),
-		'maint_exists' => is_file( ABSPATH . '.maintenance' ),
-		'maint_off'    => $GLOBALS['ran_maint_off'],
-		'lock_present' => array_key_exists( 'auto_updater.lock', $db->rows() ),
-		'guard_armed'  => has_action( 'shutdown', array( $updater, 'recover_aborted_temp_backup' ) ),
+		'code'                => $report['code'] ?? null,
+		'last_failure_reason' => $updater->last_failure_reason(),
+		'pre_unzip_calls'     => $GLOBALS['ran_pre_unzip_calls'],
+		'restored'            => count( $GLOBALS['ran_restored'] ),
+		'deleted'             => count( $GLOBALS['ran_deleted'] ),
+		'maint_exists'        => is_file( ABSPATH . '.maintenance' ),
+		'maint_off'           => $GLOBALS['ran_maint_off'],
+		'lock_present'        => array_key_exists( 'auto_updater.lock', $db->rows() ),
+		'guard_armed'         => has_action( 'shutdown', array( $updater, 'recover_aborted_temp_backup' ) ),
 	);
 };
 
@@ -1046,6 +1090,9 @@ $results = array(
 	'disarm_normal'       => $make_case( 'disarm_normal' ),
 	'zip_off_pre_dl'      => $make_case( 'restore_ok', true ),
 	'zip_off_pre_unzip'   => $make_case( 'unzip_disabled' ),
+	'zip_off_ordinary'    => $make_case( 'ordinary_zip_off', true ),
+	'sibling_bulk'        => $make_case( 'sibling_bulk' ),
+	'exact_core_lock'     => $make_case( 'restore_ok', false, 'corrupted-core-lock' ),
 );
 echo json_encode( $results, JSON_THROW_ON_ERROR );
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tmp_root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $e ) {
@@ -1083,9 +1130,26 @@ PHP;
 		// 3. Normal non-fatal return disarms shutdown:9 crash guard in run_exact_upgrade() finally.
 		self::assertFalse( $res['disarm_normal']['guard_armed'] );
 
-		// 4. unzip_file_use_ziparchive=false fails closed at BOTH pre_download (WP 6.5-6.9 PclZip defense) and pre_unzip_file.
+		// 4. unzip_file_use_ziparchive=false fails closed at BOTH pre_download (ordinary & exact, before pre_unzip_file runs) and pre_unzip_file.
 		self::assertSame( 'archive_zip_extension_unavailable', $res['zip_off_pre_dl']['code'] );
+		self::assertSame( 0, $res['zip_off_pre_dl']['pre_unzip_calls'] );
 		self::assertSame( 'archive_zip_extension_unavailable', $res['zip_off_pre_unzip']['code'] );
+		self::assertSame( 1, $res['zip_off_pre_unzip']['pre_unzip_calls'] );
+		self::assertSame( 'ran_wp_release_updater_archive_zip_extension_unavailable', $res['zip_off_ordinary']['code'] );
+		self::assertSame( 0, $res['zip_off_ordinary']['acquire_calls'] );
+
+		// 5. Bulk shutdown recovery deletes only the target's consumed backup, keeps sibling backups intact, and keeps .maintenance while a sibling restore is pending.
+		self::assertCount( 1, $res['sibling_bulk']['restored'] );
+		self::assertSame( 'demo', $res['sibling_bulk']['restored'][0]['slug'] ?? null );
+		self::assertCount( 1, $res['sibling_bulk']['deleted'] );
+		self::assertSame( 'demo', $res['sibling_bulk']['deleted'][0]['slug'] ?? null );
+		self::assertCount( 1, $res['sibling_bulk']['remaining_backups'] );
+		self::assertSame( 'sibling', $res['sibling_bulk']['remaining_backups'][0]['slug'] ?? null );
+		self::assertTrue( $res['sibling_bulk']['maint_exists'] );
+
+		// 6. Exact-install pre-Core binding_fence_lost surfaces distinct lock failure reason.
+		self::assertSame( 'binding_fence_lost', $res['exact_core_lock']['code'] );
+		self::assertSame( 'core_lock_invalid', $res['exact_core_lock']['last_failure_reason'] );
 	}
 
 	/** @param array{slug:string,src:string,dir:string} $backup */

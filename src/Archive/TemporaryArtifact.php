@@ -132,7 +132,7 @@ final class TemporaryArtifact {
 						$message = match ( $error->reason() ) {
 							'copy_failed'                                                 => 'Unable to create artifact copy.',
 							'read_failed'                                                 => 'Unable to open verified artifact.',
-							'archive_size_mismatch', 'archive_too_large', 'archive_empty' => 'Artifact copy size did not match verified size.',
+							'archive_size_mismatch', 'archive_size_exceeded', 'archive_empty' => 'Artifact copy size did not match verified size.',
 							'digest_mismatch'                                             => 'Artifact copy did not preserve the verified digest.',
 							default                                                       => 'Unable to verify created artifact copy.',
 						};
