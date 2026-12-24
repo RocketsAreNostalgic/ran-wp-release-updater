@@ -42,6 +42,11 @@ final class NativeOfferProjection {
 	private bool $evict_etag     = false;
 	/** @var array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int}|null Last-check summary staged for persistence on the next Core transient write. */
 	private ?array $pending_last_check = null;
+	/** @var array<string,?IdentityDescriptor> Bounded in-process memoization of parsed opaque tokens keyed by binding_hash + token. */
+	private static array $parsed_tokens = array();
+	/** @var \WeakMap<object,true>|null Tracks fresh external transient saves whose peer sidecars have already been preserved. */
+	private static ?\WeakMap $preserved_transients = null;
+	private static bool $internal_transient_write  = false;
 
 	public function __construct(
 		private string $installed_identity,
@@ -82,35 +87,61 @@ final class NativeOfferProjection {
 		if ( ! str_starts_with( $token, $prefix ) || strlen( $token ) > 8192 ) {
 			return null;
 		}
+		$cache_key = $binding_hash . "\0" . $token;
+		if ( array_key_exists( $cache_key, self::$parsed_tokens ) ) {
+			$cached = self::$parsed_tokens[ $cache_key ];
+			if ( null === $cached ) {
+				return null;
+			}
+			try {
+				NativeTargetValidator::assert_descriptor_binding( $cached, $target_binding );
+				return $cached;
+			} catch ( \Throwable ) {
+				return null;
+			}
+		}
 		$encoded = substr( $token, strlen( $prefix ) );
 		if ( '' === $encoded || 1 === preg_match( '/[^A-Za-z0-9_-]/', $encoded ) ) {
-			return null;
+			return self::memoize_parsed_token( $cache_key, null );
 		}
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decode bounded opaque operation token.
 		$raw = base64_decode( strtr( $encoded, '-_', '+/' ) . str_repeat( '=', ( 4 - strlen( $encoded ) % 4 ) % 4 ), true );
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- URL-safe base64 opaque operation token.
 		if ( ! is_string( $raw ) || strlen( $raw ) > 6144 || ! hash_equals( $encoded, rtrim( strtr( base64_encode( $raw ), '+/', '-_' ), '=' ) ) ) {
-			return null;
+			return self::memoize_parsed_token( $cache_key, null );
 		}
 		try {
 			$value = json_decode( $raw, true, 32, JSON_THROW_ON_ERROR );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Canonical JSON without WordPress filters.
 			$canonical = json_encode( $value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES );
 			if ( ! is_string( $canonical ) || ! hash_equals( $raw, $canonical ) ) {
-				return null;
+				return self::memoize_parsed_token( $cache_key, null );
 			}
 			if ( ! is_array( $value ) || 3 !== count( $value ) || ! array_key_exists( 'binding_hash', $value ) || ! array_key_exists( 'descriptor', $value ) || ! array_key_exists( 'schema', $value ) || 1 !== $value['schema'] ) {
-				return null;
+				return self::memoize_parsed_token( $cache_key, null );
 			}
 			if ( ! is_string( $value['binding_hash'] ) || ! hash_equals( $binding_hash, $value['binding_hash'] ) ) {
-				return null;
+				return self::memoize_parsed_token( $cache_key, null );
 			}
 			$descriptor = IdentityDescriptor::rehydrate( $value['descriptor'] );
+		} catch ( \Throwable ) {
+			return self::memoize_parsed_token( $cache_key, null );
+		}
+		self::memoize_parsed_token( $cache_key, $descriptor );
+		try {
 			NativeTargetValidator::assert_descriptor_binding( $descriptor, $target_binding );
 			return $descriptor;
 		} catch ( \Throwable ) {
 			return null;
 		}
+	}
+
+	private static function memoize_parsed_token( string $cache_key, ?IdentityDescriptor $descriptor ): ?IdentityDescriptor {
+		if ( 64 <= count( self::$parsed_tokens ) ) {
+			self::$parsed_tokens = array();
+		}
+		self::$parsed_tokens[ $cache_key ] = $descriptor;
+		return $descriptor;
 	}
 
 	/** Clones a transient or cached offer object without reflection, returning null when uncloneable. */
@@ -223,12 +254,17 @@ final class NativeOfferProjection {
 	 *
 	 * @return array{etag:string,offer_fingerprint:?string}|null
 	 */
-	public function stored_conditional( string $target_type, string $binding_hash, string $normalized_installed, string $runtime_version ): ?array {
-		if ( ! function_exists( 'get_site_transient' ) || '' === $runtime_version ) {
+	public function stored_conditional( string $target_type, string $binding_hash, string $normalized_installed, string $runtime_version, mixed $transient = null ): ?array {
+		if ( '' === $runtime_version ) {
 			return null;
 		}
-		$transient = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
-		$property  = self::CONDITIONAL_PROPERTY;
+		if ( null === $transient ) {
+			if ( ! function_exists( 'get_site_transient' ) ) {
+				return null;
+			}
+			$transient = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
+		}
+		$property = self::CONDITIONAL_PROPERTY;
 		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) || ! is_array( $transient->$property ?? null ) ) {
 			return null;
 		}
@@ -275,7 +311,7 @@ final class NativeOfferProjection {
 		}
 		$this->stage_etag( $etag, $binding_hash, $normalized_installed, $offer_fingerprint, $runtime_version );
 		$this->apply_etag_sidecar( $transient );
-		set_site_transient( $name, $transient );
+		self::write_site_transient( $name, $transient );
 	}
 
 	/** Removes a persisted conditional ETag entry from the stored site transient immediately. */
@@ -292,11 +328,11 @@ final class NativeOfferProjection {
 		}
 		$this->forget_etag( $transient );
 		$this->evict_etag = false;
-		set_site_transient( $name, $transient );
+		self::write_site_transient( $name, $transient );
 	}
 
 	/**
-	 * Reads a previously cached, newer, manually-eligible descriptor for 304 Not Modified preservation.
+	 * Reads a previously cached, newer, manually-eligible descriptor for 304 Not Modified or transient-failure preservation.
 	 *
 	 * @param TargetBinding $target_binding
 	 */
@@ -304,12 +340,15 @@ final class NativeOfferProjection {
 		string $target_type,
 		string $binding_hash,
 		array $target_binding,
-		string $installed_version
+		string $installed_version,
+		mixed $transient = null
 	): ?IdentityDescriptor {
-		if ( ! function_exists( 'get_site_transient' ) ) {
-			return null;
+		if ( null === $transient ) {
+			if ( ! function_exists( 'get_site_transient' ) ) {
+				return null;
+			}
+			$transient = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
 		}
-		$transient  = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
 		$descriptor = null;
 		if ( is_object( $transient ) ) {
 			$descriptor = $this->cached_descriptor( $transient, $binding_hash, $target_binding );
@@ -506,11 +545,13 @@ final class NativeOfferProjection {
 	 */
 	public function prepare_transient_for_storage(
 		object $transient,
+		string $target_type,
 		string $binding_hash,
 		array $target_binding,
 		string $installed_version,
 		bool $can_store_metadata
 	): bool {
+		$this->preserve_peer_sidecars( $transient, $target_type );
 		$this->apply_last_check_sidecar( $transient );
 		$entry = self::cached_entry( $transient, $this->installed_identity );
 		if ( is_array( $transient->no_update ?? null ) ) {
@@ -654,7 +695,7 @@ final class NativeOfferProjection {
 		}
 		$this->apply_etag_sidecar( $transient );
 		$this->apply_last_check_sidecar( $transient );
-		if ( true === set_site_transient( $name, $transient ) ) {
+		if ( true === self::write_site_transient( $name, $transient ) ) {
 			return true;
 		}
 		// WordPress returns false both on storage failure and on an unchanged option value; re-read to confirm state.
@@ -712,7 +753,7 @@ final class NativeOfferProjection {
 			$checked_map[ $this->installed_identity ] = $installed;
 			self::set_transient_property( $transient, 'checked', $checked_map );
 		}
-		if ( true === set_site_transient( $name, $transient ) ) {
+		if ( true === self::write_site_transient( $name, $transient ) ) {
 			return true;
 		}
 		// Confirm eviction (and any staged rejection summary) actually held when set_site_transient() returns false.
@@ -762,7 +803,7 @@ final class NativeOfferProjection {
 			$changed = true;
 		}
 		if ( $changed ) {
-			set_site_transient( $name, $transient );
+			self::write_site_transient( $name, $transient );
 		}
 	}
 
@@ -880,8 +921,8 @@ final class NativeOfferProjection {
 	 *
 	 * @param array{status:string,reason:string,installed_version:?string,offered_version:?string,candidate_validation_code:?string} $facts
 	 */
-	public function stage_check_outcome( string $target_type, array $facts, string $effective_reason ): void {
-		$old                      = self::read_raw_check_entry( $target_type, $this->installed_identity );
+	public function stage_check_outcome( string $target_type, array $facts, string $effective_reason, mixed $transient = null ): void {
+		$old                      = self::read_raw_check_entry( $target_type, $this->installed_identity, $transient );
 		$this->pending_last_check = self::build_check_outcome_entry( $old, $facts, $effective_reason );
 	}
 
@@ -1024,17 +1065,70 @@ final class NativeOfferProjection {
 	}
 
 	/** @return array<mixed> */
-	private static function read_raw_check_entry( string $target_type, string $installed_identity ): array {
-		if ( ! function_exists( 'get_site_transient' ) ) {
-			return array();
+	private static function read_raw_check_entry( string $target_type, string $installed_identity, mixed $transient = null ): array {
+		if ( null === $transient ) {
+			if ( ! function_exists( 'get_site_transient' ) ) {
+				return array();
+			}
+			$transient = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
 		}
-		$transient = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
-		$property  = self::LAST_CHECK_PROPERTY;
+		$property = self::LAST_CHECK_PROPERTY;
 		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) || ! is_array( $transient->$property ?? null ) ) {
 			return array();
 		}
 		$entry = $transient->{$property}[ $installed_identity ] ?? null;
 		return is_array( $entry ) ? $entry : array();
+	}
+
+	/**
+	 * Copies existing peer sidecar entries (last_check and conditional ETag maps) from the
+	 * stored site transient onto a fresh external stdClass save, once per transient object.
+	 */
+	private function preserve_peer_sidecars( object $transient, string $target_type ): void {
+		if ( self::$internal_transient_write || ! self::supports_metadata_cache( $transient ) || ! function_exists( 'get_site_transient' ) ) {
+			return;
+		}
+		if ( null === self::$preserved_transients ) {
+			self::$preserved_transients = new \WeakMap();
+		}
+		if ( isset( self::$preserved_transients[ $transient ] ) ) {
+			return;
+		}
+		self::$preserved_transients[ $transient ] = true;
+		$previous                                 = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
+		if ( ! is_object( $previous ) || $previous === $transient || ! self::supports_metadata_cache( $previous ) ) {
+			return;
+		}
+		foreach ( array( self::LAST_CHECK_PROPERTY, self::CONDITIONAL_PROPERTY ) as $property ) {
+			$prior_map = $previous->$property ?? null;
+			if ( ! is_array( $prior_map ) || array() === $prior_map ) {
+				continue;
+			}
+			$current_map = is_array( $transient->$property ?? null ) ? $transient->$property : array();
+			$merged      = false;
+			foreach ( $prior_map as $identity => $entry ) {
+				if ( ! array_key_exists( $identity, $current_map ) ) {
+					$current_map[ $identity ] = $entry;
+					$merged                   = true;
+				}
+			}
+			if ( $merged ) {
+				if ( self::LAST_CHECK_PROPERTY === $property && 64 < count( $current_map ) ) {
+					$current_map = array_slice( $current_map, -64, 64, true );
+				}
+				self::set_transient_property( $transient, $property, $current_map );
+			}
+		}
+	}
+
+	private static function write_site_transient( string $name, object $transient ): bool {
+		$previous                       = self::$internal_transient_write;
+		self::$internal_transient_write = true;
+		try {
+			return set_site_transient( $name, $transient );
+		} finally {
+			self::$internal_transient_write = $previous;
+		}
 	}
 
 	/** @param array{installed_version:?string,offered_version:?string,failure_code:?string,failure_reason?:?string,candidate_validation_code:?string,checked_at:int} $entry */
@@ -1056,7 +1150,7 @@ final class NativeOfferProjection {
 			return;
 		}
 		if ( self::supports_metadata_cache( $transient ) && self::merge_last_check_entry( $transient, $installed_identity, $entry, true ) ) {
-			set_site_transient( $name, $transient );
+			self::write_site_transient( $name, $transient );
 		}
 	}
 

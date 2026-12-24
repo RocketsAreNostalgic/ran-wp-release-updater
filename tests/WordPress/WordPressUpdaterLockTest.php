@@ -503,5 +503,121 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertTrue( $lock->release( $token ) );
 			self::assertNull( $lock->last_failure_reason() );
 		}
+
+		public function test_shared_multi_run_lock_coordinates_across_prefixed_and_unprefixed_copies(): void {
+			$script = tempnam( sys_get_temp_dir(), 'ran-prefixed-lock-' );
+			self::assertIsString( $script );
+			$code = <<<'PHP'
+<?php
+declare(strict_types=1);
+$root = $argv[1];
+require $root . '/tests/bootstrap.php';
+require $root . '/tests/Support/FakeOptionDatabase.php';
+
+// Load a real Strauss/PHP-Scoper-style prefixed copy of WordPressUpdaterLock into the same PHP process.
+foreach (
+	array(
+		'/src/Dependency/WordPressUpdaterLockException.php',
+		'/src/Dependency/WordPressUpdaterLock.php',
+		'/src/WordPress/WordPressUpdaterLock.php',
+	) as $rel
+) {
+	$src = (string) file_get_contents( $root . $rel );
+	$src = preg_replace( '/\A<\?php\s*/', '', $src );
+	$src = str_replace( 'declare(strict_types=1);', '', (string) $src );
+	$src = str_replace(
+		array( 'namespace RAN\\WPReleaseUpdater\\V1\\', 'use RAN\\WPReleaseUpdater\\V1\\' ),
+		array( 'namespace AcmePrefixed\\RAN\\WPReleaseUpdater\\V1\\', 'use AcmePrefixed\\RAN\\WPReleaseUpdater\\V1\\' ),
+		$src
+	);
+	eval( $src );
+}
+
+$now      = 1_700_000_000;
+$clock    = static fn (): int => $now;
+$db       = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase();
+$unprefix = new \RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock( $db, $clock );
+$prefixed = new \AcmePrefixed\RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock( $db, $clock );
+
+// 1. Unprefixed acquires; prefixed is blocked while unsettled, then reuses once settled, refcounts cleanly.
+$t1              = $unprefix->acquire_multi_run();
+$blocked_mid     = $prefixed->acquire_multi_run();
+$blocked_reason  = $prefixed->last_failure_reason();
+$unprefix->mark_multi_run_settled( (string) $t1 );
+$t2              = $prefixed->acquire_multi_run();
+$rel_prefixed    = $prefixed->release_multi_run( (string) $t2 );
+$row_after_first = array_key_exists( 'auto_updater.lock', $db->rows() );
+$rel_unprefix    = $unprefix->release_multi_run( (string) $t1 );
+$row_after_last  = array_key_exists( 'auto_updater.lock', $db->rows() );
+
+// 2. Reverse direction: prefixed acquires, unprefixed reuses, prefixed releases first, unprefixed releases last with DB fault -> cross-namespace exception caught cleanly.
+$p1 = $prefixed->acquire_multi_run();
+$prefixed->mark_multi_run_settled( (string) $p1 );
+$p2 = $unprefix->acquire_multi_run();
+$prefixed->release_multi_run( (string) $p1 );
+$db->fail_next_with_error( 'Cross-prefix storage fault.' );
+$fault_release = $unprefix->release_multi_run( (string) $p2 );
+$fault_reason  = $unprefix->last_failure_reason();
+$cleanup_ok    = $unprefix->release( (string) $p2 );
+
+// 3. Stale DB deletion before reuse fails closed and evicts the WeakMap entry.
+$s1 = $unprefix->acquire_multi_run();
+$unprefix->mark_multi_run_settled( (string) $s1 );
+$db->delete_option( 'auto_updater.lock' );
+$stale_reuse = $prefixed->acquire_multi_run();
+
+// 4. Tampered global entry (non-WeakMap) degrades safely without TypeError.
+$GLOBALS['ran_wp_release_updater_multi_run_locks_v1'] = 'tampered';
+$degraded = $unprefix->acquire_multi_run();
+$degraded_rel = is_string( $degraded ) ? $unprefix->release_multi_run( $degraded ) : false;
+
+echo json_encode(
+	array(
+		'same_token'       => is_string( $t1 ) && $t1 === $t2,
+		'blocked_mid'      => $blocked_mid,
+		'blocked_reason'   => $blocked_reason,
+		'rel_prefixed'     => $rel_prefixed,
+		'row_after_first'  => $row_after_first,
+		'rel_unprefix'     => $rel_unprefix,
+		'row_after_last'   => $row_after_last,
+		'reverse_same'     => is_string( $p1 ) && $p1 === $p2,
+		'fault_release'    => $fault_release,
+		'fault_reason'     => $fault_reason,
+		'cleanup_ok'       => $cleanup_ok,
+		'stale_reuse'      => $stale_reuse,
+		'degraded_ok'      => is_string( $degraded ) && $degraded_rel,
+		'rows_empty_final' => array() === $db->rows(),
+	),
+	JSON_THROW_ON_ERROR
+);
+PHP;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated cross-prefix multi-run lock proof script.
+			file_put_contents( $script, $code );
+			$output = array();
+			$status = 0;
+			try {
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated cross-prefix multi-run lock proof.
+				exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $output, $status );
+			} finally {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture script.
+				unlink( $script );
+			}
+			self::assertSame( 0, $status, implode( "\n", $output ) );
+			$res = json_decode( implode( "\n", $output ), true, 32, JSON_THROW_ON_ERROR );
+			self::assertTrue( $res['same_token'] );
+			self::assertNull( $res['blocked_mid'] );
+			self::assertSame( 'lock_held', $res['blocked_reason'] );
+			self::assertTrue( $res['rel_prefixed'] );
+			self::assertTrue( $res['row_after_first'] );
+			self::assertTrue( $res['rel_unprefix'] );
+			self::assertFalse( $res['row_after_last'] );
+			self::assertTrue( $res['reverse_same'] );
+			self::assertFalse( $res['fault_release'] );
+			self::assertSame( 'lock_storage', $res['fault_reason'] );
+			self::assertTrue( $res['cleanup_ok'] );
+			self::assertNull( $res['stale_reuse'] );
+			self::assertTrue( $res['degraded_ok'] );
+			self::assertTrue( $res['rows_empty_final'] );
+		}
 	}
 }

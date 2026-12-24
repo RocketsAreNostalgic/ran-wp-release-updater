@@ -218,24 +218,23 @@ PHP
 
 	public function test_older_protocol_16_bootstrap_classes_coexist_with_newer_json_manifest_and_runtime(): void {
 		$this->write_plugin( 'example-plugin', 'https://releases.example.com/acme/example-plugin' );
-		$repo    = dirname( __DIR__, 2 );
-		$old_dir = $this->root . '/older-p16';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create synthetic older protocol-16 bootstrap copy lacking newer helper methods.
-		mkdir( $old_dir, 0700, true );
-		// Strip newly added methods from SelectedRuntimeState to simulate an older protocol-16 first-loaded copy.
+		$old_copy = $this->copy_runtime_tree( 'older-p16', '0.9.0' );
+		// Strip newly added methods from SelectedRuntimeState to simulate an older protocol-16 first-loaded candidate copy.
+		$state_path = $old_copy . '/src/Runtime/SelectedRuntimeState.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read current SelectedRuntimeState source to build an exact older protocol-16 subset.
-		$state_src = (string) file_get_contents( $repo . '/src/Runtime/SelectedRuntimeState.php' );
+		$state_src = (string) file_get_contents( $state_path );
 		$older_src = (string) preg_replace(
 			'/public function (?:record_rejected_target|rejected_targets|set_runtime_version|runtime_version)\b.*?\n\t\}/s',
 			'',
 			$state_src
 		);
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write older protocol-16 SelectedRuntimeState fixture.
-		file_put_contents( $old_dir . '/SelectedRuntimeState.php', $older_src );
+		file_put_contents( $state_path, $older_src );
 
 		$res = $this->run_probe(
 			<<<'PHP'
 require $data['older_state'];
+require $data['older_bootstrap'];
 $r = require $data['bootstrap'];
 $h = $r->json_manifest( 'https://releases.example.com/acme/example-plugin/releases.json' )
 	->plugin( plugin_file: $data['plugin'], repository: 'acme/example-plugin', repository_id: 'example-plugin' );
@@ -256,7 +255,10 @@ echo json_encode( [
 ] );
 PHP
 			,
-			array( 'older_state' => $old_dir . '/SelectedRuntimeState.php' )
+			array(
+				'older_state'     => $state_path,
+				'older_bootstrap' => $old_copy . '/bootstrap.php',
+			)
 		);
 
 		self::assertTrue( $res['has_old_state'] );
@@ -945,5 +947,173 @@ PHP
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Fixture teardown.
 		rmdir( $dir );
+	}
+
+	public function test_lazy_classmap_limits_front_end_loaded_files_beats_composer_and_enforces_containment(): void {
+		$this->write_plugin( 'example-plugin', 'https://github.com/acme/example-plugin' );
+		$winner = $this->copy_runtime_tree( 'lazy-winner', '2.0.0' );
+		$losing = $this->copy_runtime_tree( 'lazy-losing', '1.0.0' );
+
+		// 1. Front-end pageviews (0 targets and 1 explicit GitHub target) load only boot/registration files and defer heavy non-boot classes.
+		foreach ( array(
+			'zero_targets'    => 5,
+			'explicit_github' => 22,
+		) as $mode => $max_files ) {
+			$script = $this->root . '/lazy-' . $mode . '.php';
+			$code   = <<<'PHP'
+<?php
+define('WP_PLUGIN_DIR', $argv[1]);
+define('FS_METHOD', 'direct');
+$GLOBALS['wp_version'] = '6.8.0';
+$GLOBALS['wpdb'] = new stdClass();
+$GLOBALS['hooks'] = [];
+function add_filter(string $h, callable $c, int $p = 10, int $a = 1): bool { $GLOBALS['hooks'][$h][$p][] = $c; return true; }
+function add_action(string $h, callable $c, int $p = 10, int $a = 1): bool { return add_filter($h, $c, $p, $a); }
+function is_admin(): bool { return false; }
+function doing_action(string $h = ''): bool { return false; }
+function did_action(string $h): int { return 0; }
+function get_current_network_id(): int { return 1; }
+$root = $argv[2];
+$reg  = require $root . '/bootstrap.php';
+if ('explicit_github' === $argv[3]) {
+	$reg->plugin($argv[1] . '/example-plugin/example-plugin.php', 'acme/example-plugin', '42')->register();
+}
+foreach ($GLOBALS['hooks']['after_setup_theme'][PHP_INT_MAX] ?? [] as $cb) { $cb(); }
+$real_root = realpath($root);
+$loaded    = array_values(array_filter(get_included_files(), static fn (string $f): bool => is_string(realpath($f)) && str_starts_with(realpath($f), $real_root . DIRECTORY_SEPARATOR)));
+$deferred  = [
+	'validator' => class_exists(\RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator::class, false),
+	'scanner'   => class_exists(\RAN\WPReleaseUpdater\V1\Archive\ArchiveScanner::class, false),
+	'artifact'  => class_exists(\RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact::class, false),
+	'service'   => class_exists(\RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class, false),
+	'transport' => class_exists(\RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::class, false),
+	'gh_client' => class_exists(\RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubApiClient::class, false),
+	'gh_creds'  => class_exists(\RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver::class, false),
+	'proj'      => class_exists(\RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::class, false),
+	'modal'     => class_exists(\RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::class, false),
+	'chrome'    => class_exists(\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome::class, false),
+];
+echo json_encode(['count' => count($loaded), 'deferred' => $deferred], JSON_THROW_ON_ERROR);
+PHP;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated front-end lazy-load benchmark fixture.
+			file_put_contents( $script, $code );
+			$out    = array();
+			$status = 0;
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated front-end lazy-load proof.
+			exec(
+				escapeshellarg( PHP_BINARY ) . ' '
+				. escapeshellarg( $script ) . ' '
+				. escapeshellarg( $this->root . '/plugins' ) . ' '
+				. escapeshellarg( $winner ) . ' '
+				. escapeshellarg( $mode ) . ' 2>&1',
+				$out,
+				$status
+			);
+			self::assertSame( 0, $status, implode( "\n", $out ) );
+			$res = json_decode( implode( "\n", $out ), true, 16, JSON_THROW_ON_ERROR );
+			self::assertLessThanOrEqual( $max_files, $res['count'], $mode );
+			foreach ( $res['deferred'] as $name => $is_loaded ) {
+				self::assertFalse( $is_loaded, $mode . ' must not eagerly load ' . $name );
+			}
+		}
+
+		// 2. Prepended selected-root autoloader beats a pre-registered Composer PSR-4 autoloader from a losing copy, and rejects symlink escapes on first load.
+		$escape_target = $this->root . '/outside-escape.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write external symlink escape target fixture.
+		file_put_contents( $escape_target, "<?php\nnamespace RAN\\WPReleaseUpdater\\V1\\Archive;\nfinal class ArchiveScanResult {}\n" );
+		$winner_escape = $this->copy_runtime_tree( 'lazy-escape', '2.1.0' );
+
+		$res_order = $this->run_probe(
+			<<<'PHP'
+$losing = $data['losing'];
+$winner = $data['winner'];
+spl_autoload_register(
+	static function ( string $symbol ) use ( $losing ): void {
+		$prefix = 'RAN\\WPReleaseUpdater\\V1\\';
+		if ( str_starts_with( $symbol, $prefix ) ) {
+			$path = $losing . '/src/' . str_replace( '\\', '/', substr( $symbol, strlen( $prefix ) ) ) . '.php';
+			if ( is_file( $path ) ) {
+				require_once $path;
+			}
+		}
+	}
+);
+require $losing . '/bootstrap.php';
+require $winner . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+$file = ( new ReflectionClass( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class ) )->getFileName();
+echo json_encode( [
+	'loaded'   => $act['loaded'],
+	'actual'   => realpath( (string) $file ),
+	'expected' => realpath( $winner . '/src/Provider/ReleaseCustodyService.php' ),
+] );
+PHP
+			,
+			array(
+				'losing' => $losing,
+				'winner' => $winner,
+			)
+		);
+		self::assertTrue( $res_order['loaded'] );
+		self::assertSame( $res_order['expected'], $res_order['actual'] );
+
+		$res_escape = $this->run_probe(
+			<<<'PHP'
+require $data['winner'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+unlink( $data['winner'] . '/src/Archive/ArchiveScanResult.php' );
+symlink( $data['escape'], $data['winner'] . '/src/Archive/ArchiveScanResult.php' );
+$code = null;
+try {
+	class_exists( \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanResult::class );
+} catch ( RuntimeException $error ) {
+	$code = $error->getCode();
+}
+echo json_encode( [ 'loaded' => $act['loaded'], 'code' => $code ] );
+PHP
+			,
+			array(
+				'winner' => $winner_escape,
+				'escape' => $escape_target,
+			)
+		);
+		self::assertTrue( $res_escape['loaded'] );
+		self::assertSame( 102, $res_escape['code'] );
+	}
+
+	public function test_quick_start_reuses_preloaded_headers_once_and_refresh_rereads_disk(): void {
+		$this->write_plugin( 'example-plugin', 'https://github.com/acme/example-plugin' );
+		$res = $this->run_probe(
+			<<<'PHP'
+$reg = require $data['bootstrap'];
+$h   = $reg->plugin( $data['plugin'], null, '42' );
+$h->register();
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+
+// Mutate Version on disk right after boot without calling refresh(): preloaded headers must be reused without a second disk read.
+$src = (string) file_get_contents( $data['plugin'] );
+file_put_contents( $data['plugin'], str_replace( 'Version: 1.0.0', 'Version: 1.0.1', $src ) );
+
+$check_cb = $GLOBALS['ran_test_hooks']['ran_wp_release_updater_check_releases_v1'][0] ?? null;
+$before_refresh = is_callable( $check_cb ) ? $check_cb( null, 'plugin', 'example-plugin/example-plugin.php' ) : null;
+
+// Calling refresh() clears cached headers and re-reads the updated 1.0.1 version from disk.
+$refreshed     = $h->refresh();
+$after_refresh = is_callable( $check_cb ) ? $check_cb( null, 'plugin', 'example-plugin/example-plugin.php' ) : null;
+
+echo json_encode( [
+	'loaded'         => $act['loaded'],
+	'status_code'    => $h->status()['code'],
+	'before_version' => $before_refresh['installed_version'] ?? null,
+	'refreshed'      => $refreshed,
+	'after_version'  => $after_refresh['installed_version'] ?? null,
+] );
+PHP
+		);
+		self::assertTrue( $res['loaded'] );
+		self::assertSame( 'target_active', $res['status_code'] );
+		self::assertSame( '1.0.0', $res['before_version'] );
+		self::assertTrue( $res['refreshed'] );
+		self::assertSame( '1.0.1', $res['after_version'] );
 	}
 }

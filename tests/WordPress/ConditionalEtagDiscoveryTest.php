@@ -373,6 +373,312 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		);
 	}
 
+	public function test_transient_failures_preserve_validated_offer_and_etag_across_fresh_saves(): void {
+		$descriptor = $this->make_descriptor( '2.0.0', 'v2.0.0', 'rel-2' );
+		$cond_prop  = NativeOfferProjection::CONDITIONAL_PROPERTY;
+		$meta_prop  = NativeOfferProjection::CACHE_PROPERTY;
+		$check_prop = NativeOfferProjection::LAST_CHECK_PROPERTY;
+
+		// 1. All transient transport & rate-limit faults preserve validated cached offer + stored ETag across fresh stdClass saves.
+		foreach ( array(
+			'rate_limited'           => new ReleaseFailure( 'rate_limited', fault: array( 'reason' => 'rate_limited' ) ),
+			'rate_limited_secondary' => new ReleaseFailure( 'rate_limited', fault: array( 'reason' => 'rate_limited_secondary' ) ),
+			'http_timeout'           => new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'http_timeout' ) ),
+			'http_5xx'               => new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'http_5xx' ) ),
+			'dns_failed'             => new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'dns_failed' ) ),
+		) as $label => $transient_failure ) {
+			$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+			$adapter = $this->make_adapter( $descriptor );
+			$updater = $this->make_updater( $adapter, '1.0.0' );
+			$this->wire_transient_filters( $updater );
+
+			$etag                  = '"etag-v2-' . $label . '"';
+			$candidates            = array( $this->candidate_from( $descriptor ) );
+			$adapter->list_handler = fn ( array $cond ): array => ( $cond['etag'] ?? null ) === $etag
+				? $this->list_response( array(), true, $etag )
+				: $this->list_response( $candidates, false, $etag );
+
+			$first = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+			self::assertIsArray( $first, $label );
+			self::assertSame( '2.0.0', $first['version'], $label );
+
+			$adapter->list_failure = $transient_failure;
+			$carried               = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+			self::assertIsArray( $carried, $label );
+			self::assertSame( '2.0.0', $carried['version'], $label );
+
+			$stored = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
+			self::assertArrayHasKey( self::IDENTITY, $stored->{$meta_prop} ?? array(), $label );
+			self::assertSame( $etag, $stored->{$cond_prop}[ self::IDENTITY ]['etag'] ?? null, $label );
+			self::assertNotNull( $stored->{$check_prop}[ self::IDENTITY ]['failure_code'] ?? null, $label );
+
+			// Next check still sends the preserved ETag and settles cleanly on 304.
+			$adapter->list_failure      = null;
+			$adapter->list_conditionals = array();
+			$recovered                  = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+			self::assertIsArray( $recovered, $label );
+			self::assertSame( array( array( 'etag' => $etag ) ), $adapter->list_conditionals, $label );
+		}
+
+		// 2. Prior no_candidates ETag (offer_fingerprint === null) is also preserved on transient failure without injecting an offer.
+		$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+		$empty_adapter = $this->make_adapter( $descriptor );
+		$empty_updater = $this->make_updater( $empty_adapter, '1.0.0' );
+		$this->wire_transient_filters( $empty_updater );
+		$empty_adapter->list_response = $this->list_response( array(), false, '"etag-empty"' );
+		self::assertFalse( $this->run_wordpress_plugin_check( $empty_updater, '1.0.0' ) );
+		$empty_adapter->list_failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'http_5xx' ) );
+		self::assertFalse( $this->run_wordpress_plugin_check( $empty_updater, '1.0.0' ) );
+		self::assertSame( '"etag-empty"', $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{$cond_prop}[ self::IDENTITY ]['etag'] ?? null );
+
+		// 3. Non-transient failure (http_401) and installed-version drift MUST NOT preserve cached offer or ETag.
+		$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+		$neg_adapter = $this->make_adapter( $descriptor );
+		$neg_updater = $this->make_updater( $neg_adapter, '1.0.0' );
+		$this->wire_transient_filters( $neg_updater );
+		$neg_adapter->list_response = $this->list_response( array( $this->candidate_from( $descriptor ) ), false, '"etag-neg"' );
+		self::assertIsArray( $this->run_wordpress_plugin_check( $neg_updater, '1.0.0' ) );
+
+		$neg_adapter->list_failure = new ReleaseFailure( 'repository_access_unavailable', fault: array( 'reason' => 'http_401' ) );
+		self::assertFalse( $this->run_wordpress_plugin_check( $neg_updater, '1.0.0' ) );
+		$after_401 = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
+		self::assertFalse( isset( $after_401->{$meta_prop}[ self::IDENTITY ] ) );
+		self::assertFalse( isset( $after_401->{$cond_prop}[ self::IDENTITY ] ) );
+
+		// Re-seed for 1.0.0 then check under installed 1.1.0 with http_5xx: version mismatch must not carry over 1.0.0 offer/ETag.
+		$neg_adapter->list_failure = null;
+		self::assertIsArray( $this->run_wordpress_plugin_check( $neg_updater, '1.0.0' ) );
+		$drifted_updater = $this->make_updater( $neg_adapter, '1.1.0' );
+		$this->wire_transient_filters( $drifted_updater );
+		$neg_adapter->list_failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'http_5xx' ) );
+		self::assertFalse( $this->run_wordpress_plugin_check( $drifted_updater, '1.1.0' ) );
+		$after_drift = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
+		self::assertFalse( isset( $after_drift->{$meta_prop}[ self::IDENTITY ] ) );
+		self::assertFalse( isset( $after_drift->{$cond_prop}[ self::IDENTITY ] ) );
+	}
+
+	public function test_fresh_std_class_save_preserves_peer_sidecars_without_resurrecting_evicted_etags(): void {
+		$cond_prop  = NativeOfferProjection::CONDITIONAL_PROPERTY;
+		$check_prop = NativeOfferProjection::LAST_CHECK_PROPERTY;
+		$peer_id    = 'peer-plugin/peer-plugin.php';
+		$second_id  = 'second-plugin/second-plugin.php';
+		$descriptor = $this->make_descriptor( '2.0.0', 'v2.0.0', 'rel-2' );
+		$adapter_a  = $this->make_adapter( $descriptor );
+		$updater_a  = $this->make_updater( $adapter_a, '1.0.0' );
+
+		$second_facts = array_replace(
+			$descriptor->to_array(),
+			array(
+				'canonical_update_uri'       => 'https://github.com/org/second-plugin',
+				'installed_package_identity' => $second_id,
+				'repository_identity'        => 'repo-2',
+				'repository_locator'         => 'org/second-plugin',
+			)
+		);
+		unset( $second_facts['fingerprint'] );
+		$second_desc = IdentityDescriptor::create( $second_facts );
+		$adapter_b   = $this->make_adapter( $second_desc );
+		$updater_b   = NativePackageUpdater::from_configuration(
+			array(
+				'headers'                    => array(
+					'Author'      => 'Sample Author',
+					'Description' => 'Second',
+					'Name'        => 'Second Plugin',
+					'PluginURI'   => 'https://github.com/org/second-plugin',
+					'RequiresPHP' => '8.2',
+					'RequiresWP'  => '6.5',
+					'UpdateURI'   => 'https://github.com/org/second-plugin',
+					'Version'     => '1.0.0',
+				),
+				'installed_directory'        => '/tmp/second-plugin',
+				'installed_package_identity' => $second_id,
+				'policy'                     => 'manual',
+				'target_type'                => 'plugin',
+				'update_uri'                 => 'https://github.com/org/second-plugin',
+			),
+			array(
+				'canonical_repository_locator' => 'org/second-plugin',
+				'canonical_update_uri'         => 'https://github.com/org/second-plugin',
+				'installed_package_identity'   => $second_id,
+				'maximum_artifact_bytes'       => 1048576,
+				'network_id'                   => 1,
+				'php_runtime_version'          => '8.2.0',
+				'provider_code'                => 'github',
+				'release_channel'              => 'stable',
+				'stable_repository_identity'   => 'repo-2',
+				'target_type'                  => 'plugin',
+				'theme_template'               => '',
+				'update_policy'                => 'manual',
+				'wordpress_runtime_version'    => '6.5.0',
+			),
+			$adapter_b,
+			new FakeOptionDatabase(),
+			array(
+				'maximum_artifact_bytes'  => 1048576,
+				'maximum_entries'         => 100,
+				'maximum_expanded_bytes'  => 2097152,
+				'maximum_expansion_ratio' => 100,
+				'theme_template'          => '',
+			),
+			new PackageIdentityValidator()
+		);
+		self::assertInstanceOf( NativePackageUpdater::class, $updater_b );
+
+		// Verify BOTH filter orders (A then B, and B then A) preserve peer C while allowing B's explicit eviction to stick.
+		foreach ( array(
+			'a_before_b' => array( $updater_a, $updater_b ),
+			'b_before_a' => array( $updater_b, $updater_a ),
+		) as $order => $updaters ) {
+			$GLOBALS['ran_wp_release_updater_test_site_transients']   = array();
+			$GLOBALS['ran_wp_release_updater_test_transient_filters'] = array(
+				'site_transient_update_plugins'         => array(
+					static fn ( mixed $t ): mixed => $updaters[0]->filter_cached_update( $t ),
+					static fn ( mixed $t ): mixed => $updaters[1]->filter_cached_update( $t ),
+				),
+				'pre_set_site_transient_update_plugins' => array(
+					static fn ( mixed $t ): mixed => $updaters[0]->filter_store_update( $t ),
+					static fn ( mixed $t ): mixed => $updaters[1]->filter_store_update( $t ),
+				),
+			);
+			$peer_cond  = array(
+				'etag'              => '"peer-etag"',
+				'binding_hash'      => str_repeat( 'c', 64 ),
+				'installed'         => '1.0.0',
+				'offer_fingerprint' => null,
+				'runtime_version'   => NativeOfferProjection::packaged_runtime_version(),
+			);
+			$peer_check = array(
+				'installed_version'         => '1.0.0',
+				'offered_version'           => null,
+				'failure_code'              => 'rate_limited',
+				'failure_reason'            => null,
+				'candidate_validation_code' => null,
+				'checked_at'                => time(),
+			);
+			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array(
+				'checked'   => array(),
+				'response'  => array(),
+				'no_update' => array(),
+				$cond_prop  => array(
+					$peer_id   => $peer_cond,
+					$second_id => array(
+						'etag'              => '"etag-b-old"',
+						'binding_hash'      => str_repeat( 'd', 64 ),
+						'installed'         => '1.0.0',
+						'offer_fingerprint' => null,
+						'runtime_version'   => NativeOfferProjection::packaged_runtime_version(),
+					),
+				),
+				$check_prop => array(
+					$peer_id => $peer_check,
+				),
+			);
+
+			// Target A gets a fresh offer; Target B fails with non-transient error (evicting B's own ETag); Core saves fresh stdClass.
+			$adapter_a->list_response = $this->list_response( array( $this->candidate_from( $descriptor ) ), false, '"etag-a-new"' );
+			$adapter_b->list_failure  = new ReleaseFailure( 'repository_access_unavailable', fault: array( 'reason' => 'http_401' ) );
+			$offer_a                  = $updater_a->filter_update( false, $this->package_data( '1.0.0' ), self::IDENTITY, array() );
+			self::assertIsArray( $offer_a, $order );
+			self::assertFalse(
+				$updater_b->filter_update(
+					false,
+					array(
+						'Name'      => 'Second Plugin',
+						'UpdateURI' => 'https://github.com/org/second-plugin',
+						'Version'   => '1.0.0',
+					),
+					$second_id,
+					array()
+				),
+				$order
+			);
+
+			set_site_transient(
+				'update_plugins',
+				(object) array(
+					'checked'   => array( self::IDENTITY => '1.0.0' ),
+					'response'  => array( self::IDENTITY => (object) $offer_a ),
+					'no_update' => array(),
+				)
+			);
+
+			$saved = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
+			self::assertSame( $peer_cond, $saved->{$cond_prop}[ $peer_id ] ?? null, $order );
+			self::assertSame( $peer_check, $saved->{$check_prop}[ $peer_id ] ?? null, $order );
+			self::assertSame( '"etag-a-new"', $saved->{$cond_prop}[ self::IDENTITY ]['etag'] ?? null, $order );
+			self::assertArrayNotHasKey( $second_id, $saved->{$cond_prop} ?? array(), $order );
+			self::assertArrayHasKey( self::IDENTITY, $saved->{$check_prop} ?? array(), $order );
+			self::assertArrayHasKey( $second_id, $saved->{$check_prop} ?? array(), $order );
+
+			// An internal in-place refresh() eviction by Target A must NOT be resurrected by Target B's filter_store_update().
+			self::assertTrue( $updater_a->refresh(), $order );
+			$after_refresh = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
+			self::assertArrayNotHasKey( self::IDENTITY, $after_refresh->{$cond_prop} ?? array(), $order );
+			self::assertSame( $peer_cond, $after_refresh->{$cond_prop}[ $peer_id ] ?? null, $order );
+		}
+	}
+
+	public function test_not_modified_check_shares_one_transient_read_and_parse_token_memoizes(): void {
+		$descriptor = $this->make_descriptor( '2.0.0', 'v2.0.0', 'rel-2' );
+		$adapter    = $this->make_adapter( $descriptor );
+		$updater    = $this->make_updater( $adapter, '1.0.0' );
+		$reads      = 0;
+		$GLOBALS['ran_wp_release_updater_test_transient_filters']['site_transient_update_plugins']         = array(
+			static function ( mixed $transient ) use ( $updater, &$reads ): mixed {
+				++$reads;
+				return $updater->filter_cached_update( $transient );
+			},
+		);
+		$GLOBALS['ran_wp_release_updater_test_transient_filters']['pre_set_site_transient_update_plugins'] = array(
+			static fn ( mixed $transient ): mixed => $updater->filter_store_update( $transient ),
+		);
+
+		$etag                  = '"etag-304-once"';
+		$candidates            = array( $this->candidate_from( $descriptor ) );
+		$adapter->list_handler = fn ( array $cond ): array => ( $cond['etag'] ?? null ) === $etag
+			? $this->list_response( array(), true, $etag )
+			: $this->list_response( $candidates, false, $etag );
+
+		// Seed initial cached offer + ETag.
+		$first = $this->run_wordpress_plugin_check( $updater, '1.0.0' );
+		self::assertIsArray( $first );
+
+		// A 304 Not Modified filter_update() must perform exactly ONE site transient read across stored_conditional, cached_offer_for_not_modified, and stage_check_outcome.
+		$reads  = 0;
+		$second = $updater->filter_update( false, $this->package_data( '1.0.0' ), self::IDENTITY, array() );
+		self::assertIsArray( $second );
+		self::assertSame( '2.0.0', $second['version'] );
+		self::assertSame( 1, $reads );
+
+		// parse_token() memoizes rehydrated descriptors by binding_hash + token while still enforcing target_binding checks.
+		$binding      = array(
+			'canonical_repository_locator' => 'org/sample-plugin',
+			'canonical_update_uri'         => self::UPDATE_URI,
+			'installed_package_identity'   => self::IDENTITY,
+			'maximum_artifact_bytes'       => 1048576,
+			'network_id'                   => 1,
+			'php_runtime_version'          => '8.2.0',
+			'provider_code'                => 'github',
+			'release_channel'              => 'stable',
+			'stable_repository_identity'   => 'repo-1',
+			'target_type'                  => 'plugin',
+			'theme_template'               => '',
+			'update_policy'                => 'manual',
+			'wordpress_runtime_version'    => '6.5.0',
+		);
+		$binding_hash = NativeTargetValidator::compute_binding_hash( $binding );
+		self::assertIsString( $binding_hash );
+		$token = NativeOfferProjection::encode_token( $descriptor, $binding_hash );
+		self::assertIsString( $token );
+		$parsed_a = NativeOfferProjection::parse_token( $token, $binding_hash, $binding );
+		$parsed_b = NativeOfferProjection::parse_token( $token, $binding_hash, $binding );
+		self::assertInstanceOf( IdentityDescriptor::class, $parsed_a );
+		self::assertSame( $parsed_a, $parsed_b );
+		$wrong_binding                               = $binding;
+		$wrong_binding['stable_repository_identity'] = 'repo-other';
+		self::assertNull( NativeOfferProjection::parse_token( $token, $binding_hash, $wrong_binding ) );
+	}
+
 	private function wire_pre_set_filter( NativePackageUpdater $updater ): void {
 		$this->wire_transient_filters( $updater );
 	}

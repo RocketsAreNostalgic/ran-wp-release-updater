@@ -53,8 +53,10 @@ final class GitHubReleaseSource {
 		'wordpress_runtime_version',
 	);
 
-	private GitHubApiClient $client;
-	private GitHubCredentialResolver $credentials;
+	private ?GitHubApiClient $client = null;
+	private ?GitHubCredentialResolver $credentials;
+	/** @var null|callable():mixed */
+	private $credential_source;
 	/** @var null|callable():?string */
 	private $liveness_guard;
 	/** @var null|callable():bool */
@@ -62,6 +64,7 @@ final class GitHubReleaseSource {
 	/** @var array<string, array<string, mixed>> Request-local release payloads cached during passive discovery listing. */
 	private array $listed_releases = array();
 
+	/** @param null|callable():mixed $credential_source */
 	public function __construct(
 		private string $locator,
 		private string $stable_repository_identity,
@@ -72,12 +75,13 @@ final class GitHubReleaseSource {
 		?callable $liveness_guard = null,
 		?callable $operation_guard = null,
 		private bool $defer_discovery_details = false,
-		private string $discovery_commit_policy = 'none'
+		private string $discovery_commit_policy = 'none',
+		?callable $credential_source = null
 	) {
-		$this->credentials     = $credentials ?? new GitHubCredentialResolver();
-		$this->liveness_guard  = $liveness_guard;
-		$this->operation_guard = $operation_guard;
-		$this->client          = new GitHubApiClient( fn () => $this->assert_live() );
+		$this->credentials       = $credentials;
+		$this->credential_source = $credential_source;
+		$this->liveness_guard    = $liveness_guard;
+		$this->operation_guard   = $operation_guard;
 	}
 
 	/**
@@ -156,9 +160,10 @@ final class GitHubReleaseSource {
 	}
 
 	/**
-	 * @param array<string,mixed> $declaration
-	 * @param array<string,mixed> $resolved
+	 * @param array<string,mixed>                                                            $declaration
+	 * @param array<string,mixed>                                                            $resolved
 	 * @param Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
+	 * @param array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null   $preloaded_headers
 	 * @return array{native:?NativePackageUpdater,code:string}
 	 */
 	public static function compose_from_declaration(
@@ -167,7 +172,8 @@ final class GitHubReleaseSource {
 		Closure $header_loader,
 		string $identity,
 		int $network_id,
-		mixed $selected_runtime_state
+		mixed $selected_runtime_state,
+		?array $preloaded_headers = null
 	): array {
 		$fail          = static fn ( string $code ): array => array(
 			'native' => null,
@@ -201,17 +207,22 @@ final class GitHubReleaseSource {
 			'automatic' === $declaration['update_policy'] && true !== ( $declaration['allow_mutable_automatic_updates'] ?? false ) => 'immutable',
 			default => 'none',
 		};
+		$credential_cb = $declaration['credential_resolver'];
+		if ( null !== $credential_cb && ! is_callable( $credential_cb ) ) {
+			return $fail( 'declaration_invalid' );
+		}
 		$source = new self(
 			$locator,
 			$repository_id,
 			$uri,
 			$declaration['channel'],
 			$declaration['maximum_artifact_bytes'],
-			new GitHubCredentialResolver( $declaration['credential_resolver'] ),
+			null,
 			null === $state ? null : static fn (): ?string => $state->liveness_code(),
 			$declaration['operation_guard'],
 			defer_discovery_details: true,
-			discovery_commit_policy: $commit_policy
+			discovery_commit_policy: $commit_policy,
+			credential_source: $credential_cb
 		);
 		return ReleaseCustodyAdapter::compose_target(
 			$declaration,
@@ -226,7 +237,8 @@ final class GitHubReleaseSource {
 			'builtin:github',
 			$source->list_releases( ... ),
 			$source->resolve_release( ... ),
-			null === $declaration['credential_resolver']
+			null === $credential_cb,
+			$preloaded_headers
 		);
 	}
 
@@ -318,7 +330,7 @@ final class GitHubReleaseSource {
 				++$requests;
 
 				try {
-					$response = $this->client->request(
+					$response = $this->client()->request(
 						$this->repository_api_url() . '/releases?per_page=' . $per_page . '&page=' . $page,
 						$token,
 						$headers,
@@ -530,7 +542,7 @@ final class GitHubReleaseSource {
 	/** @return array<string, mixed> */
 	private function resolve_remote_facts( string $expected_release, ?string $expected_tag, #[\SensitiveParameter] ?string $token ): array {
 		$repo_id = $this->repository_identity( $token );
-		$release = $this->json_success( $this->client->request( $this->repository_api_url() . '/releases/' . $expected_release, $token, array(), self::RELEASE_RESPONSE_LIMIT ), self::RELEASE_RESPONSE_LIMIT, 'release', null !== $token );
+		$release = $this->json_success( $this->client()->request( $this->repository_api_url() . '/releases/' . $expected_release, $token, array(), self::RELEASE_RESPONSE_LIMIT ), self::RELEASE_RESPONSE_LIMIT, 'release', null !== $token );
 		return $this->build_release_envelope( $release, $expected_release, $expected_tag, $repo_id, $token, true );
 	}
 
@@ -570,7 +582,7 @@ final class GitHubReleaseSource {
 		$asset  = $this->zip_asset( $release['assets'] ?? null );
 		$commit = null;
 		if ( $fetch_commit ) {
-			$response = $this->client->request( $this->repository_api_url() . '/commits/' . rawurlencode( $tag ), $token, array( 'Accept' => 'application/vnd.github.sha' ), self::COMMIT_RESPONSE_LIMIT );
+			$response = $this->client()->request( $this->repository_api_url() . '/commits/' . rawurlencode( $tag ), $token, array( 'Accept' => 'application/vnd.github.sha' ), self::COMMIT_RESPONSE_LIMIT );
 			$this->require_release_success( $response, null !== $token );
 			$commit = strtolower( GitHubApiClient::response_body( $response, self::COMMIT_RESPONSE_LIMIT ) );
 			if ( 1 !== preg_match( '/\A[a-f0-9]{40}\z/D', $commit ) ) {
@@ -684,7 +696,7 @@ final class GitHubReleaseSource {
 	}
 
 	private function repository_identity( #[\SensitiveParameter] ?string $token ): string {
-		$repository = $this->json_success( $this->client->request( $this->repository_api_url(), $token, array(), self::RELEASE_RESPONSE_LIMIT ), self::RELEASE_RESPONSE_LIMIT, 'repository', null !== $token );
+		$repository = $this->json_success( $this->client()->request( $this->repository_api_url(), $token, array(), self::RELEASE_RESPONSE_LIMIT ), self::RELEASE_RESPONSE_LIMIT, 'repository', null !== $token );
 		$actual     = self::provider_identity( $repository['id'] ?? null );
 		if ( null === $actual ) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
@@ -695,9 +707,14 @@ final class GitHubReleaseSource {
 		return $actual;
 	}
 
+	private function client(): GitHubApiClient {
+		return $this->client ??= new GitHubApiClient( fn () => $this->assert_live() );
+	}
+
 	private function resolve_credentials(): ?string {
 		$this->assert_live();
-		$credential = $this->credentials->resolve();
+		$this->credentials ??= new GitHubCredentialResolver( $this->credential_source );
+		$credential          = $this->credentials->resolve();
 		$this->assert_live();
 		return $credential;
 	}
@@ -733,7 +750,7 @@ final class GitHubReleaseSource {
 
 	private function repository_api_url(): string {
 		list( $owner, $repository ) = explode( '/', $this->locator, 2 );
-		return $this->client->api( '/repos/' . rawurlencode( $owner ) . '/' . rawurlencode( $repository ) );
+		return $this->client()->api( '/repos/' . rawurlencode( $owner ) . '/' . rawurlencode( $repository ) );
 	}
 
 	/** @return array{identity:string,name:string,sha256:string,size:int} */
