@@ -1031,7 +1031,7 @@ PHP;
 		self::assertSame( $expected, $result->code() );
 	}
 
-	public function test_archive_validation_permits_absent_requirements_and_rejects_in_block_duplicates(): void {
+	public function test_archive_validation_permits_absent_requirements_and_rejects_full_prefix_duplicates(): void {
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			$root       = 'plugin' === $type ? 'example-plugin' : 'example-theme';
 			$file       = 'plugin' === $type ? 'example-plugin.php' : 'style.css';
@@ -1043,9 +1043,13 @@ PHP;
 			$policy     = $this->policy( $type, $root, $file, $name );
 			self::assertTrue( ( new PackageIdentityValidator() )->validate( $descriptor, $policy, $archive )->is_valid() );
 
-			$phpdoc     = $this->archive( array( $root . '/' . $file => $header . "\n/**\n * Version: 9.9.9\n * Author: Docs\n * Description: Helper\n * Template: ignored\n */" ) );
-			$descriptor = $this->descriptor( $phpdoc, $type, 'theme' === $type ? $root : $root . '/' . $file );
-			self::assertTrue( ( new PackageIdentityValidator() )->validate( $descriptor, $policy, $phpdoc )->is_valid() );
+			$phpdoc_tags = $this->archive( array( $root . '/' . $file => $header . "\n/**\n * @version 9.9.9\n * @author Docs\n * @since 1.0.0\n */" ) );
+			$descriptor  = $this->descriptor( $phpdoc_tags, $type, 'theme' === $type ? $root : $root . '/' . $file );
+			self::assertTrue( ( new PackageIdentityValidator() )->validate( $descriptor, $policy, $phpdoc_tags )->is_valid() );
+
+			$later_header = $this->archive( array( $root . '/' . $file => $header . "\n/**\n * Version: 9.9.9\n * Author: Docs\n */" ) );
+			$descriptor   = $this->descriptor( $later_header, $type, 'theme' === $type ? $root : $root . '/' . $file );
+			self::assertSame( 'archive_version_mismatch', ( new PackageIdentityValidator() )->validate( $descriptor, $policy, $later_header )->code() );
 
 			$duplicate  = $this->archive( array( $root . '/' . $file => "<?php\n/*\n{$kind}: {$name}\nVersion: 1.0.0\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/" ) );
 			$descriptor = $this->descriptor( $duplicate, $type, 'theme' === $type ? $root : $root . '/' . $file );
@@ -1100,8 +1104,8 @@ PHP;
 		}
 	}
 
-	public function test_parse_header_strips_utf8_bom_and_ignores_post_header_phpdoc_and_plugin_template(): void {
-		$plugin_header = "\xEF\xBB\xBF<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nAuthor: Real Author\nDescription: Real Description\nPlugin URI: https://example.test/plugin\nUpdate URI: https://updates.example.test/owner/package\nTemplate: ../ignored-on-plugin\n*/\n/**\n * Helper docs\n * Version: 9.9.9\n * Author: Doc Author\n * Description: Doc Description\n * Template: ../bad\n */\n";
+	public function test_parse_header_strips_utf8_bom_rejects_full_prefix_duplicates_and_ignores_phpdoc_tags_and_plugin_template(): void {
+		$plugin_header = "\xEF\xBB\xBF<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nAuthor: Real Author\nDescription: Real Description\nPlugin URI: https://example.test/plugin\nUpdate URI: https://updates.example.test/owner/package\nTemplate: ../ignored-on-plugin\n*/\n/**\n * Helper docs\n * @version 9.9.9\n * @author Doc Author\n * @since 1.0.0\n */\n";
 		$parsed        = PackageIdentityValidator::parse_header( $plugin_header, 'plugin' );
 		self::assertSame( 'installed_header_verified', $parsed['code'] );
 		if ( ! isset( $parsed['headers'] ) ) {
@@ -1112,11 +1116,17 @@ PHP;
 		self::assertSame( 'https://example.test/plugin', $parsed['headers']['PackageURI'] );
 		self::assertSame( '', $parsed['headers']['Template'] );
 
-		$theme_header = "\xEF\xBB\xBF/*\nTheme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\n/*\n * Version: 9.9.9\n * Template: ../bad\n */\n";
+		$plugin_later_dup = "\xEF\xBB\xBF<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\n/**\n * Version: 9.9.9\n */\n";
+		self::assertSame( 'installed_header_ambiguous', PackageIdentityValidator::parse_header( $plugin_later_dup, 'plugin' )['code'] );
+
+		$theme_header = "\xEF\xBB\xBF/*\nTheme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\n/*\n * @version 9.9.9\n */\n";
 		self::assertSame( 'installed_header_verified', PackageIdentityValidator::parse_header( $theme_header, 'theme' )['code'] );
+
+		$theme_later_dup = "\xEF\xBB\xBF/*\nTheme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\n/*\n * Version: 9.9.9\n */\n";
+		self::assertSame( 'installed_header_ambiguous', PackageIdentityValidator::parse_header( $theme_later_dup, 'theme' )['code'] );
 	}
 
-	public function test_split_header_region_compatibility_blocks_are_enforced_while_post_code_phpdoc_is_ignored(): void {
+	public function test_full_8kib_prefix_header_compatibility_and_duplicate_rules_match_wordpress(): void {
 		$validator = new PackageIdentityValidator();
 		$policy    = $this->policy( 'plugin', 'example-plugin', 'example-plugin.php', 'Example Plugin' );
 
@@ -1140,17 +1150,15 @@ PHP;
 			$validator->validate( $this->descriptor( $split_wp_zip, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $split_wp_zip )->code()
 		);
 
-		$post_code_doc = "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\ndefined( 'ABSPATH' ) || exit;\n/**\n * Documentation note.\n * Requires PHP: 99.0\n * Requires at least: 9.0\n * Version: 9.9.9\n */\n";
-		$post_code_zip = $this->archive( array( 'example-plugin/example-plugin.php' => $post_code_doc ) );
+		// Post-code header lines inside the first 8 KiB are read by WordPress get_file_data() and must be enforced/rejected.
+		$post_code_doc    = "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\ndefined( 'ABSPATH' ) || exit;\n/**\n * Documentation note.\n * Requires PHP: 99.0\n * Requires at least: 9.0\n * Version: 9.9.9\n */\n";
+		$post_code_zip    = $this->archive( array( 'example-plugin/example-plugin.php' => $post_code_doc ) );
+		$prospective_post = $this->prospective_plugin( $post_code_zip );
+		self::assertIsArray( $prospective_post );
+		self::assertSame( 'header_duplicate', $prospective_post['rejections'][0]['reason'] ?? null );
 		self::assertSame(
-			array(
-				'package_root' => 'example-plugin',
-				'main_file'    => 'example-plugin.php',
-			),
-			$this->prospective_plugin( $post_code_zip )
-		);
-		self::assertTrue(
-			$validator->validate( $this->descriptor( $post_code_zip, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $post_code_zip )->is_valid()
+			'archive_version_mismatch',
+			$validator->validate( $this->descriptor( $post_code_zip, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $post_code_zip )->code()
 		);
 
 		$hash_comment_header = "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\n# Shell-style header separator comment\n/*\nRequires PHP: 99.0\n*/\n";
@@ -1161,12 +1169,22 @@ PHP;
 
 		$attribute_header = "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\n#[AllowDynamicProperties]\n/**\n * Requires PHP: 99.0\n */\nclass Example_Attr {}\n";
 		$attribute_zip    = $this->archive( array( 'example-plugin/example-plugin.php' => $attribute_header ) );
+		$prospective_attr = $this->prospective_plugin( $attribute_zip );
+		self::assertIsArray( $prospective_attr );
+		self::assertSame( 'header_requires_php_unmet', $prospective_attr['rejections'][0]['reason'] ?? null );
+
+		// Real PHPDoc tags without colons and header-like lines beyond 8 KiB remain safely ignored.
+		$beyond_8kib_doc = "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/\n/** @version 9.9.9 */\n" . str_repeat( " \n", 4200 ) . "/*\nVersion: 9.9.9\nRequires PHP: 99.0\n*/\n";
+		$beyond_8kib_zip = $this->archive( array( 'example-plugin/example-plugin.php' => $beyond_8kib_doc ) );
 		self::assertSame(
 			array(
 				'package_root' => 'example-plugin',
 				'main_file'    => 'example-plugin.php',
 			),
-			$this->prospective_plugin( $attribute_zip )
+			$this->prospective_plugin( $beyond_8kib_zip )
+		);
+		self::assertTrue(
+			$validator->validate( $this->descriptor( $beyond_8kib_zip, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $beyond_8kib_zip )->is_valid()
 		);
 	}
 
@@ -2114,6 +2132,27 @@ PHP;
 		self::assertSame( 1, $result['calls_prosp_zero'] );
 		self::assertSame( 'archive_file_identity_mismatch', $result['mutated_code'] );
 		self::assertSame( $expected_verified_calls, $result['calls_mutated'] );
+	}
+
+	public function test_archive_scanner_200_mib_limit_and_root_git_entry_refusal(): void {
+		self::assertSame( 209_715_200, \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanner::MAX_EXPANDED_ARCHIVE_BYTES );
+
+		$validator = new PackageIdentityValidator();
+		$header    = $this->header( 'Plugin Name', 'Example Plugin' );
+		$policy    = $this->policy( 'plugin', 'example-plugin', 'example-plugin.php', 'Example Plugin' );
+		$archive   = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => $header,
+				'example-plugin/.git/config'        => "[core]\n\trepositoryformatversion = 0\n",
+			)
+		);
+		self::assertSame(
+			'archive_path_unsafe',
+			$validator->validate( $this->descriptor( $archive, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $archive )->code()
+		);
+		$prospective = $validator->inspect_prospective( $this->prospective_policy( $archive, 'plugin' ), $archive );
+		self::assertIsArray( $prospective );
+		self::assertSame( 'archive_path_unsafe', $prospective['rejections'][0]['reason'] ?? null );
 	}
 
 	/** @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null */

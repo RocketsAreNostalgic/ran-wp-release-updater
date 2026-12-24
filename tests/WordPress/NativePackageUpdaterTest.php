@@ -5096,7 +5096,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 'candidate_invalid', $updater->status()['candidate_validation_code'] );
 		}
 
-		public function test_registered_wp_plugin_paths_symlink_completes_ordinary_native_install(): void {
+		public function test_registered_wp_plugin_paths_symlink_refuses_ordinary_native_install(): void {
 			$real_dir = $this->temporary_directory . '/shared-plugin-repo';
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real target directory for symlinked plugin test.
 			self::assertTrue( mkdir( $real_dir, 0700, true ) );
@@ -5110,31 +5110,23 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed the controlled WordPress $wp_plugin_paths map for symlinked plugin resolution.
 			$GLOBALS['wp_plugin_paths'] = array( $symlink_dir => $real_dir );
 			try {
-				list( $updater ) = $this->subject();
-				$offer           = $this->offer( $updater );
-				$owned_archive   = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
-				self::assertIsString( $owned_archive );
-				self::assertNull( $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate Core consuming the archive.
-				@unlink( $owned_archive );
-				self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
-				$staged = $this->staged();
-				self::assertSame( $staged, $updater->filter_source_selection( $staged, '/tmp', null, $this->extra() ) );
-				self::assertTrue( copy( $staged . '/package.php', $real_dir . '/package.php' ) );
-				$this->paths[] = $real_dir . '/package.php';
-				$updater->capture_install_package_result( array( 'destination' => $symlink_dir ), $this->extra() );
-				$updater->observe_completion(
-					null,
-					array(
-						'action'  => 'update',
-						'type'    => 'plugin',
-						'plugins' => array( 'package/package.php' ),
-					)
-				);
-				$updater->finalize_pending_install();
+				// Register the resolved real directory (non-symlink) so only the $wp_plugin_paths alias loop detects the symlink.
+				$archive_path                  = $this->archive();
+				$descriptor                    = $this->descriptor( $archive_path );
+				$binding                       = $this->binding( 'manual' );
+				$config                        = $this->config( 'manual' );
+				$config['installed_directory'] = $real_dir;
+				$adapter                       = new ControllableReleaseAdapter( $descriptor, $archive_path, $this->temporary_directory );
+				$updater                       = NativePackageUpdater::from_configuration( $config, $binding, $adapter, new FakeOptionDatabase( 100 ), $this->policy() );
+				self::assertInstanceOf( NativePackageUpdater::class, $updater );
+				$offer  = $this->offer( $updater );
+				$result = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
 
-				self::assertContains( 'update_completed', $updater->diagnostics() );
-				self::assertSame( 'verified_success', $this->retained_outcome( $updater )['outcome'] );
+				self::assertInstanceOf( \WP_Error::class, $result );
+				self::assertSame( 'ran_wp_release_updater_target_is_working_copy', $result->code );
+				self::assertSame( 'target_is_symlink', $updater->last_failure_reason() );
+				self::assertSame( 'target_is_working_copy', $updater->status()['failure_code'] );
+				self::assertContains( 'target_is_working_copy', $updater->diagnostics() );
 			} finally {
 				if ( null === $previous_paths ) {
 					unset( $GLOBALS['wp_plugin_paths'] );
@@ -8241,6 +8233,85 @@ PHP;
 			$rejected                           = $updater->filter_pre_download( false, $offer_two['package'], null, $this->extra() );
 			self::assertInstanceOf( \WP_Error::class, $rejected );
 			self::assertContains( 'release_changed', $updater->diagnostics() );
+		}
+
+		public function test_direct_symlinked_target_directory_and_core_lock_reasons_propagate(): void {
+			// 1. Direct symlinked plugin and theme target directories fail closed with target_is_working_copy / target_is_symlink.
+			foreach ( array( 'plugin', 'theme' ) as $type ) {
+				$real_target = $this->temporary_directory . '/symlink-real-' . $type;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real backing directory for direct symlink refusal test.
+				self::assertTrue( mkdir( $real_target, 0700, true ) );
+				$this->paths[] = $real_target;
+				$link_target   = $this->temporary_directory . '/symlink-link-' . $type;
+				self::assertTrue( symlink( $real_target, $link_target ) );
+				$this->links[] = $link_target;
+
+				$identity     = 'theme' === $type ? 'package' : 'package/package.php';
+				$archive_path = $this->archive();
+				$facts        = $this->descriptor( $archive_path )->to_array();
+				unset( $facts['fingerprint'] );
+				$facts['target_type']                  = $type;
+				$facts['installed_package_identity']   = $identity;
+				$descriptor                            = IdentityDescriptor::create( $facts );
+				$binding                               = $this->binding( 'manual' );
+				$binding['target_type']                = $type;
+				$binding['installed_package_identity'] = $identity;
+				$config                                = $this->config( 'manual' );
+				$config['target_type']                 = $type;
+				$config['installed_package_identity']  = $identity;
+				$config['installed_directory']         = $link_target;
+				$policy                                = $this->policy();
+				$policy['target_type']                 = $type;
+				$policy['installed_package_identity']  = $identity;
+				$policy['header_file']                 = 'theme' === $type ? 'style.css' : 'package.php';
+				$adapter                               = new ControllableReleaseAdapter( $descriptor, $archive_path, $this->temporary_directory );
+				$updater                               = NativePackageUpdater::from_configuration( $config, $binding, $adapter, new FakeOptionDatabase( 100 ), $policy );
+				self::assertInstanceOf( NativePackageUpdater::class, $updater, $type );
+
+				$offer = $updater->filter_update(
+					false,
+					array(
+						'Version'   => '1.0.0',
+						'UpdateURI' => $this->uri(),
+					),
+					$identity,
+					array()
+				);
+				self::assertIsArray( $offer, $type );
+				$extra  = 'theme' === $type
+					? array(
+						'theme'  => 'package',
+						'type'   => 'theme',
+						'action' => 'update',
+					)
+					: $this->extra();
+				$result = $updater->filter_pre_download( false, $offer['package'], null, $extra );
+				self::assertInstanceOf( \WP_Error::class, $result, $type );
+				self::assertSame( 'ran_wp_release_updater_target_is_working_copy', $result->code, $type );
+				self::assertSame( 'target_is_symlink', $updater->last_failure_reason(), $type );
+				self::assertSame( 'target_is_symlink', $result->data['reason'] ?? null, $type );
+			}
+
+			// 2. Active and malformed core_updater.lock propagate distinct core_lock_held / core_lock_invalid reasons to WP_Error, updater, and operation_failed_v1.
+			foreach ( array(
+				'core_lock_held'    => (string) time(),
+				'core_lock_invalid' => 'corrupted-core-lock',
+			) as $expected_reason => $lock_value ) {
+				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
+				list( $updater, , $database )                              = $this->subject();
+				$offer = $this->offer( $updater );
+				$database->seed_option( WordPressUpdaterLock::CORE_OPTION_NAME, $lock_value, 'off' );
+				$result = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+				self::assertInstanceOf( \WP_Error::class, $result, $expected_reason );
+				self::assertSame( 'ran_wp_release_updater_binding_fence_lost', $result->code, $expected_reason );
+				self::assertSame( $expected_reason, $updater->last_failure_reason(), $expected_reason );
+				self::assertSame( $expected_reason, $result->data['reason'] ?? null, $expected_reason );
+				$events = $GLOBALS['ran_wp_release_updater_test_operation_failures'];
+				self::assertNotEmpty( $events, $expected_reason );
+				$last_payload = $events[ count( $events ) - 1 ][1] ?? array();
+				self::assertSame( 'binding_fence_lost', $last_payload['failure_code'] ?? null, $expected_reason );
+				self::assertSame( $expected_reason, $last_payload['reason'] ?? null, $expected_reason );
+			}
 		}
 
 		private function uri(): string {

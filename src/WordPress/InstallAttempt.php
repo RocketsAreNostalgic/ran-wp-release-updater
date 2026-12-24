@@ -61,6 +61,7 @@ final class InstallAttempt {
 	private array $disarmed_temp_restores      = array();
 	private bool $temp_backup_disarm_scheduled = false;
 	private bool $crash_guard_scheduled        = false;
+	private bool $crash_restore_failed         = false;
 
 	/**
 	 * @param ArchiveIdentity $identity
@@ -92,11 +93,12 @@ final class InstallAttempt {
 
 	public function reset_attempt_state( bool $release_lock ): void {
 		$this->clear_pending();
-		$this->pending_temp_backup = null;
-		$this->descriptor          = null;
-		$this->outcome             = null;
-		$this->native_owner        = null;
-		$this->native_outcome      = 'uncertain';
+		$this->pending_temp_backup  = null;
+		$this->descriptor           = null;
+		$this->outcome              = null;
+		$this->native_owner         = null;
+		$this->native_outcome       = 'uncertain';
+		$this->crash_restore_failed = false;
 		if ( $release_lock ) {
 			$this->lock_token                = null;
 			$this->lock_owned                = false;
@@ -323,7 +325,10 @@ final class InstallAttempt {
 		$this->crash_guard_scheduled = false;
 		$record                      = $this->build_outcome_record();
 		$release                     = $release || null !== $record;
-		$defer_lock                  = null === $exact && ! $force && ! $this->finalizing && $release && $this->lock_owned && null !== $this->lock_token && ( $this->lock_deferred_to_shutdown || ( $this->staging_verified && $this->has_pending_core_temp_backup() ) );
+		if ( $this->crash_restore_failed ) {
+			$release = false;
+		}
+		$defer_lock = ! $this->crash_restore_failed && null === $exact && ! $force && ! $this->finalizing && $release && $this->lock_owned && null !== $this->lock_token && ( $this->lock_deferred_to_shutdown || ( $this->staging_verified && $this->has_pending_core_temp_backup() ) );
 		if ( $defer_lock ) {
 			$release                         = false;
 			$this->lock_deferred_to_shutdown = true;
@@ -357,16 +362,26 @@ final class InstallAttempt {
 		$this->temp_backup_disarm_scheduled = true;
 	}
 	public function schedule_crash_guard(): bool {
-		if ( null !== $this->exact || ! $this->backup_upgrader instanceof \WP_Upgrader || null === $this->pending_temp_backup || $this->crash_guard_scheduled ) {
+		if ( ! $this->backup_upgrader instanceof \WP_Upgrader || ( null === $this->pending_temp_backup && null === $this->exact ) || $this->crash_guard_scheduled ) {
 			return false;
 		}
 		$this->crash_guard_scheduled = true;
 		return true;
 	}
-	/** @return array{upgrader:\WP_Upgrader,backup:array<string,mixed>}|null */
+	public function disarm_crash_guard(): bool {
+		if ( ! $this->crash_guard_scheduled ) {
+			return false;
+		}
+		$this->crash_guard_scheduled = false;
+		return true;
+	}
+	public function mark_crash_restore_failed(): void {
+		$this->crash_restore_failed = true;
+	}
+	/** @return array{upgrader:\WP_Upgrader,backup:array<string,mixed>|null}|null */
 	public function take_aborted_temp_backup(): ?array {
 		$this->crash_guard_scheduled = false;
-		return null === $this->exact && $this->active && $this->staging_verified && ! $this->install_result_captured && $this->backup_upgrader instanceof \WP_Upgrader && null !== $this->pending_temp_backup
+		return $this->active && $this->staging_verified && ! $this->install_result_captured && $this->backup_upgrader instanceof \WP_Upgrader && ( null !== $this->pending_temp_backup || null !== $this->exact )
 			? array(
 				'upgrader' => $this->backup_upgrader,
 				'backup'   => $this->pending_temp_backup,

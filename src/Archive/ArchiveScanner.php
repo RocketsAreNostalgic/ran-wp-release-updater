@@ -10,7 +10,7 @@ use RAN\WPReleaseUpdater\V1\Dependency\ZipArchiveInspector;
 /** Performs the shared bounded, security-sensitive ZIP inventory scan. */
 final class ArchiveScanner {
 
-	public const MAX_EXPANDED_ARCHIVE_BYTES = 127826407;
+	public const MAX_EXPANDED_ARCHIVE_BYTES = 209715200;
 	public const MAX_ENTRIES                = ArchiveSafety::MAX_ENTRIES;
 
 	public static function scan( \ZipArchive $zip, ?string $expected_root = null, ?int $maximum_expanded_bytes = null ): ArchiveScanResult {

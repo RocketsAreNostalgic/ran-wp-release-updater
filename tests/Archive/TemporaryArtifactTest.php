@@ -139,7 +139,7 @@ PHP;
 			);
 			$fixture = <<<'PHP'
 <?php
-namespace RAN\WPReleaseUpdater\V1\Archive {
+namespace RAN\WPReleaseUpdater\V1\Dependency {
 	function unlink( string $path ): bool {
 		if ( $GLOBALS['ran_temp_artifact_unlink_warnings'] > 0 ) {
 			--$GLOBALS['ran_temp_artifact_unlink_warnings'];

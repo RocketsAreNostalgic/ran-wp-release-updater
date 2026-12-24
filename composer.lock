@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "75e26c376a6ef8012df43a5bfc4c3e41",
+    "content-hash": "497bd69dc2698b70f3249941329b7085",
     "packages": [],
     "packages-dev": [
         {
@@ -1372,19 +1372,20 @@
         },
         {
             "name": "rocketsarenostalgic/updater-support",
-            "version": "v1.0.0-beta.20",
+            "version": "v1.0.0-beta.21",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "b451d14f5b72d37aea3c98003eeed5c3b36567ba"
+                "reference": "d38cf8ff7d13c0ac882cff555250c3e2d06ee06d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/b451d14f5b72d37aea3c98003eeed5c3b36567ba",
-                "reference": "b451d14f5b72d37aea3c98003eeed5c3b36567ba",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/d38cf8ff7d13c0ac882cff555250c3e2d06ee06d",
+                "reference": "d38cf8ff7d13c0ac882cff555250c3e2d06ee06d",
                 "shasum": ""
             },
             "require": {
+                "ext-filter": "*",
                 "ext-hash": "*",
                 "php": "^8.2"
             },
@@ -1499,7 +1500,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-23T19:04:02+00:00"
+            "time": "2026-12-24T20:16:18+00:00"
         },
         {
             "name": "sebastian/cli-parser",
@@ -2809,6 +2810,7 @@
     "prefer-lowest": false,
     "platform": {
         "php": "^8.2",
+        "ext-filter": "*",
         "ext-hash": "*",
         "ext-json": "*",
         "ext-zip": "*"

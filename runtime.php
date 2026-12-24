@@ -20,6 +20,8 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\RepositoryRelativePath' => 'src/Dependency/RepositoryRelativePath.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\PackageDirectory' => 'src/Dependency/PackageDirectory.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\RegularFileStat' => 'src/Dependency/RegularFileStat.php',
+		'RAN\\WPReleaseUpdater\\V1\\Dependency\\TemporaryArchive' => 'src/Dependency/TemporaryArchive.php',
+		'RAN\\WPReleaseUpdater\\V1\\Dependency\\TemporaryArchiveException' => 'src/Dependency/TemporaryArchiveException.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\WordPressHeaders' => 'src/Dependency/WordPressHeaders.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\RuntimeVersion' => 'src/Dependency/RuntimeVersion.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\PluginFileIdentifier' => 'src/Dependency/PluginFileIdentifier.php',
@@ -730,7 +732,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			);
 		}
 		/**
-		 * @return list<array{target_type:?string,slug:?string,state:string,code:string,installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string}>
+		 * @return list<array{target_type:?string,slug:?string,state:string,code:string,installed_version:?string,offered_version:?string,failure_code:?string,failure_reason:?string,candidate_validation_code:?string}>
 		 */
 		private function target_summaries(): array {
 			$summaries = array();
@@ -743,28 +745,34 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 					'installed_version'         => null,
 					'offered_version'           => null,
 					'failure_code'              => null,
+					'failure_reason'            => null,
 					'candidate_validation_code' => null,
 				);
 			}
 			foreach ( $this->targets as $entry ) {
-				$declaration = $entry['declaration'];
-				$handle      = $entry['handle'];
-				$status      = is_callable( array( $handle, 'status' ) ) ? $handle->status() : array();
-				$status      = is_array( $status ) ? $status : array();
-				$native      = is_array( $status['native'] ?? null ) ? $status['native'] : array();
-				$raw_file    = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
-				$target_type = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
-				$persisted   = null !== $target_type
+				$declaration    = $entry['declaration'];
+				$handle         = $entry['handle'];
+				$status         = is_callable( array( $handle, 'status' ) ) ? $handle->status() : array();
+				$status         = is_array( $status ) ? $status : array();
+				$native         = is_array( $status['native'] ?? null ) ? $status['native'] : array();
+				$raw_file       = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
+				$target_type    = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
+				$persisted      = null !== $target_type
 					? \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( $target_type, $entry['identity'] )
 					: null;
-				$summaries[] = array(
+				$failure_code   = is_string( $native['failure_code'] ?? null ) ? $native['failure_code'] : ( $persisted['failure_code'] ?? null );
+				$failure_reason = null !== $failure_code && ( $persisted['failure_code'] ?? null ) === $failure_code
+					? ( $persisted['failure_reason'] ?? null )
+					: null;
+				$summaries[]    = array(
 					'target_type'               => $target_type,
 					'slug'                      => null !== $raw_file ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
 					'state'                     => is_string( $status['state'] ?? null ) ? $status['state'] : 'inactive',
 					'code'                      => is_string( $status['code'] ?? null ) ? $status['code'] : 'declaration_invalid',
 					'installed_version'         => is_string( $native['installed_version'] ?? null ) ? $native['installed_version'] : ( $persisted['installed_version'] ?? null ),
 					'offered_version'           => is_string( $native['offered_version'] ?? null ) ? $native['offered_version'] : ( $persisted['offered_version'] ?? null ),
-					'failure_code'              => is_string( $native['failure_code'] ?? null ) ? $native['failure_code'] : ( $persisted['failure_code'] ?? null ),
+					'failure_code'              => $failure_code,
+					'failure_reason'            => $failure_reason,
 					'candidate_validation_code' => is_string( $native['candidate_validation_code'] ?? null ) ? $native['candidate_validation_code'] : ( $persisted['candidate_validation_code'] ?? null ),
 				);
 			}

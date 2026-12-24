@@ -119,10 +119,11 @@ Update URI: https://github.com/acme/example-plugin
 - `Requires PHP` and `Requires at least` are optional; if present, they must be valid and met by the site.
 - For child themes, `Template` must stay identical across updates; a standalone theme can't become a child theme or vice versa.
 - `Update URI` must be the canonical `https://...` URL with no credentials, port, query string, fragment, release path, or trailing slash.
+- Header parsing and duplicate-header checks scan the full first 8 KiB of the main file or `style.css` (including later comment blocks, even after code), matching WordPress `get_file_data()`. Keep each header key once in the first 8 KiB and avoid `Version:`/`Author:`-style lines in later comments (`@version` and `@author` PHPDoc tags without a colon are fine); an installed package with a duplicate header in the first 8 KiB can't update itself out of it.
 
 ### Folder names and archive layout
 
-Your plugin or theme folder name, archive root folder, and theme `Template` name must be 1–191 ASCII bytes, starting with a letter or digit followed by letters, digits, `.`, `_`, or `-`. Names are case-sensitive, can't end in `.`, and can't be Windows device names (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, with or without an extension). For plugins, `folder/main-file.php` must fit within 255 bytes and the main `.php` filename within 104 bytes.
+Your plugin or theme folder name, archive root folder, and theme `Template` name must be 1–191 ASCII bytes, starting with a letter or digit followed by letters, digits, `.`, `_`, or `-`. Names are case-sensitive, can't end in `.`, and can't be Windows device names (`con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`, with or without an extension). For plugins, `folder/main-file.php` must fit within 255 bytes and the main `.php` filename within 104 bytes.
 
 A release ZIP must contain one top-level folder matching the installed folder, the matching main file or `style.css`, and the bundled library under `vendor/rocketsarenostalgic/wp-release-updater/`:
 
@@ -148,7 +149,7 @@ Every published release must satisfy all of these:
 - **Supported SemVer tag:** `MAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH`, with optional prerelease suffix such as `1.2.3-beta.1` or `v1.2.3-beta.1`. Build metadata (`+...`) isn't supported. Two-part stable tags such as `v1.3` are read as `1.3.0` (and compare equal to `Version: 1.3`); when both `v1.3` and `v1.3.0` exist, `v1.3.0` is listed first.
 - **Channel match:** On `stable`, releases marked prerelease or carrying a prerelease tag suffix are skipped.
 - **One uploaded `.zip` asset:** Filename must match letters/digits/`.`/`_`/`-` ending in `.zip` (starting with a letter or digit, max 220 bytes). On GitHub, it must be in `uploaded` state with a `sha256:` digest. GitHub's generated **Source code** archives aren't accepted.
-- **Safe ZIP within size bounds:** Default 50 MiB compressed (`maximum_artifact_bytes`), expanded size up to 4× that limit, at most 10,000 entries, max 100:1 compression ratio on entries 128 KiB or larger, no encryption, no symlinks, no path traversal, and no case-colliding paths.
+- **Safe ZIP within size bounds:** Default 50 MiB compressed (`maximum_artifact_bytes`), expanded size up to 4× that limit, at most 10,000 entries, max 100:1 compression ratio on entries 128 KiB or larger, no encryption, no symlinks, no path traversal, no `.git`, `.svn`, `.hg`, or `.bzr` directly inside the package folder, and no case-colliding paths.
 - **Matching headers:** Inside the ZIP, `Version`, `Update URI`, `Plugin Name` / `Theme Name`, and `Template` must match the release and installed package.
 
 Routine update checks and plugin-information reads use host metadata only (zero ZIP downloads). Because GitHub release metadata has no PHP or WordPress requirements, those headers are checked against the freshly downloaded ZIP before WordPress installs it.
@@ -269,7 +270,7 @@ add_filter(
 
 ### Site Health, Plugins Check link, and WP-CLI
 
-- **Site Health:** Registers one direct status test (`ran_wp_release_updater_status`) under **Tools → Site Health** (including scheduled `DOING_CRON` checks) reporting runtime conflicts, inactive or rejected targets (such as a missing `repository_id`), and the code from each package's last failed check. Because that summary lives on WordPress's update transient, an install or check failure clears when a verified install completes, the next check runs, or WordPress or another plugin clears the update transient; use `ran_wp_release_updater_operation_failed_v1` to keep a lasting record.
+- **Site Health:** Registers one direct status test (`ran_wp_release_updater_status`) under **Tools → Site Health** (including scheduled `DOING_CRON` checks) reporting runtime conflicts, inactive or rejected targets (such as a missing `repository_id`), and the code (plus any distinct failure reason, such as `binding_fence_lost: core_lock_invalid`) from each package's last failed check or update. Because that summary lives on WordPress's update transient, an install or check failure clears when a verified install completes, the next check runs, or WordPress or another plugin clears the update transient; use `ran_wp_release_updater_operation_failed_v1` to keep a lasting record.
 - **Plugins row link:** Adds a capability- and nonce-checked **Check for updates** link in the Plugins list table row meta (pass `show_check_link: false` to `plugin()` to hide it).
 - **WP-CLI:** When `WP_CLI` is active, registers `wp ran-release-updater status` (zero overhead on web requests) to print the elected runtime copy and enrolled target status table.
 
@@ -306,7 +307,7 @@ $release_updater->refresh();
 ### Common blockers
 
 - **Direct filesystem required:** Only WordPress's `direct` filesystem method is supported. Sites using FTP or SSH stay passive without prompting for credentials.
-- **Version-control working copies:** Any target folder containing `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, or symlink) is always refused (`target_is_working_copy`). Parent folders and Composer metadata don't trigger this.
+- **Version-control working copies and symlinked package folders:** Any target folder containing `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, or symlink), or any package directory that is itself a symlink, is always refused (`target_is_working_copy`). Parent folders and Composer metadata don't trigger this.
 - **Multisite:** Multisite isn't supported at this time. The updater doesn't turn itself off there, and nothing ties your token to one site of the network, so don't call `register()` when `is_multisite()` is `true`.
 - **Security boundary:** The updater verifies packages before and after WordPress installs them, but can't isolate other PHP running as the same system user. See [Security when plugins share a copy](architecture.md#security-when-plugins-share-a-copy), [Security boundary and non-goals](architecture.md#security-boundary-and-non-goals), and [Security](../SECURITY.md).
 

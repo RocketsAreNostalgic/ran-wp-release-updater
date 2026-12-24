@@ -54,11 +54,11 @@ and exercise real diagnostics immediately outside retained annotations.
 The generated `src/Dependency/ArchiveSafety.php`, `src/Dependency/RepositoryRelativePath.php`, and `src/Dependency/WordPressUpdaterLock.php` stay PHPCS-excluded; they, `src/Dependency/FailureText.php`,
 `src/Dependency/HttpTransferPolicy.php`, `src/Dependency/TargetWorkingCopy.php`, `src/Dependency/PackageDirectory.php`,
 `src/Dependency/InvalidRepositoryPathException.php`,
-`src/Dependency/RegularFileStat.php`, `src/Dependency/WordPressHeaders.php`,
+`src/Dependency/RegularFileStat.php`, `src/Dependency/TemporaryArchive.php`, `src/Dependency/TemporaryArchiveException.php`, `src/Dependency/WordPressHeaders.php`,
 `src/Dependency/RuntimeVersion.php`, `src/Dependency/PluginFileIdentifier.php`,
 `src/Dependency/WordPressDirectFilesystem.php`, `src/Dependency/WordPressUpdaterLockException.php`,
-and `src/Dependency/ZipArchiveInspector.php` are namespace-only parity checked
-against the locked upstream package. All 54 shipped PHP files (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and 51 files under `src/`, including those generated
+and `src/Dependency/ZipArchiveInspector.php` (plus the synced `src/Dependency/VERSION` marker) are parity checked
+against the locked upstream package. All 56 shipped PHP files (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and 53 files under `src/`, including those generated
 copies) remain directly analysed at PHPStan level 8.
 Analysis defaults to the repository root, including new root/nested PHP and the
 generated helper. Root-relative tests/scripts, dependencies and disposable state

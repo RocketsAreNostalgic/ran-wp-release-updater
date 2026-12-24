@@ -228,6 +228,37 @@ final class ExactInstallInvocation {
 		}
 	}
 
+	/**
+	 * Detaches a handled temp-backup entry from `WP_Upgrader::$temp_backups` so Core's `shutdown:100`
+	 * hook neither deletes an unrestored backup nor double-deletes a restored one, while keeping any
+	 * sibling bulk backups intact on both WordPress 6.5 (0-arg) and WordPress 6.6+.
+	 *
+	 * @param array<string,mixed>|null $only_backup Null only for a dedicated single-target exact upgrader.
+	 */
+	public static function detach_temp_backup_entry( \WP_Upgrader $upgrader, ?array $only_backup, bool $delete ): void {
+		try {
+			$backups_prop = new \ReflectionProperty( \WP_Upgrader::class, 'temp_backups' );
+			$existing     = $backups_prop->getValue( $upgrader );
+			if ( ! is_array( $existing ) || array() === $existing ) {
+				return;
+			}
+			$remaining = null === $only_backup
+				? array()
+				: array_values( array_filter( $existing, static fn ( mixed $entry ): bool => $entry !== $only_backup ) );
+			if ( ! $delete || ! method_exists( $upgrader, 'delete_temp_backup' ) ) { // @phpstan-ignore function.alreadyNarrowedType (Guard against minimal upgrader stubs.)
+				$backups_prop->setValue( $upgrader, $remaining );
+				return;
+			}
+			$backups_prop->setValue( $upgrader, null === $only_backup ? $existing : array( $only_backup ) );
+			try {
+				$upgrader->delete_temp_backup();
+			} finally {
+				$backups_prop->setValue( $upgrader, $remaining );
+			}
+		} catch ( \Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Best-effort backup cleanup during fatal shutdown.
+		}
+	}
+
 	/** @phpstan-impure The Core hook graph can change during filesystem cleanup. */
 	public function restore_pending(): bool {
 		return false !== has_action( 'shutdown', array( $this->upgrader, 'restore_temp_backup' ) );

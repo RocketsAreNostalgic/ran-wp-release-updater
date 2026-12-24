@@ -160,7 +160,8 @@ final class InstalledPackageResolverTest extends TestCase {
 		}
 		self::assertSame( 'café', $result['headers']['Name'] );
 		self::assertSame( 'installed_header_ambiguous', PackageIdentityValidator::parse_header( str_replace( '*/', "Version: 2.0.0\n*/", $this->plugin_header() ), 'plugin' )['code'] );
-		self::assertSame( 'installed_header_verified', PackageIdentityValidator::parse_header( $this->plugin_header() . "/**\n * Version: 2.0.0\n * Author: Docs\n * Description: Helper\n * Template: ignored\n */\n", 'plugin' )['code'] );
+		self::assertSame( 'installed_header_ambiguous', PackageIdentityValidator::parse_header( $this->plugin_header() . "/**\n * Version: 2.0.0\n * Author: Docs\n */\n", 'plugin' )['code'] );
+		self::assertSame( 'installed_header_verified', PackageIdentityValidator::parse_header( $this->plugin_header() . "/**\n * @version 2.0.0\n * @author Docs\n */\n", 'plugin' )['code'] );
 		self::assertSame( 'installed_header_missing', PackageIdentityValidator::parse_header( "<?php /* Plugin Name: Example */\n", 'plugin' )['code'] );
 		self::assertSame( 'installed_header_invalid', PackageIdentityValidator::parse_header( "<?php /* Plugin Name: bad\x00 */\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example\n", 'plugin' )['code'] );
 		self::assertSame( 'installed_header_missing', PackageIdentityValidator::parse_header( str_repeat( 'x', 8192 ) . "\nPlugin Name: Example\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example", 'plugin' )['code'] );
@@ -222,7 +223,7 @@ final class InstalledPackageResolverTest extends TestCase {
 		self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $resolver, $this->declaration( 'plugin', $this->file( 'plugins/requires-newer-wordpress/main.php', $this->plugin_header( "\nRequires at least: 6.10\n" ) ) ) )['code'] );
 	}
 
-	public function test_installed_headers_permit_absent_requirements_and_reject_in_block_duplicates(): void {
+	public function test_installed_headers_permit_absent_requirements_and_reject_full_prefix_duplicates(): void {
 		$resolver = $this->resolver();
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			$relative = 'plugin' === $type ? 'plugins/optional/main.php' : 'themes/optional/style.css';
@@ -230,8 +231,11 @@ final class InstalledPackageResolverTest extends TestCase {
 			$file     = $this->file( $relative, $header );
 			self::assertSame( 'installed_identity_verified', $this->resolve_target( $resolver, $this->declaration( $type, $file ) )['code'] );
 
-			$phpdoc = $this->file( str_replace( 'optional', 'phpdoc', $relative ), $header . "/**\n * Version: 9.9.9\n * Author: Docs\n * Description: Helper\n * Template: ignored\n */\n" );
-			self::assertSame( 'installed_identity_verified', $this->resolve_target( $resolver, $this->declaration( $type, $phpdoc ) )['code'] );
+			$phpdoc_tags = $this->file( str_replace( 'optional', 'phpdoc', $relative ), $header . "/**\n * @version 9.9.9\n * @author Docs\n */\n" );
+			self::assertSame( 'installed_identity_verified', $this->resolve_target( $resolver, $this->declaration( $type, $phpdoc_tags ) )['code'] );
+
+			$later_dup = $this->file( str_replace( 'optional', 'later-dup', $relative ), $header . "/**\n * Version: 9.9.9\n */\n" );
+			self::assertSame( 'installed_header_ambiguous', $this->resolve_target( $resolver, $this->declaration( $type, $later_dup ) )['code'] );
 
 			$duplicate = 'plugin' === $type ? $this->plugin_header( "\nVersion: 1.0.0\n" ) : $this->theme_header( 'Version: 1.0.0' );
 			$file      = $this->file( str_replace( 'optional', 'duplicate', $relative ), $duplicate );
@@ -365,8 +369,8 @@ PHP;
 
 	public function test_utf8_bom_and_plugin_template_or_phpdoc_tags_are_handled_safely(): void {
 		$resolver   = $this->resolver();
-		$bom_plugin = $this->file( 'plugins/bom/main.php', "\xEF\xBB\xBF" . $this->plugin_header( 'Template: ../ignored-for-plugin' ) . "/**\n * Version: 9.9.9\n * Author: Doc Author\n * Description: Doc Description\n * Template: ../bad\n */\n" );
-		$bom_theme  = $this->file( 'themes/bom/style.css', "\xEF\xBB\xBF" . $this->theme_header() . "/*\n * Version: 9.9.9\n * Author: Doc Author\n */\n" );
+		$bom_plugin = $this->file( 'plugins/bom/main.php', "\xEF\xBB\xBF" . $this->plugin_header( 'Template: ../ignored-for-plugin' ) . "/**\n * @version 9.9.9\n * @author Doc Author\n */\n" );
+		$bom_theme  = $this->file( 'themes/bom/style.css', "\xEF\xBB\xBF" . $this->theme_header() . "/*\n * @version 9.9.9\n * @author Doc Author\n */\n" );
 
 		$plugin_result = $this->resolve_target( $resolver, $this->declaration( 'plugin', $bom_plugin ) );
 		self::assertSame( 'installed_identity_verified', $plugin_result['code'] );
@@ -374,6 +378,9 @@ PHP;
 
 		$theme_result = $this->resolve_target( $resolver, $this->declaration( 'theme', $bom_theme ) );
 		self::assertSame( 'installed_identity_verified', $theme_result['code'] );
+
+		$dup_plugin = $this->file( 'plugins/bom-dup/main.php', "\xEF\xBB\xBF" . $this->plugin_header() . "/**\n * Version: 9.9.9\n */\n" );
+		self::assertSame( 'installed_header_ambiguous', $this->resolve_target( $resolver, $this->declaration( 'plugin', $dup_plugin ) )['code'] );
 	}
 
 	public function test_read_headers_rejects_ancestor_symlink_swap_after_resolve_location(): void {

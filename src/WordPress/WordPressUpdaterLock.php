@@ -21,6 +21,7 @@ final class WordPressUpdaterLock {
 	public const STALE_SECONDS    = SharedUpdaterLock::TIMEOUT;
 
 	private SharedUpdaterLock $inner;
+	private ?string $last_failure_reason = null;
 
 	/** @var \WeakMap<object, array{token:string,owners:int,settled:bool,owner:SharedUpdaterLock}>|null */
 	private static ?\WeakMap $multi_run_locks = null;
@@ -30,6 +31,11 @@ final class WordPressUpdaterLock {
 		?callable $clock = null
 	) {
 		$this->inner = new SharedUpdaterLock( $wpdb, $clock );
+	}
+
+	/** Returns the closed reason from the most recent failed lock operation, or null if none failed. */
+	public function last_failure_reason(): ?string {
+		return $this->last_failure_reason;
 	}
 
 	/**
@@ -42,27 +48,20 @@ final class WordPressUpdaterLock {
 
 	/** Atomically acquires auto_updater.lock, refusing active Core upgrades and reclaiming only expired valid rows. */
 	public function acquire(): ?string {
-		try {
-			return $this->inner->acquire();
-		} catch ( WordPressUpdaterLockException ) {
-			return null;
-		}
+		return $this->run_lock_call( fn (): string => $this->inner->acquire(), null );
 	}
 
 	/** Acquires or reuses the verified process-local lock for standalone multi-item bulk upgrades. */
 	public function acquire_multi_run(): ?string {
-		$locks = self::multi_run_map();
+		$this->last_failure_reason = null;
+		$locks                     = self::multi_run_map();
 		if ( isset( $locks[ $this->wpdb ] ) ) {
 			$entry = $locks[ $this->wpdb ];
 			if ( ! $entry['settled'] ) {
+				$this->last_failure_reason = 'lock_held';
 				return null;
 			}
-			try {
-				$valid = $entry['owner']->verify( $entry['token'] );
-			} catch ( WordPressUpdaterLockException ) {
-				$valid = false;
-			}
-			if ( ! $valid ) {
+			if ( ! $this->run_lock_call( static fn (): bool => $entry['owner']->verify( $entry['token'] ), false ) ) {
 				unset( $locks[ $this->wpdb ] );
 				return null;
 			}
@@ -107,11 +106,7 @@ final class WordPressUpdaterLock {
 
 	/** Reads the current active non-expired auto_updater.lock token, or null if absent/invalid. */
 	public function current_token(): ?string {
-		try {
-			return $this->inner->current_token();
-		} catch ( WordPressUpdaterLockException ) {
-			return null;
-		}
+		return $this->run_lock_call( fn (): ?string => $this->inner->current_token(), null );
 	}
 
 	/**
@@ -119,20 +114,12 @@ final class WordPressUpdaterLock {
 	 * to the expected owner token.
 	 */
 	public function verify( string $token ): bool {
-		try {
-			return $this->inner->verify( $token );
-		} catch ( WordPressUpdaterLockException ) {
-			return false;
-		}
+		return $this->run_lock_call( fn (): bool => $this->inner->verify( $token ), false );
 	}
 
 	/** Releases auto_updater.lock only if the stored row byte-matches $token. */
 	public function release( string $token ): bool {
-		try {
-			return $this->inner->release( $token );
-		} catch ( WordPressUpdaterLockException ) {
-			return false;
-		}
+		return $this->run_lock_call( fn (): bool => $this->inner->release( $token ), false );
 	}
 
 	/**
@@ -140,7 +127,8 @@ final class WordPressUpdaterLock {
 	 * row once the final owner finishes.
 	 */
 	public function release_multi_run( string $token ): bool {
-		$locks = self::multi_run_map();
+		$this->last_failure_reason = null;
+		$locks                     = self::multi_run_map();
 		if ( isset( $locks[ $this->wpdb ] ) && hash_equals( $locks[ $this->wpdb ]['token'], $token ) ) {
 			$entry = $locks[ $this->wpdb ];
 			if ( $entry['owners'] > 1 ) {
@@ -153,13 +141,25 @@ final class WordPressUpdaterLock {
 				return true;
 			}
 			unset( $locks[ $this->wpdb ] );
-			try {
-				return $entry['owner']->release( $token );
-			} catch ( WordPressUpdaterLockException ) {
-				return false;
-			}
+			return $this->run_lock_call( static fn (): bool => $entry['owner']->release( $token ), false );
 		}
 		return $this->release( $token );
+	}
+
+	/**
+	 * @template T
+	 * @param \Closure():T $operation
+	 * @param T            $fallback
+	 * @return T
+	 */
+	private function run_lock_call( \Closure $operation, mixed $fallback ): mixed {
+		$this->last_failure_reason = null;
+		try {
+			return $operation();
+		} catch ( WordPressUpdaterLockException $failure ) {
+			$this->last_failure_reason = $failure->reason();
+			return $fallback;
+		}
 	}
 
 	/** @return \WeakMap<object, array{token:string,owners:int,settled:bool,owner:SharedUpdaterLock}> */

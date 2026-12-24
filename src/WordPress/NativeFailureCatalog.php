@@ -171,7 +171,7 @@ final class NativeFailureCatalog {
 			'unverified_pre_download_result' => 'Another update handler returned an unverified pre-download result.',
 			'unverified_pre_unzip_result' => 'Another update handler returned an unverified pre-unzip result.',
 			'binding_fence_lost' => 'The update lock could not be established or retained.',
-			'target_is_working_copy' => 'Version-control working copies cannot be overwritten by release updates.',
+			'target_is_working_copy' => 'Version-control working copies and symlinked package directories cannot be overwritten by release updates.',
 			'release_changed' => 'The remote release changed after it was offered.',
 			'acquisition_failed' => 'The release package could not be acquired or prepared in temporary storage.',
 			'acquisition_identity_invalid' => 'The acquired release archive failed package identity verification.',

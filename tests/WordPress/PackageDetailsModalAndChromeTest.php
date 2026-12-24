@@ -865,4 +865,83 @@ PHP;
 		self::assertArrayHasKey( 'candidate_validation_code', $res['after'] );
 		self::assertNull( $res['after']['candidate_validation_code'] );
 	}
+
+	public function test_site_health_renders_distinct_failure_reason_and_install_success_clears_it(): void {
+		$script = sys_get_temp_dir() . '/ran-health-reason-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+require $argv[1] . '/tests/bootstrap.php';
+$GLOBALS['ran_transients'] = array();
+function get_site_transient( string $name ): mixed {
+	return $GLOBALS['ran_transients'][ $name ] ?? false;
+}
+function set_site_transient( string $name, mixed $value ): bool {
+	$GLOBALS['ran_transients'][ $name ] = $value;
+	return true;
+}
+function esc_html( string $text ): string {
+	return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' );
+}
+
+\RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::record_operation_failure(
+	'plugin',
+	'demo/demo.php',
+	'binding_fence_lost',
+	'core_lock_invalid'
+);
+$prop   = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::LAST_CHECK_PROPERTY;
+$stored = $GLOBALS['ran_transients']['update_plugins']->{$prop}['demo/demo.php'] ?? null;
+
+$state  = new \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState();
+$broker = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker( false, $state );
+$chrome = new \RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome(
+	$broker,
+	$state,
+	static fn (): array => array(
+		array(
+			'target_type'               => 'plugin',
+			'slug'                      => 'demo',
+			'state'                     => 'active',
+			'code'                      => 'target_active',
+			'installed_version'         => '1.0.0',
+			'offered_version'           => null,
+			'failure_code'              => $stored['failure_code'] ?? null,
+			'failure_reason'            => $stored['failure_reason'] ?? null,
+			'candidate_validation_code' => null,
+		),
+	)
+);
+$health = $chrome->site_health_test();
+
+\RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::record_install_success( 'plugin', 'demo/demo.php', '2.0.0' );
+$cleared = $GLOBALS['ran_transients']['update_plugins']->{$prop}['demo/demo.php'] ?? null;
+
+echo json_encode(
+	array(
+		'stored'      => $stored,
+		'description' => $health['description'],
+		'cleared'     => $cleared,
+	),
+	JSON_THROW_ON_ERROR
+);
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated Site Health failure_reason fixture.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated Site Health failure_reason proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $out, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
+		self::assertSame( 'binding_fence_lost', $res['stored']['failure_code'] ?? null );
+		self::assertSame( 'core_lock_invalid', $res['stored']['failure_reason'] ?? null );
+		self::assertStringContainsString( 'last update error (binding_fence_lost: core_lock_invalid)', $res['description'] );
+		self::assertArrayHasKey( 'failure_reason', $res['cleared'] );
+		self::assertNull( $res['cleared']['failure_reason'] );
+	}
 }

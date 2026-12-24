@@ -927,6 +927,7 @@ final class NativeOfferProjection {
 					'installed_version'         => FailureText::strict( $installed_version, 64 ),
 					'offered_version'           => null,
 					'failure_code'              => null,
+					'failure_reason'            => null,
 					'candidate_validation_code' => null,
 					'checked_at'                => time(),
 				),
@@ -937,11 +938,15 @@ final class NativeOfferProjection {
 		}
 	}
 
-	/** @internal Records a non-sensitive operation failure code on the update transient sidecar for cross-request Site Health and WP-CLI diagnostics. */
-	public static function record_operation_failure( string $target_type, string $installed_identity, string $code ): void {
+	/** @internal Records a non-sensitive operation failure code and optional reason on the update transient sidecar for cross-request Site Health and WP-CLI diagnostics. */
+	public static function record_operation_failure( string $target_type, string $installed_identity, string $code, ?string $reason = null ): void {
 		$safe_code = self::safe_diagnostic_code( $code );
 		if ( null === $safe_code ) {
 			return;
+		}
+		$safe_reason = null !== $reason ? self::safe_diagnostic_code( $reason ) : null;
+		if ( $safe_reason === $safe_code ) {
+			$safe_reason = null;
 		}
 		try {
 			$old = self::read_raw_check_entry( $target_type, $installed_identity );
@@ -952,6 +957,7 @@ final class NativeOfferProjection {
 					'installed_version'         => is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null,
 					'offered_version'           => is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null,
 					'failure_code'              => $safe_code,
+					'failure_reason'            => $safe_reason,
 					'candidate_validation_code' => is_string( $old['candidate_validation_code'] ?? null ) ? $old['candidate_validation_code'] : null,
 					'checked_at'                => time(),
 				)
@@ -963,7 +969,7 @@ final class NativeOfferProjection {
 
 	/**
 	 * @internal Reads the last persisted check/failure summary for one target from the update transient sidecar.
-	 * @return array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string}|null
+	 * @return array{installed_version:?string,offered_version:?string,failure_code:?string,failure_reason:?string,candidate_validation_code:?string}|null
 	 */
 	public static function read_check_outcome( string $target_type, string $installed_identity ): ?array {
 		try {
@@ -975,6 +981,7 @@ final class NativeOfferProjection {
 				'installed_version'         => is_string( $entry['installed_version'] ?? null ) ? FailureText::strict( $entry['installed_version'], 64 ) : null,
 				'offered_version'           => is_string( $entry['offered_version'] ?? null ) ? FailureText::strict( $entry['offered_version'], 64 ) : null,
 				'failure_code'              => is_string( $entry['failure_code'] ?? null ) ? self::safe_diagnostic_code( $entry['failure_code'] ) : null,
+				'failure_reason'            => is_string( $entry['failure_reason'] ?? null ) ? self::safe_diagnostic_code( $entry['failure_reason'] ) : null,
 				'candidate_validation_code' => is_string( $entry['candidate_validation_code'] ?? null ) ? self::safe_diagnostic_code( $entry['candidate_validation_code'] ) : null,
 			);
 		} catch ( \Throwable ) {
@@ -989,7 +996,7 @@ final class NativeOfferProjection {
 	/**
 	 * @param array<mixed>                                                                                                          $old
 	 * @param array{status:string,reason:string,installed_version:?string,offered_version:?string,candidate_validation_code:?string} $facts
-	 * @return array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int}
+	 * @return array{installed_version:?string,offered_version:?string,failure_code:?string,failure_reason:?string,candidate_validation_code:?string,checked_at:int}
 	 */
 	private static function build_check_outcome_entry( array $old, array $facts, string $effective_reason ): array {
 		$installed = is_string( $facts['installed_version'] ) ? FailureText::strict( $facts['installed_version'], 64 ) : ( is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null );
@@ -998,6 +1005,7 @@ final class NativeOfferProjection {
 				'installed_version'         => $installed,
 				'offered_version'           => is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : ( is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null ),
 				'failure_code'              => null,
+				'failure_reason'            => null,
 				'candidate_validation_code' => null,
 				'checked_at'                => time(),
 			);
@@ -1009,6 +1017,7 @@ final class NativeOfferProjection {
 			'installed_version'         => $installed,
 			'offered_version'           => is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : null,
 			'failure_code'              => 'failed' === $facts['status'] ? self::safe_diagnostic_code( $effective_reason ) : null,
+			'failure_reason'            => null,
 			'candidate_validation_code' => $val_code,
 			'checked_at'                => time(),
 		);
@@ -1028,7 +1037,7 @@ final class NativeOfferProjection {
 		return is_array( $entry ) ? $entry : array();
 	}
 
-	/** @param array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int} $entry */
+	/** @param array{installed_version:?string,offered_version:?string,failure_code:?string,failure_reason?:?string,candidate_validation_code:?string,checked_at:int} $entry */
 	private static function persist_last_check_on_transient( string $target_type, string $installed_identity, array $entry, bool $create_if_missing = true ): void {
 		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return;
@@ -1051,7 +1060,7 @@ final class NativeOfferProjection {
 		}
 	}
 
-	/** @param array{installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string,checked_at:int} $entry */
+	/** @param array{installed_version:?string,offered_version:?string,failure_code:?string,failure_reason?:?string,candidate_validation_code:?string,checked_at:int} $entry */
 	private static function merge_last_check_entry( object $transient, string $installed_identity, array $entry, bool $throttle ): bool {
 		$property = self::LAST_CHECK_PROPERTY;
 		$map      = is_array( $transient->$property ?? null ) ? $transient->$property : array();
@@ -1061,6 +1070,7 @@ final class NativeOfferProjection {
 			&& ( $old['installed_version'] ?? null ) === $entry['installed_version']
 			&& ( $old['offered_version'] ?? null ) === $entry['offered_version']
 			&& ( $old['failure_code'] ?? null ) === $entry['failure_code']
+			&& ( $old['failure_reason'] ?? null ) === ( $entry['failure_reason'] ?? null )
 			&& ( $old['candidate_validation_code'] ?? null ) === $entry['candidate_validation_code']
 			&& is_int( $old['checked_at'] ?? null )
 			&& 300 > abs( $entry['checked_at'] - $old['checked_at'] )

@@ -752,6 +752,495 @@ PHP;
 		self::assertNull( $res['restore_fail']['report']['finalization'] );
 	}
 
+	public function test_exact_install_crash_guard_and_unzip_file_use_ziparchive_refusal(): void {
+		$script = sys_get_temp_dir() . '/ran-exact-crash-zip-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+declare(strict_types=1);
+require $argv[1] . '/tests/bootstrap.php';
+require $argv[1] . '/tests/Support/FakeOptionDatabase.php';
+require $argv[1] . '/tests/Support/ControllableReleaseAdapter.php';
+
+$tmp_root = rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-exact-crash-root-' . bin2hex( random_bytes( 6 ) );
+mkdir( $tmp_root . '/plugins/demo', 0700, true );
+file_put_contents( $tmp_root . '/plugins/demo/demo.php', "<?php\n/*\nPlugin Name: Demo\nVersion: 1.0.0\nUpdate URI: https://github.com/example/demo\n*/\n" );
+define( 'ABSPATH', $tmp_root . '/' );
+$GLOBALS['ran_tmp']        = $tmp_root;
+$GLOBALS['ran_hooks']      = array();
+$GLOBALS['ran_doing']      = null;
+$GLOBALS['ran_use_zip']    = true;
+$GLOBALS['ran_mode']       = 'restore_ok';
+$GLOBALS['ran_restored']       = array();
+$GLOBALS['ran_deleted']        = array();
+$GLOBALS['ran_maint_off']      = 0;
+$GLOBALS['ran_pre_unzip_calls'] = 0;
+
+function add_filter( string $hook, mixed $callback, int $priority = 10, int $args = 1 ): bool {
+	$GLOBALS['ran_hooks'][ $hook ][ $priority ][] = array( 'cb' => $callback, 'args' => $args );
+	ksort( $GLOBALS['ran_hooks'][ $hook ], SORT_NUMERIC );
+	return true;
+}
+function add_action( string $hook, mixed $callback, int $priority = 10, int $args = 1 ): bool {
+	return add_filter( $hook, $callback, $priority, $args );
+}
+function remove_filter( string $hook, mixed $callback, int $priority = 10 ): bool {
+	foreach ( $GLOBALS['ran_hooks'][ $hook ][ $priority ] ?? array() as $idx => $entry ) {
+		if ( $entry['cb'] === $callback ) {
+			unset( $GLOBALS['ran_hooks'][ $hook ][ $priority ][ $idx ] );
+			return true;
+		}
+	}
+	return false;
+}
+function remove_action( string $hook, mixed $callback, int $priority = 10 ): bool {
+	return remove_filter( $hook, $callback, $priority );
+}
+function has_action( string $hook, mixed $callback = false ): bool {
+	foreach ( $GLOBALS['ran_hooks'][ $hook ] ?? array() as $entries ) {
+		foreach ( $entries as $entry ) {
+			if ( false === $callback || $entry['cb'] === $callback ) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+function doing_action( ?string $hook = null ): bool {
+	return null === $hook ? null !== $GLOBALS['ran_doing'] : $GLOBALS['ran_doing'] === $hook;
+}
+function apply_filters( string $hook, mixed $value, mixed ...$extra ): mixed {
+	if ( 'unzip_file_use_ziparchive' === $hook ) {
+		return $GLOBALS['ran_use_zip'];
+	}
+	foreach ( $GLOBALS['ran_hooks'][ $hook ] ?? array() as $entries ) {
+		foreach ( $entries as $entry ) {
+			$args  = array_slice( array_merge( array( $value ), $extra ), 0, $entry['args'] );
+			$value = ( $entry['cb'] )( ...$args );
+		}
+	}
+	return $value;
+}
+function do_action( string $hook, mixed ...$extra ): void {
+	$prev                 = $GLOBALS['ran_doing'];
+	$GLOBALS['ran_doing'] = $hook;
+	try {
+		foreach ( array_keys( $GLOBALS['ran_hooks'][ $hook ] ?? array() ) as $priority ) {
+			foreach ( $GLOBALS['ran_hooks'][ $hook ][ $priority ] ?? array() as $entry ) {
+				$args = array_slice( $extra, 0, $entry['args'] );
+				( $entry['cb'] )( ...$args );
+			}
+		}
+	} finally {
+		$GLOBALS['ran_doing'] = $prev;
+	}
+}
+function is_wp_error( mixed $v ): bool { return $v instanceof WP_Error; }
+function get_filesystem_method(): string { return 'direct'; }
+function get_temp_dir(): string { return $GLOBALS['ran_tmp'] . DIRECTORY_SEPARATOR; }
+function wp_tempnam( string $f = '' ): string { unset( $f ); return (string) tempnam( $GLOBALS['ran_tmp'], 'ran-ex-' ); }
+function wp_normalize_path( string $p ): string { return str_replace( '\\', '/', $p ); }
+function delete_site_transient( string $t ): bool { unset( $t ); return true; }
+
+class WP_Error {
+	public function __construct( private string $code, private string $message = '', private mixed $data = '' ) {}
+	public function get_error_code(): string { return $this->code; }
+	public function get_error_data(): mixed { return $this->data; }
+}
+class WP_Upgrader_Skin { public mixed $result = null; }
+class Bulk_Plugin_Upgrader_Skin extends WP_Upgrader_Skin { public function flush_output(): void {} }
+class WP_Upgrader {
+	public mixed $result = null;
+	/** @var list<array<string,mixed>> */
+	private array $temp_backups = array();
+	/** @var list<array<string,mixed>> */
+	private array $temp_restores = array();
+	public function __construct( public WP_Upgrader_Skin $skin ) {}
+	public function seed_backup( array $entry ): void { $this->temp_backups[] = $entry; }
+	public function restore_temp_backup(): bool|WP_Error {
+		$GLOBALS['ran_restored'] = array_merge( $GLOBALS['ran_restored'], $this->temp_restores );
+		return 'restore_fail' === $GLOBALS['ran_mode'] ? new WP_Error( 'fs_temp_backup_restore', 'Restore failed.' ) : true;
+	}
+	public function delete_temp_backup(): bool {
+		$GLOBALS['ran_deleted'] = array_merge( $GLOBALS['ran_deleted'], $this->temp_backups );
+		return true;
+	}
+	public function maintenance_mode( bool $enable = false ): void {
+		if ( ! $enable && is_file( ABSPATH . '.maintenance' ) ) {
+			++$GLOBALS['ran_maint_off'];
+			unlink( ABSPATH . '.maintenance' );
+		}
+	}
+}
+class Plugin_Upgrader extends WP_Upgrader {
+	public function bulk_upgrade( array $plugins ): array {
+		$plugin = $plugins[0];
+		$backup = array( 'slug' => 'demo', 'src' => ABSPATH . 'plugins', 'dir' => 'plugins' );
+		$extra  = array( 'plugin' => $plugin, 'type' => 'plugin', 'action' => 'update', 'temp_backup' => $backup );
+		$cached = apply_filters( 'site_transient_update_plugins', (object) array( 'response' => array() ) );
+		$token  = $cached->response[ $plugin ]->package ?? '';
+		$owned  = apply_filters( 'upgrader_pre_download', false, $token, $this, $extra );
+		if ( ! is_string( $owned ) ) {
+			return array( $plugin => $owned );
+		}
+		if ( 'unzip_disabled' === $GLOBALS['ran_mode'] ) {
+			$GLOBALS['ran_use_zip'] = false;
+			++$GLOBALS['ran_pre_unzip_calls'];
+			$unzip                  = apply_filters( 'pre_unzip_file', null, $owned, $GLOBALS['ran_tmp'], array(), 0.0 );
+			$GLOBALS['ran_use_zip'] = true;
+			return array( $plugin => $unzip );
+		}
+		++$GLOBALS['ran_pre_unzip_calls'];
+		$unzip = apply_filters( 'pre_unzip_file', null, $owned, $GLOBALS['ran_tmp'], array(), 0.0 );
+		if ( $unzip instanceof WP_Error ) {
+			return array( $plugin => $unzip );
+		}
+		$staged = $GLOBALS['ran_tmp'] . '/staged-' . bin2hex( random_bytes( 3 ) ) . '/demo';
+		mkdir( $staged, 0700, true );
+		file_put_contents( $staged . '/demo.php', "<?php\n/*\nPlugin Name: Demo\nVersion: 2.0.0\nUpdate URI: https://github.com/example/demo\n*/\n" );
+		$src = apply_filters( 'upgrader_source_selection', $staged, $GLOBALS['ran_tmp'], $this, $extra );
+		if ( $src instanceof WP_Error ) {
+			return array( $plugin => $src );
+		}
+		// Simulate WordPress Core moving live plugin to temp backup, creating .maintenance, scheduling shutdown:100 delete, and then aborting before install_package finishes.
+		$this->seed_backup( $backup );
+		file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . ';' );
+		add_action( 'shutdown', array( $this, 'delete_temp_backup' ), 100, 0 );
+		if ( 'disarm_normal' === $GLOBALS['ran_mode'] ) {
+			return array( $plugin => new WP_Error( 'copy_failed', 'non-fatal' ) );
+		}
+		// Simulate abrupt fatal termination jumping straight to shutdown hooks while run_exact_upgrade() never reached finally.
+		do_action( 'shutdown' );
+		return array( $plugin => false );
+	}
+}
+
+$zip_path = $tmp_root . '/demo-2.0.0.zip';
+$zip      = new ZipArchive();
+$zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+$zip->addFromString( 'demo/demo.php', "<?php\n/*\nPlugin Name: Demo\nVersion: 2.0.0\nUpdate URI: https://github.com/example/demo\n*/\n" );
+$zip->close();
+$sha256 = (string) hash_file( 'sha256', $zip_path );
+$size   = (int) filesize( $zip_path );
+
+$make_case = static function ( string $mode, bool $disable_pre_download = false, ?string $seed_core_lock = null ) use ( $tmp_root, $zip_path, $sha256, $size ): array {
+	$GLOBALS['ran_hooks']           = array();
+	$GLOBALS['ran_restored']        = array();
+	$GLOBALS['ran_deleted']         = array();
+	$GLOBALS['ran_maint_off']       = 0;
+	$GLOBALS['ran_pre_unzip_calls'] = 0;
+	$GLOBALS['ran_mode']            = $mode;
+	$GLOBALS['ran_use_zip']         = ! $disable_pre_download;
+	if ( is_file( ABSPATH . '.maintenance' ) ) {
+		unlink( ABSPATH . '.maintenance' );
+	}
+	$db = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase();
+	if ( null !== $seed_core_lock ) {
+		$db->seed_option( \RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock::CORE_OPTION_NAME, $seed_core_lock, 'off' );
+	}
+	$uri     = 'https://github.com/example/demo';
+	$headers = array(
+		'Author'      => 'Fixture',
+		'Description' => 'Fixture',
+		'Name'        => 'Demo',
+		'PluginURI'   => $uri,
+		'RequiresPHP' => '8.2',
+		'RequiresWP'  => '6.5',
+		'UpdateURI'   => $uri,
+		'Version'     => '1.0.0',
+	);
+	$binding = array(
+		'canonical_repository_locator' => 'example/demo',
+		'canonical_update_uri'         => $uri,
+		'installed_package_identity'   => 'demo/demo.php',
+		'maximum_artifact_bytes'       => 52_428_800,
+		'network_id'                   => 1,
+		'php_runtime_version'          => '8.2.0',
+		'provider_code'                => 'github',
+		'release_channel'              => 'stable',
+		'stable_repository_identity'   => '101',
+		'target_type'                  => 'plugin',
+		'theme_template'               => '',
+		'update_policy'                => 'manual',
+		'wordpress_runtime_version'    => '6.5.0',
+	);
+	$desc    = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create(
+		array(
+			'artifact_filename'          => 'demo-2.0.0.zip',
+			'artifact_identity'          => 'asset-200',
+			'artifact_sha256'            => $sha256,
+			'artifact_size'              => $size,
+			'assurance_facts'            => array(
+				'exact_artifact_identity'       => true,
+				'exact_commit_identity'         => true,
+				'exact_reacquisition_supported' => true,
+				'exact_release_identity'        => true,
+				'provenance_verified'           => false,
+				'publication_immutable'         => true,
+				'repository_identity_stable'    => true,
+				'trusted_digest_source'         => true,
+			),
+			'canonical_update_uri'       => $uri,
+			'channel'                    => 'stable',
+			'commit_identity'            => str_repeat( 'a', 40 ),
+			'installed_package_identity' => 'demo/demo.php',
+			'prerelease'                 => false,
+			'provider_code'              => 'github',
+			'release_identity'           => 'rel-200',
+			'repository_identity'        => '101',
+			'repository_locator'         => 'example/demo',
+			'tag'                        => 'v2.0.0',
+			'target_type'                => 'plugin',
+			'version'                    => '2.0.0',
+		)
+	);
+	$adapter = new \RAN\WPReleaseUpdater\V1\Tests\Support\ControllableReleaseAdapter( $desc, $zip_path, $tmp_root );
+	$admit_calls = 0;
+	$descriptor_admission = 'exact_fence_throw' === $mode
+		? static function () use ( &$admit_calls ): bool {
+			return 1 === ++$admit_calls;
+		}
+		: null;
+	$updater = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::from_configuration(
+		array(
+			'headers'                    => $headers,
+			'installed_directory'        => ABSPATH . 'plugins/demo',
+			'installed_package_identity' => 'demo/demo.php',
+			'policy'                     => 'manual',
+			'target_type'                => 'plugin',
+			'update_uri'                 => $uri,
+		),
+		$binding,
+		$adapter,
+		$db,
+		array(
+			'archive_root'               => 'demo',
+			'configuration_update_uri'   => $uri,
+			'header_file'                => 'demo.php',
+			'installed_package_identity' => 'demo/demo.php',
+			'maximum_artifact_bytes'     => 52_428_800,
+			'metadata_name'              => 'Demo',
+			'offer_update_uri'           => $uri,
+			'php_runtime_version'        => '8.2.0',
+			'provider_code'              => 'github',
+			'repository_identity'        => '101',
+			'repository_locator'         => 'example/demo',
+			'staged_package_update_uri'  => $uri,
+			'target_type'                => 'plugin',
+			'theme_template'             => '',
+			'wordpress_runtime_version'  => '6.5.0',
+		),
+		new \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator(),
+		descriptor_admission: $descriptor_admission
+	);
+	$updater->register();
+	if ( 'ordinary_zip_off' === $mode ) {
+		$offer = $updater->filter_update(
+			false,
+			array( 'Version' => '1.0.0', 'UpdateURI' => $uri ),
+			'demo/demo.php',
+			array()
+		);
+		$err = $updater->filter_pre_download( false, $offer['package'], null, array( 'plugin' => 'demo/demo.php', 'type' => 'plugin', 'action' => 'update' ) );
+		return array(
+			'code'            => $err instanceof WP_Error ? $err->get_error_code() : null,
+			'acquire_calls'   => $adapter->acquire_calls,
+			'pre_unzip_calls' => $GLOBALS['ran_pre_unzip_calls'],
+		);
+	}
+	if ( 'sibling_bulk' === $mode ) {
+		$sibling = array( 'slug' => 'sibling', 'src' => ABSPATH . 'plugins', 'dir' => 'plugins' );
+		$target  = array( 'slug' => 'demo', 'src' => ABSPATH . 'plugins', 'dir' => 'plugins' );
+		$up      = new Plugin_Upgrader( new Bulk_Plugin_Upgrader_Skin() );
+		$up->seed_backup( $sibling );
+		$up->seed_backup( $target );
+		file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . ';' );
+		add_action( 'shutdown', array( $up, 'restore_temp_backup' ), 10, 0 );
+		$attempt = ( new ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+		$attempt->set_backup_context( $up, $target );
+		( new ReflectionProperty( $attempt, 'active' ) )->setValue( $attempt, true );
+		( new ReflectionProperty( $attempt, 'staging_verified' ) )->setValue( $attempt, true );
+		$updater->recover_aborted_temp_backup();
+		$remaining_backups = ( new ReflectionProperty( WP_Upgrader::class, 'temp_backups' ) )->getValue( $up );
+		return array(
+			'restored'          => $GLOBALS['ran_restored'],
+			'deleted'           => $GLOBALS['ran_deleted'],
+			'remaining_backups' => $remaining_backups,
+			'maint_exists'      => is_file( ABSPATH . '.maintenance' ),
+		);
+	}
+	if ( 'exact_fence_throw' === $mode ) {
+		$observed = null;
+		add_action(
+			'ran_wp_release_updater_operation_failed_v1',
+			static function ( array $payload ) use ( &$observed ): void {
+				$observed = $payload;
+				throw new RuntimeException( 'observer-boom' );
+			},
+			10,
+			1
+		);
+		$caught = null;
+		try {
+			$updater->filter_install_exact_release(
+				null,
+				'plugin',
+				'demo/demo.php',
+				'rel-200',
+				'v2.0.0',
+				'2.0.0',
+				false,
+				array( 'artifact_identity' => 'asset-200', 'artifact_sha256' => $sha256, 'installed_version' => '1.0.0' )
+			);
+		} catch ( RuntimeException $error ) {
+			$caught = $error->getMessage();
+		}
+		$attempt = ( new ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+		$leaked  = array_values(
+			array_filter(
+				array_merge( $adapter->acquired_paths, glob( $tmp_root . '/ran-ex-*' ) ?: array() ),
+				'is_file'
+			)
+		);
+		return array(
+			'caught'          => $caught,
+			'admit_calls'     => $admit_calls,
+			'acquire_calls'   => $adapter->acquire_calls,
+			'observed_code'   => $observed['failure_code'] ?? null,
+			'lock_present'    => array_key_exists( 'auto_updater.lock', $db->rows() ),
+			'leaked_files'    => count( $leaked ),
+			'exact_armed'     => null !== $attempt->exact(),
+			'finalizer_armed' => has_action( 'shutdown', array( $updater, 'finalize_pending_install' ) ),
+		);
+	}
+	$report = $updater->filter_install_exact_release(
+		null,
+		'plugin',
+		'demo/demo.php',
+		'rel-200',
+		'v2.0.0',
+		'2.0.0',
+		false,
+		array( 'artifact_identity' => 'asset-200', 'artifact_sha256' => $sha256, 'installed_version' => '1.0.0' )
+	);
+	$reason_before_refresh = $updater->last_failure_reason();
+	$reason_after_refresh  = null;
+	$reason_before_filter  = null;
+	$reason_after_filter   = null;
+	if ( null !== $seed_core_lock ) {
+		$updater->refresh();
+		$reason_after_refresh = $updater->last_failure_reason();
+		$updater->filter_install_exact_release(
+			null,
+			'plugin',
+			'demo/demo.php',
+			'rel-200',
+			'v2.0.0',
+			'2.0.0',
+			false,
+			array( 'artifact_identity' => 'asset-200', 'artifact_sha256' => $sha256, 'installed_version' => '1.0.0' )
+		);
+		$reason_before_filter = $updater->last_failure_reason();
+		$updater->filter_refresh_target( null, 'plugin', 'demo/demo.php' );
+		$reason_after_filter = $updater->last_failure_reason();
+	}
+	return array(
+		'code'                 => $report['code'] ?? null,
+		'last_failure_reason'  => $reason_before_refresh,
+		'reason_after_refresh' => $reason_after_refresh,
+		'reason_before_filter' => $reason_before_filter,
+		'reason_after_filter'  => $reason_after_filter,
+		'pre_unzip_calls'      => $GLOBALS['ran_pre_unzip_calls'],
+		'restored'             => count( $GLOBALS['ran_restored'] ),
+		'deleted'              => count( $GLOBALS['ran_deleted'] ),
+		'maint_exists'         => is_file( ABSPATH . '.maintenance' ),
+		'maint_off'            => $GLOBALS['ran_maint_off'],
+		'lock_present'         => array_key_exists( 'auto_updater.lock', $db->rows() ),
+		'guard_armed'          => has_action( 'shutdown', array( $updater, 'recover_aborted_temp_backup' ) ),
+	);
+};
+
+$results = array(
+	'crash_ok'            => $make_case( 'restore_ok' ),
+	'crash_fail'          => $make_case( 'restore_fail' ),
+	'disarm_normal'       => $make_case( 'disarm_normal' ),
+	'zip_off_pre_dl'      => $make_case( 'restore_ok', true ),
+	'zip_off_pre_unzip'   => $make_case( 'unzip_disabled' ),
+	'zip_off_ordinary'    => $make_case( 'ordinary_zip_off', true ),
+	'sibling_bulk'        => $make_case( 'sibling_bulk' ),
+	'exact_core_lock'     => $make_case( 'restore_ok', false, 'corrupted-core-lock' ),
+	'exact_fence_throw'   => $make_case( 'exact_fence_throw' ),
+);
+echo json_encode( $results, JSON_THROW_ON_ERROR );
+foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tmp_root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $e ) {
+	$e->isDir() ? rmdir( $e->getPathname() ) : unlink( $e->getPathname() );
+}
+rmdir( $tmp_root );
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated exact-install crash & ZipArchive proof script.
+		file_put_contents( $script, $code );
+		$output = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated exact-install crash & ZipArchive proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $output, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $output ) );
+		$res = json_decode( implode( "\n", $output ), true, 32, JSON_THROW_ON_ERROR );
+
+		// 1. Confirmed shutdown:9 restore deletes consumed backup once, clears .maintenance, and releases lock.
+		self::assertSame( 1, $res['crash_ok']['restored'] );
+		self::assertSame( 1, $res['crash_ok']['deleted'] );
+		self::assertFalse( $res['crash_ok']['maint_exists'] );
+		self::assertSame( 1, $res['crash_ok']['maint_off'] );
+		self::assertFalse( $res['crash_ok']['lock_present'] );
+
+		// 2. Failed shutdown:9 restore detaches backup without deleting it (so shutdown:100 cannot wipe it), preserves .maintenance, and retains auto_updater.lock.
+		self::assertSame( 1, $res['crash_fail']['restored'] );
+		self::assertSame( 0, $res['crash_fail']['deleted'] );
+		self::assertTrue( $res['crash_fail']['maint_exists'] );
+		self::assertTrue( $res['crash_fail']['lock_present'] );
+
+		// 3. Normal non-fatal return disarms shutdown:9 crash guard in run_exact_upgrade() finally.
+		self::assertFalse( $res['disarm_normal']['guard_armed'] );
+
+		// 4. unzip_file_use_ziparchive=false fails closed at BOTH pre_download (ordinary & exact, before pre_unzip_file runs) and pre_unzip_file.
+		self::assertSame( 'archive_zip_extension_unavailable', $res['zip_off_pre_dl']['code'] );
+		self::assertSame( 0, $res['zip_off_pre_dl']['pre_unzip_calls'] );
+		self::assertSame( 'archive_zip_extension_unavailable', $res['zip_off_pre_unzip']['code'] );
+		self::assertSame( 1, $res['zip_off_pre_unzip']['pre_unzip_calls'] );
+		self::assertSame( 'ran_wp_release_updater_archive_zip_extension_unavailable', $res['zip_off_ordinary']['code'] );
+		self::assertSame( 0, $res['zip_off_ordinary']['acquire_calls'] );
+
+		// 5. Bulk shutdown recovery deletes only the target's consumed backup, keeps sibling backups intact, and keeps .maintenance while a sibling restore is pending.
+		self::assertCount( 1, $res['sibling_bulk']['restored'] );
+		self::assertSame( 'demo', $res['sibling_bulk']['restored'][0]['slug'] ?? null );
+		self::assertCount( 1, $res['sibling_bulk']['deleted'] );
+		self::assertSame( 'demo', $res['sibling_bulk']['deleted'][0]['slug'] ?? null );
+		self::assertCount( 1, $res['sibling_bulk']['remaining_backups'] );
+		self::assertSame( 'sibling', $res['sibling_bulk']['remaining_backups'][0]['slug'] ?? null );
+		self::assertTrue( $res['sibling_bulk']['maint_exists'] );
+
+		// 6. Exact-install pre-Core binding_fence_lost surfaces distinct lock failure reason, and both refresh paths clear it.
+		self::assertSame( 'binding_fence_lost', $res['exact_core_lock']['code'] );
+		self::assertSame( 'core_lock_invalid', $res['exact_core_lock']['last_failure_reason'] );
+		self::assertNull( $res['exact_core_lock']['reason_after_refresh'] );
+		self::assertSame( 'core_lock_invalid', $res['exact_core_lock']['reason_before_filter'] );
+		self::assertNull( $res['exact_core_lock']['reason_after_filter'] );
+
+		// 7. A throwing operation_failed_v1 listener on a pre-Core exact binding_fence_lost releases the acquired lock, discards staged archives, disarms, and propagates.
+		self::assertSame( 'observer-boom', $res['exact_fence_throw']['caught'] );
+		self::assertSame( 2, $res['exact_fence_throw']['admit_calls'] );
+		self::assertSame( 1, $res['exact_fence_throw']['acquire_calls'] );
+		self::assertSame( 'binding_fence_lost', $res['exact_fence_throw']['observed_code'] );
+		self::assertFalse( $res['exact_fence_throw']['lock_present'] );
+		self::assertSame( 0, $res['exact_fence_throw']['leaked_files'] );
+		self::assertFalse( $res['exact_fence_throw']['exact_armed'] );
+		self::assertFalse( $res['exact_fence_throw']['finalizer_armed'] );
+	}
+
 	/** @param array{slug:string,src:string,dir:string} $backup */
 	private function record_moved_backup( \WP_Upgrader $upgrader, array $backup ): void {
 		$property = new \ReflectionProperty( \WP_Upgrader::class, 'temp_backups' );

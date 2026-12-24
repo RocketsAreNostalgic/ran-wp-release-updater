@@ -33,6 +33,9 @@ class WordPressUpdaterLock {
 	/** @var array<int|string, array{table: string, site_id: ?int}> Table and cache scope by acquired token. */
 	protected array $acquired_scopes = array();
 
+	/** @var array<int|string, array{table: string, site_id: ?int}> Scopes whose DB row was deleted before cache invalidation threw. */
+	private array $pending_cache_clears = array();
+
 	/**
 	 * @param object|null            $wpdb  Optional wpdb-compatible database handle; defaults to $GLOBALS['wpdb'].
 	 * @param (callable(): int)|null $clock Optional Unix timestamp provider; defaults to time().
@@ -153,23 +156,37 @@ class WordPressUpdaterLock {
 	 * Release auto_updater.lock only when its exact stored token matches.
 	 *
 	 * A token acquired by this instance is released from its recorded scope; a storage
-	 * failure retains that scope so a retry targets the same row.
+	 * failure retains that scope so a retry targets the same row. If row deletion
+	 * succeeds and cache invalidation throws, retrying release() on the same instance
+	 * with the same token still clears the cached option in the original site scope
+	 * before returning false.
 	 *
 	 * @throws WordPressUpdaterLockException On storage or scope resolution failures (lock_storage).
 	 */
 	public function release( string $token ): bool {
-		$scope = $this->acquired_scopes[ $token ] ?? $this->canonical_scope();
+		$scope = $this->acquired_scopes[ $token ] ?? $this->pending_cache_clears[ $token ] ?? $this->canonical_scope();
 		if ( null === self::token_timestamp( $token ) ) {
 			return false;
 		}
-		$result   = $this->run_database_query(
+		$result = $this->run_database_query(
 			static fn ( object $wpdb ): mixed => method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' )
 				? $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = %s', $scope['table'], self::OPTION_NAME, $token ) )
 				: self::fail( 'lock_storage' )
 		);
-		$released = $this->changed_row( $result, $scope['site_id'] );
-		unset( $this->acquired_scopes[ $token ] );
-		return $released;
+		if ( ! is_int( $result ) || ( 0 !== $result && 1 !== $result ) ) {
+			self::fail( 'lock_storage' );
+		}
+		$this->assert_database();
+		if ( function_exists( 'wp_cache_delete' ) && ( 1 === $result || isset( $this->pending_cache_clears[ $token ] ) ) ) {
+			$this->pending_cache_clears[ $token ] = $scope;
+			$this->run_database_query(
+				static function () use ( $scope ): void {
+					self::clear_option_cache( $scope['site_id'] );
+				}
+			);
+		}
+		unset( $this->acquired_scopes[ $token ], $this->pending_cache_clears[ $token ] );
+		return 1 === $result;
 	}
 
 	/**
@@ -201,7 +218,13 @@ class WordPressUpdaterLock {
 	private function assert_core_updater_idle( array $scope, int $now ): void {
 		$row = $this->read_row( $scope, self::CORE_OPTION_NAME );
 		if ( null !== $row ) {
-			self::assert_expired_token( self::extract_option_value( $row ), $now, self::CORE_TIMEOUT );
+			self::assert_expired_token(
+				self::extract_option_value( $row ),
+				$now,
+				self::CORE_TIMEOUT,
+				'core_lock_held',
+				'core_lock_invalid'
+			);
 		}
 	}
 
@@ -223,12 +246,18 @@ class WordPressUpdaterLock {
 		}
 	}
 
-	private static function assert_expired_token( mixed $stored, int $now, int $timeout ): string {
+	private static function assert_expired_token(
+		mixed $stored,
+		int $now,
+		int $timeout,
+		string $held_reason = 'lock_held',
+		string $invalid_reason = 'lock_token_invalid'
+	): string {
 		if ( ! is_string( $stored ) || null === self::token_timestamp( $stored ) ) {
-			self::fail( 'lock_token_invalid' );
+			self::fail( $invalid_reason );
 		}
 		if ( self::is_live_token( $stored, $now, $timeout ) ) {
-			self::fail( 'lock_held' );
+			self::fail( $held_reason );
 		}
 		return $stored;
 	}
@@ -332,21 +361,6 @@ class WordPressUpdaterLock {
 			// Retain scope for caller awareness; the original lock_storage exception will be rethrown.
 			return;
 		}
-	}
-
-	private function changed_row( mixed $result, ?int $site_id ): bool {
-		if ( ! is_int( $result ) || ( 0 !== $result && 1 !== $result ) ) {
-			self::fail( 'lock_storage' );
-		}
-		$this->assert_database();
-		if ( 1 === $result && function_exists( 'wp_cache_delete' ) ) {
-			$this->run_database_query(
-				static function () use ( $site_id ): void {
-					self::clear_option_cache( $site_id );
-				}
-			);
-		}
-		return 1 === $result;
 	}
 
 	/** Drop cached auto_updater.lock state in the site owning the row, then restore the current site's cache. */

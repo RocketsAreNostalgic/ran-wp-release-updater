@@ -25,6 +25,8 @@ final class UpdaterSupportParityTest extends TestCase {
 		'RepositoryRelativePath',
 		'InvalidRepositoryPathException',
 		'RegularFileStat',
+		'TemporaryArchive',
+		'TemporaryArchiveException',
 		'WordPressHeaders',
 		'RuntimeVersion',
 		'PluginFileIdentifier',
@@ -69,6 +71,21 @@ final class UpdaterSupportParityTest extends TestCase {
 		$basenames = array_map( 'basename', $actual );
 		sort( $basenames );
 		self::assertSame( $expected, $basenames );
+
+		$version_file = $root . '/src/Dependency/VERSION';
+		self::assertFileExists( $version_file );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify synced upstream version marker matches composer.lock without WordPress.
+		$lock = json_decode( (string) file_get_contents( $root . '/composer.lock' ), true, 512, JSON_THROW_ON_ERROR );
+		$ver  = null;
+		foreach ( array_merge( $lock['packages'] ?? array(), $lock['packages-dev'] ?? array() ) as $pkg ) {
+			if ( 'rocketsarenostalgic/updater-support' === ( $pkg['name'] ?? null ) ) {
+				$ver = ltrim( (string) ( $pkg['version'] ?? '' ), 'v' );
+				break;
+			}
+		}
+		self::assertIsString( $ver );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local synced version marker for parity assertion.
+		self::assertSame( $ver . "\n", file_get_contents( $version_file ) );
 	}
 
 	public function test_runtime_entrypoint_registers_every_synced_dependency_and_omits_retired_splits(): void {
@@ -127,6 +144,11 @@ final class UpdaterSupportParityTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Static source guard across shipped PHP files without a WordPress runtime.
 			$source = file_get_contents( $file->getPathname() );
 			self::assertIsString( $source );
+			if ( str_ends_with( str_replace( '\\', '/', $file->getPathname() ), '/src/Dependency/TargetWorkingCopy.php' ) ) {
+				// TargetWorkingCopy::has_ancestor_working_copy() issues one clearstatcache( true ) to evict stale symlinked ancestor realpath entries.
+				self::assertSame( 1, preg_match_all( '/\bclearstatcache\s*\(\s*true\s*\)/i', $source ), $file->getPathname() );
+				continue;
+			}
 			self::assertDoesNotMatchRegularExpression(
 				'/\bclearstatcache\s*\(\s*(?:true|false)?\s*\)/i',
 				$source,

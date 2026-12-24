@@ -30,6 +30,7 @@
   ],
   "require": {
     "php": "^8.2",
+    "ext-filter": "*",
     "ext-hash": "*",
     "ext-json": "*",
     "ext-zip": "*"
@@ -45,7 +46,7 @@
     "phpstan/phpstan": "^2.1",
     "phpunit/phpunit": "^11.0",
     "rocketsarenostalgic/coding-standards": "^2.0",
-    "rocketsarenostalgic/updater-support": "^1.0.0-beta.20",
+    "rocketsarenostalgic/updater-support": "^1.0.0-beta.21",
     "szepeviktor/phpstan-wordpress": "^2.0"
   },
   "autoload-dev": {

@@ -13,6 +13,7 @@ use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\PackageDirectory;
 use RAN\WPReleaseUpdater\V1\Dependency\PluginFileIdentifier;
 use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
+use RAN\WPReleaseUpdater\V1\Dependency\TargetWorkingCopy;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 
 /**
@@ -539,8 +540,40 @@ final class NativeTargetValidator {
 		return null !== $version && 0 === ReleaseVersion::compare( $version, $expected_version );
 	}
 
+	/**
+	 * True when the installed target directory itself (or its matching $wp_plugin_paths alias) is a symlink.
+	 *
+	 * WordPress Core's temp-backup deletion traverses symlinks into checkout targets, so symlinked
+	 * package directories must be refused before mutation.
+	 */
+	public static function is_symlinked_target_directory( string $installed_directory, string $target_type, string $installed_identity ): bool {
+		if ( TargetWorkingCopy::is_symlinked_target( $installed_directory ) ) {
+			return true;
+		}
+		$resolved = 'plugin' === $target_type && is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ? realpath( rtrim( $installed_directory, '/\\' ) ) : false;
+		if ( false === $resolved ) {
+			return false;
+		}
+		$root = self::package_root( $target_type, $installed_identity );
+		foreach ( $GLOBALS['wp_plugin_paths'] as $logical => $actual ) {
+			$logical_trimmed = is_string( $logical ) ? rtrim( $logical, '/\\' ) : '';
+			if (
+				'' !== $logical_trimmed
+				&& is_string( $actual )
+				&& '' !== $actual
+				&& hash_equals( $root, basename( str_replace( '\\', '/', $logical_trimmed ) ) )
+				&& realpath( rtrim( $actual, '/\\' ) ) === $resolved
+				&& TargetWorkingCopy::is_symlinked_target( $logical_trimmed )
+			) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** @phpstan-impure The filesystem destination may change between observations. */
 	public static function installed_destination_matches( string $destination, string $installed_directory, string $target_type, string $installed_identity ): bool {
+		unset( $target_type, $installed_identity );
 		$destination = rtrim( $destination, '/\\' );
 		$registered  = rtrim( $installed_directory, '/\\' );
 		clearstatcache( true, $destination );
@@ -550,8 +583,8 @@ final class NativeTargetValidator {
 			return false;
 		}
 		// Hosts register the PHP-resolved package path while Core reports it beneath the unresolved plugin or theme
-		// root, so compare resolved directories and only admit a linked leaf registered in $wp_plugin_paths.
-		return is_dir( $destination ) && ( ! is_link( $destination ) || null !== self::registered_plugin_symlink_target( $destination, $target_type, $installed_identity ) );
+		// root, so compare resolved directories while refusing symlinked leaf target directories.
+		return is_dir( $destination ) && ! is_link( $destination );
 	}
 
 	public static function valid_native_identity( mixed $type, mixed $identity ): bool {
