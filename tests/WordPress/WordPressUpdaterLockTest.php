@@ -591,18 +591,58 @@ $prefixed->release_multi_run( (string) $c2 );
 $retry_clears_owner         = $GLOBALS['ran_cache_clears'] > $clears_before_retry && null === $prefixed->last_failure_reason();
 $entry_cleared_after_retry  = ! isset( $GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] );
 
-// 5. Malformed WeakMap array entries are discarded safely on acquire and release, and a spoofed owner passing verify() still fails caller's own $this->verify().
+// 4b. After a failed final release leaves an owners => 0 entry, acquire_multi_run() must NOT treat it as lock_held or reuse it; it acquires a fresh token cleanly.
+$d1 = $unprefix->acquire_multi_run();
+$unprefix->mark_multi_run_settled( (string) $d1 );
+$d2 = $prefixed->acquire_multi_run();
+$unprefix->release_multi_run( (string) $d1 );
+$GLOBALS['ran_cache_throw'] = true;
+$prefixed->release_multi_run( (string) $d2 );
+$GLOBALS['ran_cache_throw'] = false;
+$fresh_after_failed_rel     = $unprefix->acquire_multi_run();
+$owners_zero_fresh_ok       = is_string( $fresh_after_failed_rel ) && $fresh_after_failed_rel !== $d1 && $unprefix->release_multi_run( $fresh_after_failed_rel );
+
+// 5. Each individual field check in valid_multi_run_entry() rejects single-field malformed entries cleanly, and a spoofed owner passing verify() still fails caller's own $this->verify().
 $spoof_owner = new class() {
 	public function verify( string $token ): bool { unset( $token ); return true; }
 	public function release( string $token ): bool { unset( $token ); return true; }
 };
-$GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] = array( 'token' => '', 'owners' => -1, 'settled' => true, 'owner' => $spoof_owner );
+$no_verify_owner = new class() {
+	public function release( string $token ): bool { unset( $token ); return true; }
+};
+$no_release_owner = new class() {
+	public function verify( string $token ): bool { unset( $token ); return true; }
+};
+$valid_tok = $now . '.000000000000000000000000001';
+$malformed_cases = array(
+	'not_array'          => 'not-an-array',
+	'non_string_token'   => array( 'token' => 123, 'owners' => 1, 'settled' => true, 'owner' => $spoof_owner ),
+	'empty_token'        => array( 'token' => '', 'owners' => 1, 'settled' => true, 'owner' => $spoof_owner ),
+	'non_int_owners'     => array( 'token' => $valid_tok, 'owners' => '1', 'settled' => true, 'owner' => $spoof_owner ),
+	'negative_owners'    => array( 'token' => $valid_tok, 'owners' => -1, 'settled' => true, 'owner' => $spoof_owner ),
+	'non_bool_settled'   => array( 'token' => $valid_tok, 'owners' => 1, 'settled' => 1, 'owner' => $spoof_owner ),
+	'non_object_owner'   => array( 'token' => $valid_tok, 'owners' => 1, 'settled' => true, 'owner' => 'not-obj' ),
+	'missing_verify'     => array( 'token' => $valid_tok, 'owners' => 1, 'settled' => true, 'owner' => $no_verify_owner ),
+	'missing_release'    => array( 'token' => $valid_tok, 'owners' => 1, 'settled' => true, 'owner' => $no_release_owner ),
+);
+$malformed_all_ok = true;
+foreach ( $malformed_cases as $label => $bad_entry ) {
+	// Seed a real DB row matching $valid_tok so a mutant dropping a field check would reuse $valid_tok instead of discarding the malformed entry.
+	$db->seed_option( 'auto_updater.lock', $valid_tok, 'off' );
+	$GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] = $bad_entry;
+	$res_acq = $unprefix->acquire_multi_run();
+	// Because the DB row is held and the malformed WeakMap entry was discarded, acquire_multi_run() must fail closed (null, never reusing $valid_tok) and clear the malformed entry.
+	if ( null !== $res_acq || isset( $GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] ) ) {
+		$malformed_all_ok = false;
+	}
+	$db->delete_option( 'auto_updater.lock' );
+}
 $malformed_acq = $unprefix->acquire_multi_run();
-$GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] = array( 'token' => 'bad', 'owners' => 1, 'settled' => 'nope', 'owner' => new \stdClass() );
+$GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] = array( 'token' => $valid_tok, 'owners' => 1, 'settled' => 'nope', 'owner' => $spoof_owner );
 $malformed_rel = is_string( $malformed_acq ) ? $unprefix->release_multi_run( $malformed_acq ) : false;
 
 $GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] = array(
-	'token'   => $now . '.000000000000000000000000001',
+	'token'   => $valid_tok,
 	'owners'  => 1,
 	'settled' => true,
 	'owner'   => $spoof_owner,
@@ -632,7 +672,8 @@ echo json_encode(
 		'row_deleted_on_fail'       => $row_deleted_on_fail,
 		'retry_clears_owner'        => $retry_clears_owner,
 		'entry_cleared_after_retry' => $entry_cleared_after_retry,
-		'malformed_ok'              => is_string( $malformed_acq ) && $malformed_rel,
+		'owners_zero_fresh_ok'      => $owners_zero_fresh_ok,
+		'malformed_ok'              => $malformed_all_ok && is_string( $malformed_acq ) && $malformed_rel,
 		'spoof_rejected'            => $spoof_rejected,
 		'degraded_ok'               => is_string( $degraded ) && $degraded_rel,
 		'rows_empty_final'          => array() === $db->rows(),
@@ -669,6 +710,7 @@ PHP;
 			self::assertTrue( $res['row_deleted_on_fail'] );
 			self::assertTrue( $res['retry_clears_owner'] );
 			self::assertTrue( $res['entry_cleared_after_retry'] );
+			self::assertTrue( $res['owners_zero_fresh_ok'] );
 			self::assertTrue( $res['malformed_ok'] );
 			self::assertTrue( $res['spoof_rejected'] );
 			self::assertTrue( $res['degraded_ok'] );

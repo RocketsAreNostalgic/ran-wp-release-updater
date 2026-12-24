@@ -77,6 +77,13 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		&& ! ( defined( 'WP_CLI' ) && true === constant( 'WP_CLI' ) );
 	$classmap          = array();
 
+	$emit_runtime_failure = $failure_observer instanceof Closure
+		? static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $failure_observer ): void {
+			$screened = null !== $detail ? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 ) : null;
+			$failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
+		}
+		: null;
+
 	foreach ( $runtime_files as $runtime_class => $relative ) {
 		$symbol = str_starts_with( $runtime_class, $ns_prefix )
 			? $runtime_class
@@ -107,6 +114,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		}
 		if ( ! $is_frontend ) {
 			require_once $real_target;
+			if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
+				throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
+			}
 			continue;
 		}
 		$classmap[ $symbol ] = $file;
@@ -130,16 +140,41 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
 			}
 			require_once $real;
+			if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
+				throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
+			}
 		};
 		spl_autoload_register( $load_symbol, true, true );
-		$preload_all = static function () use ( $classmap, $load_symbol ): void {
+		$preload_all = static function () use ( $classmap, $load_symbol, $emit_runtime_failure ): void {
 			static $preloaded = false;
 			if ( $preloaded ) {
 				return;
 			}
-			$preloaded = true;
+			$preloaded   = true;
+			$first_error = null;
 			foreach ( array_keys( $classmap ) as $symbol ) {
-				$load_symbol( $symbol );
+				try {
+					$load_symbol( $symbol );
+				} catch ( Throwable $error ) {
+					$first_error ??= $error;
+				}
+			}
+			if ( null !== $first_error && null !== $emit_runtime_failure ) {
+				$reason = $first_error instanceof \RuntimeException && 102 === $first_error->getCode()
+					? 'candidate_unreadable'
+					: ( $first_error instanceof \ParseError ? 'runtime_parse_error' : ( $first_error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' ) );
+				$detail = null;
+				try {
+					if (
+						class_exists( \RAN\WPReleaseUpdater\V1\Dependency\FailureText::class, false )
+						&& class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false )
+					) {
+						$detail = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $first_error );
+					}
+					$emit_runtime_failure( 'runtime_load', 'runtime_load_failed', $reason, $detail );
+				} catch ( Throwable ) {
+					unset( $detail );
+				}
 			}
 		};
 		if ( function_exists( 'add_filter' ) ) {
@@ -159,13 +194,6 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 	$broker_key = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class
 		? 'ran_wp_release_updater_v1_broker_p16'
 		: 'ran_wp_release_updater_v1_broker_p16_' . hash( 'sha256', \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class );
-
-	$emit_runtime_failure = $failure_observer instanceof Closure
-		? static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $failure_observer ): void {
-			$screened = null !== $detail ? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 ) : null;
-			$failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
-		}
-		: null;
 
 	/* The sealed catalog is deliberately local to this selected runtime. */
 	$provider_catalog = array(

@@ -687,7 +687,7 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		$etag       = '"etag-guard-v2"';
 		$candidates = array( $this->candidate_from( $descriptor ) );
 
-		// 1. Admission turning false before a transient failure refuses to preserve the cached offer and evicts its ETag.
+		// 1. Admission turning false mid-discovery right before a transient failure refuses to preserve the cached offer and evicts its ETag.
 		$admitted = true;
 		$adapter  = $this->make_adapter( $descriptor );
 		$updater  = $this->make_updater(
@@ -702,10 +702,12 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 			? $this->list_response( array(), true, $etag )
 			: $this->list_response( $candidates, false, $etag );
 		self::assertIsArray( $this->run_wordpress_plugin_check( $updater, '1.0.0' ) );
-		$admitted              = false;
-		$adapter->list_handler = static fn (): array => throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'http_timeout' ) );
+		$adapter->list_handler = static function () use ( &$admitted ): array {
+			$admitted = false;
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'http_timeout' ) );
+		};
 		self::assertFalse( $this->run_wordpress_plugin_check( $updater, '1.0.0' ) );
-		$stored_after_admit    = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
+		$stored_after_admit = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
 		self::assertArrayNotHasKey( self::IDENTITY, $stored_after_admit->{$meta_prop} ?? array() );
 		self::assertArrayNotHasKey( self::IDENTITY, $stored_after_admit->{$cond_prop} ?? array() );
 
@@ -763,7 +765,38 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		self::assertArrayNotHasKey( self::IDENTITY, $after_empty_save->{$cond_prop} ?? array() );
 		self::assertSame( $peer_etag, $after_empty_save->{$cond_prop}['peer/peer.php'] ?? null );
 
-		// 4. Mid-discovery refresh() invalidates the captured snapshot so a 304 triggers an unconditional retry instead of replaying the evicted offer.
+		// 3b. Fresh empty stdClass save when policy is disabled (blocked) also evicts pre-existing metadata and ETag while preserving peers.
+		$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array(
+			'checked'   => array(),
+			'response'  => array(),
+			'no_update' => array(),
+			$meta_prop  => array(
+				self::IDENTITY => array(
+					'offer'   => (object) array( 'package' => NativeOfferProjection::METADATA_TOKEN_PREFIX . 'placeholder' ),
+					'checked' => '1.0.0',
+				),
+			),
+			$cond_prop  => array(
+				self::IDENTITY  => $peer_etag,
+				'peer/peer.php' => $peer_etag,
+			),
+		);
+		$disabled_updater = $this->make_updater( $this->make_adapter( $descriptor ), '1.0.0', null, 'disabled' );
+		$this->wire_transient_filters( $disabled_updater );
+		set_site_transient(
+			'update_plugins',
+			(object) array(
+				'checked'   => array(),
+				'response'  => array(),
+				'no_update' => array(),
+			)
+		);
+		$after_disabled_save = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'];
+		self::assertArrayNotHasKey( self::IDENTITY, $after_disabled_save->{$meta_prop} ?? array() );
+		self::assertArrayNotHasKey( self::IDENTITY, $after_disabled_save->{$cond_prop} ?? array() );
+		self::assertSame( $peer_etag, $after_disabled_save->{$cond_prop}['peer/peer.php'] ?? null );
+
+		// 4. Mid-discovery refresh() invalidates the captured snapshot on both 304 (retry) and transient failure with null-fingerprint ETag (no ETag replay).
 		$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
 		$adapter3 = $this->make_adapter( $descriptor );
 		$updater3 = $this->make_updater( $adapter3, '1.0.0' );
@@ -783,6 +816,18 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		$retried                     = $this->run_wordpress_plugin_check( $updater3, '1.0.0' );
 		self::assertIsArray( $retried );
 		self::assertSame( array( array( 'etag' => $etag ), array() ), $adapter3->list_conditionals );
+
+		// 4b. Mid-discovery refresh() right before a transient failure must not re-stage a null-fingerprint ETag.
+		$GLOBALS['ran_wp_release_updater_test_site_transients'] = array();
+		$adapter3->list_handler                                 = fn (): array => $this->list_response( array(), false, '"etag-null-fp"' );
+		self::assertFalse( $this->run_wordpress_plugin_check( $updater3, '1.0.0' ) );
+		self::assertSame( '"etag-null-fp"', $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{$cond_prop}[ self::IDENTITY ]['etag'] ?? null );
+		$adapter3->list_handler = static function () use ( $updater3 ): array {
+			$updater3->refresh();
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'http_timeout' ) );
+		};
+		self::assertFalse( $this->run_wordpress_plugin_check( $updater3, '1.0.0' ) );
+		self::assertArrayNotHasKey( self::IDENTITY, $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{$cond_prop} ?? array() );
 
 		// 5. cached_offer_for_not_modified() refuses a response entry whose stored checked version drifted from $installed_version.
 		$binding      = array(
@@ -846,14 +891,15 @@ require $root . '/tests/bootstrap.php';
 $GLOBALS['t_store']   = array();
 $GLOBALS['t_filters'] = array();
 function get_site_transient( string $name ): mixed {
-	return $GLOBALS['t_store'][ $name ] ?? false;
+	$stored = $GLOBALS['t_store'][ $name ] ?? false;
+	return is_object( $stored ) ? clone $stored : $stored;
 }
 function set_site_transient( string $name, mixed $value, int $exp = 0 ): bool {
 	unset( $exp );
 	foreach ( $GLOBALS['t_filters'][ 'pre_set_site_transient_' . $name ] ?? array() as $cb ) {
 		$value = $cb( $value );
 	}
-	$GLOBALS['t_store'][ $name ] = $value;
+	$GLOBALS['t_store'][ $name ] = is_object( $value ) ? clone $value : $value;
 	return true;
 }
 

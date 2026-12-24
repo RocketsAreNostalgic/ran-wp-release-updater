@@ -1219,8 +1219,32 @@ PHP
 			self::assertSame( 'runtime_parse_error', $fail_res['events'][0]['reason'] ?? null, $context );
 		}
 
-		// 2. Front-end / REST requests stay lazy at activation, then preload all remaining lifecycle files on upgrader_pre_install / delete_plugin so mid-request folder removal never crashes.
-		foreach ( array( 'upgrader_pre_install', 'delete_plugin', 'delete_theme' ) as $hook ) {
+		// 2. An empty (zero-byte) lifecycle file on admin fails closed at startup with runtime_load_failed / candidate_unreadable.
+		$empty_file_copy = $this->copy_runtime_tree( 'eager-empty-admin', '2.0.0' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write empty lifecycle file fixture.
+		file_put_contents( $empty_file_copy . '/src/Provider/ReleaseCustodyService.php', "<?php\n" );
+		$empty_res = $this->run_probe(
+			<<<'PHP'
+$GLOBALS['ran_events'] = [];
+function do_action( string $tag, mixed ...$args ): void {
+	if ( 'ran_wp_release_updater_runtime_failed_v1' === $tag ) {
+		$GLOBALS['ran_events'][] = $args[0];
+	}
+}
+require $data['copy'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+echo json_encode( [ 'act' => $act, 'events' => $GLOBALS['ran_events'] ] );
+PHP
+			,
+			array( 'copy' => $empty_file_copy ),
+			true
+		);
+		self::assertFalse( $empty_res['act']['loaded'] );
+		self::assertSame( 'runtime_load_failed', $empty_res['act']['code'] );
+		self::assertSame( 'candidate_unreadable', $empty_res['events'][0]['reason'] ?? null );
+
+		// 3. Front-end / REST requests stay lazy at activation, then preload all remaining lifecycle files on upgrader_package_options / upgrader_pre_install / delete_plugin / delete_theme so mid-request folder removal never crashes.
+		foreach ( array( 'upgrader_package_options', 'upgrader_pre_install', 'delete_plugin', 'delete_theme' ) as $hook ) {
 			$rest_copy = $this->copy_runtime_tree( 'rest-preload-' . $hook, '2.0.0' );
 			$rest_res  = $this->run_probe(
 				<<<'PHP'
@@ -1234,6 +1258,8 @@ $returned = $sentinel;
 foreach ( $GLOBALS['ran_test_hooks'][ $data['hook'] ] ?? [] as $cb ) {
 	if ( 'upgrader_pre_install' === $data['hook'] ) {
 		$returned = $cb( $returned, array() );
+	} elseif ( 'upgrader_package_options' === $data['hook'] ) {
+		$returned = $cb( $returned );
 	} else {
 		$cb( 'example-plugin/example-plugin.php' );
 	}
@@ -1271,6 +1297,55 @@ PHP
 			self::assertSame( array( true, true, true ), $rest_res['after_hook'], $hook );
 			self::assertTrue( $rest_res['unchanged'], $hook );
 			self::assertTrue( $rest_res['saved_ok'], $hook );
+		}
+
+		// 4. Truncated lazy lifecycle files on front-end/REST never crash unrelated upgrader/delete hooks: preload continues loading remaining healthy files, returns filter values unchanged, and emits runtime_load_failed once.
+		foreach ( array( 'src/Provider/ReleaseCustodyService.php', 'src/Dependency/FailureText.php' ) as $index => $damaged_rel ) {
+			$damaged_copy = $this->copy_runtime_tree( 'rest-damaged-' . $index, '2.0.0' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Truncate a lazy lifecycle file for front-end preload fault isolation test.
+			file_put_contents( $damaged_copy . '/' . $damaged_rel, "<?php\nclass Broken { public function (\n" );
+			$damaged_res = $this->run_probe(
+				<<<'PHP'
+$GLOBALS['ran_events'] = [];
+function do_action( string $tag, mixed ...$args ): void {
+	if ( 'ran_wp_release_updater_runtime_failed_v1' === $tag ) {
+		$GLOBALS['ran_events'][] = $args[0];
+	}
+}
+require $data['copy'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+$opts = array( 'package' => 'unrelated.zip' );
+$resp = true;
+foreach ( $GLOBALS['ran_test_hooks']['upgrader_package_options'] ?? [] as $cb ) {
+	$opts = $cb( $opts );
+}
+foreach ( $GLOBALS['ran_test_hooks']['upgrader_pre_install'] ?? [] as $cb ) {
+	$resp = $cb( $resp, array() );
+}
+foreach ( $GLOBALS['ran_test_hooks']['delete_plugin'] ?? [] as $cb ) {
+	$cb( 'unrelated/unrelated.php' );
+}
+echo json_encode( [
+	'loaded'       => $act['loaded'],
+	'opts_same'    => array( 'package' => 'unrelated.zip' ) === $opts,
+	'resp_same'    => true === $resp,
+	'other_loaded' => class_exists( \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::class, false )
+		&& class_exists( \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::class, false ),
+	'events'       => $GLOBALS['ran_events'],
+] );
+PHP
+				,
+				array( 'copy' => $damaged_copy ),
+				false
+			);
+			self::assertTrue( $damaged_res['loaded'], $damaged_rel );
+			self::assertTrue( $damaged_res['opts_same'], $damaged_rel );
+			self::assertTrue( $damaged_res['resp_same'], $damaged_rel );
+			self::assertTrue( $damaged_res['other_loaded'], $damaged_rel );
+			self::assertCount( 1, $damaged_res['events'], $damaged_rel );
+			self::assertSame( 'runtime_load', $damaged_res['events'][0]['stage'] ?? null, $damaged_rel );
+			self::assertSame( 'runtime_load_failed', $damaged_res['events'][0]['code'] ?? null, $damaged_rel );
+			self::assertSame( 'runtime_parse_error', $damaged_res['events'][0]['reason'] ?? null, $damaged_rel );
 		}
 	}
 
