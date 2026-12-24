@@ -465,5 +465,43 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			self::assertTrue( $lock->release( $main_token ) );
 		}
+
+		public function test_last_failure_reason_distinguishes_lock_and_core_lock_reasons(): void {
+			$now      = 1_700_000_000;
+			$database = new FakeOptionDatabase();
+			$lock     = new WordPressUpdaterLock( $database, static fn (): int => $now );
+
+			$database->seed_option( WordPressUpdaterLock::OPTION_NAME, (string) $now, 'off' );
+			self::assertNull( $lock->acquire() );
+			self::assertSame( 'lock_held', $lock->last_failure_reason() );
+
+			$database->seed_option( WordPressUpdaterLock::OPTION_NAME, 'corrupted-lock', 'off' );
+			self::assertNull( $lock->acquire() );
+			self::assertSame( 'lock_token_invalid', $lock->last_failure_reason() );
+
+			$database->delete_option( WordPressUpdaterLock::OPTION_NAME );
+			$database->seed_option( WordPressUpdaterLock::CORE_OPTION_NAME, (string) $now, 'off' );
+			self::assertNull( $lock->acquire() );
+			self::assertSame( 'core_lock_held', $lock->last_failure_reason() );
+
+			$database->seed_option( WordPressUpdaterLock::CORE_OPTION_NAME, 'corrupted-core-lock', 'off' );
+			self::assertNull( $lock->acquire() );
+			self::assertSame( 'core_lock_invalid', $lock->last_failure_reason() );
+
+			$database->delete_option( WordPressUpdaterLock::CORE_OPTION_NAME );
+			$token = $lock->acquire();
+			self::assertIsString( $token );
+			self::assertNull( $lock->last_failure_reason() );
+
+			$database->fail_next_with_error( 'Simulated DB read failure.' );
+			self::assertFalse( $lock->verify( $token ) );
+			self::assertSame( 'lock_storage', $lock->last_failure_reason() );
+
+			$database->fail_next_with_error( 'Simulated DB write failure.' );
+			self::assertFalse( $lock->release( $token ) );
+			self::assertSame( 'lock_storage', $lock->last_failure_reason() );
+			self::assertTrue( $lock->release( $token ) );
+			self::assertNull( $lock->last_failure_reason() );
+		}
 	}
 }

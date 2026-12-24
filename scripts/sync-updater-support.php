@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 
 $root    = dirname( __DIR__ );
-$classes = array( 'ArchiveSafety', 'FailureText', 'HttpTransferPolicy', 'TargetWorkingCopy', 'PackageDirectory', 'RepositoryRelativePath', 'InvalidRepositoryPathException', 'RegularFileStat', 'WordPressHeaders', 'RuntimeVersion', 'PluginFileIdentifier', 'WordPressDirectFilesystem', 'WordPressUpdaterLockException', 'WordPressUpdaterLock', 'ZipArchiveInspector' );
+$classes = array( 'ArchiveSafety', 'FailureText', 'HttpTransferPolicy', 'TargetWorkingCopy', 'PackageDirectory', 'RepositoryRelativePath', 'InvalidRepositoryPathException', 'RegularFileStat', 'TemporaryArchive', 'TemporaryArchiveException', 'WordPressHeaders', 'RuntimeVersion', 'PluginFileIdentifier', 'WordPressDirectFilesystem', 'WordPressUpdaterLockException', 'WordPressUpdaterLock', 'ZipArchiveInspector' );
 $check   = array_slice( $argv ?? array(), 1 ) === array( '--check' );
 if ( ! $check && 0 !== count( array_slice( $argv ?? array(), 1 ) ) ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
@@ -23,6 +23,22 @@ $manifest = require $manifest_path;
 if ( ! is_array( $manifest ) || ! is_string( $manifest['namespace'] ?? null ) || ! hash_equals( $from, $manifest['namespace'] ) || ! is_array( $manifest['files'] ?? null ) ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
 	fwrite( STDERR, "Installed updater-support source manifest shape is unexpected.\n" );
+	exit( 1 );
+}
+$lock_path = $root . '/composer.lock';
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local composer.lock to pin the exact synced updater-support version.
+$lock_raw     = is_file( $lock_path ) && ! is_link( $lock_path ) ? file_get_contents( $lock_path ) : false;
+$lock_data    = is_string( $lock_raw ) ? json_decode( $lock_raw, true ) : null;
+$lock_version = null;
+foreach ( array_merge( is_array( $lock_data['packages'] ?? null ) ? $lock_data['packages'] : array(), is_array( $lock_data['packages-dev'] ?? null ) ? $lock_data['packages-dev'] : array() ) as $pkg ) {
+	if ( is_array( $pkg ) && 'rocketsarenostalgic/updater-support' === ( $pkg['name'] ?? null ) && is_string( $pkg['version'] ?? null ) && '' !== $pkg['version'] ) {
+		$lock_version = ltrim( $pkg['version'], 'v' );
+		break;
+	}
+}
+if ( ! is_string( $lock_version ) ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
+	fwrite( STDERR, "Locked rocketsarenostalgic/updater-support version could not be read from composer.lock.\n" );
 	exit( 1 );
 }
 $manifest_files = $manifest['files'];
@@ -119,7 +135,15 @@ foreach ( $classes as $class_name ) {
 		exit( 1 );
 	}
 }
+$version_target   = $root . '/src/Dependency/VERSION';
+$expected_version = $lock_version . "\n";
 if ( $check ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local synced support version marker without WordPress.
+	if ( is_link( $version_target ) || ! is_file( $version_target ) || ! hash_equals( $expected_version, (string) file_get_contents( $version_target ) ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
+		fwrite( STDERR, "Generated updater-support VERSION marker is stale.\n" );
+		exit( 1 );
+	}
 	$expected_files = array_map( static fn ( string $name ): string => $name . '.php', $classes );
 	$actual_files   = glob( $root . '/src/Dependency/*.php' );
 	if ( ! is_array( $actual_files ) ) {
@@ -133,5 +157,17 @@ if ( $check ) {
 			fwrite( STDERR, 'Unexpected file in src/Dependency/: ' . basename( $actual_file ) . "\n" );
 			exit( 1 );
 		}
+	}
+} else {
+	if ( is_link( $version_target ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
+		fwrite( STDERR, "Generated updater-support VERSION marker is unsafe.\n" );
+		exit( 1 );
+	}
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist exact locked upstream version string into src/Dependency/VERSION.
+	if ( strlen( $expected_version ) !== file_put_contents( $version_target, $expected_version, LOCK_EX ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write directly to the CLI descriptor without requiring a WordPress runtime.
+		fwrite( STDERR, "Generated updater-support VERSION marker could not be written.\n" );
+		exit( 1 );
 	}
 }

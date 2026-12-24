@@ -130,8 +130,8 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | --- | --- | --- |
 | `policy_blocked` | Target policy is `'disabled'` or `'forced-off'`. | Change policy before updating. |
 | `runtime_liveness_lost` | Runtime or `with_operation_guard()` became inactive, or mutation `begin()` failed. | Re-establish authority and retry in a fresh request. |
-| `binding_fence_lost` | Couldn't acquire, keep, or verify WordPress's `auto_updater.lock` (including when an active `core_updater.lock` within its 15-minute window or a malformed `core_updater.lock` blocks acquisition). An earlier `upgrader_pre_download` `WP_Error` comes back unchanged instead. | Wait for the competing update to finish and retry; waiting does not clear a malformed `core_updater.lock`, so inspect or remove a corrupt Core lock option if the failure persists. |
-| `target_is_working_copy` | Target folder contains `.git`, `.svn`, `.hg`, or `.bzr`. | Update via version control; release updates refuse working copies. |
+| `binding_fence_lost` | Couldn't acquire, keep, or verify WordPress's `auto_updater.lock` (`reason`: `lock_held`, `lock_token_invalid`, `core_lock_held`, `core_lock_invalid`, `lock_stale_release_failed`, `lock_stale_reinsert_failed`, or `lock_storage`; also shown alongside `binding_fence_lost` in Site Health). An earlier `upgrader_pre_download` `WP_Error` comes back unchanged instead. | Wait for the competing update to finish and retry (`lock_held` / `core_lock_held`); waiting does not clear a malformed lock (`lock_token_invalid` / `core_lock_invalid`), so inspect or remove a corrupt lock option or database error (`lock_storage`) if the failure persists. |
+| `target_is_working_copy` | Target folder contains `.git`, `.svn`, `.hg`, or `.bzr`, or the package directory itself is a symlink (`reason: 'target_is_symlink'`). | Update via version control or install into a regular non-symlinked directory; release updates refuse working copies and symlinked target directories. |
 | `runtime_package_identity_invalid` | Installed package path, version, or `Update URI` no longer matches. | Check installed headers and files. |
 | `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` changed. | Refresh release details and have the operator confirm again. |
 | `descriptor_admission_rejected` | `with_descriptor_admission()` refused the release. | Check your admission policy. |
@@ -157,7 +157,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `archive_unreadable` | ZIP couldn't be opened with `ZipArchive::CHECKCONS \| ZipArchive::RDONLY` or streamed (`reason`: `zip_not_archive`, `zip_inconsistent`, `zip_crc_error`, `zip_file_missing`, `zip_open_error`, `zip_read_error`, `zip_seek_error`, `zip_memory_error`, `zip_exists_error`, or `archive_open_failed`). | Rebuild and re-upload a valid ZIP. |
-| `archive_zip_extension_unavailable` | PHP `zip` extension (`ZipArchive`) isn't loaded. | Enable PHP `ext-zip`. |
+| `archive_zip_extension_unavailable` | PHP `zip` extension (`ZipArchive`) isn't loaded or `unzip_file_use_ziparchive` returned `false`. | Enable PHP `ext-zip` and allow `ZipArchive` extraction (PclZip fallback is refused). |
 | `archive_encrypted` | ZIP contains encrypted entries. | Build an unencrypted ZIP. |
 | `archive_entry_limit` | ZIP exceeds 10,000 entries. | Trim unnecessary files from the release ZIP. |
 | `archive_entry_unreadable` | An entry inside the ZIP couldn't be read or its stream size disagreed with its header. | Rebuild the ZIP. |
@@ -269,7 +269,7 @@ Found in `fault['reason']` on `check_completed_v1` and `operation_failed_v1`, an
 
 | Category | Reasons | What to do |
 | --- | --- | --- |
-| Transport & redirects | `http_timeout`, `dns_failed`, `tls_failed`, `transport_other`, `redirect_blocked`, `signed_url_expired` | Check connectivity, TLS certs, allowed origins, redirect count (<=5 for downloads; JSON manifests don't follow redirects and block URLs rejected by `wp_http_validate_url()`), and signed URL TTL. For `dns_failed`, check the site's DNS: it couldn't look up the host. WordPress looks for IPv4 addresses only, so an IPv6-only host fails this way too. |
+| Transport & redirects | `http_timeout`, `dns_failed`, `tls_failed`, `transport_other`, `redirect_blocked`, `signed_url_expired` | Check connectivity, TLS certs, allowed origins, redirect count (<=5 for downloads; JSON manifests don't follow redirects and block URLs rejected by `wp_http_validate_url()`), and signed URL TTL. For `dns_failed`, check the site's DNS: neither IPv4 (`gethostbyname()`) nor DNS A/AAAA records resolved the host (an IPv6-only host that resolves via AAAA but is still rejected by `wp_http_validate_url()` reports `redirect_blocked` instead of `dns_failed`). |
 | HTTP & rate limits | `http_401`, `http_403`, `http_404`, `http_422`, `http_5xx`, `plan_feature_unavailable`, `rate_limited`, `rate_limited_secondary` | Check credentials, repository access, host plan, and `retry_after` / `reset_at`. |
 | Credentials & responses | `credential_resolver_failed`, `credential_format_invalid`, `response_invalid`, `response_too_large`, `repository_identity_changed` | Fix credential callback, host JSON response (JSON manifests are capped at 1 MiB), or repository ID binding. |
 | Runtime & listing states | `runtime_unavailable`, `operation_failed`, `search_exhausted`, `not_modified`, `temp_unwritable` | Inspect runtime state, pagination limits, conditional cache hit, or temporary directory permissions. |

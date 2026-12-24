@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Archive;
 
+use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive;
+use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchiveException;
 use RuntimeException;
 
 /** A verified temporary archive whose cleanup remains with this object. */
@@ -25,24 +27,29 @@ final class TemporaryArtifact {
 
 	private ?\Closure $on_discard_attempted = null;
 
+	/** @var array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} */
+	private array $identity;
+
 	/** @param array<string, int> $identity */
 	public function __construct(
 		private string $path,
-		private string $sha256,
-		private array $identity,
+		private string $sha256 = '',
+		array $identity = array(),
 		?callable $liveness_guard = null,
 		?callable $on_discard_attempted = null
 	) {
 		$this->liveness_guard       = null === $liveness_guard ? null : \Closure::fromCallable( $liveness_guard );
 		$this->on_discard_attempted = null === $on_discard_attempted ? null : \Closure::fromCallable( $on_discard_attempted );
+		$observed                   = FileCustody::identity( $this->path );
 		if (
 			1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $this->sha256 )
-			|| ! isset( $this->identity['size'] )
-			|| $this->identity['size'] < 1
-			|| ! $this->is_unchanged()
+			|| null === $observed
+			|| $observed !== $identity
+			|| $observed['size'] < 1
 		) {
 			throw new \InvalidArgumentException( 'The temporary archive is invalid.' );
 		}
+		$this->identity    = $observed;
 		$this->constructed = true;
 	}
 
@@ -103,134 +110,42 @@ final class TemporaryArtifact {
 	 * @throws RuntimeException          Copy, digest, or custody guard failure.
 	 */
 	public function copy_to( string $destination ): void {
-		if (
-			'' === trim( $destination )
-			|| str_contains( $destination, "\0" )
-			|| 0 !== preg_match( '/\A(?:[[:alnum:]+.-]{2,}:\/\/|data:)/i', $destination )
-		) {
-			throw new \InvalidArgumentException( 'The copy destination path is invalid.' );
-		}
-		/** @var array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null $created_identity */
-		$created_identity = null;
+		/** @var array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null $created_stat */
+		$created_stat = null;
 		try {
 			$this->inspect(
-				function ( string $path ) use ( $destination, &$created_identity ): void {
+				function ( string $path ) use ( $destination, &$created_stat ): void {
 					$expected_size = $this->identity['size'];
-					clearstatcache( true, $destination );
-					if ( false !== self::run_silently( static fn (): array|false => lstat( $destination ) ) ) {
-						throw new RuntimeException( 'Unable to create artifact copy.' );
-					}
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Read verified local artifact directly.
-					$input = self::run_silently( static fn () => fopen( $path, 'rb' ) );
-					if ( ! is_resource( $input ) ) {
-						throw new RuntimeException( 'Unable to open verified artifact.' );
-					}
-					$output = false;
 					try {
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusive x+b create for atomic destination custody.
-						$output = self::run_silently( static fn () => fopen( $destination, 'x+b' ) );
-						if ( ! is_resource( $output ) ) {
-							throw new RuntimeException( 'Unable to create artifact copy.' );
-						}
-						$handle_stat = self::run_silently( static fn (): array|false => fstat( $output ) );
-						$path_stat   = FileCustody::identity( $destination );
-						if (
-							! is_array( $handle_stat )
-							|| null === $path_stat
-							|| 0100000 !== ( (int) $handle_stat['mode'] & 0170000 )
-							|| (int) $handle_stat['dev'] !== $path_stat['dev']
-							|| (int) $handle_stat['ino'] !== $path_stat['ino']
-						) {
-							throw new RuntimeException( 'Unable to verify created artifact copy.' );
-						}
-						$created_identity = $path_stat;
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Tighten destination permissions to 0600 on POSIX.
-						self::run_silently( static fn (): bool => chmod( $destination, 0600 ) );
-						$tightened_stat = FileCustody::identity( $destination );
-						if (
-							null === $tightened_stat
-							|| $tightened_stat['dev'] !== $created_identity['dev']
-							|| $tightened_stat['ino'] !== $created_identity['ino']
-						) {
-							throw new RuntimeException( 'Unable to verify created artifact copy.' );
-						}
-						$created_identity = $tightened_stat;
-
-						$copied  = self::run_silently( static fn (): int|false => stream_copy_to_stream( $input, $output, $expected_size + 1 ) );
-						$flushed = self::run_silently( static fn (): bool => fflush( $output ) );
-						if ( $expected_size !== $copied || true !== $flushed ) {
-							throw new RuntimeException( 'Artifact copy size did not match verified size.' );
-						}
-						if ( true !== self::run_silently( static fn (): bool => rewind( $output ) ) ) {
-							throw new RuntimeException( 'Unable to verify artifact copy digest.' );
-						}
-						$hash_context  = hash_init( 'sha256' );
-						$hashed_bytes  = self::run_silently( static fn (): int => hash_update_stream( $hash_context, $output, $expected_size + 1 ) );
-						$actual_sha256 = hash_final( $hash_context );
-						if ( $expected_size !== $hashed_bytes || ! hash_equals( $this->sha256, $actual_sha256 ) ) {
-							throw new RuntimeException( 'Artifact copy did not preserve the verified digest.' );
-						}
-
-						$closed = self::run_silently(
-							static function () use ( &$output ): bool {
-								// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close destination stream explicitly.
-								$result = is_resource( $output ) ? fclose( $output ) : false;
-								$output = false;
-								return $result;
-							}
+						$created_stat = TemporaryArchive::copy_to(
+							$path,
+							$destination,
+							$expected_size,
+							$this->sha256,
+							$expected_size,
+							$this->identity
 						);
-						if ( true !== $closed ) {
-							throw new RuntimeException( 'Unable to finalize artifact copy.' );
-						}
-						$final_stat = FileCustody::identity( $destination );
-						if (
-							null === $final_stat
-							|| $final_stat['dev'] !== $created_identity['dev']
-							|| $final_stat['ino'] !== $created_identity['ino']
-						) {
-							throw new RuntimeException( 'Unable to verify created artifact copy.' );
-						}
-						$created_identity = $final_stat;
-					} finally {
-						if ( is_resource( $output ) ) {
-							// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close destination stream on failure.
-							self::run_silently( static fn (): bool => fclose( $output ) );
-						}
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close input stream.
-						self::run_silently( static fn (): bool => fclose( $input ) );
+					} catch ( \InvalidArgumentException $error ) {
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal validation message; never rendered as HTML.
+						throw new \InvalidArgumentException( 'The copy destination path is invalid.', 0, $error );
+					} catch ( TemporaryArchiveException $error ) {
+						$message = match ( $error->reason() ) {
+							'copy_failed'                                                 => 'Unable to create artifact copy.',
+							'read_failed'                                                 => 'Unable to open verified artifact.',
+							'archive_size_mismatch', 'archive_too_large', 'archive_empty' => 'Artifact copy size did not match verified size.',
+							'digest_mismatch'                                             => 'Artifact copy did not preserve the verified digest.',
+							default                                                       => 'Unable to verify created artifact copy.',
+						};
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal custody message; never rendered as HTML.
+						throw new RuntimeException( $message, 0, $error );
 					}
 				}
 			);
 		} catch ( \Throwable $failure ) {
-			if ( null !== $created_identity ) {
-				$current = FileCustody::identity( $destination );
-				if (
-					null !== $current
-					&& $current['dev'] === $created_identity['dev']
-					&& $current['ino'] === $created_identity['ino']
-					&& ( 0 !== $created_identity['ino'] || $current === $created_identity )
-				) {
-					FileCustody::delete( $destination );
-				}
+			if ( null !== $created_stat ) {
+				TemporaryArchive::delete_owned( $destination, $created_stat, $this->sha256 );
 			}
 			throw $failure;
-		}
-	}
-
-	/**
-	 * @template T
-	 * @param \Closure(): T $operation
-	 * @return T|false
-	 */
-	private static function run_silently( \Closure $operation ): mixed {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped warning handler restored in finally.
-		set_error_handler( static fn (): bool => true );
-		try {
-			return $operation();
-		} catch ( \Throwable ) {
-			return false;
-		} finally {
-			restore_error_handler();
 		}
 	}
 
@@ -253,14 +168,18 @@ final class TemporaryArtifact {
 		$this->discard_attempted = true;
 		$callback                = $this->on_discard_attempted;
 		if ( null !== $callback ) {
-			self::run_silently(
-				static function () use ( $callback ): bool {
-					$callback();
-					return true;
-				}
-			);
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped warning handler restored in finally.
+			set_error_handler( static fn (): bool => true );
+			try {
+				$callback();
+			} catch ( \Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Cleanup callbacks must not mask discard().
+			} finally {
+				restore_error_handler();
+			}
 		}
-		$this->discarded = $this->is_unchanged() ? FileCustody::delete( $this->path ) : FileCustody::absent( $this->path );
+		$this->discarded = $this->is_unchanged()
+			? TemporaryArchive::delete_owned( $this->path, $this->identity, $this->sha256 )
+			: FileCustody::absent( $this->path );
 		return $this->discarded;
 	}
 
@@ -292,12 +211,7 @@ final class TemporaryArtifact {
 	}
 
 	private function is_unchanged(): bool {
-		$identity = self::file_identity( $this->path );
+		$identity = FileCustody::identity( $this->path );
 		return null !== $identity && $identity === $this->identity;
-	}
-
-	/** @return array<string, int>|null */
-	private static function file_identity( string $path ): ?array {
-		return FileCustody::identity( $path );
 	}
 }

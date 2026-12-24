@@ -65,7 +65,8 @@ final class NativePackageUpdater {
 	/** @var list<string> */
 	private array $diagnostics = array();
 	/** @var NativeStatus */
-	private array $status = self::EMPTY_STATUS;
+	private array $status                = self::EMPTY_STATUS;
+	private ?string $last_failure_reason = null;
 	/** @var array{outcome:string,source:string,wordpress_code:string|null,release_identity:string,version:string,last_observed_step:string|null,recorded_at:int}|null */
 	private ?array $last_native_outcome = null;
 	/** @var array{descriptor:IdentityDescriptor,installed:string}|null */
@@ -387,7 +388,7 @@ final class NativePackageUpdater {
 			$this->attempt->is_busy() || doing_action( 'shutdown' ) => 'runtime_busy',
 			! is_string( $release_identity ) || '' === $release_identity || ! is_string( $tag ) || '' === $tag || ! is_string( $expected_version ) || null === ReleaseVersion::normalize( $expected_version ) => 'invalid_release',
 			! SelectedRuntimeState::direct_filesystem_available() => 'filesystem_unsupported',
-			TargetWorkingCopy::is_working_copy( $this->installed_directory ) => 'target_is_working_copy',
+			null !== $this->target_directory_refusal_reason() => 'target_is_working_copy',
 			! $this->ensure_headers_loaded() => $this->header_failure_code ?? 'runtime_package_identity_invalid',
 			default => null,
 		};
@@ -616,9 +617,10 @@ final class NativePackageUpdater {
 			return $this->failure( 'unverified_pre_download_result', false );
 		}
 		$this->clear_pending();
-		$working_copy = TargetWorkingCopy::is_working_copy( $this->installed_directory );
+		$working_copy_reason = $this->target_directory_refusal_reason();
+		$working_copy        = null !== $working_copy_reason;
 		if ( ! $this->ensure_headers_loaded() ) {
-			return $reply instanceof \WP_Error ? $reply : $this->failure( $working_copy ? 'target_is_working_copy' : ( $this->header_failure_code ?? 'unverified_pre_download' ), false );
+			return $reply instanceof \WP_Error ? $reply : $this->failure( $working_copy ? 'target_is_working_copy' : ( $this->header_failure_code ?? 'unverified_pre_download' ), false, $working_copy ? $working_copy_reason : null );
 		}
 		$token      = NativeOfferProjection::parse_token( $package, $this->binding_hash, $this->target_binding );
 		$authorized = $token instanceof IdentityDescriptor && null !== $held && hash_equals( $held, $token->fingerprint_value() );
@@ -631,10 +633,10 @@ final class NativePackageUpdater {
 			default => null,
 		};
 		if ( null !== $pre_reason || ! $token instanceof IdentityDescriptor ) {
-			return $reply instanceof \WP_Error ? $reply : $this->failure( $working_copy ? 'target_is_working_copy' : 'unverified_pre_download', false, $working_copy ? 'target_is_working_copy' : $pre_reason );
+			return $reply instanceof \WP_Error ? $reply : $this->failure( $working_copy ? 'target_is_working_copy' : 'unverified_pre_download', false, $working_copy ? $working_copy_reason : $pre_reason );
 		}
 		if ( ! $this->acquire_mutation_lock( $multi_run ) ) {
-			return $reply instanceof \WP_Error ? $reply : $this->failure( 'binding_fence_lost', false );
+			return $reply instanceof \WP_Error ? $reply : $this->failure( 'binding_fence_lost', false, $this->updater_lock->last_failure_reason() );
 		}
 		$this->attempt->start( $token );
 		if ( $reply instanceof \WP_Error ) {
@@ -643,7 +645,11 @@ final class NativePackageUpdater {
 			return $reply;
 		}
 		if ( $working_copy ) {
-			return $this->fail_pending( 'target_is_working_copy' );
+			return $this->fail_pending( 'target_is_working_copy', false, $working_copy_reason );
+		}
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Enforce WordPress Core's ZipArchive toggle before PclZip fallback can bypass pre_unzip_file on WordPress 6.5-6.9.
+		if ( function_exists( 'apply_filters' ) && ! apply_filters( 'unzip_file_use_ziparchive', true ) ) {
+			return $this->fail_pending( 'archive_zip_extension_unavailable' );
 		}
 		$refresh_reason = null;
 		$refresh_detail = null;
@@ -676,7 +682,7 @@ final class NativePackageUpdater {
 		$identity = $owned['identity'];
 		if ( ! $this->verify_mutation_lock() || ! $this->live() ) {
 			$this->discard_artifact_or_report( $owned['artifact'] );
-			return $this->fail_pending( 'binding_fence_lost' );
+			return $this->fail_pending( 'binding_fence_lost', false, $this->updater_lock->last_failure_reason() );
 		}
 		$proof = InstallAttempt::same_stat_identity( $owned['path'], $fresh, $identity, $owned['size'] )
 			? $owned['proof']->archive_proof( $fresh, $owned['sha256'], $owned['size'] )
@@ -716,6 +722,10 @@ final class NativePackageUpdater {
 		if ( null !== $open_failure ) {
 			return $this->fail_pending( 'zip_unavailable' === $open_failure ? 'archive_zip_extension_unavailable' : 'archive_unreadable' );
 		}
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Enforce WordPress Core's ZipArchive toggle so PclZip fallback cannot bypass verified ZipArchive extraction.
+		if ( function_exists( 'apply_filters' ) && ! apply_filters( 'unzip_file_use_ziparchive', true ) ) {
+			return $this->fail_pending( 'archive_zip_extension_unavailable' );
+		}
 		if ( ! $this->live() || ! $this->attempt->admit_extraction() ) {
 			return $this->fail_pending( 'archive_changed_before_extraction' );
 		}
@@ -728,7 +738,7 @@ final class NativePackageUpdater {
 		if ( ! $this->matches_operation( $hook_extra ) ) {
 			return $source;
 		}
-		if ( null === $this->attempt->exact() && $upgrader instanceof \WP_Upgrader ) {
+		if ( $upgrader instanceof \WP_Upgrader ) {
 			$this->attempt->set_backup_context(
 				$upgrader,
 				is_array( $hook_extra['temp_backup'] ?? null ) && array() !== $hook_extra['temp_backup']
@@ -749,8 +759,9 @@ final class NativePackageUpdater {
 		if ( ! $this->live() || ! $this->descriptor_admitted( $current ) ) {
 			return $this->fail_pending( 'runtime_liveness_lost' );
 		}
-		if ( TargetWorkingCopy::is_working_copy( $this->installed_directory ) ) {
-			return $this->fail_pending( 'target_is_working_copy' );
+		$working_copy_reason = $this->target_directory_refusal_reason();
+		if ( null !== $working_copy_reason ) {
+			return $this->fail_pending( 'target_is_working_copy', false, $working_copy_reason );
 		}
 		if ( ! $this->attempt->verify_staging() ) {
 			return $this->fail_pending( 'staged_package_identity_invalid' );
@@ -764,13 +775,14 @@ final class NativePackageUpdater {
 			$exact->download_failure = 'confirmation_changed';
 			return $this->fail_pending( 'confirmation_changed', true );
 		}
-		if ( TargetWorkingCopy::is_working_copy( $this->installed_directory ) ) {
+		$working_copy_reason = $this->target_directory_refusal_reason();
+		if ( null !== $working_copy_reason ) {
 			if ( null !== $exact ) {
 				$exact->download_failure = 'target_is_working_copy';
 			}
 			$this->diagnose( 'target_is_working_copy', null, true );
 			$this->clear_pending( true, true );
-			return $this->failure( 'target_is_working_copy' );
+			return $this->failure( 'target_is_working_copy', true, $working_copy_reason );
 		}
 		$this->attempt->admit_theme_error_bridge( $upgrader, $hook_extra, $this->target_type );
 		if ( function_exists( 'add_action' ) && $this->attempt->schedule_crash_guard() ) {
@@ -790,8 +802,9 @@ final class NativePackageUpdater {
 		if ( ! $this->live() ) {
 			return null === $this->operation_guard && ! $this->attempt->active() ? $response : $this->fail_pending( 'runtime_liveness_lost' );
 		}
-		if ( TargetWorkingCopy::is_working_copy( $this->installed_directory ) ) {
-			return $this->fail_pending( 'target_is_working_copy' );
+		$working_copy_reason = $this->target_directory_refusal_reason();
+		if ( null !== $working_copy_reason ) {
+			return $this->fail_pending( 'target_is_working_copy', false, $working_copy_reason );
 		}
 		if ( ! $this->admitted_for_stage( $this->descriptor ) ) {
 			return $this->fail_pending( 'unverified_pre_install' );
@@ -984,12 +997,39 @@ final class NativePackageUpdater {
 		}
 	}
 
-	/** Restores this target's moved Core temp backup at shutdown:9 if a mid-copy abort bypassed Core's shutdown:10 restore scheduling. */
+	/**
+	 * Restores this target's moved Core temp backup at shutdown:9 if a mid-copy abort bypassed Core's shutdown:10 restore scheduling.
+	 *
+	 * On confirmed restoration, deletes the consumed temp backup and clears `.maintenance` when no sibling restore remains pending.
+	 * On failed restoration, retains `auto_updater.lock` so a subsequent request does not overwrite a partially restored target.
+	 */
 	public function recover_aborted_temp_backup(): void {
 		$aborted = $this->attempt->take_aborted_temp_backup();
-		if ( null !== $aborted ) {
-			ExactInstallInvocation::restore_unscheduled_temp_backups( $aborted['upgrader'], $aborted['backup'] );
+		if ( null === $aborted ) {
+			return;
 		}
+		$restored = ExactInstallInvocation::restore_unscheduled_temp_backups( $aborted['upgrader'], $aborted['backup'] );
+		if ( false === $restored ) {
+			ExactInstallInvocation::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], false );
+			$this->attempt->mark_crash_restore_failed();
+			return;
+		}
+		if ( true === $restored ) {
+			ExactInstallInvocation::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], true );
+			$sibling_restore_pending = function_exists( 'has_action' )
+				&& false !== has_action( 'shutdown', array( $aborted['upgrader'], 'restore_temp_backup' ) );
+			if ( ! $sibling_restore_pending && defined( 'ABSPATH' ) && is_file( ABSPATH . '.maintenance' ) ) {
+				try {
+					$aborted['upgrader']->maintenance_mode( false );
+				} catch ( \Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Best-effort .maintenance cleanup during fatal shutdown.
+				}
+			}
+		}
+	}
+
+	/** Returns the distinct closed failure reason from the last operation failure, or null when none applies. */
+	public function last_failure_reason(): ?string {
+		return $this->last_failure_reason;
 	}
 
 	/** Prunes only disarmed pre-move entries from WP_Upgrader::$temp_restores, preserving any genuine post-move bulk restores. */
@@ -1963,11 +2003,16 @@ final class NativePackageUpdater {
 		if ( false !== $reply || ! SelectedRuntimeState::direct_filesystem_available() ) {
 			return $this->exact_download_failure( $exact, 'unverified_pre_download' );
 		}
-		if ( TargetWorkingCopy::is_working_copy( $this->installed_directory ) ) {
-			return $this->exact_download_failure( $exact, 'target_is_working_copy' );
+		$working_copy_reason = $this->target_directory_refusal_reason();
+		if ( null !== $working_copy_reason ) {
+			return $this->exact_download_failure( $exact, 'target_is_working_copy', $working_copy_reason );
+		}
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Enforce WordPress Core's ZipArchive toggle before PclZip fallback can bypass pre_unzip_file on WordPress 6.5-6.9.
+		if ( function_exists( 'apply_filters' ) && ! apply_filters( 'unzip_file_use_ziparchive', true ) ) {
+			return $this->exact_download_failure( $exact, 'archive_zip_extension_unavailable' );
 		}
 		if ( ! $this->live() || ! $this->verify_mutation_lock() ) {
-			return $this->exact_download_failure( $exact, 'binding_fence_lost' );
+			return $this->exact_download_failure( $exact, 'binding_fence_lost', $this->updater_lock->last_failure_reason() );
 		}
 		$refresh_reason = null;
 		$refresh_detail = null;
@@ -1980,7 +2025,7 @@ final class NativePackageUpdater {
 			return $this->exact_download_failure( $exact, 'confirmation_changed' );
 		}
 		if ( ! $this->verify_mutation_lock() || ! $this->live() ) {
-			return $this->exact_download_failure( $exact, 'binding_fence_lost' );
+			return $this->exact_download_failure( $exact, 'binding_fence_lost', $this->updater_lock->last_failure_reason() );
 		}
 		$proof = InstallAttempt::same_stat_identity( $owned['path'], $fresh, $identity, $owned['size'] )
 			? $owned['proof']->archive_proof( $fresh, $owned['sha256'], $owned['size'] )
@@ -2108,6 +2153,9 @@ final class NativePackageUpdater {
 			return $exact->run( $this->installed_identity );
 		} finally {
 			remove_filter( $hook, $overlay, PHP_INT_MAX );
+			if ( $this->attempt->disarm_crash_guard() && function_exists( 'remove_action' ) ) {
+				remove_action( 'shutdown', array( $this, 'recover_aborted_temp_backup' ), 9 );
+			}
 		}
 	}
 
@@ -2152,7 +2200,7 @@ final class NativePackageUpdater {
 			return 'acquisition_failed';
 		}
 		if ( ! $this->attempt->matches_active_descriptor( $token ) || ! $this->verify_mutation_lock() ) {
-			$reason = 'binding_fence_lost';
+			$reason = $this->updater_lock->last_failure_reason() ?? 'binding_fence_lost';
 			return 'binding_fence_lost';
 		}
 		if ( ! $this->live() ) {
@@ -2383,6 +2431,17 @@ final class NativePackageUpdater {
 		}
 		return $this->matches_staged_metadata( $destination, (string) $descriptor->to_array()['version'], true )
 			&& $this->installed_destination_matches( $destination );
+	}
+
+	/** Returns `'target_is_symlink'` or `'target_is_working_copy'` when the target directory cannot be overwritten, or null when safe. */
+	private function target_directory_refusal_reason(): ?string {
+		if ( NativeTargetValidator::is_symlinked_target_directory( $this->installed_directory, $this->target_type, $this->installed_identity ) ) {
+			return 'target_is_symlink';
+		}
+		if ( TargetWorkingCopy::is_working_copy( $this->installed_directory ) ) {
+			return 'target_is_working_copy';
+		}
+		return null;
 	}
 
 	/** @phpstan-impure The filesystem destination may change between observations. */
@@ -2674,6 +2733,9 @@ final class NativePackageUpdater {
 		}
 		$this->diagnostics[]          = $code;
 		$this->status['failure_code'] = 'update_completed' === $code ? null : $code;
+		if ( 'update_completed' === $code ) {
+			$this->last_failure_reason = null;
+		}
 		return $return_value;
 	}
 
@@ -2689,9 +2751,10 @@ final class NativePackageUpdater {
 	): mixed {
 		// confirmation_changed is an exact-install refusal outside FAILURE_CODES; map it to its native diagnostic code.
 		$this->diagnose( 'confirmation_changed' === $code ? 'runtime_package_identity_invalid' : $code, null, $record_attempt );
-		$resolved_reason  = ( null !== $reason && FailureText::identifier( $reason ) === $reason ) ? $reason : $code;
-		$screened_detail  = null !== $detail ? FailureText::strict( $detail, ReleaseRejection::MAX_DETAIL ) : null;
-		$screened_wp_code = null !== $wordpress_code ? RequestProtocolValidator::screen_wordpress_code( $wordpress_code ) : null;
+		$resolved_reason           = ( null !== $reason && FailureText::identifier( $reason ) === $reason ) ? $reason : $code;
+		$this->last_failure_reason = $resolved_reason !== $code ? $resolved_reason : null;
+		$screened_detail           = null !== $detail ? FailureText::strict( $detail, ReleaseRejection::MAX_DETAIL ) : null;
+		$screened_wp_code          = null !== $wordpress_code ? RequestProtocolValidator::screen_wordpress_code( $wordpress_code ) : null;
 		$this->emit_operation_failure( $code, $resolved_reason, $screened_detail, $stage, $fault, $screened_wp_code );
 		$data = array(
 			'reason' => $resolved_reason,
@@ -2717,7 +2780,7 @@ final class NativePackageUpdater {
 		?array $fault = null,
 		?string $wordpress_code = null
 	): void {
-		NativeOfferProjection::record_operation_failure( $this->target_type, $this->installed_identity, $code );
+		NativeOfferProjection::record_operation_failure( $this->target_type, $this->installed_identity, $code, $reason );
 		if ( ! function_exists( 'do_action' ) ) {
 			return;
 		}

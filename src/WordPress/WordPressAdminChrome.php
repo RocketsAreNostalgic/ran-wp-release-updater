@@ -32,7 +32,7 @@ final class WordPressAdminChrome {
 	private bool $registered    = false;
 
 	/**
-	 * @param (\Closure():list<array{target_type:?string,slug:?string,state:string,code:string,installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string}>)|null $target_summaries
+	 * @param (\Closure():list<array{target_type:?string,slug:?string,state:string,code:string,installed_version:?string,offered_version:?string,failure_code:?string,failure_reason?:?string,candidate_validation_code:?string}>)|null $target_summaries
 	 */
 	public function __construct(
 		private RequestBroker $broker,
@@ -121,8 +121,12 @@ final class WordPressAdminChrome {
 			}
 			$failure = $target['failure_code'];
 			if ( null !== $failure ) {
-				$safe_fail = self::safe_code( $failure ) ?? 'update_failed';
-				$issues[]  = $label . ': last update error (' . $safe_fail . ')';
+				$safe_fail   = self::safe_code( $failure ) ?? 'update_failed';
+				$safe_reason = isset( $target['failure_reason'] ) && is_string( $target['failure_reason'] )
+					? self::safe_code( $target['failure_reason'] )
+					: null;
+				$detail      = null !== $safe_reason && $safe_reason !== $safe_fail ? $safe_fail . ': ' . $safe_reason : $safe_fail;
+				$issues[]    = $label . ': last update error (' . $detail . ')';
 				continue;
 			}
 			$validation = $target['candidate_validation_code'];
@@ -366,7 +370,7 @@ final class WordPressAdminChrome {
 	}
 
 	/**
-	 * @return list<array{target_type:?string,slug:?string,state:string,code:string,installed_version:?string,offered_version:?string,failure_code:?string,candidate_validation_code:?string}>
+	 * @return list<array{target_type:?string,slug:?string,state:string,code:string,installed_version:?string,offered_version:?string,failure_code:?string,failure_reason?:?string,candidate_validation_code:?string}>
 	 */
 	private function collect_target_summaries(): array {
 		$summaries = array();

@@ -338,7 +338,8 @@ final class ReleaseDownloadTransport {
 	 *
 	 * WordPress gives the same answer for an unsafe URL and a failed DNS lookup. When the host resolves after a refusal,
 	 * WordPress is asked once more, so a brief DNS failure doesn't stop the release. WordPress always decides.
-	 * Both lookups are IPv4-only, so an IPv6-only host counts as a failed lookup.
+	 * Falls back to DNS A/AAAA records when IPv4-only gethostbyname() does not resolve so IPv6-only hosts are not
+	 * misclassified as dns_failed.
 	 *
 	 * @internal Other copies' `json-manifest.php` also calls this; keep it compatible across `1.x`.
 	 */
@@ -352,7 +353,11 @@ final class ReleaseDownloadTransport {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Callers have already checked the origin, so the host is a plain name.
 		$host = (string) parse_url( $url, PHP_URL_HOST );
 		if ( gethostbyname( $host ) === $host ) {
-			return 'dns_failed';
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Probe DNS A/AAAA records so IPv6-only hosts are not misclassified as dns_failed.
+			$records = function_exists( 'dns_get_record' ) ? @dns_get_record( $host, DNS_A | DNS_AAAA ) : false;
+			if ( ! is_array( $records ) || array() === $records ) {
+				return 'dns_failed';
+			}
 		}
 		return self::wordpress_accepts_url( $url ) ? null : 'redirect_blocked';
 	}

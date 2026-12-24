@@ -14,6 +14,7 @@ final class ArchiveSafety {
 	public const MAX_ENTRIES                         = 10000;
 	public const DEFAULT_MAX_COMPRESSION_RATIO       = 100;
 	public const DEFAULT_COMPRESSION_RATIO_MIN_BYTES = 131072;
+	public const VCS_MARKERS                         = array( '.git', '.svn', '.hg', '.bzr' );
 
 	private const EXPANDED_SIZE_MULTIPLIER = 4;
 	private const ZIP_ENCRYPTION_NONE      = 0; // ZipArchive::EM_NONE, also usable without ext-zip.
@@ -85,6 +86,7 @@ final class ArchiveSafety {
 		'component_too_long',
 		'component_trailing_dot_or_space',
 		'component_reserved_name',
+		'path_root_vcs_marker',
 	);
 
 	/**
@@ -138,14 +140,23 @@ final class ArchiveSafety {
 		if ( '' === $path || str_contains( $path, '//' ) ) {
 			return 'path_empty_component';
 		}
-		foreach ( explode( '/', $path ) as $component ) {
+		$parts = explode( '/', $path );
+		foreach ( $parts as $component ) {
 			$component_failure = self::component_failure( $component );
 			if ( null !== $component_failure ) {
 				return $component_failure;
 			}
 		}
+		if ( self::is_vcs_marker( $parts[0] ) || ( isset( $parts[1] ) && self::is_vcs_marker( $parts[1] ) ) ) {
+			return 'path_root_vcs_marker';
+		}
 
 		return null;
+	}
+
+	/** Report whether a single path segment is a VCS metadata directory or pointer marker (ASCII case-insensitive). */
+	public static function is_vcs_marker( string $component ): bool {
+		return in_array( strtolower( $component ), self::VCS_MARKERS, true );
 	}
 
 	/**
@@ -171,7 +182,7 @@ final class ArchiveSafety {
 		if ( str_ends_with( $component, '.' ) || str_ends_with( $component, ' ' ) ) {
 			return 'component_trailing_dot_or_space';
 		}
-		if ( 0 !== preg_match( '/\\A(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])(?:\\.|\\z)/iu', $component ) ) {
+		if ( 0 !== preg_match( '/\\A(?:con|prn|aux|nul|conin\\$|conout\\$|(?:com|lpt)[0-9\\x{00B2}\\x{00B3}\\x{00B9}\\x{2070}\\x{2074}-\\x{2079}])(?: *\\.|\\z)/iu', $component ) ) {
 			return 'component_reserved_name';
 		}
 

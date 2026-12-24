@@ -81,4 +81,26 @@ final class WordPressHeaders {
 
 		return $headers;
 	}
+
+	/**
+	 * Return the first requested label key that appears more than once in the first MAX_BYTES, or null.
+	 *
+	 * Scans the full 8 KiB header window (aligned with WordPress Core get_file_data()) in the
+	 * caller's $labels key order rather than stopping at the first comment block.
+	 *
+	 * @param string                $contents Source bytes.
+	 * @param array<string, string> $labels   Result keys mapped to their on-disk labels.
+	 * @throws RuntimeException When the header regular expression engine fails.
+	 */
+	public static function first_duplicate( string $contents, array $labels ): ?string {
+		$parsed = self::parse( $contents, $labels );
+		foreach ( $labels as $key => $label ) {
+			unset( $label );
+			if ( 1 < count( $parsed[ $key ] ?? array() ) ) {
+				return $key;
+			}
+		}
+
+		return null;
+	}
 }

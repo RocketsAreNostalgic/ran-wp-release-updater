@@ -119,7 +119,7 @@ For any host, [Integrating the release updater](https://github.com/RocketsAreNos
 - **Custom hosts have transport and sign-in limits.** Your host and download links must use HTTPS on the standard port with a real domain name. The package and each release need IDs that don't change. Download sign-in supports only `Authorization` (`Bearer`, `Basic`, or `token`) and `Private-Token` headers.
 - **GitHub's Source code downloads don't work.** The updater accepts only a ZIP you attached yourself.
 - **FTP and SSH sites get no updates.** The updater stays passive and never asks for credentials.
-- **Git checkouts are never overwritten.** Folders containing `.git`, `.svn`, `.hg`, or `.bzr` are always refused.
+- **Git checkouts and symlinked package folders are never overwritten.** Target folders containing `.git`, `.svn`, `.hg`, or `.bzr` — or package directories that are themselves symlinks — are always refused. Parent folders outside the package directory don't block updates.
 - **ZIPs can be up to 50 MiB (52,428,800 bytes).** Set `maximum_artifact_bytes` if yours is larger.
 - **It can't protect a site from its own code.** Other PHP on the site can still change installed files.
 
@@ -137,7 +137,7 @@ For any host, [Integrating the release updater](https://github.com/RocketsAreNos
 | Install releases with Booster | [RAN Booster](https://github.com/RocketsAreNostalgic/ran-booster) |
 | Ask a question | [Support](https://github.com/RocketsAreNostalgic/.github/blob/main/SUPPORT.md) |
 | Report a bug, suggest a change, or work on the code | [Contributing](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/CONTRIBUTING.md) |
-| Report a security problem | [Security](SECURITY.md), in private |
+| Report a security problem | [Security](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/SECURITY.md), in private |
 
 Licensed under [GPL-2.0-or-later](LICENSE), with no warranty. It's up to you to test each release ZIP before you publish it.
 

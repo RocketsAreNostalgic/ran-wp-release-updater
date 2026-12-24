@@ -16,7 +16,7 @@ final class HttpTransferPolicy {
 	public const MAX_URL_BYTES           = 4096;
 	public const DEFAULT_MAX_RETRY_AFTER = 86400;
 	public const REDIRECT_STATUSES       = array( 301, 302, 303, 307, 308 );
-	public const SENSITIVE_HEADERS       = array( 'authorization', 'private-token', 'job-token', 'deploy-token', 'proxy-authorization', 'cookie' );
+	public const SENSITIVE_HEADERS       = array( 'authorization', 'private-token', 'job-token', 'deploy-token', 'proxy-authorization', 'cookie', 'x-api-key', 'x-auth-token', 'x-gitlab-token' );
 
 	/**
 	 * Normalize an HTTPS origin (`https://host[:port]`, omitting `:443`), or return null.
@@ -74,8 +74,11 @@ final class HttpTransferPolicy {
 	 * Strip credential-bearing headers (case-insensitively), invalid HTTP header names,
 	 * and headers carrying unsafe non-string or control-byte values.
 	 *
+	 * Pass custom or provider-specific credential header names via `$extra_names` whenever
+	 * an endpoint uses headers outside `SENSITIVE_HEADERS`.
+	 *
 	 * @param array<mixed, mixed> $headers     Outbound request headers.
-	 * @param list<string>        $extra_names Additional header names to strip.
+	 * @param list<string>        $extra_names Additional custom credential header names to strip.
 	 * @return array<string, string|list<string>>
 	 */
 	public static function strip_auth_headers( #[\SensitiveParameter] array $headers, array $extra_names = array() ): array {

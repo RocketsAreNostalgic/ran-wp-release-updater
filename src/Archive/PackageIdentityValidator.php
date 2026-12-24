@@ -655,37 +655,31 @@ final class PackageIdentityValidator {
 	}
 
 	/**
-	 * @internal Detect duplicate/ambiguous header declarations in the bounded header scopes.
+	 * @internal Detect duplicate/ambiguous header declarations across the full 8 KiB WordPress header window.
 	 */
 	public static function duplicate_header( string $contents, string $type ): ?string {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
 			return null;
 		}
-		$extracted = self::extract_scoped_headers( $contents, $type );
-		foreach ( $extracted['labels'] as $key => $label ) {
-			unset( $label );
-			if ( 1 < count( $extracted['matches'][ $key ] ?? array() ) ) {
-				return $key;
-			}
-		}
-		return null;
+		return WordPressHeaders::first_duplicate( $contents, self::header_labels( $type ) );
 	}
 
 	/**
 	 * @internal
 	 * @return array{code:string,header?:string,headers?:array<string,string>,present?:array<string,bool>}
-	 * Shared bounded WordPress header projection.
+	 * Shared bounded WordPress header projection aligned with WordPress get_file_data() across the full 8 KiB prefix.
 	 */
 	public static function parse_header( string $contents, string $type ): array {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
 			return array( 'code' => 'installed_header_invalid' );
 		}
-		$scoped      = self::extract_scoped_headers( $contents, $type );
+		$labels      = self::header_labels( $type );
+		$parsed      = WordPressHeaders::parse( $contents, $labels );
 		$raw_headers = array();
 		$present     = array();
-		foreach ( $scoped['labels'] as $key => $label ) {
+		foreach ( $labels as $key => $label ) {
 			unset( $label );
-			$matches = $scoped['matches'][ $key ] ?? array();
+			$matches = $parsed[ $key ] ?? array();
 			$count   = count( $matches );
 			if ( 1 < $count ) {
 				return array(
@@ -708,104 +702,22 @@ final class PackageIdentityValidator {
 		return $validated;
 	}
 
-	/**
-	 * @return array{labels:array<string,string>,matches:array<string,list<string>>}
-	 */
-	private static function extract_scoped_headers( string $contents, string $type ): array {
-		$contents             = str_replace(
-			array( "\r\n", "\r" ),
-			"\n",
-			substr( $contents, 0, self::MAX_HEADER_BYTES )
-		);
-		$name_label           = 'theme' === $type ? 'Theme Name' : 'Plugin Name';
-		$scopes               = self::header_scopes( $contents, $name_label );
-		$primary_labels       = array(
+	/** @return array<string,string> */
+	private static function header_labels( string $type ): array {
+		$labels = array(
 			'Author'      => 'Author',
 			'Description' => 'Description',
-			'Name'        => $name_label,
+			'Name'        => 'theme' === $type ? 'Theme Name' : 'Plugin Name',
 			'PackageURI'  => 'theme' === $type ? 'Theme URI' : 'Plugin URI',
+			'RequiresPHP' => 'Requires PHP',
+			'RequiresWP'  => 'Requires at least',
 			'UpdateURI'   => 'Update URI',
 			'Version'     => 'Version',
 		);
-		$compatibility_labels = array(
-			'RequiresPHP' => 'Requires PHP',
-			'RequiresWP'  => 'Requires at least',
-		);
 		if ( 'theme' === $type ) {
-			$primary_labels['Template'] = 'Template';
+			$labels['Template'] = 'Template';
+			ksort( $labels, SORT_STRING );
 		}
-		$labels = $primary_labels + $compatibility_labels;
-		ksort( $labels, SORT_STRING );
-		$matches = WordPressHeaders::parse( $scopes['primary'], $primary_labels )
-			+ WordPressHeaders::parse( $scopes['compatibility'], $compatibility_labels );
-
-		return array(
-			'labels'  => $labels,
-			'matches' => $matches,
-		);
-	}
-
-	/**
-	 * Isolates the primary header comment block and contiguous header-region comment blocks
-	 * so split compatibility headers are preserved while PHPDoc/CSS comments after code do not collide.
-	 *
-	 * @return array{primary:string,compatibility:string}
-	 */
-	private static function header_scopes( string $contents, string $name_label ): array {
-		$name_pattern = '/^[ \t]*(?:<\?php[ \t]*)?[\/*#@ \t]*' . preg_quote( $name_label, '/' ) . ':/mi';
-		if ( 1 > preg_match_all( '/\/\*.*?\*\//s', $contents, $blocks, PREG_OFFSET_CAPTURE ) ) {
-			return array(
-				'primary'       => $contents,
-				'compatibility' => $contents,
-			);
-		}
-		foreach ( $blocks[0] as $index => $block ) {
-			$text = $block[0];
-			if ( 1 !== preg_match( $name_pattern, $text ) ) {
-				continue;
-			}
-			$has_core_sibling = 1 === preg_match( '/^[ \t]*(?:<\?php[ \t]*)?[\/*#@ \t]*(?:Version|Update URI):/mi', $text );
-			$has_later_block  = isset( $blocks[0][ $index + 1 ] );
-			if ( ! $has_core_sibling && ! $has_later_block ) {
-				return array(
-					'primary'       => $contents,
-					'compatibility' => $contents,
-				);
-			}
-			$region       = array( $text );
-			$cursor_start = $block[1];
-			for ( $prev = $index - 1; $prev >= 0; --$prev ) {
-				$prev_end = $blocks[0][ $prev ][1] + strlen( $blocks[0][ $prev ][0] );
-				$between  = substr( $contents, $prev_end, $cursor_start - $prev_end );
-				if ( ! self::is_header_region_separator( $between ) ) {
-					break;
-				}
-				array_unshift( $region, $blocks[0][ $prev ][0] );
-				$cursor_start = $blocks[0][ $prev ][1];
-			}
-			$cursor_end  = $block[1] + strlen( $text );
-			$block_count = count( $blocks[0] );
-			for ( $next = $index + 1; $next < $block_count; ++$next ) {
-				$next_start = $blocks[0][ $next ][1];
-				$between    = substr( $contents, $cursor_end, $next_start - $cursor_end );
-				if ( ! self::is_header_region_separator( $between ) ) {
-					break;
-				}
-				$region[]   = $blocks[0][ $next ][0];
-				$cursor_end = $next_start + strlen( $blocks[0][ $next ][0] );
-			}
-			return array(
-				'primary'       => $text,
-				'compatibility' => implode( "\n", $region ),
-			);
-		}
-		return array(
-			'primary'       => $contents,
-			'compatibility' => $contents,
-		);
-	}
-
-	private static function is_header_region_separator( string $between ): bool {
-		return 1 === preg_match( '/\A(?:[ \t\r\n]|<\?php\b|\?>|\/\/[^\n]*\n?|#(?!\[)[^\n]*\n?)*\z/', $between );
+		return $labels;
 	}
 }

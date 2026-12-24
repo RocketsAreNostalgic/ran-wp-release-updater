@@ -91,6 +91,65 @@ final class DnsFailureReasonTest extends TestCase {
 		}
 	}
 
+	public function test_ipv6_only_host_falls_back_to_dns_get_record_instead_of_misreporting_dns_failed(): void {
+		$script = sys_get_temp_dir() . '/ran-ipv6-dns-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace RAN\WPReleaseUpdater\V1\Provider {
+	function gethostbyname( string $hostname ): string {
+		return $hostname;
+	}
+	function dns_get_record( string $hostname, int $type = DNS_ANY ): array|false {
+		$GLOBALS['ran_dns_calls'][] = array( $hostname, $type );
+		return $GLOBALS['ran_dns_records'];
+	}
+}
+namespace {
+	require $argv[1] . '/tests/bootstrap.php';
+	function wp_http_validate_url( string $url ): string|false {
+		unset( $url );
+		return false;
+	}
+	$GLOBALS['ran_dns_calls']   = array();
+	$GLOBALS['ran_dns_records'] = array( array( 'host' => 'ipv6-only.invalid', 'type' => 'AAAA', 'ipv6' => '2001:db8::1' ) );
+	$with_aaaa                  = \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::wordpress_url_refusal( 'https://ipv6-only.invalid/release.zip' );
+	$GLOBALS['ran_dns_records'] = array();
+	$without_records            = \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::wordpress_url_refusal( 'https://ipv6-only.invalid/release.zip' );
+	echo json_encode(
+		array(
+			'with_aaaa'       => $with_aaaa,
+			'without_records' => $without_records,
+			'calls'           => $GLOBALS['ran_dns_calls'],
+		),
+		JSON_THROW_ON_ERROR
+	);
+}
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script for IPv6 DNS fallback verification.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated namespaced DNS function seam proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $out, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove isolated DNS fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
+		self::assertSame( 'redirect_blocked', $res['with_aaaa'] );
+		self::assertSame( 'dns_failed', $res['without_records'] );
+		self::assertSame(
+			array(
+				array( 'ipv6-only.invalid', DNS_A | DNS_AAAA ),
+				array( 'ipv6-only.invalid', DNS_A | DNS_AAAA ),
+			),
+			$res['calls']
+		);
+	}
+
 	/** @param list<bool> $answers */
 	private function answer_url_checks( array $answers ): void {
 		require_once dirname( __DIR__ ) . '/Support/wordpress-url-check-stubs.php';

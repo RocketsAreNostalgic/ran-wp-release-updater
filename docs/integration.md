@@ -122,7 +122,7 @@ Update URI: https://github.com/acme/example-plugin
 
 ### Folder names and archive layout
 
-Your plugin or theme folder name, archive root folder, and theme `Template` name must be 1–191 ASCII bytes, starting with a letter or digit followed by letters, digits, `.`, `_`, or `-`. Names are case-sensitive, can't end in `.`, and can't be Windows device names (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, with or without an extension). For plugins, `folder/main-file.php` must fit within 255 bytes and the main `.php` filename within 104 bytes.
+Your plugin or theme folder name, archive root folder, and theme `Template` name must be 1–191 ASCII bytes, starting with a letter or digit followed by letters, digits, `.`, `_`, or `-`. Names are case-sensitive, can't end in `.`, and can't be Windows device names (`con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`, `conin$`, `conout$`, with or without an extension). For plugins, `folder/main-file.php` must fit within 255 bytes and the main `.php` filename within 104 bytes.
 
 A release ZIP must contain one top-level folder matching the installed folder, the matching main file or `style.css`, and the bundled library under `vendor/rocketsarenostalgic/wp-release-updater/`:
 
@@ -306,7 +306,7 @@ $release_updater->refresh();
 ### Common blockers
 
 - **Direct filesystem required:** Only WordPress's `direct` filesystem method is supported. Sites using FTP or SSH stay passive without prompting for credentials.
-- **Version-control working copies:** Any target folder containing `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, or symlink) is always refused (`target_is_working_copy`). Parent folders and Composer metadata don't trigger this.
+- **Version-control working copies and symlinked package folders:** Any target folder containing `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, or symlink), or any package directory that is itself a symlink, is always refused (`target_is_working_copy`). Parent folders and Composer metadata don't trigger this.
 - **Multisite:** Multisite isn't supported at this time. The updater doesn't turn itself off there, and nothing ties your token to one site of the network, so don't call `register()` when `is_multisite()` is `true`.
 - **Security boundary:** The updater verifies packages before and after WordPress installs them, but can't isolate other PHP running as the same system user. See [Security when plugins share a copy](architecture.md#security-when-plugins-share-a-copy), [Security boundary and non-goals](architecture.md#security-boundary-and-non-goals), and [Security](../SECURITY.md).
 
