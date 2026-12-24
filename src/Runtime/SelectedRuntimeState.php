@@ -9,11 +9,6 @@ use RAN\WPReleaseUpdater\V1\Dependency\WordPressDirectFilesystem;
 /** Request-local ownership of the selected protocol-16 broker. */
 final class SelectedRuntimeState {
 
-	private const MAX_VERSION_BYTES = 100;
-	private const VERSION_CORE      = '((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:\.((?:0|[1-9][0-9]*)))?';
-	private const VERSION_SERIAL    = '(?:\.?((?:0|[1-9][0-9]*)))?';
-	private const PHP_BUILD         = '(?!-(?:dev|alpha|beta|rc)(?=[0-9.+_~-]|\z))[-+][A-Za-z0-9]+(?:[.+_~-][A-Za-z0-9]+)*';
-
 	private ?self $parent            = null;
 	private ?string $target_key      = null;
 	private ?string $runtime_version = null;
@@ -191,32 +186,31 @@ final class SelectedRuntimeState {
 			|| ( ! defined( 'FS_METHOD' ) && WordPressDirectFilesystem::is_direct_instance( $GLOBALS['wp_filesystem'] ?? null ) );
 	}
 
-	private static function load_filesystem_probe(): void {
-		if ( ! class_exists( WordPressDirectFilesystem::class, false ) ) {
-			require_once dirname( __DIR__ ) . '/Dependency/WordPressDirectFilesystem.php';
-		}
-	}
-
 	/** @internal */
 	public static function normalize_php_version( mixed $value ): ?string {
-		return is_string( $value ) && strlen( $value ) <= self::MAX_VERSION_BYTES && 1 === preg_match( '/\A' . self::VERSION_CORE . '(?:[-~]?(dev|alpha|beta|rc)' . self::VERSION_SERIAL . ')?(?:' . self::PHP_BUILD . ')?\z/i', $value, $m, PREG_UNMATCHED_AS_NULL )
-			? self::format_runtime_version( $m[1], $m[2], $m[3], $m[4] )
-			: null;
+		return self::normalize_runtime_version( $value, true );
 	}
 
 	/** @internal */
 	public static function normalize_word_press_version( mixed $value ): ?string {
-		return is_string( $value ) && strlen( $value ) <= self::MAX_VERSION_BYTES && 1 === preg_match( '/\A' . self::VERSION_CORE . '(?:-(?:(alpha|beta|rc)' . self::VERSION_SERIAL . '(?:-[1-9][0-9]*)?(?:-src)?|(src)))?\z/i', $value, $m, PREG_UNMATCHED_AS_NULL )
-			? self::format_runtime_version( $m[1], $m[2], $m[3] ?? $m[5], $m[4] )
-			: null;
+		return self::normalize_runtime_version( $value, false );
 	}
 
-	private static function format_runtime_version( string $major_minor, ?string $patch, ?string $stage, ?string $serial ): ?string {
-		$core = $major_minor . '.' . ( $patch ?? '0' );
-		if ( null !== $stage ) {
-			$stage = strtolower( $stage );
-			$core .= '-' . $stage . ( 'src' === $stage ? '' : '.' . ( $serial ?? '0' ) );
+	private static function normalize_runtime_version( mixed $value, bool $is_php ): ?string {
+		$pattern = $is_php
+			? '/\A((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:\.((?:0|[1-9][0-9]*)))?(?:[-~]?(dev|alpha|beta|rc)(?:\.?((?:0|[1-9][0-9]*)))?)?(?:(?!-(?:dev|alpha|beta|rc)(?=[0-9.+_~-]|\z))[-+][A-Za-z0-9]+(?:[.+_~-][A-Za-z0-9]+)*)?\z/i'
+			: '/\A((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:\.((?:0|[1-9][0-9]*)))?(?:-(?:(alpha|beta|rc)(?:\.?((?:0|[1-9][0-9]*)))?(?:-[1-9][0-9]*)?(?:-src)?|(src)))?\z/i';
+		if ( ! is_string( $value ) || 100 < strlen( $value ) || 1 !== preg_match( $pattern, $value, $m, PREG_UNMATCHED_AS_NULL ) ) {
+			return null;
 		}
-		return strlen( $core ) <= self::MAX_VERSION_BYTES ? $core : null;
+		$stage = $is_php ? $m[3] : ( $m[3] ?? $m[5] ?? null );
+		$core  = $m[1] . '.' . ( $m[2] ?? '0' ) . ( null !== $stage ? '-' . strtolower( $stage ) . ( 'src' === strtolower( $stage ) ? '' : '.' . ( $m[4] ?? '0' ) ) : '' );
+		return 100 >= strlen( $core ) ? $core : null;
+	}
+
+	private static function load_filesystem_probe(): void {
+		if ( ! class_exists( WordPressDirectFilesystem::class, false ) ) {
+			require_once dirname( __DIR__ ) . '/Dependency/WordPressDirectFilesystem.php';
+		}
 	}
 }

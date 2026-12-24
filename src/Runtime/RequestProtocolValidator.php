@@ -269,7 +269,7 @@ final class RequestProtocolValidator {
 		$ok   = is_array( $s ) && match ( $mode ) {
 			'closures' => self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false ) && is_callable( $s['list_releases'] ?? null ) && is_callable( $s['resolve_release'] ?? null ),
 			'object'   => is_object( $s['object'] ?? null ) && self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false ),
-			'manifest' => is_string( $s['manifest_url'] ?? null ) && is_array( $s['allowed_download_origins'] ?? null ) && array_is_list( $s['allowed_download_origins'] ) && self::valid_uri( $s['web_origin'] ?? null, false ) && ( null === ( $s['credentials'] ?? null ) || is_callable( $s['credentials'] ) ) && ( ! array_key_exists( 'package_root', $s ) || is_string( $s['package_root'] ) ),
+			'manifest' => self::valid_manifest_spec( $s ) && ( ! array_key_exists( 'package_root', $s ) || is_string( $s['package_root'] ) ),
 			default    => false,
 		};
 		if ( ! $ok ) {
@@ -321,6 +321,28 @@ final class RequestProtocolValidator {
 		return ( $has_custom && null !== $value['credential_resolver'] ) || ( null !== $value['credential_resolver'] && ! is_callable( $value['credential_resolver'] ) )
 			? 'credential_resolver'
 			: null;
+	}
+
+	/** @param array<array-key,mixed> $spec */
+	private static function valid_manifest_spec( array $spec ): bool {
+		$url     = $spec['manifest_url'] ?? null;
+		$origins = $spec['allowed_download_origins'] ?? null;
+		if ( ! is_string( $url ) || '' === $url || 2048 < strlen( $url ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $url ) || str_contains( $url, '\\' ) || ! is_array( $origins ) || ! array_is_list( $origins ) || ! self::valid_uri( $spec['web_origin'] ?? null, false ) || ( null !== ( $spec['credentials'] ?? null ) && ! is_callable( $spec['credentials'] ) ) ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Verify manifest URL origin and path structure post-election.
+		$parts = parse_url( $url );
+		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || ! is_string( $parts['host'] ?? null ) || ! is_string( $parts['path'] ?? null ) || '' === $parts['path'] || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) || isset( $parts['fragment'] ) || strtolower( $parts['host'] ) !== substr( strtolower( (string) $spec['web_origin'] ), 8 ) ) {
+			return false;
+		}
+		$seen = array( strtolower( (string) $spec['web_origin'] ) => true );
+		foreach ( $origins as $origin ) {
+			if ( ! self::valid_uri( $origin, false ) ) {
+				return false;
+			}
+			$seen[ strtolower( (string) $origin ) ] = true;
+		}
+		return 8 >= count( $seen );
 	}
 
 	private static function valid_asset_map( mixed $value ): bool {

@@ -370,17 +370,13 @@ final class RequestBroker {
 				SelectedRuntimeState::class     => 'src/Runtime/SelectedRuntimeState.php',
 			) as $runtime_class => $relative
 		) {
-			$file     = $selected['source_root'] . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
-			$resolved = realpath( $file );
-			if ( is_link( $file ) || ( is_string( $resolved ) && ! hash_equals( $file, $resolved ) ) ) {
-				return $this->disable( 'runtime_load_failed', 'runtime_load', 'symlink_in_runtime' );
-			}
-			if ( ! is_file( $file ) || ! is_string( $resolved ) ) {
+			$file = $selected['source_root'] . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
+			if ( ! is_file( $file ) ) {
 				return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
 			}
 			if ( ! class_exists( $runtime_class, false ) ) {
 				try {
-					require_once $resolved;
+					require_once $file;
 				} catch ( Throwable $error ) {
 					$reason = $error instanceof \ParseError ? 'runtime_parse_error' : ( $error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' );
 					return $this->disable( 'runtime_load_failed', 'runtime_load', $reason );
@@ -402,19 +398,18 @@ final class RequestBroker {
 			$this->selected_runtime_state->set_runtime_version( $this->selected_copy_ver );
 		}
 		$entrypoint = $selected['runtime_file'];
-		if ( is_link( $entrypoint ) || ! is_file( $entrypoint ) ) {
-			return $this->disable( 'runtime_load_failed', 'runtime_load', is_link( $entrypoint ) ? 'symlink_in_runtime' : 'candidate_unreadable' );
+		if ( ! is_file( $entrypoint ) ) {
+			return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
 		}
 		try {
 			$ran_wp_release_updater_selected_state = $this->selected_runtime_state;
+			$ran_wp_release_updater_selected_root  = $this->selected_root;
 			$ran_wp_release_updater_emit_failure   = null === $this->failure_observer
 				? null
 				: fn ( string $s, string $c, string $r, ?string $d = null, ?string $t = null, ?int $i = null, ?string $sl = null, ?string $v = null ): null => $this->emit_failure( $s, $c, $r, $d, $t, $i, $sl ?? RequestProtocolValidator::copy_slug_from_path( $this->selected_root ), $v ?? $this->selected_copy_ver );
 			$handoff = require $entrypoint;
 		} catch ( Throwable $error ) {
-			if ( $error instanceof \RuntimeException && 101 === $error->getCode() ) {
-				$reason = 'symlink_in_runtime';
-			} elseif ( $error instanceof \RuntimeException && 102 === $error->getCode() ) {
+			if ( $error instanceof \RuntimeException && 102 === $error->getCode() ) {
 				$reason = 'candidate_unreadable';
 			} else {
 				$reason = $error instanceof \ParseError ? 'runtime_parse_error' : ( $error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' );
@@ -502,9 +497,6 @@ final class RequestBroker {
 		if ( 'runtime-copy.json' !== basename( $copy_file ) ) {
 			return $fail( 'candidate_filename_invalid' );
 		}
-		if ( is_link( $copy_file ) ) {
-			return $fail( 'symlink_in_runtime' );
-		}
 		$file = is_file( $copy_file ) ? realpath( $copy_file ) : false;
 		$root = false === $file ? false : realpath( dirname( $file ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read trusted local runtime-copy.json metadata before WordPress bootstrap.
@@ -531,18 +523,6 @@ final class RequestBroker {
 				return $fail( 'manifest_version_invalid', $field );
 			}
 		}
-		foreach ( array( 'src', 'src' . DIRECTORY_SEPARATOR . 'Runtime' ) as $rel_dir ) {
-			$dir = $root . DIRECTORY_SEPARATOR . $rel_dir;
-			if ( is_link( $dir ) ) {
-				return $fail( 'symlink_in_runtime' );
-			}
-			if ( ! is_dir( $dir ) ) {
-				return $fail( 'candidate_files_missing' );
-			}
-			if ( realpath( $dir ) !== $dir ) {
-				return $fail( 'symlink_in_runtime' );
-			}
-		}
 		$required_files = array(
 			'bootstrap.php',
 			'runtime.php',
@@ -550,28 +530,15 @@ final class RequestBroker {
 			'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'RequestProtocolValidator.php',
 			'src' . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'SelectedRuntimeState.php',
 		);
-		$manifest_path  = $root . DIRECTORY_SEPARATOR . 'json-manifest.php';
-		if ( file_exists( $manifest_path ) || is_link( $manifest_path ) ) {
-			$required_files[] = 'json-manifest.php';
-		}
-		$real_runtime = null;
 		foreach ( $required_files as $rel_file ) {
-			$candidate_file = $root . DIRECTORY_SEPARATOR . $rel_file;
-			$resolved_file  = realpath( $candidate_file );
-			if ( is_link( $candidate_file ) || ( false !== $resolved_file && $resolved_file !== $candidate_file ) ) {
-				return $fail( 'symlink_in_runtime' );
-			}
-			if ( ! is_file( $candidate_file ) || false === $resolved_file ) {
+			if ( ! is_file( $root . DIRECTORY_SEPARATOR . $rel_file ) ) {
 				return $fail( 'candidate_files_missing' );
-			}
-			if ( 'runtime.php' === $rel_file ) {
-				$real_runtime = $resolved_file;
 			}
 		}
 		return array(
 			'package_version' => $facts['package_version'],
 			'php_floor'       => $facts['php_floor'],
-			'runtime_file'    => $real_runtime,
+			'runtime_file'    => $root . DIRECTORY_SEPARATOR . 'runtime.php',
 			'source_root'     => $root,
 			'wordpress_floor' => $facts['wordpress_floor'],
 		);
@@ -893,9 +860,6 @@ final class RequestBroker {
 	}
 
 	private static function normalize_runtime_version( mixed $value, bool $is_php ): ?string {
-		if ( class_exists( SelectedRuntimeState::class, false ) ) {
-			return $is_php ? SelectedRuntimeState::normalize_php_version( $value ) : SelectedRuntimeState::normalize_word_press_version( $value );
-		}
 		$pattern = $is_php
 			? '/\A((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:\.((?:0|[1-9][0-9]*)))?(?:[-~]?(dev|alpha|beta|rc)(?:\.?((?:0|[1-9][0-9]*)))?)?(?:(?!-(?:dev|alpha|beta|rc)(?=[0-9.+_~-]|\z))[-+][A-Za-z0-9]+(?:[.+_~-][A-Za-z0-9]+)*)?\z/i'
 			: '/\A((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:\.((?:0|[1-9][0-9]*)))?(?:-(?:(alpha|beta|rc)(?:\.?((?:0|[1-9][0-9]*)))?(?:-[1-9][0-9]*)?(?:-src)?|(src)))?\z/i';

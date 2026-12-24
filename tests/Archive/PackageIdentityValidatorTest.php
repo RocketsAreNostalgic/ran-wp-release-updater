@@ -1983,6 +1983,139 @@ PHP;
 		self::assertSame( 'archive_metadata_identity_mismatch', $theme_result->code() );
 	}
 
+	public function test_digest_verified_skips_duplicate_sha256_pass_while_enforcing_stat_identity_and_fallback_hashing(): void {
+		$archive    = $this->archive( array( 'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ) ) );
+		$descriptor = $this->descriptor( $archive, 'plugin', 'example-plugin/example-plugin.php' );
+		$policy     = $this->policy( 'plugin', 'example-plugin', 'example-plugin.php', 'Example Plugin' );
+		$prosp      = $this->prospective_policy( $archive, 'plugin' );
+		$script     = tempnam( sys_get_temp_dir(), 'ran-digest-verified-probe-' );
+		self::assertIsString( $script );
+		$this->archives[] = $script;
+		$facts_file       = $script . '.json';
+		$this->archives[] = $facts_file;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Encode exact fixture facts for an isolated process.
+		$encoded = json_encode(
+			array(
+				'archive'     => $archive,
+				'descriptor'  => $descriptor->to_array(),
+				'policy'      => $policy,
+				'prospective' => $prosp,
+				'bootstrap'   => dirname( __DIR__ ) . '/bootstrap.php',
+			),
+			JSON_THROW_ON_ERROR
+		);
+		$fixture = <<<'PHP'
+<?php
+namespace RAN\WPReleaseUpdater\V1\Archive {
+    function hash_file(string $algorithm, string $filename, bool $binary = false): string|false {
+        ++$GLOBALS['ran_hash_file_calls'];
+        return \hash_file($algorithm, $filename, $binary);
+    }
+}
+namespace RAN\WPReleaseUpdater\V1\Dependency {
+    function lstat(string $filename): array|false {
+        $stat = \lstat($filename);
+        if (is_array($stat) && ! empty($GLOBALS['ran_force_zero_inode'])) {
+            $stat['ino'] = 0;
+            $stat[1]     = 0;
+        }
+        return $stat;
+    }
+}
+namespace {
+    $facts = json_decode(file_get_contents($argv[1]), true, 64, JSON_THROW_ON_ERROR);
+    require $facts['bootstrap'];
+    $descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::rehydrate($facts['descriptor']);
+    $wrong_raw  = $facts['descriptor'];
+    unset($wrong_raw['fingerprint']);
+    $wrong_raw['artifact_sha256'] = str_repeat('0', 64);
+    $wrong_desc = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create($wrong_raw);
+    $validator  = new \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator();
+
+    $GLOBALS['ran_force_zero_inode'] = false;
+    $GLOBALS['ran_hash_file_calls'] = 0;
+    $verified = $validator->validate($descriptor, $facts['policy'], $facts['archive'], null, null, true);
+    $calls_verified = $GLOBALS['ran_hash_file_calls'];
+
+    $GLOBALS['ran_hash_file_calls'] = 0;
+    $unverified = $validator->validate($descriptor, $facts['policy'], $facts['archive'], null, null, false);
+    $calls_unverified = $GLOBALS['ran_hash_file_calls'];
+
+    $GLOBALS['ran_hash_file_calls'] = 0;
+    $prosp_verified = $validator->inspect_prospective($facts['prospective'], $facts['archive'], true);
+    $calls_prosp_verified = $GLOBALS['ran_hash_file_calls'];
+
+    // Zero-inode hosts must fall back to hashing even when digest_verified is true.
+    $GLOBALS['ran_force_zero_inode'] = true;
+    $GLOBALS['ran_hash_file_calls'] = 0;
+    $zero_verified = $validator->validate($descriptor, $facts['policy'], $facts['archive'], null, null, true);
+    $calls_zero_verified = $GLOBALS['ran_hash_file_calls'];
+
+    $GLOBALS['ran_hash_file_calls'] = 0;
+    $zero_wrong = $validator->validate($wrong_desc, $facts['policy'], $facts['archive'], null, null, true);
+    $calls_zero_wrong = $GLOBALS['ran_hash_file_calls'];
+
+    $GLOBALS['ran_hash_file_calls'] = 0;
+    $prosp_zero = $validator->inspect_prospective($facts['prospective'], $facts['archive'], true);
+    $calls_prosp_zero = $GLOBALS['ran_hash_file_calls'];
+    $GLOBALS['ran_force_zero_inode'] = false;
+
+    // Stat mutation after open is still rejected when digest_verified is true.
+    $mutated_validator = new \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator(
+        static function (string $path): void {
+            chmod($path, 0644);
+        }
+    );
+    $GLOBALS['ran_hash_file_calls'] = 0;
+    $mutated = $mutated_validator->validate($descriptor, $facts['policy'], $facts['archive'], null, null, true);
+    $calls_mutated = $GLOBALS['ran_hash_file_calls'];
+
+    echo json_encode([
+        'verified_ok'          => $verified->is_valid(),
+        'calls_verified'       => $calls_verified,
+        'unverified_ok'        => $unverified->is_valid(),
+        'calls_unverified'     => $calls_unverified,
+        'prosp_verified_ok'    => is_array($prosp_verified) && isset($prosp_verified['main_file']),
+        'calls_prosp_verified' => $calls_prosp_verified,
+        'zero_verified_ok'     => $zero_verified->is_valid(),
+        'calls_zero_verified'  => $calls_zero_verified,
+        'zero_wrong_code'      => $zero_wrong->code(),
+        'calls_zero_wrong'     => $calls_zero_wrong,
+        'prosp_zero_ok'        => is_array($prosp_zero) && isset($prosp_zero['main_file']),
+        'calls_prosp_zero'     => $calls_prosp_zero,
+        'mutated_code'         => $mutated->code(),
+        'calls_mutated'        => $calls_mutated,
+    ], JSON_THROW_ON_ERROR);
+}
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess probe script.
+		file_put_contents( $script, $fixture );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write fixture JSON for isolated probe.
+		file_put_contents( $facts_file, $encoded );
+		$output = array();
+		$status = 0;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated probe verifying zero redundant hash_file() calls.
+		exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( $facts_file ), $output, $status );
+		self::assertSame( 0, $status, implode( "\n", $output ) );
+		$result = json_decode( implode( "\n", $output ), true, 64, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $result );
+		$expected_verified_calls = 0 === ( \RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat::read( $archive )['ino'] ?? 0 ) ? 1 : 0;
+		self::assertTrue( $result['verified_ok'] );
+		self::assertSame( $expected_verified_calls, $result['calls_verified'] );
+		self::assertTrue( $result['unverified_ok'] );
+		self::assertSame( 1, $result['calls_unverified'] );
+		self::assertTrue( $result['prosp_verified_ok'] );
+		self::assertSame( $expected_verified_calls, $result['calls_prosp_verified'] );
+		self::assertTrue( $result['zero_verified_ok'] );
+		self::assertSame( 1, $result['calls_zero_verified'] );
+		self::assertSame( 'archive_file_identity_mismatch', $result['zero_wrong_code'] );
+		self::assertSame( 1, $result['calls_zero_wrong'] );
+		self::assertTrue( $result['prosp_zero_ok'] );
+		self::assertSame( 1, $result['calls_prosp_zero'] );
+		self::assertSame( 'archive_file_identity_mismatch', $result['mutated_code'] );
+		self::assertSame( $expected_verified_calls, $result['calls_mutated'] );
+	}
+
 	/** @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null */
 	private function prospective_plugin( string $archive ): ?array {
 		return ( new PackageIdentityValidator() )->inspect_prospective(

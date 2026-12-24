@@ -92,7 +92,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	};
 	$read_copy_ver   = static function () use ( $safe_version ): ?string {
 		$path = __DIR__ . '/runtime-copy.json';
-		if ( is_link( $path ) || ! is_file( $path ) ) {
+		if ( ! is_file( $path ) ) {
 			return null;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local runtime-copy.json version on bootstrap conflict diagnostics only.
@@ -169,10 +169,6 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	if ( ! $validator_bad && ! $broker_bad && ! $foreign_legacy && null === $existing ) {
 		foreach ( array( 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php', 'src/Runtime/RequestBroker.php' ) as $rel_check ) {
 			$check_path = __DIR__ . '/' . $rel_check;
-			if ( is_link( $check_path ) ) {
-				$load_fail = 'symlink_in_runtime';
-				break;
-			}
 			if ( ! is_file( $check_path ) ) {
 				$load_fail = 'candidate_files_missing';
 				break;
@@ -385,59 +381,19 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			#[SensitiveParameter] ?callable $credentials = null,
 			?string $canonical_update_uri = null
 		): object {
-			if ( '' === $manifest_url || 2048 < strlen( $manifest_url ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $manifest_url ) || str_contains( $manifest_url, '\\' ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Derive manifest origin for pre-election source_spec; full host/origin validation runs post-election.
+			$parts = '' !== $manifest_url && 2048 >= strlen( $manifest_url ) && ! str_contains( $manifest_url, '\\' ) ? parse_url( $manifest_url ) : false;
+			if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || ! is_string( $parts['host'] ?? null ) || '' === $parts['host'] ) {
 				return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
 			}
-			$valid_host = static function ( string $raw ): ?string {
-				$host = strtolower( $raw );
-				if ( strlen( $host ) > 253 || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' )
-					|| 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host ) ) {
-					return null;
-				}
-				foreach ( explode( '.', $host ) as $label ) {
-					if ( str_starts_with( $label, 'xn--' ) || 1 !== preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label ) ) {
-						return null;
-					}
-				}
-				return $host;
-			};
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Derive manifest origin for pre-election URI validation.
-			$parts = parse_url( $manifest_url );
-			if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
-				|| ! is_string( $parts['host'] ?? null ) || ! is_string( $parts['path'] ?? null ) || '' === $parts['path']
-				|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) || isset( $parts['fragment'] ) ) {
-				return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
-			}
-			$manifest_host = $valid_host( $parts['host'] );
-			if ( null === $manifest_host || ! array_is_list( $allowed_download_origins ) ) {
-				return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
-			}
-			$origins = array( 'https://' . $manifest_host => true );
-			foreach ( $allowed_download_origins as $raw_origin ) {
-				if ( ! is_string( $raw_origin ) || '' === $raw_origin || 261 < strlen( $raw_origin )
-					|| 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $raw_origin ) || str_contains( $raw_origin, '\\' )
-					|| 1 !== preg_match( '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di', $raw_origin, $match ) ) {
-					return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
-				}
-				$host = $valid_host( $match['host'] );
-				if ( null === $host ) {
-					return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
-				}
-				$origins[ 'https://' . $host ] = true;
-			}
-			if ( 8 < count( $origins ) ) {
-				return $this->set_source( array( 'mode' => 'invalid' ), $canonical_update_uri );
-			}
-			$canonical_origins = array_keys( $origins );
-			sort( $canonical_origins, SORT_STRING );
 			return $this->set_source(
 				array(
 					'mode'                     => 'manifest',
 					'identity'                 => 'json_manifest',
-					'web_origin'               => 'https://' . $manifest_host,
+					'web_origin'               => 'https://' . strtolower( $parts['host'] ),
 					'package_root'             => $this->package_root,
 					'manifest_url'             => $manifest_url,
-					'allowed_download_origins' => $canonical_origins,
+					'allowed_download_origins' => $allowed_download_origins,
 					'credentials'              => $credentials,
 				),
 				$canonical_update_uri
