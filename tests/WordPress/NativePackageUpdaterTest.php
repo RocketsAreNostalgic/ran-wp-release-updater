@@ -6006,7 +6006,15 @@ PHP;
 				}
 			};
 
-			// 1. Storing a transient containing an uncloneable offer omits it from metadata cache without throwing.
+			// 1. Storing a transient containing an uncloneable or throwing-__clone offer omits it from metadata cache without throwing.
+			$throwing_offer = new class( (string) $offer['package'] ) {
+				public function __construct( public string $package ) {
+				}
+				public function __clone() {
+					throw new \RuntimeException( 'clone failed' );
+				}
+			};
+			self::assertNull( \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::try_clone( $throwing_offer ) );
 			$to_store = (object) array(
 				'checked'  => array( 'package/package.php' => '1.0.0' ),
 				'response' => array( 'package/package.php' => $uncloneable_offer ),

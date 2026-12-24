@@ -2099,12 +2099,13 @@ PHP;
 		self::assertSame( 0, $status, implode( "\n", $output ) );
 		$result = json_decode( implode( "\n", $output ), true, 64, JSON_THROW_ON_ERROR );
 		self::assertIsArray( $result );
+		$expected_verified_calls = 0 === ( \RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat::read( $archive )['ino'] ?? 0 ) ? 1 : 0;
 		self::assertTrue( $result['verified_ok'] );
-		self::assertSame( 0, $result['calls_verified'] );
+		self::assertSame( $expected_verified_calls, $result['calls_verified'] );
 		self::assertTrue( $result['unverified_ok'] );
 		self::assertSame( 1, $result['calls_unverified'] );
 		self::assertTrue( $result['prosp_verified_ok'] );
-		self::assertSame( 0, $result['calls_prosp_verified'] );
+		self::assertSame( $expected_verified_calls, $result['calls_prosp_verified'] );
 		self::assertTrue( $result['zero_verified_ok'] );
 		self::assertSame( 1, $result['calls_zero_verified'] );
 		self::assertSame( 'archive_file_identity_mismatch', $result['zero_wrong_code'] );
@@ -2112,7 +2113,7 @@ PHP;
 		self::assertTrue( $result['prosp_zero_ok'] );
 		self::assertSame( 1, $result['calls_prosp_zero'] );
 		self::assertSame( 'archive_file_identity_mismatch', $result['mutated_code'] );
-		self::assertSame( 0, $result['calls_mutated'] );
+		self::assertSame( $expected_verified_calls, $result['calls_mutated'] );
 	}
 
 	/** @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null */

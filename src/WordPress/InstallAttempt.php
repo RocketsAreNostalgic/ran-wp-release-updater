@@ -342,6 +342,9 @@ final class InstallAttempt {
 			'native_outcome'     => $this->native_outcome,
 		);
 	}
+	public function set_backup_upgrader( ?\WP_Upgrader $upgrader ): void {
+		$this->backup_upgrader = $upgrader;
+	}
 	/** @param array<string,mixed>|null $temp_backup */
 	public function set_backup_context( ?\WP_Upgrader $upgrader, ?array $temp_backup = null ): void {
 		$this->backup_upgrader     = $upgrader;

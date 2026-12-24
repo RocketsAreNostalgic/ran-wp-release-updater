@@ -418,6 +418,10 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		( new \ReflectionProperty( $attempt1, 'active' ) )->setValue( $attempt1, true );
 		( new \ReflectionProperty( $attempt1, 'staging_verified' ) )->setValue( $attempt1, true );
 
+		// A rejected nested pre-download for this target must preserve pending_temp_backup for crash-guard recovery.
+		$nested_error = $updater_beta1->filter_pre_download( false, \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::EXACT_TOKEN_PREFIX . 'nested', $upgrader1, array( 'plugin' => 'beta-plugin/beta-plugin.php' ) );
+		self::assertInstanceOf( \WP_Error::class, $nested_error );
+
 		$updater_beta1->recover_aborted_temp_backup();
 		self::assertSame( array( $backup_beta ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
 		self::assertSame( array(), $this->read_temp_restores( $upgrader1 ) );

@@ -525,9 +525,10 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			$origins    = '' !== $web_origin ? array( $web_origin => true ) : array();
 			if ( is_array( $spec['allowed_download_origins'] ?? null ) ) {
 				foreach ( $spec['allowed_download_origins'] as $origin ) {
-					if ( is_string( $origin ) && '' !== $origin ) {
-						$origins[ strtolower( $origin ) ] = true;
+					if ( ! is_string( $origin ) || '' === $origin ) {
+						return $spec;
 					}
+					$origins[ strtolower( $origin ) ] = true;
 				}
 			}
 			$list = array_keys( $origins );

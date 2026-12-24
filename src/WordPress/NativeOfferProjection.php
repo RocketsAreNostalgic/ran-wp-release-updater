@@ -117,8 +117,8 @@ final class NativeOfferProjection {
 	public static function try_clone( object $value ): ?object {
 		try {
 			return clone $value;
-			// @phpstan-ignore catch.neverThrown (Cloning an object with a non-public __clone() throws Error at runtime.)
-		} catch ( \Error ) {
+			// @phpstan-ignore catch.neverThrown (Cloning an object with a non-public or throwing __clone() fails at runtime.)
+		} catch ( \Throwable ) {
 			return null;
 		}
 	}

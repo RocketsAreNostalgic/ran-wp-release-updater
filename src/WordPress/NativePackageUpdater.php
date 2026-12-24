@@ -592,7 +592,7 @@ final class NativePackageUpdater {
 		if ( null !== $exact ) {
 			return $this->exact_pre_download( $exact, $reply, $package, $upgrader, $hook_extra );
 		}
-		$this->attempt->set_backup_context( $upgrader instanceof \WP_Upgrader ? $upgrader : null );
+		$this->attempt->set_backup_upgrader( $upgrader instanceof \WP_Upgrader ? $upgrader : null );
 		if ( str_starts_with( $package, self::EXACT_TOKEN_PREFIX ) ) {
 			return $this->failure( 'unverified_pre_download', false, 'exact_token_unexpected' );
 		}
