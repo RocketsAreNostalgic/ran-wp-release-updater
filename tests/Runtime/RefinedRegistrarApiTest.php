@@ -777,6 +777,70 @@ PHP
 		self::assertSame( 'target_declaration_conflict', $conflict['h2'] );
 	}
 
+	public function test_symlinked_runtime_entrypoint_loads_lifecycle_and_manifest_from_elected_root(): void {
+		$this->write_plugin( 'example-plugin', 'https://releases.example.com/acme/package' );
+
+		// 1. Symlinked runtime.php pointing into a directory without src/ must still load lifecycle & manifest files from the elected root.
+		$bare_elected = $this->copy_runtime_tree( 'elected-symlink-bare', '1.2.0' );
+		$bare_target  = $this->root . '/bare-entrypoint-dir';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated symlink target directory without src/.
+		mkdir( $bare_target, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Move runtime.php outside the elected root to test symlinked entrypoint resolution.
+		rename( $bare_elected . '/runtime.php', $bare_target . '/runtime.php' );
+		self::assertTrue( symlink( $bare_target . '/runtime.php', $bare_elected . '/runtime.php' ) );
+
+		$bare = $this->run_probe(
+			<<<'PHP'
+$r = require $data['copy'] . '/bootstrap.php';
+$h = $r->json_manifest( 'https://releases.example.com/releases.json' )->plugin( $data['plugin'], repository: 'acme/package' );
+$h->register();
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+echo json_encode( array(
+	'loaded'       => $act['loaded'],
+	'code'         => $act['code'],
+	'target'       => $h->status()['code'],
+	'updater_file' => ( new ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class ) )->getFileName(),
+) );
+PHP
+			,
+			array( 'copy' => $bare_elected )
+		);
+		self::assertTrue( $bare['loaded'] );
+		self::assertSame( 'runtime_active', $bare['code'] );
+		self::assertSame( 'target_active', $bare['target'] );
+		self::assertSame( realpath( $bare_elected ) . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'WordPress' . DIRECTORY_SEPARATOR . 'NativePackageUpdater.php', $bare['updater_file'] );
+
+		// 2. Symlinked runtime.php pointing at another full runtime copy must still load src/ and json-manifest.php from the elected root, never the target dir.
+		$full_elected = $this->copy_runtime_tree( 'elected-symlink-full', '1.2.0' );
+		$decoy        = $this->copy_runtime_tree( 'decoy-runtime-target', '1.0.0' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Plant a throwing decoy manifest in the symlink target directory.
+		file_put_contents( $decoy . '/json-manifest.php', "<?php throw new \\RuntimeException( 'decoy manifest loaded' );\n" );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Replace elected runtime.php with a symlink to the decoy runtime.php.
+		unlink( $full_elected . '/runtime.php' );
+		self::assertTrue( symlink( $decoy . '/runtime.php', $full_elected . '/runtime.php' ) );
+
+		$full = $this->run_probe(
+			<<<'PHP'
+$r = require $data['copy'] . '/bootstrap.php';
+$h = $r->json_manifest( 'https://releases.example.com/releases.json' )->plugin( $data['plugin'], repository: 'acme/package' );
+$h->register();
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+echo json_encode( array(
+	'loaded'       => $act['loaded'],
+	'code'         => $act['code'],
+	'target'       => $h->status()['code'],
+	'updater_file' => ( new ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class ) )->getFileName(),
+) );
+PHP
+			,
+			array( 'copy' => $full_elected )
+		);
+		self::assertTrue( $full['loaded'] );
+		self::assertSame( 'runtime_active', $full['code'] );
+		self::assertSame( 'target_active', $full['target'] );
+		self::assertSame( realpath( $full_elected ) . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'WordPress' . DIRECTORY_SEPARATOR . 'NativePackageUpdater.php', $full['updater_file'] );
+	}
+
 	private function copy_runtime_tree( string $name, string $version ): string {
 		$dest = $this->root . '/' . $name;
 		$repo = dirname( __DIR__, 2 );

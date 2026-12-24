@@ -10,7 +10,7 @@
 
 declare(strict_types=1);
 
-return ( static function ( mixed $selected_state, mixed $failure_observer ): object {
+return ( static function ( mixed $selected_state, mixed $failure_observer, mixed $selected_root = null ): object {
 	$runtime_files = array(
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\ArchiveSafety' => 'src/Dependency/ArchiveSafety.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\FailureText' => 'src/Dependency/FailureText.php',
@@ -62,8 +62,8 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 		'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource' => 'src/Provider/GitHub/GitHubReleaseSource.php',
 	);
 
-	$runtime_root = realpath( __DIR__ );
-	if ( ! is_string( $runtime_root ) ) {
+	$runtime_root = is_string( $selected_root ) && '' !== $selected_root ? realpath( $selected_root ) : realpath( __DIR__ );
+	if ( ! is_string( $runtime_root ) || ! is_dir( $runtime_root ) ) {
 		throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
 	}
 	$canonical_ns = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1' ) ) . '\\';
@@ -793,4 +793,4 @@ return ( static function ( mixed $selected_state, mixed $failure_observer ): obj
 			);
 		}
 	};
-} )( $ran_wp_release_updater_selected_state ?? null, $ran_wp_release_updater_emit_failure ?? null );
+} )( $ran_wp_release_updater_selected_state ?? null, $ran_wp_release_updater_emit_failure ?? null, $ran_wp_release_updater_selected_root ?? null );

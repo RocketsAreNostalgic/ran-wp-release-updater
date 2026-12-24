@@ -403,6 +403,7 @@ final class RequestBroker {
 		}
 		try {
 			$ran_wp_release_updater_selected_state = $this->selected_runtime_state;
+			$ran_wp_release_updater_selected_root  = $this->selected_root;
 			$ran_wp_release_updater_emit_failure   = null === $this->failure_observer
 				? null
 				: fn ( string $s, string $c, string $r, ?string $d = null, ?string $t = null, ?int $i = null, ?string $sl = null, ?string $v = null ): null => $this->emit_failure( $s, $c, $r, $d, $t, $i, $sl ?? RequestProtocolValidator::copy_slug_from_path( $this->selected_root ), $v ?? $this->selected_copy_ver );
