@@ -363,6 +363,7 @@ final class RequestBroker {
 			return $this->disable( 'runtime_selection_inactive', 'runtime_selection', $sel_error['reason'] ?? 'runtime_selection_inactive', $sel_error['detail'] ?? null );
 		}
 		$this->selected_root = $selected['source_root'];
+		$norm_selected_root  = rtrim( str_replace( '\\', '/', $selected['source_root'] ), '/' );
 		// Load RequestProtocolValidator and SelectedRuntimeState exclusively from the elected winning copy.
 		foreach (
 			array(
@@ -370,19 +371,29 @@ final class RequestBroker {
 				SelectedRuntimeState::class     => 'src/Runtime/SelectedRuntimeState.php',
 			) as $runtime_class => $relative
 		) {
-			$file = $selected['source_root'] . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
-			if ( ! is_file( $file ) ) {
+			$file      = $selected['source_root'] . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
+			$real_file = is_file( $file ) ? realpath( $file ) : false;
+			if ( ! is_string( $real_file ) || ! str_starts_with( str_replace( '\\', '/', $real_file ), $norm_selected_root . '/' ) ) {
 				return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
 			}
 			if ( ! class_exists( $runtime_class, false ) ) {
 				try {
-					require_once $file;
+					require_once $real_file;
 				} catch ( Throwable $error ) {
 					$reason = $error instanceof \ParseError ? 'runtime_parse_error' : ( $error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' );
 					return $this->disable( 'runtime_load_failed', 'runtime_load', $reason );
 				}
 			}
 			if ( ! class_exists( $runtime_class, false ) ) {
+				return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
+			}
+			$loaded_origin = ( new \ReflectionClass( $runtime_class ) )->getFileName();
+			$real_origin   = is_string( $loaded_origin ) ? realpath( $loaded_origin ) : false;
+			if (
+				! is_string( $real_origin )
+				|| $real_origin !== $real_file
+				|| ! str_starts_with( str_replace( '\\', '/', $real_origin ), $norm_selected_root . '/' )
+			) {
 				return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
 			}
 		}

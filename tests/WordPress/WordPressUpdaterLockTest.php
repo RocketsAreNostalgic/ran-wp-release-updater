@@ -503,5 +503,218 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertTrue( $lock->release( $token ) );
 			self::assertNull( $lock->last_failure_reason() );
 		}
+
+		public function test_shared_multi_run_lock_coordinates_across_prefixed_and_unprefixed_copies(): void {
+			$script = tempnam( sys_get_temp_dir(), 'ran-prefixed-lock-' );
+			self::assertIsString( $script );
+			$code = <<<'PHP'
+<?php
+declare(strict_types=1);
+$root = $argv[1];
+require $root . '/tests/bootstrap.php';
+require $root . '/tests/Support/FakeOptionDatabase.php';
+
+// Load a real Strauss/PHP-Scoper-style prefixed copy of WordPressUpdaterLock into the same PHP process.
+foreach (
+	array(
+		'/src/Dependency/WordPressUpdaterLockException.php',
+		'/src/Dependency/WordPressUpdaterLock.php',
+		'/src/WordPress/WordPressUpdaterLock.php',
+	) as $rel
+) {
+	$src = (string) file_get_contents( $root . $rel );
+	$src = preg_replace( '/\A<\?php\s*/', '', $src );
+	$src = str_replace( 'declare(strict_types=1);', '', (string) $src );
+	$src = str_replace(
+		array( 'namespace RAN\\WPReleaseUpdater\\V1\\', 'use RAN\\WPReleaseUpdater\\V1\\' ),
+		array( 'namespace AcmePrefixed\\RAN\\WPReleaseUpdater\\V1\\', 'use AcmePrefixed\\RAN\\WPReleaseUpdater\\V1\\' ),
+		$src
+	);
+	eval( $src );
+}
+
+$GLOBALS['ran_cache_clears'] = 0;
+$GLOBALS['ran_cache_throw']  = false;
+$now      = 1_700_000_000;
+$clock    = static fn (): int => $now;
+$db       = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase();
+$unprefix = new \RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock( $db, $clock );
+$prefixed = new \AcmePrefixed\RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock( $db, $clock );
+
+// 1. Unprefixed acquires; prefixed is blocked while unsettled, then reuses once settled, refcounts cleanly.
+$t1              = $unprefix->acquire_multi_run();
+$blocked_mid     = $prefixed->acquire_multi_run();
+$blocked_reason  = $prefixed->last_failure_reason();
+$unprefix->mark_multi_run_settled( (string) $t1 );
+$t2              = $prefixed->acquire_multi_run();
+$rel_prefixed    = $prefixed->release_multi_run( (string) $t2 );
+$row_after_first = array_key_exists( 'auto_updater.lock', $db->rows() );
+$rel_unprefix    = $unprefix->release_multi_run( (string) $t1 );
+$row_after_last  = array_key_exists( 'auto_updater.lock', $db->rows() );
+
+// 2. Reverse direction: prefixed acquires, unprefixed reuses, prefixed releases first, unprefixed releases last with DB fault -> cross-namespace exception caught cleanly.
+$p1 = $prefixed->acquire_multi_run();
+$prefixed->mark_multi_run_settled( (string) $p1 );
+$p2 = $unprefix->acquire_multi_run();
+$prefixed->release_multi_run( (string) $p1 );
+$db->fail_next_with_error( 'Cross-prefix storage fault.' );
+$fault_release = $unprefix->release_multi_run( (string) $p2 );
+$fault_reason  = $unprefix->last_failure_reason();
+$cleanup_ok    = $unprefix->release( (string) $p2 );
+
+// 3. Stale DB deletion before reuse fails closed and evicts the WeakMap entry.
+$s1 = $unprefix->acquire_multi_run();
+$unprefix->mark_multi_run_settled( (string) $s1 );
+$db->delete_option( 'auto_updater.lock' );
+$stale_reuse = $prefixed->acquire_multi_run();
+
+// 4. Cross-prefix failed final release after SQL delete (cache invalidation throws) keeps original cleanup owner reachable on retry through the other copy while refusing reuse.
+$GLOBALS['ran_wp_release_updater_multi_run_locks_v1'] = new \WeakMap();
+function wp_cache_delete( string $key, string $group = '' ): bool {
+	unset( $key, $group );
+	if ( $GLOBALS['ran_cache_throw'] ?? false ) {
+		throw new \RuntimeException( 'Simulated object cache fault.' );
+	}
+	++$GLOBALS['ran_cache_clears'];
+	return true;
+}
+$c1 = $unprefix->acquire_multi_run();
+$unprefix->mark_multi_run_settled( (string) $c1 );
+$c2 = $prefixed->acquire_multi_run();
+$unprefix->release_multi_run( (string) $c1 );
+$GLOBALS['ran_cache_throw'] = true;
+$cache_fail_release         = $prefixed->release_multi_run( (string) $c2 );
+$GLOBALS['ran_cache_throw'] = false;
+$row_deleted_on_fail        = ! array_key_exists( 'auto_updater.lock', $db->rows() );
+$clears_before_retry        = $GLOBALS['ran_cache_clears'];
+$prefixed->release_multi_run( (string) $c2 );
+$retry_clears_owner         = $GLOBALS['ran_cache_clears'] > $clears_before_retry && null === $prefixed->last_failure_reason();
+$entry_cleared_after_retry  = ! isset( $GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] );
+
+// 4b. After a failed final release leaves an owners => 0 entry, acquire_multi_run() must NOT treat it as lock_held or reuse it; it acquires a fresh token cleanly.
+$d1 = $unprefix->acquire_multi_run();
+$unprefix->mark_multi_run_settled( (string) $d1 );
+$d2 = $prefixed->acquire_multi_run();
+$unprefix->release_multi_run( (string) $d1 );
+$GLOBALS['ran_cache_throw'] = true;
+$prefixed->release_multi_run( (string) $d2 );
+$GLOBALS['ran_cache_throw'] = false;
+$fresh_after_failed_rel     = $unprefix->acquire_multi_run();
+$owners_zero_fresh_ok       = is_string( $fresh_after_failed_rel ) && $fresh_after_failed_rel !== $d1 && $unprefix->release_multi_run( $fresh_after_failed_rel );
+
+// 5. Each individual field check in valid_multi_run_entry() rejects single-field malformed entries cleanly, and a spoofed owner passing verify() still fails caller's own $this->verify().
+$spoof_owner = new class() {
+	public function verify( string $token ): bool { unset( $token ); return true; }
+	public function release( string $token ): bool { unset( $token ); return true; }
+};
+$no_verify_owner = new class() {
+	public function release( string $token ): bool { unset( $token ); return true; }
+};
+$no_release_owner = new class() {
+	public function verify( string $token ): bool { unset( $token ); return true; }
+};
+$valid_tok = $now . '.000000000000000000000000001';
+$malformed_cases = array(
+	'not_array'          => 'not-an-array',
+	'non_string_token'   => array( 'token' => 123, 'owners' => 1, 'settled' => true, 'owner' => $spoof_owner ),
+	'empty_token'        => array( 'token' => '', 'owners' => 1, 'settled' => true, 'owner' => $spoof_owner ),
+	'non_int_owners'     => array( 'token' => $valid_tok, 'owners' => '1', 'settled' => true, 'owner' => $spoof_owner ),
+	'negative_owners'    => array( 'token' => $valid_tok, 'owners' => -1, 'settled' => true, 'owner' => $spoof_owner ),
+	'non_bool_settled'   => array( 'token' => $valid_tok, 'owners' => 1, 'settled' => 1, 'owner' => $spoof_owner ),
+	'non_object_owner'   => array( 'token' => $valid_tok, 'owners' => 1, 'settled' => true, 'owner' => 'not-obj' ),
+	'missing_verify'     => array( 'token' => $valid_tok, 'owners' => 1, 'settled' => true, 'owner' => $no_verify_owner ),
+	'missing_release'    => array( 'token' => $valid_tok, 'owners' => 1, 'settled' => true, 'owner' => $no_release_owner ),
+);
+$malformed_all_ok = true;
+foreach ( $malformed_cases as $label => $bad_entry ) {
+	// Seed a real DB row matching $valid_tok so a mutant dropping a field check would reuse $valid_tok instead of discarding the malformed entry.
+	$db->seed_option( 'auto_updater.lock', $valid_tok, 'off' );
+	$GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] = $bad_entry;
+	$res_acq = $unprefix->acquire_multi_run();
+	// Because the DB row is held and the malformed WeakMap entry was discarded, acquire_multi_run() must fail closed (null, never reusing $valid_tok) and clear the malformed entry.
+	if ( null !== $res_acq || isset( $GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] ) ) {
+		$malformed_all_ok = false;
+	}
+	$db->delete_option( 'auto_updater.lock' );
+}
+$malformed_acq = $unprefix->acquire_multi_run();
+$GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] = array( 'token' => $valid_tok, 'owners' => 1, 'settled' => 'nope', 'owner' => $spoof_owner );
+$malformed_rel = is_string( $malformed_acq ) ? $unprefix->release_multi_run( $malformed_acq ) : false;
+
+$GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] = array(
+	'token'   => $valid_tok,
+	'owners'  => 1,
+	'settled' => true,
+	'owner'   => $spoof_owner,
+);
+$spoof_rejected = null === $unprefix->acquire_multi_run() && ! isset( $GLOBALS['ran_wp_release_updater_multi_run_locks_v1'][ $db ] );
+
+// 6. Tampered global entry (non-WeakMap) degrades safely without TypeError.
+$GLOBALS['ran_wp_release_updater_multi_run_locks_v1'] = 'tampered';
+$degraded = $unprefix->acquire_multi_run();
+$degraded_rel = is_string( $degraded ) ? $unprefix->release_multi_run( $degraded ) : false;
+
+echo json_encode(
+	array(
+		'same_token'                => is_string( $t1 ) && $t1 === $t2,
+		'blocked_mid'               => $blocked_mid,
+		'blocked_reason'            => $blocked_reason,
+		'rel_prefixed'              => $rel_prefixed,
+		'row_after_first'           => $row_after_first,
+		'rel_unprefix'              => $rel_unprefix,
+		'row_after_last'            => $row_after_last,
+		'reverse_same'              => is_string( $p1 ) && $p1 === $p2,
+		'fault_release'             => $fault_release,
+		'fault_reason'              => $fault_reason,
+		'cleanup_ok'                => $cleanup_ok,
+		'stale_reuse'               => $stale_reuse,
+		'cache_fail_release'        => $cache_fail_release,
+		'row_deleted_on_fail'       => $row_deleted_on_fail,
+		'retry_clears_owner'        => $retry_clears_owner,
+		'entry_cleared_after_retry' => $entry_cleared_after_retry,
+		'owners_zero_fresh_ok'      => $owners_zero_fresh_ok,
+		'malformed_ok'              => $malformed_all_ok && is_string( $malformed_acq ) && $malformed_rel,
+		'spoof_rejected'            => $spoof_rejected,
+		'degraded_ok'               => is_string( $degraded ) && $degraded_rel,
+		'rows_empty_final'          => array() === $db->rows(),
+	),
+	JSON_THROW_ON_ERROR
+);
+PHP;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated cross-prefix multi-run lock proof script.
+			file_put_contents( $script, $code );
+			$output = array();
+			$status = 0;
+			try {
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated cross-prefix multi-run lock proof.
+				exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $output, $status );
+			} finally {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture script.
+				unlink( $script );
+			}
+			self::assertSame( 0, $status, implode( "\n", $output ) );
+			$res = json_decode( implode( "\n", $output ), true, 32, JSON_THROW_ON_ERROR );
+			self::assertTrue( $res['same_token'] );
+			self::assertNull( $res['blocked_mid'] );
+			self::assertSame( 'lock_held', $res['blocked_reason'] );
+			self::assertTrue( $res['rel_prefixed'] );
+			self::assertTrue( $res['row_after_first'] );
+			self::assertTrue( $res['rel_unprefix'] );
+			self::assertFalse( $res['row_after_last'] );
+			self::assertTrue( $res['reverse_same'] );
+			self::assertFalse( $res['fault_release'] );
+			self::assertSame( 'lock_storage', $res['fault_reason'] );
+			self::assertTrue( $res['cleanup_ok'] );
+			self::assertNull( $res['stale_reuse'] );
+			self::assertFalse( $res['cache_fail_release'] );
+			self::assertTrue( $res['row_deleted_on_fail'] );
+			self::assertTrue( $res['retry_clears_owner'] );
+			self::assertTrue( $res['entry_cleared_after_retry'] );
+			self::assertTrue( $res['owners_zero_fresh_ok'] );
+			self::assertTrue( $res['malformed_ok'] );
+			self::assertTrue( $res['spoof_rejected'] );
+			self::assertTrue( $res['degraded_ok'] );
+			self::assertTrue( $res['rows_empty_final'] );
+		}
 	}
 }

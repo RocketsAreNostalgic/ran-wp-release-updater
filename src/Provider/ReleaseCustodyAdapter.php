@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Provider;
 
+use Closure;
 use InvalidArgumentException;
-use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
+use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
+use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
+use RAN\WPReleaseUpdater\V1\WordPress\NativeTargetValidator;
 
 /**
  * Selected-runtime installed-package ReleaseAdapter backed by ReleaseCustodyService.
@@ -20,15 +23,23 @@ use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
  */
 final class ReleaseCustodyAdapter implements ReleaseAdapter {
 
-	private ReleaseCustodyService $service;
+	private ?ReleaseCustodyService $service = null;
 	/** @var array{allow_mutable_automatic_updates?:bool,canonical_repository_locator:string,canonical_update_uri:string,installed_package_identity:string,maximum_artifact_bytes:int,network_id:int,php_runtime_version:string,provider_code:string,release_channel:string,source_identity?:string,stable_repository_identity:string,target_type:string,theme_template:string,update_policy:string,wordpress_runtime_version:string} */
 	private array $target_binding;
+	private string $web_origin;
+	private Closure $list_releases_callback;
+	private Closure $resolve_release_callback;
+	/** @var null|Closure():?string */
+	private ?Closure $liveness_guard;
+	/** @var null|Closure():bool */
+	private ?Closure $operation_guard;
 
 	/**
 	 * @internal Selected-runtime custom-source target composition.
-	 * @param array<string,mixed> $declaration
-	 * @param array<string,mixed> $resolved
+	 * @param array<string,mixed>                                                                $declaration
+	 * @param array<string,mixed>                                                                $resolved
 	 * @param \Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
+	 * @param array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null       $preloaded_headers
 	 * @return array{native:?NativePackageUpdater,code:string}
 	 */
 	public static function compose_from_declaration(
@@ -37,7 +48,8 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 		\Closure $header_loader,
 		string $identity,
 		int $network_id,
-		mixed $selected_runtime_state
+		mixed $selected_runtime_state,
+		?array $preloaded_headers = null
 	): array {
 		$source = $declaration['source'] ?? null;
 		if ( ! is_array( $source ) || null !== ( $declaration['credential_resolver'] ?? null ) ) {
@@ -68,15 +80,17 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			'custom:' . $source['identity'],
 			$source['list_releases'],
 			$source['resolve_release'],
-			false
+			false,
+			$preloaded_headers
 		);
 	}
 
 	/**
 	 * @internal Shared installed-target composition for built-in and custom ReleaseCustodyAdapter sources.
-	 * @param array<string,mixed>                                                            $declaration
-	 * @param array<string,mixed>                                                            $resolved
+	 * @param array<string,mixed>                                                                $declaration
+	 * @param array<string,mixed>                                                                $resolved
 	 * @param \Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
+	 * @param array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null       $preloaded_headers
 	 * @return array{native:?NativePackageUpdater,code:string}
 	 */
 	public static function compose_target(
@@ -92,7 +106,8 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 		string $source_identity,
 		callable $list_releases,
 		callable $resolve_release,
-		bool $native_discovery_reuse
+		bool $native_discovery_reuse,
+		?array $preloaded_headers = null
 	): array {
 		$locator       = $declaration['repository_locator'];
 		$repository_id = $declaration['repository_identity'];
@@ -128,9 +143,26 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			'update_policy'                   => $declaration['update_policy'],
 			'wordpress_runtime_version'       => $wordpress_version,
 		);
+		$headers        = null;
+		$metadata_name  = '';
+		$theme_template = '';
+		if ( null !== $preloaded_headers ) {
+			$loaded = NativeTargetValidator::load_headers(
+				static fn (): array => $preloaded_headers,
+				$declaration['target_type'],
+				$uri,
+				$target_binding
+			);
+			if ( $loaded['ok'] ) {
+				$headers        = $loaded['headers'];
+				$target_binding = $loaded['target_binding'];
+				$metadata_name  = $loaded['headers']['Name'];
+				$theme_template = $loaded['template'];
+			}
+		}
 		$configuration  = array(
 			'installed_directory'        => dirname( $declaration['installed_file'] ),
-			'headers'                    => null,
+			'headers'                    => $headers,
 			'installed_package_identity' => $identity,
 			'policy'                     => $declaration['update_policy'],
 			'target_type'                => $declaration['target_type'],
@@ -142,7 +174,7 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			'header_file'                => $resolved['header_file'],
 			'installed_package_identity' => $identity,
 			'maximum_artifact_bytes'     => $declaration['maximum_artifact_bytes'],
-			'metadata_name'              => '',
+			'metadata_name'              => $metadata_name,
 			'offer_update_uri'           => $uri,
 			'php_runtime_version'        => $php_version,
 			'provider_code'              => $provider_code,
@@ -150,7 +182,7 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			'repository_locator'         => $locator,
 			'staged_package_update_uri'  => $uri,
 			'target_type'                => $declaration['target_type'],
-			'theme_template'             => '',
+			'theme_template'             => $theme_template,
 			'wordpress_runtime_version'  => $wordpress_version,
 		);
 		$state          = $selected_runtime_state instanceof SelectedRuntimeState ? $selected_runtime_state : null;
@@ -182,7 +214,7 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			$adapter,
 			$GLOBALS['wpdb'],
 			archive_policy: $archive_policy,
-			validator: new PackageIdentityValidator(),
+			validator: null,
 			selected_runtime_state: $state,
 			native_discovery_reuse: $native_discovery_reuse,
 			operation_guard: $declaration['operation_guard'],
@@ -210,39 +242,33 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 		?callable $operation_guard = null,
 		?callable $liveness_guard = null
 	) {
-		$facts = NativePackageUpdater::normalize_target_binding( $target_binding );
-		if ( null === $facts ) {
+		$facts            = NativePackageUpdater::normalize_target_binding( $target_binding );
+		$canonical_origin = CanonicalUpdateUri::canonicalize_origin( $web_origin );
+		if (
+			null === $facts
+			|| null === $canonical_origin
+			|| ! str_starts_with( $facts['canonical_update_uri'], $canonical_origin . '/' )
+			|| strlen( $facts['canonical_update_uri'] ) <= strlen( $canonical_origin ) + 1
+			|| null === ReleaseVersion::normalize_php_version( $facts['php_runtime_version'] )
+			|| null === ReleaseVersion::normalize_header( $facts['wordpress_runtime_version'] )
+		) {
 			throw new InvalidArgumentException( 'The target binding is invalid.' );
 		}
-		$this->target_binding = $facts;
-		$this->service        = new ReleaseCustodyService(
-			array(
-				'canonical_repository_locator' => $facts['canonical_repository_locator'],
-				'canonical_update_uri'         => $facts['canonical_update_uri'],
-				'maximum_artifact_bytes'       => $facts['maximum_artifact_bytes'],
-				'php_runtime_version'          => $facts['php_runtime_version'],
-				'provider_code'                => $facts['provider_code'],
-				'release_channel'              => $facts['release_channel'],
-				'source_identity'              => $facts['source_identity'] ?? 'builtin:' . $facts['provider_code'],
-				'stable_repository_identity'   => $facts['stable_repository_identity'],
-				'target_type'                  => $facts['target_type'],
-				'web_origin'                   => $web_origin,
-				'wordpress_runtime_version'    => $facts['wordpress_runtime_version'],
-			),
-			$list_releases,
-			$resolve_release,
-			liveness_guard: $liveness_guard,
-			operation_guard: $operation_guard
-		);
+		$this->target_binding           = $facts;
+		$this->web_origin               = $canonical_origin;
+		$this->list_releases_callback   = Closure::fromCallable( $list_releases );
+		$this->resolve_release_callback = Closure::fromCallable( $resolve_release );
+		$this->liveness_guard           = null === $liveness_guard ? null : Closure::fromCallable( $liveness_guard );
+		$this->operation_guard          = null === $operation_guard ? null : Closure::fromCallable( $operation_guard );
 	}
 
 	/** @return array<string, mixed> */
 	public function list_releases( array $conditional = array() ): array {
-		return $this->service->list_releases( $conditional );
+		return $this->service()->list_releases( $conditional );
 	}
 
 	public function inspect( string $release_identity, ?string $expected_tag = null, bool $allow_listed_cache = false ): IdentityDescriptor {
-		return $this->service->inspect_installed(
+		return $this->service()->inspect_installed(
 			$this->target_binding['installed_package_identity'],
 			$release_identity,
 			$expected_tag,
@@ -252,7 +278,7 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 
 	public function acquire( IdentityDescriptor $descriptor ): TemporaryArtifact {
 		NativePackageUpdater::assert_descriptor_binding( $descriptor, $this->target_binding );
-		return $this->service->acquire_installed( $descriptor );
+		return $this->service()->acquire_installed( $descriptor );
 	}
 
 	/**
@@ -260,6 +286,28 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 	 * @return array{notes:?string,changelog_html:?string,published_at:?string,release_url:?string}
 	 */
 	public function release_display_metadata( string $release_identity ): array {
-		return $this->service->release_display_metadata( $release_identity );
+		return $this->service()->release_display_metadata( $release_identity );
+	}
+
+	private function service(): ReleaseCustodyService {
+		return $this->service ??= new ReleaseCustodyService(
+			array(
+				'canonical_repository_locator' => $this->target_binding['canonical_repository_locator'],
+				'canonical_update_uri'         => $this->target_binding['canonical_update_uri'],
+				'maximum_artifact_bytes'       => $this->target_binding['maximum_artifact_bytes'],
+				'php_runtime_version'          => $this->target_binding['php_runtime_version'],
+				'provider_code'                => $this->target_binding['provider_code'],
+				'release_channel'              => $this->target_binding['release_channel'],
+				'source_identity'              => $this->target_binding['source_identity'] ?? 'builtin:' . $this->target_binding['provider_code'],
+				'stable_repository_identity'   => $this->target_binding['stable_repository_identity'],
+				'target_type'                  => $this->target_binding['target_type'],
+				'web_origin'                   => $this->web_origin,
+				'wordpress_runtime_version'    => $this->target_binding['wordpress_runtime_version'],
+			),
+			$this->list_releases_callback,
+			$this->resolve_release_callback,
+			liveness_guard: $this->liveness_guard,
+			operation_guard: $this->operation_guard
+		);
 	}
 }

@@ -68,8 +68,21 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 	if ( ! is_string( $runtime_root ) || ! is_dir( $runtime_root ) ) {
 		throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
 	}
-	$canonical_ns = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1' ) ) . '\\';
-	$ns_prefix    = substr( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, 0, -strlen( 'Runtime\\RequestBroker' ) );
+	$norm_runtime_root = rtrim( str_replace( '\\', '/', $runtime_root ), '/' );
+	$canonical_ns      = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1' ) ) . '\\';
+	$ns_prefix         = substr( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, 0, -strlen( 'Runtime\\RequestBroker' ) );
+	$is_frontend       = function_exists( 'is_admin' )
+		&& ! is_admin()
+		&& ! ( defined( 'DOING_CRON' ) && true === constant( 'DOING_CRON' ) )
+		&& ! ( defined( 'WP_CLI' ) && true === constant( 'WP_CLI' ) );
+	$classmap          = array();
+
+	$emit_runtime_failure = $failure_observer instanceof Closure
+		? static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $failure_observer ): void {
+			$screened = null !== $detail ? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 ) : null;
+			$failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
+		}
+		: null;
 
 	foreach ( $runtime_files as $runtime_class => $relative ) {
 		$symbol = str_starts_with( $runtime_class, $ns_prefix )
@@ -79,8 +92,102 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		if ( ! is_file( $file ) ) {
 			throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
 		}
-		if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
-			require_once $file;
+		$real_target = realpath( $file );
+		if (
+			! is_string( $real_target )
+			|| ! is_file( $real_target )
+			|| ! str_starts_with( str_replace( '\\', '/', $real_target ), $norm_runtime_root . '/' )
+		) {
+			throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
+		}
+		if ( class_exists( $symbol, false ) || interface_exists( $symbol, false ) ) {
+			$loaded_file = ( new ReflectionClass( $symbol ) )->getFileName();
+			$real_loaded = is_string( $loaded_file ) ? realpath( $loaded_file ) : false;
+			if (
+				! is_string( $real_loaded )
+				|| $real_loaded !== $real_target
+				|| ! str_starts_with( str_replace( '\\', '/', $real_loaded ), $norm_runtime_root . '/' )
+			) {
+				throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
+			}
+			continue;
+		}
+		if ( ! $is_frontend ) {
+			require_once $real_target;
+			if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
+				throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
+			}
+			continue;
+		}
+		$classmap[ $symbol ] = $file;
+	}
+
+	if ( array() !== $classmap ) {
+		$load_symbol = static function ( string $symbol ) use ( $classmap, $norm_runtime_root ): void {
+			$file = $classmap[ $symbol ] ?? null;
+			if ( null === $file || class_exists( $symbol, false ) || interface_exists( $symbol, false ) ) {
+				return;
+			}
+			if ( ! is_file( $file ) ) {
+				throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
+			}
+			$real = realpath( $file );
+			if (
+				! is_string( $real )
+				|| ! is_file( $real )
+				|| ! str_starts_with( str_replace( '\\', '/', $real ), $norm_runtime_root . '/' )
+			) {
+				throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
+			}
+			require_once $real;
+			if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
+				throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
+			}
+		};
+		spl_autoload_register( $load_symbol, true, true );
+		$preload_all = static function () use ( $classmap, $load_symbol, $emit_runtime_failure ): void {
+			static $preloaded = false;
+			if ( $preloaded ) {
+				return;
+			}
+			$preloaded   = true;
+			$first_error = null;
+			foreach ( array_keys( $classmap ) as $symbol ) {
+				try {
+					$load_symbol( $symbol );
+				} catch ( Throwable $error ) {
+					$first_error ??= $error;
+				}
+			}
+			if ( null !== $first_error && null !== $emit_runtime_failure ) {
+				$reason = $first_error instanceof \RuntimeException && 102 === $first_error->getCode()
+					? 'candidate_unreadable'
+					: ( $first_error instanceof \ParseError ? 'runtime_parse_error' : ( $first_error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' ) );
+				$detail = null;
+				try {
+					if (
+						class_exists( \RAN\WPReleaseUpdater\V1\Dependency\FailureText::class, false )
+						&& class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false )
+					) {
+						$detail = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $first_error );
+					}
+					$emit_runtime_failure( 'runtime_load', 'runtime_load_failed', $reason, $detail );
+				} catch ( Throwable ) {
+					unset( $detail );
+				}
+			}
+		};
+		if ( function_exists( 'add_filter' ) ) {
+			$preload_filter = static function ( mixed $value ) use ( $preload_all ): mixed {
+				$preload_all();
+				return $value;
+			};
+			add_filter( 'upgrader_package_options', $preload_filter, -1000 );
+			add_filter( 'upgrader_pre_install', $preload_filter, -1000 );
+		}
+		if ( function_exists( 'add_action' ) ) {
+			add_action( 'delete_plugin', $preload_all, -1000 );
+			add_action( 'delete_theme', $preload_all, -1000 );
 		}
 	}
 
@@ -88,18 +195,20 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		? 'ran_wp_release_updater_v1_broker_p16'
 		: 'ran_wp_release_updater_v1_broker_p16_' . hash( 'sha256', \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class );
 
-	$emit_runtime_failure = $failure_observer instanceof Closure
-		? static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $failure_observer ): void {
-			$screened = null !== $detail ? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 ) : null;
-			$failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
-		}
-		: null;
-
 	/* The sealed catalog is deliberately local to this selected runtime. */
 	$provider_catalog = array(
 		'github' => array(
-			'native'                => static function ( array $d, array $resolved, Closure $header_loader, string $identity, int $network_id, mixed $selected_runtime_state ): array {
-				return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::compose_from_declaration( $d, $resolved, $header_loader, $identity, network_id: $network_id, selected_runtime_state: $selected_runtime_state );
+			'native'                => static function (
+				array $d,
+				array $resolved,
+				Closure $header_loader,
+				string $identity,
+				int $network_id,
+				mixed $selected_runtime_state,
+				?array $preloaded_headers = null
+			): array {
+				/** @var array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null $preloaded_headers */
+				return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::compose_from_declaration( $d, $resolved, $header_loader, $identity, network_id: $network_id, selected_runtime_state: $selected_runtime_state, preloaded_headers: $preloaded_headers );
 			},
 			'release'               => static function ( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): object {
 				$service = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::from_release_declaration( $d, $state );
@@ -111,7 +220,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			'effective_uri'         => static function ( array $d ): ?string {
 				return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::effective_declaration_uri( $d );
 			},
-			'web_origin'            => \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::WEB_ORIGIN,
+			'web_origin'            => static fn (): string => \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::WEB_ORIGIN,
 			'valid_locator'         => static function ( string $locator ): bool {
 				return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::valid_locator( $locator );
 			},
@@ -133,17 +242,27 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		private ?int $network_id;
 		private ?\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome $admin_chrome = null;
 
-		/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure,effective_uri?:Closure,web_origin?:string,valid_locator?:Closure}> $provider_catalog */
+		/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure,effective_uri?:Closure,web_origin?:Closure|string,valid_locator?:Closure}> $provider_catalog */
 		public function __construct( private mixed $broker, private mixed $selected_runtime_state, private array $provider_catalog, private ?Closure $emit_failure, private string $broker_key, private string $runtime_root ) {
 			$this->network_id = $this->network_id();
-			if ( $this->broker instanceof \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker ) {
-				$state              = $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ? $this->selected_runtime_state : null;
-				$this->admin_chrome = new \RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome(
-					$this->broker,
-					$state,
-					fn (): array => $this->target_summaries()
-				);
+		}
+		private function admin_chrome(): ?\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome {
+			if ( null !== $this->admin_chrome ) {
+				return $this->admin_chrome;
 			}
+			$is_admin = function_exists( 'is_admin' ) && is_admin();
+			$is_cron  = defined( 'DOING_CRON' ) && true === constant( 'DOING_CRON' );
+			$is_cli   = defined( 'WP_CLI' ) && true === constant( 'WP_CLI' );
+			if ( ( ! $is_admin && ! $is_cron && ! $is_cli ) || ! $this->broker instanceof \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker ) {
+				return null;
+			}
+			$state              = $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ? $this->selected_runtime_state : null;
+			$this->admin_chrome = new \RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome(
+				$this->broker,
+				$state,
+				fn (): array => $this->target_summaries()
+			);
+			return $this->admin_chrome;
 		}
 		private function live(): bool {
 			if (
@@ -174,7 +293,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 					&& array() !== $this->selected_runtime_state->rejected_targets()
 				)
 			) {
-				$this->admin_chrome?->register();
+				$this->admin_chrome()?->register();
 			}
 			$results = array();
 			foreach ( $submissions as $submission ) {
@@ -214,13 +333,14 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				if ( 'installed_location_verified' !== ( $resolved['code'] ?? null ) ) {
 					return $this->failure( $id, is_string( $resolved['code'] ?? null ) ? $resolved['code'] : 'installed_file_invalid', $d );
 				}
-				$type             = $d['target_type'];
-				$resolved_file    = $resolved['file'];
-				$canonical_file   = $resolved['canonical_file'];
-				$containment_root = $resolved['containment_root'];
-				$header_loader    = static fn (): array => $installed->read_headers( $resolved_file, $type, $canonical_file, $containment_root );
-				$identity         = $resolved['installed_package_identity'];
-				$normalized_error = $this->normalize_target_defaults( $d, $resolved, $header_loader );
+				$type              = $d['target_type'];
+				$resolved_file     = $resolved['file'];
+				$canonical_file    = $resolved['canonical_file'];
+				$containment_root  = $resolved['containment_root'];
+				$header_loader     = static fn (): array => $installed->read_headers( $resolved_file, $type, $canonical_file, $containment_root );
+				$identity          = $resolved['installed_package_identity'];
+				$preloaded_headers = null;
+				$normalized_error  = $this->normalize_target_defaults( $d, $resolved, $header_loader, $preloaded_headers );
 				if ( null !== $normalized_error ) {
 					return $this->failure( $id, $normalized_error, $d );
 				}
@@ -250,8 +370,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				}
 				$has_custom_source = isset( $d['source'] ) && is_array( $d['source'] );
 				$provider          = $has_custom_source
-				? static function ( array $declaration, array $resolved_target, Closure $loader, string $pkg_identity, int $net_id, mixed $state ): array {
-					return \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter::compose_from_declaration( $declaration, $resolved_target, $loader, $pkg_identity, $net_id, $state );
+				? static function ( array $declaration, array $resolved_target, Closure $loader, string $pkg_identity, int $net_id, mixed $state, ?array $loaded_headers = null ): array {
+					/** @var array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null $loaded_headers */
+					return \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter::compose_from_declaration( $declaration, $resolved_target, $loader, $pkg_identity, $net_id, $state, $loaded_headers );
 				}
 				: ( $this->provider_catalog[ $d['provider_code'] ?? '' ]['native'] ?? null );
 				if ( ! $provider instanceof Closure ) {
@@ -273,7 +394,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				$target_state = is_object( $this->selected_runtime_state ) && is_callable( array( $this->selected_runtime_state, 'for_target' ) )
 					? $this->selected_runtime_state->for_target( $key )
 					: $this->selected_runtime_state;
-				$composition  = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state );
+				$composition  = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state, $preloaded_headers );
 			} catch ( Throwable $error ) {
 				$this->emit( 'target_composition', 'target_composition_failed', 'target_composition_threw', \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error ), $target_type, $id );
 				return $this->failure( $id, 'target_composition_failed', $d );
@@ -358,9 +479,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				'handle'      => $handle,
 				'identity'    => $identity,
 			);
-			$this->admin_chrome?->register();
+			$this->admin_chrome()?->register();
 			if ( 'plugin' === $type ) {
-				$this->admin_chrome?->register_plugin_target( $identity, ! isset( $raw_d['show_check_link'] ) || true === $raw_d['show_check_link'] );
+				$this->admin_chrome()?->register_plugin_target( $identity, ! isset( $raw_d['show_check_link'] ) || true === $raw_d['show_check_link'] );
 			}
 			return $this->accepted( $id, 'target_active', $key, $handle );
 		}
@@ -546,8 +667,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		 * @param array<string,mixed>                                                            $declaration
 		 * @param array<string,mixed>                                                            $resolved
 		 * @param Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
+		 * @param array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null   $preloaded_headers
 		 */
-		private function normalize_target_defaults( array &$declaration, array $resolved, Closure $header_loader ): ?string {
+		private function normalize_target_defaults( array &$declaration, array $resolved, Closure $header_loader, ?array &$preloaded_headers = null ): ?string {
 			$is_manifest = is_array( $declaration['source_spec'] ?? null ) && 'manifest' === ( $declaration['source_spec']['mode'] ?? null );
 			if ( null === ( $declaration['repository_identity'] ?? null ) ) {
 				if ( ! $is_manifest ) {
@@ -570,7 +692,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				$catalog_entry = $has_custom ? null : ( $this->provider_catalog[ $provider_code ] ?? null );
 				$raw_origin    = $has_custom
 					? ( ( $declaration['source'] ?? $declaration['source_spec'] )['web_origin'] ?? null )
-					: ( $catalog_entry['web_origin'] ?? null );
+					: ( is_array( $catalog_entry ) ? ( ( $catalog_entry['web_origin'] ?? null ) instanceof Closure ? ( $catalog_entry['web_origin'] )() : ( $catalog_entry['web_origin'] ?? null ) ) : null );
 				if ( ! is_string( $raw_origin ) ) {
 					return $has_custom ? 'declaration_invalid' : 'unsupported_provider';
 				}
@@ -582,8 +704,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				if ( 'installed_header_verified' !== ( $header_result['code'] ?? null ) || ! is_array( $header_result['headers'] ?? null ) ) {
 					return is_string( $header_result['code'] ?? null ) ? $header_result['code'] : 'installed_header_invalid';
 				}
-				$raw_uri    = $header_result['headers']['UpdateURI'] ?? '';
-				$header_uri = is_string( $raw_uri ) ? \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $raw_uri ) : null;
+				$preloaded_headers = $header_result;
+				$raw_uri           = $header_result['headers']['UpdateURI'] ?? '';
+				$header_uri        = is_string( $raw_uri ) ? \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $raw_uri ) : null;
 				if ( null === $header_uri ) {
 					return 'installed_header_invalid';
 				}
@@ -783,7 +906,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		 * @return array<string,mixed>
 		 */
 		private function failure( int $id, string $code, ?array $declaration = null ): array {
-			$this->admin_chrome?->register();
+			$this->admin_chrome()?->register();
 			if ( null !== $declaration && 32 > count( $this->failed_targets ) ) {
 				$raw_file               = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
 				$this->failed_targets[] = array(

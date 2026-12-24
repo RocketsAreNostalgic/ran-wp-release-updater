@@ -69,6 +69,8 @@ It returns the same 8 keys as `check_releases_v1` plus `offered_version` (`?stri
 | `no_candidates`, `no_newer_candidate`, `candidate_rejected` | Any old offer is removed. |
 | `search_exhausted`, with an offer already cached | That exact release is checked again. The offer stays if the release is still valid, or if the check hits a temporary error. It's removed if the release is invalid, withdrawn, or no longer newer. This doesn't mean the package is up to date. |
 
+WordPress's own update checks also keep a valid offer when the release host is temporarily unavailable: a rate limit, a timeout, a 5xx error, or a DNS failure. Other failures, such as a refused token, remove it.
+
 ## Offer one exact release
 
 WordPress's native checks offer only the newest release that's newer than installed. To let `Plugin_Upgrader` or `Theme_Upgrader` install a chosen release—such as a same-version release, a specific newer release, or a downgrade—authorize it for the current request with `ran_wp_release_updater_offer_release_v1`:

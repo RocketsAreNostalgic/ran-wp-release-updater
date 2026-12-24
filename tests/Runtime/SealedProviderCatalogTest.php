@@ -37,13 +37,15 @@ final class SealedProviderCatalogTest extends TestCase {
 			'provider_catalog=',
 			'apply_filters',
 			'do_action',
-			'spl_autoload_register',
 			'getenv(',
 			'RAN_WP_RELEASE_UPDATER_PROVIDER',
 		);
 		foreach ( $seams as $seam ) {
 			self::assertStringNotContainsString( $seam, $runtime );
 		}
+		self::assertStringContainsString( 'spl_autoload_register', $runtime );
+		self::assertStringContainsString( '$classmap[ $symbol ]', $runtime );
+		self::assertStringContainsString( '$norm_runtime_root', $runtime );
 	}
 
 	public function test_higher_version_synthetic_catalog_wins_in_either_physical_load_order_and_owns_only_its_resolver(): void {

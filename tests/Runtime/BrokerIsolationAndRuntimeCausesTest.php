@@ -510,6 +510,57 @@ PHP;
 		self::assertSame( 'candidate_unreadable', $res['events'][0]['reason'] ?? null );
 	}
 
+	public function test_preloaded_foreign_origin_classes_fail_closed_at_activation(): void {
+		$winner  = $this->full_copy( 'origin-winner' );
+		$foreign = $this->full_copy( 'origin-foreign' );
+		$this->patch_manifest( $winner . '/runtime-copy.json', array( 'package_version' => '2.0.0' ) );
+		$this->patch_manifest( $foreign . '/runtime-copy.json', array( 'package_version' => '1.0.0' ) );
+
+		// 1. Preloaded lifecycle class (ReleaseVersion) from foreign/losing copy fails closed at activation.
+		$class_case = $this->probe(
+			'$GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } require_once $data["foreign"]."/src/Contract/ReleaseVersion.php"; require $data["foreign"]."/bootstrap.php"; require $data["winner"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$GLOBALS["ev"]));',
+			array(
+				'winner'  => $winner,
+				'foreign' => $foreign,
+			)
+		);
+		self::assertFalse( $class_case['act']['loaded'] );
+		self::assertSame( 'runtime_load_failed', $class_case['act']['code'] );
+		self::assertSame( 'candidate_unreadable', $class_case['events'][0]['reason'] ?? null );
+
+		// 2. Preloaded lifecycle interface (ReleaseAdapter) from foreign copy fails closed at activation.
+		$iface_case = $this->probe(
+			'$GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } require_once $data["foreign"]."/src/Contract/ReleaseAdapter.php"; require $data["winner"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$GLOBALS["ev"]));',
+			array(
+				'winner'  => $winner,
+				'foreign' => $foreign,
+			)
+		);
+		self::assertFalse( $iface_case['act']['loaded'] );
+		self::assertSame( 'runtime_load_failed', $iface_case['act']['code'] );
+		self::assertSame( 'candidate_unreadable', $iface_case['events'][0]['reason'] ?? null );
+
+		// 3. Preloaded SelectedRuntimeState from an unregistered foreign copy fails closed in RequestBroker::run_activation().
+		$broker_case = $this->probe(
+			'$GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } require_once $data["foreign"]."/src/Runtime/SelectedRuntimeState.php"; require $data["winner"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$GLOBALS["ev"]));',
+			array(
+				'winner'  => $winner,
+				'foreign' => $foreign,
+			)
+		);
+		self::assertFalse( $broker_case['act']['loaded'] );
+		self::assertSame( 'runtime_load_failed', $broker_case['act']['code'] );
+		self::assertSame( 'candidate_unreadable', $broker_case['events'][0]['reason'] ?? null );
+
+		// 4. Preloaded lifecycle symbol from the SAME winning copy activates cleanly.
+		$same_case = $this->probe(
+			'require_once $data["winner"]."/src/Contract/ReleaseVersion.php"; require $data["winner"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act));',
+			array( 'winner' => $winner )
+		);
+		self::assertTrue( $same_case['act']['loaded'] );
+		self::assertSame( 'runtime_active', $same_case['act']['code'] );
+	}
+
 	private function mutate_candidate( string $target, string $scenario ): string {
 		$path = $target . '/runtime-copy.json';
 		if ( 'wrong_filename' === $scenario ) {
