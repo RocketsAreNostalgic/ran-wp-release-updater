@@ -994,6 +994,12 @@ $make_case = static function ( string $mode, bool $disable_pre_download = false,
 		)
 	);
 	$adapter = new \RAN\WPReleaseUpdater\V1\Tests\Support\ControllableReleaseAdapter( $desc, $zip_path, $tmp_root );
+	$admit_calls = 0;
+	$descriptor_admission = 'exact_fence_throw' === $mode
+		? static function () use ( &$admit_calls ): bool {
+			return 1 === ++$admit_calls;
+		}
+		: null;
 	$updater = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::from_configuration(
 		array(
 			'headers'                    => $headers,
@@ -1023,7 +1029,8 @@ $make_case = static function ( string $mode, bool $disable_pre_download = false,
 			'theme_template'             => '',
 			'wordpress_runtime_version'  => '6.5.0',
 		),
-		new \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator()
+		new \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator(),
+		descriptor_admission: $descriptor_admission
 	);
 	$updater->register();
 	if ( 'ordinary_zip_off' === $mode ) {
@@ -1061,6 +1068,50 @@ $make_case = static function ( string $mode, bool $disable_pre_download = false,
 			'maint_exists'      => is_file( ABSPATH . '.maintenance' ),
 		);
 	}
+	if ( 'exact_fence_throw' === $mode ) {
+		$observed = null;
+		add_action(
+			'ran_wp_release_updater_operation_failed_v1',
+			static function ( array $payload ) use ( &$observed ): void {
+				$observed = $payload;
+				throw new RuntimeException( 'observer-boom' );
+			},
+			10,
+			1
+		);
+		$caught = null;
+		try {
+			$updater->filter_install_exact_release(
+				null,
+				'plugin',
+				'demo/demo.php',
+				'rel-200',
+				'v2.0.0',
+				'2.0.0',
+				false,
+				array( 'artifact_identity' => 'asset-200', 'artifact_sha256' => $sha256, 'installed_version' => '1.0.0' )
+			);
+		} catch ( RuntimeException $error ) {
+			$caught = $error->getMessage();
+		}
+		$attempt = ( new ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+		$leaked  = array_values(
+			array_filter(
+				array_merge( $adapter->acquired_paths, glob( $tmp_root . '/ran-ex-*' ) ?: array() ),
+				'is_file'
+			)
+		);
+		return array(
+			'caught'          => $caught,
+			'admit_calls'     => $admit_calls,
+			'acquire_calls'   => $adapter->acquire_calls,
+			'observed_code'   => $observed['failure_code'] ?? null,
+			'lock_present'    => array_key_exists( 'auto_updater.lock', $db->rows() ),
+			'leaked_files'    => count( $leaked ),
+			'exact_armed'     => null !== $attempt->exact(),
+			'finalizer_armed' => has_action( 'shutdown', array( $updater, 'finalize_pending_install' ) ),
+		);
+	}
 	$report = $updater->filter_install_exact_release(
 		null,
 		'plugin',
@@ -1071,16 +1122,40 @@ $make_case = static function ( string $mode, bool $disable_pre_download = false,
 		false,
 		array( 'artifact_identity' => 'asset-200', 'artifact_sha256' => $sha256, 'installed_version' => '1.0.0' )
 	);
+	$reason_before_refresh = $updater->last_failure_reason();
+	$reason_after_refresh  = null;
+	$reason_before_filter  = null;
+	$reason_after_filter   = null;
+	if ( null !== $seed_core_lock ) {
+		$updater->refresh();
+		$reason_after_refresh = $updater->last_failure_reason();
+		$updater->filter_install_exact_release(
+			null,
+			'plugin',
+			'demo/demo.php',
+			'rel-200',
+			'v2.0.0',
+			'2.0.0',
+			false,
+			array( 'artifact_identity' => 'asset-200', 'artifact_sha256' => $sha256, 'installed_version' => '1.0.0' )
+		);
+		$reason_before_filter = $updater->last_failure_reason();
+		$updater->filter_refresh_target( null, 'plugin', 'demo/demo.php' );
+		$reason_after_filter = $updater->last_failure_reason();
+	}
 	return array(
-		'code'                => $report['code'] ?? null,
-		'last_failure_reason' => $updater->last_failure_reason(),
-		'pre_unzip_calls'     => $GLOBALS['ran_pre_unzip_calls'],
-		'restored'            => count( $GLOBALS['ran_restored'] ),
-		'deleted'             => count( $GLOBALS['ran_deleted'] ),
-		'maint_exists'        => is_file( ABSPATH . '.maintenance' ),
-		'maint_off'           => $GLOBALS['ran_maint_off'],
-		'lock_present'        => array_key_exists( 'auto_updater.lock', $db->rows() ),
-		'guard_armed'         => has_action( 'shutdown', array( $updater, 'recover_aborted_temp_backup' ) ),
+		'code'                 => $report['code'] ?? null,
+		'last_failure_reason'  => $reason_before_refresh,
+		'reason_after_refresh' => $reason_after_refresh,
+		'reason_before_filter' => $reason_before_filter,
+		'reason_after_filter'  => $reason_after_filter,
+		'pre_unzip_calls'      => $GLOBALS['ran_pre_unzip_calls'],
+		'restored'             => count( $GLOBALS['ran_restored'] ),
+		'deleted'              => count( $GLOBALS['ran_deleted'] ),
+		'maint_exists'         => is_file( ABSPATH . '.maintenance' ),
+		'maint_off'            => $GLOBALS['ran_maint_off'],
+		'lock_present'         => array_key_exists( 'auto_updater.lock', $db->rows() ),
+		'guard_armed'          => has_action( 'shutdown', array( $updater, 'recover_aborted_temp_backup' ) ),
 	);
 };
 
@@ -1093,6 +1168,7 @@ $results = array(
 	'zip_off_ordinary'    => $make_case( 'ordinary_zip_off', true ),
 	'sibling_bulk'        => $make_case( 'sibling_bulk' ),
 	'exact_core_lock'     => $make_case( 'restore_ok', false, 'corrupted-core-lock' ),
+	'exact_fence_throw'   => $make_case( 'exact_fence_throw' ),
 );
 echo json_encode( $results, JSON_THROW_ON_ERROR );
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tmp_root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $e ) {
@@ -1147,9 +1223,22 @@ PHP;
 		self::assertSame( 'sibling', $res['sibling_bulk']['remaining_backups'][0]['slug'] ?? null );
 		self::assertTrue( $res['sibling_bulk']['maint_exists'] );
 
-		// 6. Exact-install pre-Core binding_fence_lost surfaces distinct lock failure reason.
+		// 6. Exact-install pre-Core binding_fence_lost surfaces distinct lock failure reason, and both refresh paths clear it.
 		self::assertSame( 'binding_fence_lost', $res['exact_core_lock']['code'] );
 		self::assertSame( 'core_lock_invalid', $res['exact_core_lock']['last_failure_reason'] );
+		self::assertNull( $res['exact_core_lock']['reason_after_refresh'] );
+		self::assertSame( 'core_lock_invalid', $res['exact_core_lock']['reason_before_filter'] );
+		self::assertNull( $res['exact_core_lock']['reason_after_filter'] );
+
+		// 7. A throwing operation_failed_v1 listener on a pre-Core exact binding_fence_lost releases the acquired lock, discards staged archives, disarms, and propagates.
+		self::assertSame( 'observer-boom', $res['exact_fence_throw']['caught'] );
+		self::assertSame( 2, $res['exact_fence_throw']['admit_calls'] );
+		self::assertSame( 1, $res['exact_fence_throw']['acquire_calls'] );
+		self::assertSame( 'binding_fence_lost', $res['exact_fence_throw']['observed_code'] );
+		self::assertFalse( $res['exact_fence_throw']['lock_present'] );
+		self::assertSame( 0, $res['exact_fence_throw']['leaked_files'] );
+		self::assertFalse( $res['exact_fence_throw']['exact_armed'] );
+		self::assertFalse( $res['exact_fence_throw']['finalizer_armed'] );
 	}
 
 	/** @param array{slug:string,src:string,dir:string} $backup */
