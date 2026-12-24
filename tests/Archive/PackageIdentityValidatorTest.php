@@ -2012,12 +2012,27 @@ namespace RAN\WPReleaseUpdater\V1\Archive {
         return \hash_file($algorithm, $filename, $binary);
     }
 }
+namespace RAN\WPReleaseUpdater\V1\Dependency {
+    function lstat(string $filename): array|false {
+        $stat = \lstat($filename);
+        if (is_array($stat) && ! empty($GLOBALS['ran_force_zero_inode'])) {
+            $stat['ino'] = 0;
+            $stat[1]     = 0;
+        }
+        return $stat;
+    }
+}
 namespace {
     $facts = json_decode(file_get_contents($argv[1]), true, 64, JSON_THROW_ON_ERROR);
     require $facts['bootstrap'];
     $descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::rehydrate($facts['descriptor']);
+    $wrong_raw  = $facts['descriptor'];
+    unset($wrong_raw['fingerprint']);
+    $wrong_raw['artifact_sha256'] = str_repeat('0', 64);
+    $wrong_desc = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create($wrong_raw);
     $validator  = new \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator();
 
+    $GLOBALS['ran_force_zero_inode'] = false;
     $GLOBALS['ran_hash_file_calls'] = 0;
     $verified = $validator->validate($descriptor, $facts['policy'], $facts['archive'], null, null, true);
     $calls_verified = $GLOBALS['ran_hash_file_calls'];
@@ -2029,6 +2044,21 @@ namespace {
     $GLOBALS['ran_hash_file_calls'] = 0;
     $prosp_verified = $validator->inspect_prospective($facts['prospective'], $facts['archive'], true);
     $calls_prosp_verified = $GLOBALS['ran_hash_file_calls'];
+
+    // Zero-inode hosts must fall back to hashing even when digest_verified is true.
+    $GLOBALS['ran_force_zero_inode'] = true;
+    $GLOBALS['ran_hash_file_calls'] = 0;
+    $zero_verified = $validator->validate($descriptor, $facts['policy'], $facts['archive'], null, null, true);
+    $calls_zero_verified = $GLOBALS['ran_hash_file_calls'];
+
+    $GLOBALS['ran_hash_file_calls'] = 0;
+    $zero_wrong = $validator->validate($wrong_desc, $facts['policy'], $facts['archive'], null, null, true);
+    $calls_zero_wrong = $GLOBALS['ran_hash_file_calls'];
+
+    $GLOBALS['ran_hash_file_calls'] = 0;
+    $prosp_zero = $validator->inspect_prospective($facts['prospective'], $facts['archive'], true);
+    $calls_prosp_zero = $GLOBALS['ran_hash_file_calls'];
+    $GLOBALS['ran_force_zero_inode'] = false;
 
     // Stat mutation after open is still rejected when digest_verified is true.
     $mutated_validator = new \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator(
@@ -2047,6 +2077,12 @@ namespace {
         'calls_unverified'     => $calls_unverified,
         'prosp_verified_ok'    => is_array($prosp_verified) && isset($prosp_verified['main_file']),
         'calls_prosp_verified' => $calls_prosp_verified,
+        'zero_verified_ok'     => $zero_verified->is_valid(),
+        'calls_zero_verified'  => $calls_zero_verified,
+        'zero_wrong_code'      => $zero_wrong->code(),
+        'calls_zero_wrong'     => $calls_zero_wrong,
+        'prosp_zero_ok'        => is_array($prosp_zero) && isset($prosp_zero['main_file']),
+        'calls_prosp_zero'     => $calls_prosp_zero,
         'mutated_code'         => $mutated->code(),
         'calls_mutated'        => $calls_mutated,
     ], JSON_THROW_ON_ERROR);
@@ -2069,6 +2105,12 @@ PHP;
 		self::assertSame( 1, $result['calls_unverified'] );
 		self::assertTrue( $result['prosp_verified_ok'] );
 		self::assertSame( 0, $result['calls_prosp_verified'] );
+		self::assertTrue( $result['zero_verified_ok'] );
+		self::assertSame( 1, $result['calls_zero_verified'] );
+		self::assertSame( 'archive_file_identity_mismatch', $result['zero_wrong_code'] );
+		self::assertSame( 1, $result['calls_zero_wrong'] );
+		self::assertTrue( $result['prosp_zero_ok'] );
+		self::assertSame( 1, $result['calls_prosp_zero'] );
 		self::assertSame( 'archive_file_identity_mismatch', $result['mutated_code'] );
 		self::assertSame( 0, $result['calls_mutated'] );
 	}
