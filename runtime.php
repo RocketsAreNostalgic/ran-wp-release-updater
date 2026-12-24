@@ -71,6 +71,10 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 	$norm_runtime_root = rtrim( str_replace( '\\', '/', $runtime_root ), '/' );
 	$canonical_ns      = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1' ) ) . '\\';
 	$ns_prefix         = substr( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, 0, -strlen( 'Runtime\\RequestBroker' ) );
+	$is_frontend       = function_exists( 'is_admin' )
+		&& ! is_admin()
+		&& ! ( defined( 'DOING_CRON' ) && true === constant( 'DOING_CRON' ) )
+		&& ! ( defined( 'WP_CLI' ) && true === constant( 'WP_CLI' ) );
 	$classmap          = array();
 
 	foreach ( $runtime_files as $runtime_class => $relative ) {
@@ -81,13 +85,19 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		if ( ! is_file( $file ) ) {
 			throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
 		}
+		$real_target = realpath( $file );
+		if (
+			! is_string( $real_target )
+			|| ! is_file( $real_target )
+			|| ! str_starts_with( str_replace( '\\', '/', $real_target ), $norm_runtime_root . '/' )
+		) {
+			throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
+		}
 		if ( class_exists( $symbol, false ) || interface_exists( $symbol, false ) ) {
 			$loaded_file = ( new ReflectionClass( $symbol ) )->getFileName();
 			$real_loaded = is_string( $loaded_file ) ? realpath( $loaded_file ) : false;
-			$real_target = realpath( $file );
 			if (
 				! is_string( $real_loaded )
-				|| ! is_string( $real_target )
 				|| $real_loaded !== $real_target
 				|| ! str_starts_with( str_replace( '\\', '/', $real_loaded ), $norm_runtime_root . '/' )
 			) {
@@ -95,33 +105,55 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			}
 			continue;
 		}
+		if ( ! $is_frontend ) {
+			require_once $real_target;
+			continue;
+		}
 		$classmap[ $symbol ] = $file;
 	}
 
-	/** @var array<string,true> $registered_loaders */
-	static $registered_loaders = array();
-	$loader_key                = $ns_prefix . "\0" . $runtime_root;
-	if ( array() !== $classmap && ! isset( $registered_loaders[ $loader_key ] ) ) {
-		$registered_loaders[ $loader_key ] = true;
-		spl_autoload_register(
-			static function ( string $symbol ) use ( $classmap, $norm_runtime_root ): void {
-				$file = $classmap[ $symbol ] ?? null;
-				if ( null === $file ) {
-					return;
-				}
-				$real = realpath( $file );
-				if (
-					! is_string( $real )
-					|| ! is_file( $real )
-					|| ! str_starts_with( str_replace( '\\', '/', $real ), $norm_runtime_root . '/' )
-				) {
-					throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
-				}
-				require_once $real;
-			},
-			true,
-			true
-		);
+	if ( array() !== $classmap ) {
+		$load_symbol = static function ( string $symbol ) use ( $classmap, $norm_runtime_root ): void {
+			$file = $classmap[ $symbol ] ?? null;
+			if ( null === $file || class_exists( $symbol, false ) || interface_exists( $symbol, false ) ) {
+				return;
+			}
+			if ( ! is_file( $file ) ) {
+				throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
+			}
+			$real = realpath( $file );
+			if (
+				! is_string( $real )
+				|| ! is_file( $real )
+				|| ! str_starts_with( str_replace( '\\', '/', $real ), $norm_runtime_root . '/' )
+			) {
+				throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
+			}
+			require_once $real;
+		};
+		spl_autoload_register( $load_symbol, true, true );
+		$preload_all = static function () use ( $classmap, $load_symbol ): void {
+			static $preloaded = false;
+			if ( $preloaded ) {
+				return;
+			}
+			$preloaded = true;
+			foreach ( array_keys( $classmap ) as $symbol ) {
+				$load_symbol( $symbol );
+			}
+		};
+		if ( function_exists( 'add_filter' ) ) {
+			$preload_filter = static function ( mixed $value ) use ( $preload_all ): mixed {
+				$preload_all();
+				return $value;
+			};
+			add_filter( 'upgrader_package_options', $preload_filter, -1000 );
+			add_filter( 'upgrader_pre_install', $preload_filter, -1000 );
+		}
+		if ( function_exists( 'add_action' ) ) {
+			add_action( 'delete_plugin', $preload_all, -1000 );
+			add_action( 'delete_theme', $preload_all, -1000 );
+		}
 	}
 
 	$broker_key = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class

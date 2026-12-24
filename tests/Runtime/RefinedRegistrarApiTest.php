@@ -219,7 +219,7 @@ PHP
 	public function test_older_protocol_16_bootstrap_classes_coexist_with_newer_json_manifest_and_runtime(): void {
 		$this->write_plugin( 'example-plugin', 'https://releases.example.com/acme/example-plugin' );
 		$old_copy = $this->copy_runtime_tree( 'older-p16', '0.9.0' );
-		// Strip newly added methods from SelectedRuntimeState to simulate an older protocol-16 first-loaded candidate copy.
+		// Strip newly added methods from SelectedRuntimeState to simulate an older protocol-16 candidate copy.
 		$state_path = $old_copy . '/src/Runtime/SelectedRuntimeState.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read current SelectedRuntimeState source to build an exact older protocol-16 subset.
 		$state_src = (string) file_get_contents( $state_path );
@@ -231,11 +231,10 @@ PHP
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write older protocol-16 SelectedRuntimeState fixture.
 		file_put_contents( $state_path, $older_src );
 
-		$res = $this->run_probe(
+		// 1. When an older protocol-16 copy IS the selected copy, runtime.php handles its narrower SelectedRuntimeState cleanly.
+		$elected_old = $this->run_probe(
 			<<<'PHP'
-require $data['older_state'];
-require $data['older_bootstrap'];
-$r = require $data['bootstrap'];
+$r = require $data['older_bootstrap'];
 $h = $r->json_manifest( 'https://releases.example.com/acme/example-plugin/releases.json' )
 	->plugin( plugin_file: $data['plugin'], repository: 'acme/example-plugin', repository_id: 'example-plugin' );
 $ok = $h->register();
@@ -256,15 +255,31 @@ echo json_encode( [
 PHP
 			,
 			array(
+				'older_bootstrap' => $old_copy . '/bootstrap.php',
+			)
+		);
+		self::assertTrue( $elected_old['has_old_state'] );
+		self::assertTrue( $elected_old['ok'] );
+		self::assertSame( 'target_active', $elected_old['code'] );
+		self::assertSame( 'good', $elected_old['health_status'] );
+
+		// 2. When a losing copy illegally preloads SelectedRuntimeState before a newer copy wins, activation fails closed.
+		$preloaded_losing = $this->run_probe(
+			<<<'PHP'
+require_once $data['older_state'];
+require $data['older_bootstrap'];
+require $data['bootstrap'];
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+echo json_encode( $act );
+PHP
+			,
+			array(
 				'older_state'     => $state_path,
 				'older_bootstrap' => $old_copy . '/bootstrap.php',
 			)
 		);
-
-		self::assertTrue( $res['has_old_state'] );
-		self::assertTrue( $res['ok'] );
-		self::assertSame( 'target_active', $res['code'] );
-		self::assertSame( 'good', $res['health_status'] );
+		self::assertFalse( $preloaded_losing['loaded'] );
+		self::assertSame( 'runtime_load_failed', $preloaded_losing['code'] );
 	}
 
 	public function test_protocol_conflict_and_failed_check_persist_to_site_health_and_wp_cli(): void {
@@ -650,7 +665,6 @@ PHP
 				<<<'PHP'
 $GLOBALS['ran_new_jm_loaded'] = false;
 if ( 'old_first' === $data['order'] ) {
-	require_once $data['old'] . '/src/Runtime/RequestProtocolValidator.php';
 	$r_old = require $data['old'] . '/bootstrap.php';
 	$r_new = require $data['new'] . '/bootstrap.php';
 } else {
@@ -681,6 +695,24 @@ PHP
 			self::assertSame( 'target_active', $res['old_code'], $order );
 			self::assertSame( 'target_active', $res['new_code'], $order );
 		}
+
+		// Preloading RequestProtocolValidator from a losing registered candidate root before election must fail closed.
+		$preloaded_validator = $this->run_probe(
+			<<<'PHP'
+require_once $data['old'] . '/src/Runtime/RequestProtocolValidator.php';
+require $data['old'] . '/bootstrap.php';
+require $data['new'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+echo json_encode( $act );
+PHP
+			,
+			array(
+				'old' => $copy_old,
+				'new' => $copy_new,
+			)
+		);
+		self::assertFalse( $preloaded_validator['loaded'] );
+		self::assertSame( 'runtime_load_failed', $preloaded_validator['code'] );
 	}
 
 	public function test_symlinked_plugin_slug_resolution_and_direct_filesystem_memoization(): void {
@@ -736,19 +768,16 @@ PHP
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write legacy SelectedRuntimeState fixture without rejected_targets().
 		file_put_contents( $state_path, $state_upd );
 
-		// 1. Empty boot batch (release-only consumer) with preloaded legacy SelectedRuntimeState activates cleanly.
+		// 1. Empty boot batch (release-only consumer) with elected legacy SelectedRuntimeState activates cleanly.
 		$empty = $this->run_probe(
 			<<<'PHP'
-require_once $data['old'] . '/src/Runtime/SelectedRuntimeState.php';
 require $data['old'] . '/bootstrap.php';
-require $data['new'] . '/bootstrap.php';
 $act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
 echo json_encode( array( 'loaded' => $act['loaded'], 'code' => $act['code'] ) );
 PHP
 			,
 			array(
 				'old' => $copy_old,
-				'new' => $copy_new,
 			)
 		);
 		self::assertTrue( $empty['loaded'] );
@@ -888,7 +917,7 @@ PHP
 	 * @param array<string,string> $extra
 	 * @return array<string,mixed>
 	 */
-	private function run_probe( string $body, array $extra = array() ): array {
+	private function run_probe( string $body, array $extra = array(), bool $is_admin = true ): array {
 		$script = $this->root . '/probe-' . bin2hex( random_bytes( 4 ) ) . '.php';
 		$data   = array_merge(
 			array(
@@ -911,7 +940,7 @@ PHP
 			. "\$GLOBALS['ran_test_hooks'] = [];\n"
 			. "function add_filter(string \$h, callable \$c, int \$p = 10, int \$a = 1): bool { \$GLOBALS['ran_test_hooks'][\$h][] = \$c; return true; }\n"
 			. "function add_action(string \$h, callable \$c, int \$p = 10, int \$a = 1): bool { return add_filter(\$h, \$c, \$p, \$a); }\n"
-			. "function is_admin(): bool { return true; }\n"
+			. 'function is_admin(): bool { return ' . ( $is_admin ? 'true' : 'false' ) . "; }\n"
 			. "function doing_action(string \$h = ''): bool { return false; }\n"
 			. "function did_action(string \$h): int { return 0; }\n"
 			. $body . "\n";
@@ -973,10 +1002,13 @@ function is_admin(): bool { return false; }
 function doing_action(string $h = ''): bool { return false; }
 function did_action(string $h): int { return 0; }
 function get_current_network_id(): int { return 1; }
-$root = $argv[2];
-$reg  = require $root . '/bootstrap.php';
+$root   = $argv[2];
+$reg    = require $root . '/bootstrap.php';
+$handle = null;
+$reg_ok = null;
 if ('explicit_github' === $argv[3]) {
-	$reg->plugin($argv[1] . '/example-plugin/example-plugin.php', 'acme/example-plugin', '42')->register();
+	$handle = $reg->plugin($argv[1] . '/example-plugin/example-plugin.php', 'acme/example-plugin', '42');
+	$reg_ok = $handle->register();
 }
 foreach ($GLOBALS['hooks']['after_setup_theme'][PHP_INT_MAX] ?? [] as $cb) { $cb(); }
 $real_root = realpath($root);
@@ -993,7 +1025,12 @@ $deferred  = [
 	'modal'     => class_exists(\RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::class, false),
 	'chrome'    => class_exists(\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome::class, false),
 ];
-echo json_encode(['count' => count($loaded), 'deferred' => $deferred], JSON_THROW_ON_ERROR);
+echo json_encode([
+	'count'       => count($loaded),
+	'deferred'    => $deferred,
+	'reg_ok'      => $reg_ok,
+	'target_code' => null !== $handle ? ($handle->status()['code'] ?? null) : null,
+], JSON_THROW_ON_ERROR);
 PHP;
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated front-end lazy-load benchmark fixture.
 			file_put_contents( $script, $code );
@@ -1011,13 +1048,17 @@ PHP;
 			);
 			self::assertSame( 0, $status, implode( "\n", $out ) );
 			$res = json_decode( implode( "\n", $out ), true, 16, JSON_THROW_ON_ERROR );
+			if ( 'explicit_github' === $mode ) {
+				self::assertTrue( $res['reg_ok'] );
+				self::assertSame( 'target_active', $res['target_code'] );
+			}
 			self::assertLessThanOrEqual( $max_files, $res['count'], $mode );
 			foreach ( $res['deferred'] as $name => $is_loaded ) {
 				self::assertFalse( $is_loaded, $mode . ' must not eagerly load ' . $name );
 			}
 		}
 
-		// 2. Prepended selected-root autoloader beats a pre-registered Composer PSR-4 autoloader from a losing copy, and rejects symlink escapes on first load.
+		// 2. On front-end requests, the prepended selected-root autoloader beats a pre-registered Composer PSR-4 autoloader from a losing copy, and rejects post-activation symlink escapes and missing files distinctly.
 		$escape_target = $this->root . '/outside-escape.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write external symlink escape target fixture.
 		file_put_contents( $escape_target, "<?php\nnamespace RAN\\WPReleaseUpdater\\V1\\Archive;\nfinal class ArchiveScanResult {}\n" );
@@ -1041,9 +1082,11 @@ spl_autoload_register(
 require $losing . '/bootstrap.php';
 require $winner . '/bootstrap.php';
 $act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+$before = class_exists( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class, false );
 $file = ( new ReflectionClass( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class ) )->getFileName();
 echo json_encode( [
 	'loaded'   => $act['loaded'],
+	'before'   => $before,
 	'actual'   => realpath( (string) $file ),
 	'expected' => realpath( $winner . '/src/Provider/ReleaseCustodyService.php' ),
 ] );
@@ -1052,9 +1095,11 @@ PHP
 			array(
 				'losing' => $losing,
 				'winner' => $winner,
-			)
+			),
+			false
 		);
 		self::assertTrue( $res_order['loaded'] );
+		self::assertFalse( $res_order['before'] );
 		self::assertSame( $res_order['expected'], $res_order['actual'] );
 
 		$res_escape = $this->run_probe(
@@ -1063,22 +1108,170 @@ require $data['winner'] . '/bootstrap.php';
 $act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
 unlink( $data['winner'] . '/src/Archive/ArchiveScanResult.php' );
 symlink( $data['escape'], $data['winner'] . '/src/Archive/ArchiveScanResult.php' );
-$code = null;
+unlink( $data['winner'] . '/src/Archive/ArchiveScanner.php' );
+$escape_code = null;
+$escape_msg  = null;
 try {
 	class_exists( \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanResult::class );
 } catch ( RuntimeException $error ) {
-	$code = $error->getCode();
+	$escape_code = $error->getCode();
+	$escape_msg  = $error->getMessage();
 }
-echo json_encode( [ 'loaded' => $act['loaded'], 'code' => $code ] );
+$missing_code = null;
+$missing_msg  = null;
+try {
+	class_exists( \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanner::class );
+} catch ( RuntimeException $error ) {
+	$missing_code = $error->getCode();
+	$missing_msg  = $error->getMessage();
+}
+echo json_encode( [
+	'loaded'       => $act['loaded'],
+	'escape_code'  => $escape_code,
+	'escape_msg'   => $escape_msg,
+	'missing_code' => $missing_code,
+	'missing_msg'  => $missing_msg,
+] );
 PHP
 			,
 			array(
 				'winner' => $winner_escape,
 				'escape' => $escape_target,
-			)
+			),
+			false
 		);
 		self::assertTrue( $res_escape['loaded'] );
-		self::assertSame( 102, $res_escape['code'] );
+		self::assertSame( 102, $res_escape['escape_code'] );
+		self::assertStringContainsString( 'outside the selected runtime root', (string) $res_escape['escape_msg'] );
+		self::assertSame( 102, $res_escape['missing_code'] );
+		self::assertStringContainsString( 'missing or unreadable', (string) $res_escape['missing_msg'] );
+	}
+
+	public function test_admin_cron_cli_eagerly_loads_catches_truncated_files_and_survives_folder_removal_while_frontend_preloads_on_upgrade_hooks(): void {
+		$this->write_plugin( 'example-plugin', 'https://github.com/acme/example-plugin' );
+
+		// 1. Admin, WP-Cron, and WP-CLI requests eagerly load all lifecycle files at activation and catch truncated files with runtime_load_failed / runtime_parse_error.
+		foreach ( array( 'admin', 'cron', 'cli' ) as $context ) {
+			$healthy = $this->copy_runtime_tree( 'eager-ok-' . $context, '2.0.0' );
+			$broken  = $this->copy_runtime_tree( 'eager-broken-' . $context, '2.0.0' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Truncate a non-boot lifecycle file to prove eager startup verification.
+			file_put_contents( $broken . '/src/Provider/ReleaseCustodyService.php', "<?php\nnamespace RAN\\WPReleaseUpdater\\V1\\Provider;\nclass ReleaseCustodyService { public function (\n" );
+
+			$prefix = match ( $context ) {
+				'cron'  => "define('DOING_CRON', true);\n",
+				'cli'   => "define('WP_CLI', true);\n",
+				default => '',
+			};
+			$ok_res = $this->run_probe(
+				$prefix . <<<'PHP'
+$reg = require $data['copy'] . '/bootstrap.php';
+$h   = $reg->plugin( $data['plugin'], 'acme/example-plugin', '42' );
+$h->register();
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+$loaded_at_boot = [
+	class_exists( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class, false ),
+	class_exists( \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::class, false ),
+	class_exists( \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator::class, false ),
+	class_exists( \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::class, false ),
+];
+// Remove the elected copy folder from disk mid-request and run update/storage filters: must succeed with zero RuntimeException.
+$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $data['copy'], FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST );
+foreach ( $it as $entry ) { $entry->isDir() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() ); }
+rmdir( $data['copy'] );
+$saved = null;
+foreach ( $GLOBALS['ran_test_hooks']['pre_set_site_transient_update_plugins'] ?? [] as $cb ) {
+	$saved = $cb( (object) [ 'response' => [], 'no_update' => [] ] );
+}
+echo json_encode( [
+	'loaded'         => $act['loaded'],
+	'target_code'    => $h->status()['code'],
+	'loaded_at_boot' => $loaded_at_boot,
+	'saved_object'   => is_object( $saved ),
+] );
+PHP
+				,
+				array( 'copy' => $healthy ),
+				'admin' === $context
+			);
+			self::assertTrue( $ok_res['loaded'], $context );
+			self::assertSame( 'target_active', $ok_res['target_code'], $context );
+			self::assertSame( array( true, true, true, true ), $ok_res['loaded_at_boot'], $context );
+			self::assertTrue( $ok_res['saved_object'], $context );
+
+			$fail_res = $this->run_probe(
+				$prefix . <<<'PHP'
+$GLOBALS['ran_events'] = [];
+function do_action( string $tag, mixed ...$args ): void {
+	if ( 'ran_wp_release_updater_runtime_failed_v1' === $tag ) {
+		$GLOBALS['ran_events'][] = $args[0];
+	}
+}
+require $data['copy'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+echo json_encode( [ 'act' => $act, 'events' => $GLOBALS['ran_events'] ] );
+PHP
+				,
+				array( 'copy' => $broken ),
+				'admin' === $context
+			);
+			self::assertFalse( $fail_res['act']['loaded'], $context );
+			self::assertSame( 'runtime_load_failed', $fail_res['act']['code'], $context );
+			self::assertSame( 'runtime_parse_error', $fail_res['events'][0]['reason'] ?? null, $context );
+		}
+
+		// 2. Front-end / REST requests stay lazy at activation, then preload all remaining lifecycle files on upgrader_pre_install / delete_plugin so mid-request folder removal never crashes.
+		foreach ( array( 'upgrader_pre_install', 'delete_plugin', 'delete_theme' ) as $hook ) {
+			$rest_copy = $this->copy_runtime_tree( 'rest-preload-' . $hook, '2.0.0' );
+			$rest_res  = $this->run_probe(
+				<<<'PHP'
+$reg = require $data['copy'] . '/bootstrap.php';
+$h   = $reg->plugin( $data['plugin'], 'acme/example-plugin', '42' );
+$h->register();
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( [ 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ] );
+$before = class_exists( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class, false );
+$sentinel = array( 'unchanged' => true );
+$returned = $sentinel;
+foreach ( $GLOBALS['ran_test_hooks'][ $data['hook'] ] ?? [] as $cb ) {
+	if ( 'upgrader_pre_install' === $data['hook'] ) {
+		$returned = $cb( $returned, array() );
+	} else {
+		$cb( 'example-plugin/example-plugin.php' );
+	}
+}
+$after_hook = [
+	class_exists( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class, false ),
+	class_exists( \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::class, false ),
+	class_exists( \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator::class, false ),
+];
+// Delete the elected copy folder right after the pre-install/delete hook fires and invoke storage filter cleanly.
+$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $data['copy'], FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST );
+foreach ( $it as $entry ) { $entry->isDir() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() ); }
+rmdir( $data['copy'] );
+$saved = null;
+foreach ( $GLOBALS['ran_test_hooks']['pre_set_site_transient_update_plugins'] ?? [] as $cb ) {
+	$saved = $cb( (object) [ 'response' => [], 'no_update' => [] ] );
+}
+echo json_encode( [
+	'loaded'      => $act['loaded'],
+	'before'      => $before,
+	'after_hook'  => $after_hook,
+	'unchanged'   => $sentinel === $returned,
+	'saved_ok'    => is_object( $saved ),
+] );
+PHP
+				,
+				array(
+					'copy' => $rest_copy,
+					'hook' => $hook,
+				),
+				false
+			);
+			self::assertTrue( $rest_res['loaded'], $hook );
+			self::assertFalse( $rest_res['before'], $hook );
+			self::assertSame( array( true, true, true ), $rest_res['after_hook'], $hook );
+			self::assertTrue( $rest_res['unchanged'], $hook );
+			self::assertTrue( $rest_res['saved_ok'], $hook );
+		}
 	}
 
 	public function test_quick_start_reuses_preloaded_headers_once_and_refresh_rereads_disk(): void {

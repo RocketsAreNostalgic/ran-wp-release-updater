@@ -58,7 +58,7 @@ final class WordPressUpdaterLock {
 			$entry = self::valid_multi_run_entry( $locks[ $this->wpdb ] );
 			if ( null === $entry ) {
 				unset( $locks[ $this->wpdb ] );
-			} else {
+			} elseif ( 0 < $entry['owners'] ) {
 				if ( ! $entry['settled'] ) {
 					$this->last_failure_reason = 'lock_held';
 					return null;
@@ -101,7 +101,7 @@ final class WordPressUpdaterLock {
 			return;
 		}
 		$entry = self::valid_multi_run_entry( $locks[ $this->wpdb ] );
-		if ( null !== $entry && hash_equals( $entry['token'], $token ) ) {
+		if ( null !== $entry && 0 < $entry['owners'] && hash_equals( $entry['token'], $token ) ) {
 			$locks[ $this->wpdb ] = array(
 				'token'   => $entry['token'],
 				'owners'  => $entry['owners'],
@@ -150,11 +150,21 @@ final class WordPressUpdaterLock {
 					);
 					return true;
 				}
-				unset( $locks[ $this->wpdb ] );
-				return true === $this->run_lock_call(
+				// Mark non-reusable (owners => 0) while keeping the original owner reachable if release cleanup throws and is retried through another copy.
+				$locks[ $this->wpdb ] = array(
+					'token'   => $entry['token'],
+					'owners'  => 0,
+					'settled' => false,
+					'owner'   => $entry['owner'],
+				);
+				$released             = true === $this->run_lock_call(
 					static fn (): bool => is_callable( array( $entry['owner'], 'release' ) ) && true === $entry['owner']->release( $token ),
 					false
 				);
+				if ( $released || null === $this->last_failure_reason ) {
+					unset( $locks[ $this->wpdb ] );
+				}
+				return $released;
 			}
 		}
 		return $this->release( $token );
@@ -188,7 +198,7 @@ final class WordPressUpdaterLock {
 			|| ! is_string( $entry['token'] ?? null )
 			|| '' === $entry['token']
 			|| ! is_int( $entry['owners'] ?? null )
-			|| 1 > $entry['owners']
+			|| 0 > $entry['owners']
 			|| ! is_bool( $entry['settled'] ?? null )
 			|| ! is_object( $entry['owner'] ?? null )
 			|| ! is_callable( array( $entry['owner'], 'verify' ) )

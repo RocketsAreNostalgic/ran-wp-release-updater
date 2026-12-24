@@ -20,12 +20,14 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
  */
 final class NativeOfferProjection {
 
-	public const CACHE_PROPERTY        = 'ran_wp_release_updater_metadata_offers';
-	public const CONDITIONAL_PROPERTY  = 'ran_wp_release_updater_conditional';
-	public const LAST_CHECK_PROPERTY   = 'ran_wp_release_updater_last_check';
-	public const LEGACY_TOKEN_PREFIX   = 'ran-wp-release-updater:v1:';
-	public const METADATA_TOKEN_PREFIX = 'ran-wp-release-updater:metadata:v1:';
-	public const EXACT_TOKEN_PREFIX    = 'ran-wp-release-updater:exact:v1:';
+	public const CACHE_PROPERTY                   = 'ran_wp_release_updater_metadata_offers';
+	public const CONDITIONAL_PROPERTY             = 'ran_wp_release_updater_conditional';
+	public const LAST_CHECK_PROPERTY              = 'ran_wp_release_updater_last_check';
+	public const LEGACY_TOKEN_PREFIX              = 'ran-wp-release-updater:v1:';
+	public const METADATA_TOKEN_PREFIX            = 'ran-wp-release-updater:metadata:v1:';
+	public const EXACT_TOKEN_PREFIX               = 'ran-wp-release-updater:exact:v1:';
+	private const PRESERVED_TRANSIENTS_GLOBAL_KEY = 'ran_wp_release_updater_preserved_transients_v1';
+	private const INTERNAL_WRITE_GLOBAL_KEY       = 'ran_wp_release_updater_internal_transient_write_v1';
 
 	/** @var array<string,mixed>|null Offer for the one release authorised for this request, held until an attempt consumes it. */
 	private ?array $authorized_offer = null;
@@ -44,9 +46,6 @@ final class NativeOfferProjection {
 	private ?array $pending_last_check = null;
 	/** @var array<string,?IdentityDescriptor> Bounded in-process memoization of parsed opaque tokens keyed by binding_hash + token. */
 	private static array $parsed_tokens = array();
-	/** @var \WeakMap<object,true>|null Tracks fresh external transient saves whose peer sidecars have already been preserved. */
-	private static ?\WeakMap $preserved_transients = null;
-	private static bool $internal_transient_write  = false;
 
 	public function __construct(
 		private string $installed_identity,
@@ -351,8 +350,13 @@ final class NativeOfferProjection {
 		}
 		$descriptor = null;
 		if ( is_object( $transient ) ) {
-			$descriptor = $this->cached_descriptor( $transient, $binding_hash, $target_binding );
-			$property   = self::CACHE_PROPERTY;
+			$checked_matches = ! is_array( $transient->checked ?? null )
+				|| ! array_key_exists( $this->installed_identity, $transient->checked )
+				|| $transient->checked[ $this->installed_identity ] === $installed_version;
+			if ( $checked_matches ) {
+				$descriptor = $this->cached_descriptor( $transient, $binding_hash, $target_binding );
+			}
+			$property = self::CACHE_PROPERTY;
 			if ( null === $descriptor && self::supports_metadata_cache( $transient ) && is_array( $transient->$property ?? null ) ) {
 				$cached = $transient->{$property}[ $this->installed_identity ] ?? null;
 				if ( is_array( $cached ) && ( $cached['checked'] ?? null ) === $installed_version ) {
@@ -1082,20 +1086,19 @@ final class NativeOfferProjection {
 
 	/**
 	 * Copies existing peer sidecar entries (last_check and conditional ETag maps) from the
-	 * stored site transient onto a fresh external stdClass save, once per transient object.
+	 * stored site transient onto a fresh external stdClass save, once per transient object
+	 * across both prefixed and unprefixed copies.
 	 */
 	private function preserve_peer_sidecars( object $transient, string $target_type ): void {
-		if ( self::$internal_transient_write || ! self::supports_metadata_cache( $transient ) || ! function_exists( 'get_site_transient' ) ) {
+		if ( self::is_internal_transient_write() || ! self::supports_metadata_cache( $transient ) || ! function_exists( 'get_site_transient' ) ) {
 			return;
 		}
-		if ( null === self::$preserved_transients ) {
-			self::$preserved_transients = new \WeakMap();
-		}
-		if ( isset( self::$preserved_transients[ $transient ] ) ) {
+		$preserved = self::preserved_transients_map();
+		if ( isset( $preserved[ $transient ] ) ) {
 			return;
 		}
-		self::$preserved_transients[ $transient ] = true;
-		$previous                                 = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
+		$preserved[ $transient ] = true;
+		$previous                = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
 		if ( ! is_object( $previous ) || $previous === $transient || ! self::supports_metadata_cache( $previous ) ) {
 			return;
 		}
@@ -1121,13 +1124,42 @@ final class NativeOfferProjection {
 		}
 	}
 
+	/** @return \WeakMap<object,true> */
+	private static function preserved_transients_map(): \WeakMap {
+		$existing = $GLOBALS[ self::PRESERVED_TRANSIENTS_GLOBAL_KEY ] ?? null;
+		if ( $existing instanceof \WeakMap ) {
+			/** @var \WeakMap<object,true> $existing */
+			return $existing;
+		}
+		/** @var \WeakMap<object,true> $map */
+		$map = new \WeakMap();
+		if ( ! array_key_exists( self::PRESERVED_TRANSIENTS_GLOBAL_KEY, $GLOBALS ) || null === $existing ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Key is prefixed ran_wp_release_updater_preserved_transients_v1.
+			$GLOBALS[ self::PRESERVED_TRANSIENTS_GLOBAL_KEY ] = $map;
+		}
+		return $map;
+	}
+
+	private static function is_internal_transient_write(): bool {
+		$depth = $GLOBALS[ self::INTERNAL_WRITE_GLOBAL_KEY ] ?? 0;
+		return is_int( $depth ) && 0 < $depth;
+	}
+
 	private static function write_site_transient( string $name, object $transient ): bool {
-		$previous                       = self::$internal_transient_write;
-		self::$internal_transient_write = true;
+		$had_key  = array_key_exists( self::INTERNAL_WRITE_GLOBAL_KEY, $GLOBALS );
+		$previous = $GLOBALS[ self::INTERNAL_WRITE_GLOBAL_KEY ] ?? null;
+		$depth    = is_int( $previous ) && 0 <= $previous ? $previous : 0;
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Key is prefixed ran_wp_release_updater_internal_transient_write_v1.
+		$GLOBALS[ self::INTERNAL_WRITE_GLOBAL_KEY ] = $depth + 1;
 		try {
 			return set_site_transient( $name, $transient );
 		} finally {
-			self::$internal_transient_write = $previous;
+			if ( $had_key ) {
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Key is prefixed ran_wp_release_updater_internal_transient_write_v1.
+				$GLOBALS[ self::INTERNAL_WRITE_GLOBAL_KEY ] = $previous;
+			} else {
+				unset( $GLOBALS[ self::INTERNAL_WRITE_GLOBAL_KEY ] );
+			}
 		}
 	}
 

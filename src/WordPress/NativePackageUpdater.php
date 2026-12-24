@@ -71,6 +71,7 @@ final class NativePackageUpdater {
 	private ?array $last_native_outcome = null;
 	/** @var array{descriptor:IdentityDescriptor,installed:string}|null */
 	private ?array $discovery_snapshot = null;
+	private int $refresh_epoch         = 0;
 	private InstallAttempt $attempt;
 	private WordPressUpdaterLock $updater_lock;
 	private ?NativeOfferProjection $offer_projection = null;
@@ -333,6 +334,7 @@ final class NativePackageUpdater {
 		if ( ! $this->live() ) {
 			return null === $this->operation_guard ? $update : false;
 		}
+		$epoch                    = $this->refresh_epoch;
 		$prior_transient          = $this->read_site_transient();
 		list( $result, $outcome ) = $this->checked_update( $update, $package_data, $prior_transient );
 		if ( ! $this->live() ) {
@@ -340,7 +342,8 @@ final class NativePackageUpdater {
 			$this->complete_check_observation( $outcome->check_id, 'runtime_liveness_lost' );
 			return null === $this->operation_guard ? $result : false;
 		}
-		$this->complete_check_observation( $outcome->check_id, $outcome->reason, $outcome->newest_rejection, $outcome->check_fault, 'stage', $prior_transient );
+		$snapshot = $epoch === $this->refresh_epoch ? $prior_transient : null;
+		$this->complete_check_observation( $outcome->check_id, $outcome->reason, $outcome->newest_rejection, $outcome->check_fault, 'stage', $snapshot );
 		return null !== $this->operation_guard && ! $this->live() ? false : $result;
 	}
 
@@ -1096,6 +1099,7 @@ final class NativePackageUpdater {
 				}
 			}
 		}
+		++$this->refresh_epoch;
 		$this->clear_discovery_snapshot();
 		$this->attempt->queue_multi_run( false );
 		$this->clear_pending();
@@ -1235,10 +1239,11 @@ final class NativePackageUpdater {
 	 * @return array<string,mixed>|null
 	 */
 	private function preserve_on_transient_failure( string $installed, DiscoveryResult $outcome, mixed $prior_transient ): ?array {
-		if ( ! $this->live() || $this->policy_blocked() ) {
+		$projection = $this->offer_projection();
+		if ( ! $this->live() ) {
+			$projection->clear_pending_etag( true );
 			return null;
 		}
-		$projection           = $this->offer_projection();
 		$normalized_installed = ReleaseVersion::normalize_header( $installed );
 		$runtime_version      = NativeOfferProjection::runtime_version( $this->selected_runtime_state );
 		$cached_descriptor    = $projection->cached_offer_for_not_modified( $this->target_type, $this->binding_hash, $this->target_binding, $installed, $prior_transient );
@@ -1283,9 +1288,11 @@ final class NativePackageUpdater {
 	private function checked_update( mixed $update, array $package_data, mixed $prior_transient = null ): array {
 		$installed   = is_string( $package_data['Version'] ?? null ) ? $package_data['Version'] : '';
 		$runtime_uri = is_string( $package_data['UpdateURI'] ?? null ) ? $package_data['UpdateURI'] : '';
+		$epoch       = $this->refresh_epoch;
 		$outcome     = $this->discover_offer( $installed, $runtime_uri, null, false, true, $prior_transient );
+		$snapshot    = $epoch === $this->refresh_epoch ? $prior_transient : null;
 		if ( null === $outcome->descriptor && 'not_modified' === $outcome->reason ) {
-			$not_modified = $this->resolve_not_modified_offer( $installed, $outcome->sent_offer_fingerprint, $prior_transient );
+			$not_modified = $this->resolve_not_modified_offer( $installed, $outcome->sent_offer_fingerprint, $snapshot );
 			if ( 'retry' === $not_modified['action'] ) {
 				// The offer this ETag vouched for is missing, invalid, or no longer admitted; clear the ETag and run one unconditional discovery.
 				$this->offer_projection()->evict_stored_etag( $this->target_type );
@@ -1309,7 +1316,7 @@ final class NativePackageUpdater {
 				$outcome = $this->discover_offer( $installed, $runtime_uri, $outcome->check_id, false, false, false );
 			}
 		} elseif ( null === $outcome->descriptor && self::is_transient_discovery_failure( $outcome->check_fault ) ) {
-			$preserved = $this->preserve_on_transient_failure( $installed, $outcome, $prior_transient );
+			$preserved = $epoch === $this->refresh_epoch ? $this->preserve_on_transient_failure( $installed, $outcome, $snapshot ) : null;
 			if ( null !== $preserved ) {
 				return array( $preserved, $outcome );
 			}
@@ -1392,11 +1399,13 @@ final class NativePackageUpdater {
 	private function refresh_single_target(): array {
 		$this->clear_discovery_snapshot();
 		$offered         = false;
+		$epoch           = $this->refresh_epoch;
 		$prior_transient = $this->read_site_transient();
 		$outcome         = $this->discover_offer( null, null, null, true, true, $prior_transient );
+		$snapshot        = $epoch === $this->refresh_epoch ? $prior_transient : null;
 		if ( null === $outcome->descriptor && 'not_modified' === $outcome->reason && $this->live() ) {
 			$installed    = $this->status['installed_version'] ?? '';
-			$not_modified = $this->resolve_not_modified_offer( $installed, $outcome->sent_offer_fingerprint, $prior_transient );
+			$not_modified = $this->resolve_not_modified_offer( $installed, $outcome->sent_offer_fingerprint, $snapshot );
 			if ( 'retry' === $not_modified['action'] ) {
 				$this->offer_projection()->evict_stored_etag( $this->target_type );
 				$outcome = $this->discover_offer( null, null, $outcome->check_id, true, false, false );
@@ -1422,7 +1431,7 @@ final class NativePackageUpdater {
 				$this->target_type,
 				NativeFailureCatalog::check_facts( $projected_status, 'update_available', $outcome->newest_rejection ),
 				'update_available',
-				$prior_transient
+				$snapshot
 			);
 			if (
 				$this->offer_projection()->upsert_target_offer(
@@ -1449,7 +1458,7 @@ final class NativePackageUpdater {
 			$wrote_transient = true;
 			$evict_facts     = NativeFailureCatalog::check_facts( $this->status, $reason, $outcome->newest_rejection );
 			$evict_fault     = 'failed' === $evict_facts['status'] ? $outcome->check_fault : null;
-			$this->offer_projection()->stage_check_outcome( $this->target_type, $evict_facts, null !== $evict_fault ? $evict_fault['code'] : $evict_facts['reason'], $prior_transient );
+			$this->offer_projection()->stage_check_outcome( $this->target_type, $evict_facts, null !== $evict_fault ? $evict_fault['code'] : $evict_facts['reason'], $snapshot );
 			if ( $this->offer_projection()->evict_target_offer( $this->status['installed_version'] ?? '', $this->target_type ) ) {
 				$transient_persisted = true;
 			} else {

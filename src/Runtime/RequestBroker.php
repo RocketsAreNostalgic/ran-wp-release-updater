@@ -389,27 +389,11 @@ final class RequestBroker {
 			}
 			$loaded_origin = ( new \ReflectionClass( $runtime_class ) )->getFileName();
 			$real_origin   = is_string( $loaded_origin ) ? realpath( $loaded_origin ) : false;
-			if ( ! is_string( $real_origin ) ) {
-				return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
-			}
-			$origin_allowed = $real_origin === $real_file
-				&& str_starts_with( str_replace( '\\', '/', $real_origin ), $norm_selected_root . '/' );
-			if ( ! $origin_allowed ) {
-				// Pre-hardening protocol-16 copies may load these two broker helpers from another registered candidate root before election.
-				foreach ( array_keys( $this->candidate_roots ) as $candidate_root ) {
-					$candidate_file = realpath( $candidate_root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative ) );
-					$norm_candidate = rtrim( str_replace( '\\', '/', $candidate_root ), '/' );
-					if (
-						is_string( $candidate_file )
-						&& $real_origin === $candidate_file
-						&& str_starts_with( str_replace( '\\', '/', $real_origin ), $norm_candidate . '/' )
-					) {
-						$origin_allowed = true;
-						break;
-					}
-				}
-			}
-			if ( ! $origin_allowed ) {
+			if (
+				! is_string( $real_origin )
+				|| $real_origin !== $real_file
+				|| ! str_starts_with( str_replace( '\\', '/', $real_origin ), $norm_selected_root . '/' )
+			) {
 				return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
 			}
 		}
