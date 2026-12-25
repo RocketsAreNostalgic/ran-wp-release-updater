@@ -2155,6 +2155,52 @@ PHP;
 		self::assertSame( 'archive_path_unsafe', $prospective['rejections'][0]['reason'] ?? null );
 	}
 
+	public function test_validate_extracted_headers_pins_types_characters_required_fields_and_plugin_template(): void {
+		$base = array(
+			'Name'        => 'Example',
+			'Version'     => '1.0.0',
+			'UpdateURI'   => 'https://updates.example.test/owner/package',
+			'Description' => 'Clean summary',
+		);
+		self::assertSame( array( 'code' => 'installed_header_invalid' ), PackageIdentityValidator::validate_extracted_headers( $base, 'mu-plugin' ) );
+
+		$plugin = PackageIdentityValidator::validate_extracted_headers( $base + array( 'Template' => '../ignored-on-plugin' ), 'plugin' );
+		self::assertSame( 'installed_header_verified', $plugin['code'] );
+		self::assertSame( '', $plugin['headers']['Template'] ?? null );
+		self::assertSame(
+			array( 'Author', 'Description', 'Name', 'PackageURI', 'RequiresPHP', 'RequiresWP', 'Template', 'UpdateURI', 'Version' ),
+			array_keys( $plugin['headers'] ?? array() )
+		);
+
+		foreach ( array( "\x07", "\u{200B}", str_repeat( 'a', 501 ), "\xC3\x28" ) as $bad_value ) {
+			self::assertSame(
+				array(
+					'code'   => 'installed_header_invalid',
+					'header' => 'Description',
+				),
+				PackageIdentityValidator::validate_extracted_headers( array_replace( $base, array( 'Description' => $bad_value ) ), 'plugin' )
+			);
+		}
+		foreach ( array( 'Name', 'Version', 'UpdateURI' ) as $required ) {
+			self::assertSame(
+				array(
+					'code'   => 'installed_header_missing',
+					'header' => $required,
+				),
+				PackageIdentityValidator::validate_extracted_headers( array_replace( $base, array( $required => '' ) ), 'plugin' )
+			);
+		}
+		$theme = PackageIdentityValidator::validate_extracted_headers( $base + array( 'Template' => 'parent-theme' ), 'theme' );
+		self::assertSame( 'parent-theme', $theme['headers']['Template'] ?? null );
+		self::assertSame(
+			array(
+				'code'   => 'installed_header_invalid',
+				'header' => 'Template',
+			),
+			PackageIdentityValidator::validate_extracted_headers( $base + array( 'Template' => '../parent' ), 'theme' )
+		);
+	}
+
 	/** @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null */
 	private function prospective_plugin( string $archive ): ?array {
 		return ( new PackageIdentityValidator() )->inspect_prospective(
