@@ -167,18 +167,13 @@ final class NativeTargetValidator {
 		if ( ! self::valid_theme_template( $target_type, $template ) ) {
 			return $fail( 'installed_header_invalid', $raw_uri );
 		}
-		$normalized_headers = array(
-			'Author'      => is_string( $headers['Author'] ?? null ) ? $headers['Author'] : '',
-			'Description' => is_string( $headers['Description'] ?? null ) ? $headers['Description'] : '',
-			'Name'        => is_string( $headers['Name'] ?? null ) ? $headers['Name'] : '',
-			'PluginURI'   => is_string( $headers['PluginURI'] ?? null ) && '' !== $headers['PluginURI']
-				? $headers['PluginURI']
-				: ( is_string( $headers['PackageURI'] ?? null ) ? $headers['PackageURI'] : '' ),
-			'RequiresPHP' => is_string( $headers['RequiresPHP'] ?? null ) ? $headers['RequiresPHP'] : '',
-			'RequiresWP'  => is_string( $headers['RequiresWP'] ?? null ) ? $headers['RequiresWP'] : '',
-			'UpdateURI'   => is_string( $headers['UpdateURI'] ?? null ) ? $headers['UpdateURI'] : '',
-			'Version'     => is_string( $headers['Version'] ?? null ) ? $headers['Version'] : '',
-		);
+		$normalized_headers = array();
+		foreach ( self::HEADER_KEYS as $key ) {
+			$normalized_headers[ $key ] = is_string( $headers[ $key ] ?? null ) ? $headers[ $key ] : '';
+		}
+		if ( '' === $normalized_headers['PluginURI'] && is_string( $headers['PackageURI'] ?? null ) ) {
+			$normalized_headers['PluginURI'] = $headers['PackageURI'];
+		}
 		foreach ( $normalized_headers as $value ) {
 			if ( strlen( $value ) > 8192 ) {
 				return $fail( 'installed_header_invalid', $raw_uri );
@@ -210,18 +205,7 @@ final class NativeTargetValidator {
 	 * @return array<string,string>
 	 */
 	public static function loaded_headers( ?array $headers ): array {
-		return is_array( $headers )
-			? $headers
-			: array(
-				'Author'      => '',
-				'Description' => '',
-				'Name'        => '',
-				'PluginURI'   => '',
-				'RequiresPHP' => '',
-				'RequiresWP'  => '',
-				'UpdateURI'   => '',
-				'Version'     => '',
-			);
+		return is_array( $headers ) ? $headers : array_fill_keys( self::HEADER_KEYS, '' );
 	}
 
 	/**
@@ -472,8 +456,7 @@ final class NativeTargetValidator {
 	}
 
 	/** @phpstan-impure The filesystem destination may change between observations. */
-	public static function installed_destination_matches( string $destination, string $installed_directory, string $target_type, string $installed_identity ): bool {
-		unset( $target_type, $installed_identity );
+	public static function installed_destination_matches( string $destination, string $installed_directory ): bool {
 		$destination = rtrim( $destination, '/\\' );
 		$registered  = rtrim( $installed_directory, '/\\' );
 		clearstatcache( true, $destination );

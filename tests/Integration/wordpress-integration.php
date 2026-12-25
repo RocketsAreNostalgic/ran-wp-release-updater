@@ -1253,13 +1253,6 @@ function ran_wp_release_updater_test_installed_offer_release( string $source, st
 		array( 'same', 'plugin', 'exact-lease-fail' ),
 		array( 'same', 'theme', 'exact-host-fail' ),
 	);
-	foreach ( array( 'same', 'older' ) as $direction ) {
-		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			foreach ( array( 'success', 'failure' ) as $mode ) {
-				$cases[] = array( $direction, $type, $mode );
-			}
-		}
-	}
 	foreach ( $cases as $scenario ) {
 		list( $direction, $type, $mode ) = $scenario;
 		$first                           = $scenario[3] ?? null;

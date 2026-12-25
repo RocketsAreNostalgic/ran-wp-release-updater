@@ -146,4 +146,4 @@ Treat `cleanup_status: 'failed'` or `$artifact->discard() === false` as an opera
 - [Using another release host](other-hosts.md): list and download releases from a host other than GitHub.
 - [Failure codes](failure-codes.md): every release-source failure code, rejection reason, and listing drop reason.
 - [Integrating the release updater](integration.md): connect a plugin or theme to WordPress's native updater.
-- [Controlling updates from a manager plugin](controlling-updates.md): check, offer, or install exact releases on registered targets.
+- [Controlling updates from a manager plugin](controlling-updates.md): check, refresh, or install exact releases on registered targets.

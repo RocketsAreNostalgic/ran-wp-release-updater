@@ -269,7 +269,7 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 	}
 
 	public function acquire( IdentityDescriptor $descriptor ): TemporaryArtifact {
-		NativePackageUpdater::assert_descriptor_binding( $descriptor, $this->target_binding );
+		NativeTargetValidator::assert_descriptor_binding( $descriptor, $this->target_binding );
 		return $this->service()->acquire_installed( $descriptor );
 	}
 

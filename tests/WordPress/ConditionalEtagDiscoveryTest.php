@@ -677,6 +677,25 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		$wrong_binding                               = $binding;
 		$wrong_binding['stable_repository_identity'] = 'repo-other';
 		self::assertNull( NativeOfferProjection::parse_token( $token, $binding_hash, $wrong_binding ) );
+		// Pin malformed, non-canonical JSON, wrong-schema, wrong-hash, and legacy-prefix token boundaries.
+		$legacy = NativeOfferProjection::encode_token( $descriptor, $binding_hash, NativeOfferProjection::LEGACY_TOKEN_PREFIX );
+		self::assertIsString( $legacy );
+		self::assertInstanceOf( IdentityDescriptor::class, NativeOfferProjection::parse_token( $legacy, $binding_hash, $binding ) );
+		self::assertNull( NativeOfferProjection::parse_token( $token, str_repeat( '0', 64 ), $binding ) );
+		self::assertNull( NativeOfferProjection::parse_token( NativeOfferProjection::METADATA_TOKEN_PREFIX . '***invalid***', $binding_hash, $binding ) );
+		$valid_payload = array(
+			'binding_hash' => $binding_hash,
+			'descriptor'   => $descriptor->to_array(),
+			'schema'       => 1,
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encode controlled non-canonical JSON fixture token for boundary check.
+		$non_canonical = NativeOfferProjection::METADATA_TOKEN_PREFIX . rtrim( strtr( base64_encode( json_encode( $valid_payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ) ), '+/', '-_' ), '=' );
+		self::assertNull( NativeOfferProjection::parse_token( $non_canonical, $binding_hash, $binding ) );
+		$wrong_schema_payload           = $valid_payload;
+		$wrong_schema_payload['schema'] = 2;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encode controlled wrong-schema fixture token for boundary check.
+		$wrong_schema = NativeOfferProjection::METADATA_TOKEN_PREFIX . rtrim( strtr( base64_encode( json_encode( $wrong_schema_payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES ) ), '+/', '-_' ), '=' );
+		self::assertNull( NativeOfferProjection::parse_token( $wrong_schema, $binding_hash, $binding ) );
 	}
 
 	public function test_transient_preservation_guards_mid_check_refresh_version_drift_and_last_check_cap(): void {

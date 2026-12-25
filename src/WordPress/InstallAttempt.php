@@ -22,46 +22,46 @@ use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
  */
 final class InstallAttempt {
 
-	private bool $active                 = false;
-	private bool $extraction_admitted    = false;
+	public bool $active                  = false;
+	public bool $extraction_admitted     = false;
 	private bool $staging_verified       = false;
 	private ?TemporaryArtifact $artifact = null;
 	private ?string $archive             = null;
 	/** @var ArchiveIdentity|null */
 	private ?array $archive_identity = null;
 	/** @var ArchiveProof|null */
-	private ?array $archive_proof         = null;
-	private bool $install_result_captured = false;
-	private mixed $install_result         = null;
-	private bool $completion_observed     = false;
-	private bool $multi_run               = false;
+	private ?array $archive_proof        = null;
+	public bool $install_result_captured = false;
+	public mixed $install_result         = null;
+	public bool $completion_observed     = false;
+	public bool $multi_run               = false;
 
-	private ?string $lock_token              = null;
+	public ?string $lock_token               = null;
 	private bool $lock_owned                 = false;
 	private bool $lock_multi_run             = false;
 	private bool $lock_deferred_to_shutdown  = false;
-	private bool $queued_multi_run           = false;
+	public bool $queued_multi_run            = false;
 	private bool $shutdown_scheduled         = false;
-	private ?string $native_owner            = null;
+	public ?string $native_owner             = null;
 	private bool $native_beginning           = false;
 	private bool $finalizing                 = false;
 	private string $native_outcome           = 'uncertain';
 	private ?\Theme_Upgrader $theme_upgrader = null;
 	private ?\WP_Error $theme_original_error = null;
 	private ?\WP_Error $theme_outgoing_error = null;
-	private ?\WP_Error $preserved_error      = null;
-	private ?IdentityDescriptor $descriptor  = null;
+	public ?\WP_Error $preserved_error       = null;
+	public ?IdentityDescriptor $descriptor   = null;
 	/** @var AttemptOutcome|null */
 	private ?array $outcome                = null;
 	private ?ExactInstallInvocation $exact = null;
-	private ?\WP_Upgrader $backup_upgrader = null;
+	public ?\WP_Upgrader $backup_upgrader  = null;
 	/** @var array<string,mixed>|null */
 	private ?array $pending_temp_backup = null;
 	/** @var list<array{upgrader:?\WP_Upgrader,backup:array<string,mixed>}> */
-	private array $disarmed_temp_restores      = array();
-	private bool $temp_backup_disarm_scheduled = false;
-	private bool $crash_guard_scheduled        = false;
-	private bool $crash_restore_failed         = false;
+	private array $disarmed_temp_restores     = array();
+	public bool $temp_backup_disarm_scheduled = false;
+	private bool $crash_guard_scheduled       = false;
+	public bool $crash_restore_failed         = false;
 
 	/**
 	 * @param ArchiveIdentity $identity
@@ -162,12 +162,6 @@ final class InstallAttempt {
 		);
 	}
 
-	public function active(): bool {
-		return $this->active;
-	}
-	public function artifact(): ?TemporaryArtifact {
-		return $this->artifact;
-	}
 	public function archive(): ?string {
 		return $this->archive;
 	}
@@ -175,23 +169,8 @@ final class InstallAttempt {
 	public function archive_proof(): ?array {
 		return $this->archive_proof;
 	}
-	public function extraction_admitted(): bool {
-		return $this->extraction_admitted;
-	}
 	public function staging_verified(): bool {
 		return $this->staging_verified;
-	}
-	public function install_result_captured(): bool {
-		return $this->install_result_captured;
-	}
-	public function install_result(): mixed {
-		return $this->install_result;
-	}
-	public function completion_observed(): bool {
-		return $this->completion_observed;
-	}
-	public function multi_run(): bool {
-		return $this->multi_run;
 	}
 	public function exact(): ?ExactInstallInvocation {
 		return $this->exact;
@@ -207,17 +186,8 @@ final class InstallAttempt {
 		$this->exact = null;
 		return $remove;
 	}
-	public function matches_active_descriptor( IdentityDescriptor $token ): bool {
-		return $this->descriptor === $token;
-	}
-	public function refresh_descriptor( IdentityDescriptor $fresh ): void {
-		$this->descriptor = $fresh;
-	}
 	public function can_observe_automatic_result(): bool {
 		return null !== $this->outcome && is_array( $this->install_result );
-	}
-	public function preserve_error( ?\WP_Error $error ): void {
-		$this->preserved_error = $error;
 	}
 	public function matches_preserved_error( mixed $result ): bool {
 		$preserved             = $this->preserved_error;
@@ -228,9 +198,6 @@ final class InstallAttempt {
 		$this->lock_token     = $token;
 		$this->lock_owned     = $owned;
 		$this->lock_multi_run = $multi_run;
-	}
-	public function lock_token(): ?string {
-		return $this->lock_token;
 	}
 	public function can_acquire_lock(): bool {
 		return ! $this->lock_deferred_to_shutdown;
@@ -244,9 +211,6 @@ final class InstallAttempt {
 	public function can_settle_bulk_unpack_failure(): bool {
 		return $this->lock_multi_run && $this->active && ! $this->staging_verified && ! $this->install_result_captured;
 	}
-	public function queue_multi_run( bool $multi_run ): void {
-		$this->queued_multi_run = $multi_run;
-	}
 	public function consume_queued_multi_run(): bool {
 		$queued                 = $this->queued_multi_run;
 		$this->queued_multi_run = false;
@@ -258,9 +222,6 @@ final class InstallAttempt {
 		}
 		$this->shutdown_scheduled = true;
 		return true;
-	}
-	public function has_native_owner(): bool {
-		return null !== $this->native_owner;
 	}
 	public function is_native_blocked(): bool {
 		return $this->native_beginning || null !== $this->native_owner;
@@ -347,19 +308,10 @@ final class InstallAttempt {
 			'native_outcome'     => $this->native_outcome,
 		);
 	}
-	public function set_backup_upgrader( ?\WP_Upgrader $upgrader ): void {
-		$this->backup_upgrader = $upgrader;
-	}
 	/** @param array<string,mixed>|null $temp_backup */
 	public function set_backup_context( ?\WP_Upgrader $upgrader, ?array $temp_backup = null ): void {
 		$this->backup_upgrader     = $upgrader;
 		$this->pending_temp_backup = $temp_backup;
-	}
-	public function has_disarmed_temp_restores(): bool {
-		return array() !== $this->disarmed_temp_restores;
-	}
-	public function mark_temp_backup_disarm_scheduled(): void {
-		$this->temp_backup_disarm_scheduled = true;
 	}
 	public function schedule_crash_guard(): bool {
 		if ( ! $this->backup_upgrader instanceof \WP_Upgrader || ( null === $this->pending_temp_backup && null === $this->exact ) || $this->crash_guard_scheduled ) {
@@ -374,9 +326,6 @@ final class InstallAttempt {
 		}
 		$this->crash_guard_scheduled = false;
 		return true;
-	}
-	public function mark_crash_restore_failed(): void {
-		$this->crash_restore_failed = true;
 	}
 	/** @return array{upgrader:\WP_Upgrader,backup:array<string,mixed>|null}|null */
 	public function take_aborted_temp_backup(): ?array {
@@ -625,13 +574,8 @@ final class InstallAttempt {
 				continue;
 			}
 			if ( $owner instanceof \WP_Upgrader ) {
-				$id = spl_object_id( $owner );
-				if ( ! isset( $grouped[ $id ] ) ) {
-					$grouped[ $id ] = array(
-						'upgrader' => $owner,
-						'backups'  => array(),
-					);
-				}
+				$id                          = spl_object_id( $owner );
+				$grouped[ $id ]['upgrader']  = $owner;
 				$grouped[ $id ]['backups'][] = $entry['backup'];
 			} else {
 				$unscoped[] = $entry['backup'];

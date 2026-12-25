@@ -87,7 +87,7 @@ Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`,
 | Code / reason | Meaning | What to do |
 | --- | --- | --- |
 | `update_available` | Eligible newer release offered. | Ready to install. |
-| `newer_release_observed` | Read-only check found a newer manually eligible release (not offered). | Offer or install explicitly if desired. |
+| `newer_release_observed` | Read-only check found a newer manually eligible release (not offered). | Install explicitly if desired. |
 | `no_candidates` | Listing succeeded and found no eligible releases. | Publish a valid release. |
 | `no_newer_candidate` | Listing succeeded; no release is newer than installed. | Site is up to date. |
 | `candidate_rejected` | One or more newer candidates failed inspection or admission. | Check `candidate_validation_code`, and `rejections` on `check_completed_v1`. |
@@ -101,16 +101,15 @@ Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`,
 | `repository_access_unavailable` | Release host refused access to the repository, or it doesn't exist. | Check the token's access and the repository name. |
 | `repository_identity_changed` | Live repository ID (or `releases.json` `package_id`) no longer matches `repository_id` (or the installed package's folder name when `repository_id` was omitted on `json_manifest()`). | Stop; check whether the repository was moved or replaced, or verify `package_id` matches your folder name. |
 | `plan_feature_unavailable` | Release host returned HTTP `402`. | Check your release host plan. |
-| `search_exhausted` | The search reached its limit without finding an eligible release. | This doesn't mean the package is up to date. Offer or install a chosen release instead. |
+| `search_exhausted` | The search reached its limit without finding an eligible release. | This doesn't mean the package is up to date. Install a chosen release instead. |
 | `not_modified` | Release host says nothing changed since the last check (`status: 'skipped'`). | No action needed. |
 | `release_list_failed` | Release listing failed for another reason, such as a network error. | Check `fault` on `check_completed_v1` for the cause. |
 | `candidate_list_invalid` | Provider returned a malformed or oversized (>8) candidate list. | Fix custom `list_releases()` output. |
 | `candidate_invalid` | Candidate lacked valid identity, tag, or version, or the list itself was invalid. | Fix release tag or custom source metadata. |
-| `candidate_not_newer` | Candidate version is same as or older than installed. | Normal for older releases; use exact offer/install to downgrade. |
+| `candidate_not_newer` | Candidate version is same as or older than installed. | Normal for older releases; use an exact install to downgrade. |
 | `candidate_inspection_failed` | Resolving candidate metadata failed. | Check `fault` or `rejections` on `check_completed_v1`. |
 | `candidate_admission_rejected` | Your `with_descriptor_admission()` callback didn't return `true`. | Check your admission callback rules. |
 | `candidate_descriptor_mismatch` | Resolved release didn't match the listed `release_identity`, `tag`, or `version`. | Ensure `list_releases()` and `resolve_release()` agree. |
-| `candidate_validation_failed` | Archive verification failed during validation. | Inspect archive or check `rejections`. |
 | `offer_token_unavailable` | Update token exceeded size bounds or couldn't be encoded. | Shorten oversized metadata fields. |
 | `archive_identity_verified` | Archive passed validation. | Informational success code. |
 | `runtime_busy` | Native install is already running for this target. | Retry after the install completes. |
@@ -174,17 +173,16 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | `archive_file_identity_mismatch` | Downloaded file identity or digest changed during validation. | Retry the update. |
 | `archive_target_policy_invalid` | Target binding policy didn't match the release descriptor. | Check target registration settings. |
 
-## Exact-offer and exact-install codes
+## Exact-install codes
 
-Returned by `ran_wp_release_updater_offer_release_v1` and `ran_wp_release_updater_install_exact_release_v1`. They can also return the installed-package, check, install, and archive codes above.
+Returned by `ran_wp_release_updater_install_exact_release_v1`. It can also return the installed-package, check, install, and archive codes above.
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `release_authorized` | Exact release authorized for this request (`offer_release_v1`). | Run WordPress's upgrader in the same request. |
 | `update_completed` | Exact install succeeded and finalized (`status: 'installed'`). | Done. |
 | `release_older` | Release is older than installed and `$older_intended` wasn't literal `true`. | Confirm downgrade with the operator, then pass `true`. |
 | `invalid_release` | Invalid `release_identity`, `tag`, three-part `expected_version`, or uncomparable version. | Pass valid values from the same listing entry. |
-| `candidate_not_eligible` | Your admission callback refused the release during an exact install. Checks and offers report `candidate_admission_rejected` instead. | Check what your callback returned. |
+| `candidate_not_eligible` | Release didn't meet manual eligibility assurance requirements (for example `exact_reacquisition_supported` is `false`), or your admission callback refused it during an exact install. Checks report `candidate_admission_rejected` when a callback refuses. | Check the release's assurance facts or what your admission callback returned. |
 | `release_unavailable` | Release couldn't be resolved or bound. | Refresh the release list and verify the release still exists. |
 | `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` was missing or didn't match. | Re-inspect and have the operator confirm again. |
 | `wordpress_unavailable` | Required WordPress upgrader/skin classes aren't loaded. | Require `wp-admin/includes/file.php` and `class-wp-upgrader.php` first. |
