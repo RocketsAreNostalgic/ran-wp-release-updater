@@ -4,11 +4,11 @@
 
 ---
 
-Use this guide if your plugin manages updates for other plugins or themes, as [Booster](https://github.com/RocketsAreNostalgic/ran-booster) does. It shows how to check for releases, offer or install an exact one, refuse an operation, bring your own lock, and listen to what happens. If you only want updates for your own plugin or theme, you need [Integrating the release updater](integration.md) instead.
+Use this guide if your plugin manages updates for other plugins or themes, as [Booster](https://github.com/RocketsAreNostalgic/ran-booster) does. It shows how to check for releases, install an exact one, refuse an operation, bring your own lock, and listen to what happens. If you only want updates for your own plugin or theme, you need [Integrating the release updater](integration.md) instead.
 
 ## Shared rules for control filters
 
-Four WordPress filters let your plugin drive an already registered target. Follow these rules for all four:
+Three WordPress filters let your plugin drive an already registered target. Follow these rules for all three:
 
 - **You check permissions.** None of these filters verify WordPress user capabilities or nonces. Authorize the current user and verify nonces before calling `apply_filters()`.
 - **Pass `null` as the first argument, and check for `null` back.** Only the matching live target answers. A `null` return means nothing answered (unregistered target, inactive handle, or runtime unavailable)—treat it as unavailable, never as up to date or succeeded.

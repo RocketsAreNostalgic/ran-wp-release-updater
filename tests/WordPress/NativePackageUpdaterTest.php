@@ -2041,7 +2041,23 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				self::assertSame( 'source', $updater->filter_source_selection( 'source', 'remote', null, $this->extra() ), $failure );
 				self::assertSame( 'install', $updater->filter_pre_install( 'install', $this->extra() ), $failure );
 				self::assertSame( 'result', $updater->capture_install_package_result( 'result', $this->extra() ), $failure );
-				self::assertNull( $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0', false, array( 'confirmation_token' => 'tok' ) ), $failure );
+				self::assertNull(
+					$updater->filter_install_exact_release(
+						null,
+						'plugin',
+						'package/package.php',
+						'release:2',
+						'v2.0.0',
+						'2.0.0',
+						false,
+						array(
+							'artifact_identity' => 'asset:2',
+							'artifact_sha256'   => str_repeat( 'a', 64 ),
+							'installed_version' => '1.0.0',
+						)
+					),
+					$failure
+				);
 				$updater->observe_completion(
 					null,
 					array(

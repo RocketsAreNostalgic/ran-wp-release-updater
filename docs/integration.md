@@ -317,6 +317,6 @@ Look up any `code`, `candidate_validation_code`, `failure_code`, or `WP_Error` c
 
 - [Using another release host](other-hosts.md): publish updates from another Git host, S3, R2, or your own server.
 - [Failure codes](failure-codes.md): look up every status, diagnostic, and error code.
-- [Controlling updates from a manager plugin](controlling-updates.md): check, refresh, offer, install, guard, or observe updates from another plugin.
+- [Controlling updates from a manager plugin](controlling-updates.md): check, refresh, install, guard, or observe updates from another plugin.
 - [Release-source API](release-sources.md): list, inspect, or download releases without installing them.
 - [Architecture and package relationships](architecture.md): runtime selection, locking, and trust boundaries.

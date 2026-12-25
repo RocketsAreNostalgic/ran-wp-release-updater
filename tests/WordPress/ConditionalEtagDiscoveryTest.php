@@ -683,11 +683,18 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		self::assertInstanceOf( IdentityDescriptor::class, NativeOfferProjection::parse_token( $legacy, $binding_hash, $binding ) );
 		self::assertNull( NativeOfferProjection::parse_token( $token, str_repeat( '0', 64 ), $binding ) );
 		self::assertNull( NativeOfferProjection::parse_token( NativeOfferProjection::METADATA_TOKEN_PREFIX . '***invalid***', $binding_hash, $binding ) );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encode controlled non-canonical JSON fixture token for boundary check.
-		$non_canonical = NativeOfferProjection::METADATA_TOKEN_PREFIX . rtrim( strtr( base64_encode( '{"schema": 1, "binding_hash": "' . $binding_hash . '", "descriptor": {}}' ), '+/', '-_' ), '=' );
+		$valid_payload = array(
+			'binding_hash' => $binding_hash,
+			'descriptor'   => $descriptor->to_array(),
+			'schema'       => 1,
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encode controlled non-canonical JSON fixture token for boundary check.
+		$non_canonical = NativeOfferProjection::METADATA_TOKEN_PREFIX . rtrim( strtr( base64_encode( json_encode( $valid_payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ) ), '+/', '-_' ), '=' );
 		self::assertNull( NativeOfferProjection::parse_token( $non_canonical, $binding_hash, $binding ) );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encode controlled wrong-schema fixture token for boundary check.
-		$wrong_schema = NativeOfferProjection::METADATA_TOKEN_PREFIX . rtrim( strtr( base64_encode( '{"binding_hash":"' . $binding_hash . '","descriptor":{},"schema":2}' ), '+/', '-_' ), '=' );
+		$wrong_schema_payload           = $valid_payload;
+		$wrong_schema_payload['schema'] = 2;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encode controlled wrong-schema fixture token for boundary check.
+		$wrong_schema = NativeOfferProjection::METADATA_TOKEN_PREFIX . rtrim( strtr( base64_encode( json_encode( $wrong_schema_payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES ) ), '+/', '-_' ), '=' );
 		self::assertNull( NativeOfferProjection::parse_token( $wrong_schema, $binding_hash, $binding ) );
 	}
 
