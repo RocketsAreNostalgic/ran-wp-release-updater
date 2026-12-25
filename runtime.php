@@ -444,17 +444,18 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				$this->emit( 'release_source', $readiness, $readiness, null, $target_type );
 				return $this->release_failure( $readiness );
 			}
-			$declaration = $this->materialize_source( $declaration );
-			if ( null === $declaration ) {
-				$this->emit( 'release_source', 'invalid_configuration', 'release_declaration_invalid', 'source', $target_type );
-				return $this->release_failure( 'invalid_configuration' );
-			}
-			$has_custom_source = isset( $declaration['source'] ) && is_array( $declaration['source'] );
-			if ( ! $has_custom_source && ! $this->supports_builtin_provider( $declaration['provider_code'] ?? '' ) ) {
-				$this->emit( 'release_source', 'unsupported_provider', 'unsupported_provider', null, $target_type );
-				return $this->release_failure( 'unsupported_provider' );
-			}
+			$has_custom_source = false;
 			try {
+				$declaration = $this->materialize_source( $declaration );
+				if ( null === $declaration ) {
+					$this->emit( 'release_source', 'invalid_configuration', 'release_declaration_invalid', 'source', $target_type );
+					return $this->release_failure( 'invalid_configuration' );
+				}
+				$has_custom_source = isset( $declaration['source'] ) && is_array( $declaration['source'] );
+				if ( ! $has_custom_source && ! $this->supports_builtin_provider( $declaration['provider_code'] ?? '' ) ) {
+					$this->emit( 'release_source', 'unsupported_provider', 'unsupported_provider', null, $target_type );
+					return $this->release_failure( 'unsupported_provider' );
+				}
 				$source = $has_custom_source
 					? new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::from_release_declaration( $declaration, $state ), $state )
 					: $this->compose_builtin_release( $declaration, $state );

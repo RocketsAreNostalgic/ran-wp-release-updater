@@ -132,7 +132,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	};
 	$broker_health   = static function ( string $fallback_code, bool $fallback_crit, ?string $fallback_slug, ?string $fallback_ver ) use ( $broker_key, $protocol, $read_protocol, $safe_slug, $safe_version ): ?array {
 		$cur = $GLOBALS[ $broker_key ] ?? null;
-		if ( is_object( $cur ) && $protocol === $read_protocol( $cur ) && is_callable( array( $cur, 'diagnostics' ) ) ) {
+		if ( $cur instanceof RequestBroker && $protocol === $read_protocol( $cur ) ) {
 			try {
 				$diag = $cur->diagnostics();
 			} catch ( Throwable ) {
@@ -250,11 +250,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	$load_fail     = null;
 	if ( ! $validator_bad && ! $broker_bad && ! $foreign_legacy && null === $existing ) {
 		$check_path = __DIR__ . '/src/Runtime/RequestBroker.php';
-		if ( ! is_file( $check_path ) ) {
-			$load_fail = 'candidate_files_missing';
-		} elseif ( ! is_readable( $check_path ) || 0 === filesize( $check_path ) ) {
-			$load_fail = 'candidate_unreadable';
-		}
+		$load_fail  = ! is_file( $check_path ) ? 'candidate_files_missing' : ( ! is_readable( $check_path ) || 0 === filesize( $check_path ) ? 'candidate_unreadable' : null );
 	}
 
 	if ( $validator_bad || $broker_bad || $foreign_legacy || null !== $load_fail ) {

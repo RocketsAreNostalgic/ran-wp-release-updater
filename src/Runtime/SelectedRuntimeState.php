@@ -89,6 +89,11 @@ final class SelectedRuntimeState {
 		$owner->revoked_code ??= '' !== $code ? $code : 'runtime_load_failed';
 	}
 
+	/** @internal Returns the mid-request revocation code without re-entering RequestBroker. */
+	public function revoked_code(): ?string {
+		return ( $this->parent ?? $this )->revoked_code;
+	}
+
 	public function broker_is_live(): bool {
 		return null === $this->liveness_code();
 	}
@@ -227,7 +232,7 @@ final class SelectedRuntimeState {
 
 	/** @param class-string $class_name */
 	private static function load_dependency( string $class_name, string $file ): void {
-		if ( ! class_exists( $class_name, false ) ) {
+		if ( ! class_exists( $class_name, true ) ) {
 			require_once dirname( __DIR__ ) . '/Dependency/' . $file;
 		}
 	}

@@ -267,14 +267,20 @@ final class RequestBroker {
 	/** @return array<string,mixed> */
 	public function diagnostics(): array {
 		$this->protocol_live();
+		// @phpstan-ignore function.alreadyNarrowedType (Older protocol-16 SelectedRuntimeState copies may not define revoked_code().)
+		$revoked     = null !== $this->selected_runtime_state && method_exists( $this->selected_runtime_state, 'revoked_code' ) ? $this->selected_runtime_state->revoked_code() : null;
+		$diagnostics = $this->diagnostics;
+		if ( null !== $revoked && ! in_array( $revoked, array_column( $diagnostics, 'code' ), true ) ) {
+			$diagnostics[] = array( 'code' => $revoked );
+		}
 		return array(
 			'protocol_version'     => self::PROTOCOL_VERSION,
-			'state'                => $this->state,
+			'state'                => null !== $revoked && 'active' === $this->state ? 'inactive' : $this->state,
 			'activation_attempted' => $this->activation_attempted,
 			'candidate_count'      => count( $this->candidates ),
 			'submission_count'     => count( $this->submissions ),
 			'logical_target_count' => count( $this->target_handles ),
-			'diagnostics'          => $this->diagnostics,
+			'diagnostics'          => $diagnostics,
 			'failing_copy_slug'    => $this->failing_copy_slug,
 			'failing_copy_version' => $this->failing_copy_ver,
 		);
@@ -457,9 +463,14 @@ final class RequestBroker {
 				return $fail( 'manifest_version_invalid', $field );
 			}
 		}
-		$version  = $facts['package_version'];
-		$required = array( 'bootstrap.php', 'runtime.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' );
-		$runtime  = $root . DIRECTORY_SEPARATOR . 'runtime.php';
+		$version   = $facts['package_version'];
+		$norm_root = rtrim( str_replace( '\\', '/', $root ), '/' );
+		$manifest  = $root . DIRECTORY_SEPARATOR . 'json-manifest.php';
+		$required  = array_merge(
+			array( 'bootstrap.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ),
+			file_exists( $manifest ) || is_link( $manifest ) ? array( 'json-manifest.php' ) : array()
+		);
+		$runtime   = $root . DIRECTORY_SEPARATOR . 'runtime.php';
 		if ( is_file( $runtime ) && is_readable( $runtime ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect local candidate runtime.php classmap before election.
 			$runtime_src = file_get_contents( $runtime );
@@ -473,9 +484,10 @@ final class RequestBroker {
 		foreach ( $required as $rel_file ) {
 			$path = $root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $rel_file );
 			if ( ! is_file( $path ) ) {
-				return $fail( 'candidate_files_missing' );
+				return $fail( is_link( $path ) ? 'candidate_unreadable' : 'candidate_files_missing' );
 			}
-			if ( ! is_readable( $path ) || 0 >= (int) filesize( $path ) ) {
+			$real_path = realpath( $path );
+			if ( ! is_string( $real_path ) || ( str_starts_with( $rel_file, 'src/' ) && ! str_starts_with( str_replace( '\\', '/', $real_path ), $norm_root . '/' ) ) || ! is_readable( $real_path ) || 0 >= (int) filesize( $real_path ) ) {
 				return $fail( 'candidate_unreadable' );
 			}
 		}
@@ -767,7 +779,7 @@ final class RequestBroker {
 		$this->failing_copy_slug = $v_loaded ? RequestProtocolValidator::screen_copy_slug( $raw_slug ) : $raw_slug;
 		$this->failing_copy_ver  = $v_loaded
 			? RequestProtocolValidator::screen_copy_version( $raw_ver )
-			: ( is_string( $raw_ver ) && strlen( $raw_ver ) <= 64 && 1 === preg_match( '/\A[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?\z/D', $raw_ver ) ? $raw_ver : null );
+			: ( is_string( $raw_ver ) && 64 >= strlen( $raw_ver ) && self::valid_semver( $raw_ver ) && 1 !== preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|privatekey|gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|AKIA|ASIA|eyJ/i', $raw_ver ) ? $raw_ver : null );
 		$this->emit_failure( $stage, $code, $reason ?? $code, $detail, null, null, $this->failing_copy_slug, $this->failing_copy_ver ?? $raw_ver );
 		return $this->result( false, $code );
 	}

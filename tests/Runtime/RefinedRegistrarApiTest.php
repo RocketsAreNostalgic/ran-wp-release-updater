@@ -1432,7 +1432,11 @@ $h->register();
 $act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
 $deferred_before = ! class_exists( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class, false )
 	&& ! class_exists( \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::class, false );
+// Warm PHP's stat cache before truncating two deferred files so clearstatcache() and once-only reporting are both exercised.
+is_file( $data['copy'] . '/src/Provider/ReleaseCustodyService.php' );
+filesize( $data['copy'] . '/src/Provider/ReleaseCustodyService.php' );
 file_put_contents( $data['copy'] . '/src/Provider/ReleaseCustodyService.php', '' );
+file_put_contents( $data['copy'] . '/src/Provider/GitHub/GitHubApiClient.php', '' );
 $opts = array( 'package' => 'unrelated.zip' );
 foreach ( $GLOBALS['ran_test_hooks']['upgrader_package_options'] ?? array() as $cb ) {
 	$opts = $cb( $opts );
@@ -1464,6 +1468,7 @@ echo json_encode( array(
 	'check_result'    => $check_result,
 	'stored_object'   => is_object( $stored ),
 	'rel_list'        => $rel_list,
+	'broker_diag'     => $reg->diagnostics(),
 	'load_events'     => array_values( array_filter( $GLOBALS['ran_events'], static fn ( array $e ): bool => 'runtime_load_failed' === ( $e['code'] ?? null ) ) ),
 	'release_events'  => array_values( array_filter( $GLOBALS['ran_events'], static fn ( array $e ): bool => 'release_source' === ( $e['stage'] ?? null ) ) ),
 ) );
@@ -1485,6 +1490,8 @@ PHP
 		self::assertFalse( $preload_res['rel_list']['ok'] );
 		self::assertSame( 'runtime_unavailable', $preload_res['rel_list']['code'] );
 		self::assertCount( 1, $preload_res['load_events'] );
+		self::assertSame( 'inactive', $preload_res['broker_diag']['state'] ?? null );
+		self::assertContains( 'runtime_load_failed', array_column( $preload_res['broker_diag']['diagnostics'] ?? array(), 'code' ) );
 		self::assertSame( array( 'runtime_load', 'runtime_load_failed', 'candidate_unreadable' ), array( $preload_res['load_events'][0]['stage'], $preload_res['load_events'][0]['code'], $preload_res['load_events'][0]['reason'] ) );
 		self::assertSame( 'runtime_not_live', $preload_res['release_events'][0]['reason'] ?? null );
 
@@ -1562,5 +1569,68 @@ PHP
 				}
 			}
 		}
+
+		// 4. Custom-source releases() contains a damaged CanonicalUpdateUri.php inside materialize_source(), and SelectedRuntimeState::load_dependency() routes through the lazy autoloader to revoke and emit once.
+		$custom_copy = $this->copy_runtime_tree( 'lazy-revoke-custom', '2.0.0' );
+		$custom_res  = $this->run_probe(
+			<<<'PHP'
+$GLOBALS['ran_events'] = array();
+function do_action( string $tag, mixed ...$args ): void {
+	if ( 'ran_wp_release_updater_runtime_failed_v1' === $tag ) {
+		$GLOBALS['ran_events'][] = $args[0];
+	}
+}
+$reg = require $data['copy'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+file_put_contents( $data['copy'] . '/src/Contract/CanonicalUpdateUri.php', '' );
+$res = $reg->with_release_source(
+	'custom',
+	'https://releases.example.com',
+	static fn (): array => array( 'ok' => true, 'candidates' => array() ),
+	static fn (): array => array( 'ok' => false, 'code' => 'release_unavailable' )
+)->releases( 'plugin', 'acme/example-plugin', 'example-plugin' )->list();
+$load_events = array_values( array_filter( $GLOBALS['ran_events'], static fn ( array $e ): bool => 'runtime_load_failed' === ( $e['code'] ?? null ) ) );
+echo json_encode( array( 'loaded' => $act['loaded'], 'res' => $res, 'broker_state' => $reg->diagnostics()['state'], 'load_events' => $load_events ) );
+PHP
+			,
+			array( 'copy' => $custom_copy ),
+			false
+		);
+		self::assertTrue( $custom_res['loaded'] );
+		self::assertFalse( $custom_res['res']['ok'] );
+		self::assertSame( 'runtime_unavailable', $custom_res['res']['code'] );
+		self::assertSame( 'inactive', $custom_res['broker_state'] );
+		self::assertCount( 1, $custom_res['load_events'] );
+
+		$dep_copy = $this->copy_runtime_tree( 'lazy-revoke-dep', '2.0.0' );
+		$dep_res  = $this->run_probe(
+			<<<'PHP'
+$GLOBALS['ran_events'] = array();
+function do_action( string $tag, mixed ...$args ): void {
+	if ( 'ran_wp_release_updater_runtime_failed_v1' === $tag ) {
+		$GLOBALS['ran_events'][] = $args[0];
+	}
+}
+$reg = require $data['copy'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+file_put_contents( $data['copy'] . '/src/Dependency/WordPressDirectFilesystem.php', "<?php\nclass Broken { function ( }\n" );
+$threw = false;
+try {
+	\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::direct_filesystem_available();
+} catch ( \Throwable ) {
+	$threw = true;
+}
+$load_events = array_values( array_filter( $GLOBALS['ran_events'], static fn ( array $e ): bool => 'runtime_load_failed' === ( $e['code'] ?? null ) ) );
+echo json_encode( array( 'loaded' => $act['loaded'], 'threw' => $threw, 'broker_state' => $reg->diagnostics()['state'], 'load_events' => $load_events ) );
+PHP
+			,
+			array( 'copy' => $dep_copy ),
+			false
+		);
+		self::assertTrue( $dep_res['loaded'] );
+		self::assertTrue( $dep_res['threw'] );
+		self::assertSame( 'inactive', $dep_res['broker_state'] );
+		self::assertCount( 1, $dep_res['load_events'] );
+		self::assertSame( 'runtime_parse_error', $dep_res['load_events'][0]['reason'] ?? null );
 	}
 }

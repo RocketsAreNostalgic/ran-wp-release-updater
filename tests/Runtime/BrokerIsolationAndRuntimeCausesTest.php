@@ -507,12 +507,26 @@ PHP;
 		self::assertSame( 'runtime_load_failed', $res['act']['code'] );
 		self::assertSame( 'candidate_unreadable', $res['events'][0]['reason'] ?? null );
 
-		// 2. Damaged newest full copies (missing lifecycle file, missing json-manifest.php, 0-byte or unreadable lifecycle file) are skipped pre-election in favor of a healthy older copy in both load orders.
+		// 2. A sole copy without optional json-manifest.php activates cleanly, while damaged newest copies (missing lifecycle file, 0-byte manifest/lifecycle, symlink outside root, or unreadable lifecycle file) are skipped pre-election in favor of a healthy older copy.
+		$no_manifest = $this->full_copy( 'no-optional-manifest' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Confirm optional json-manifest.php may be omitted (as in GitHub-only consumers).
+		unlink( $no_manifest . '/json-manifest.php' );
+		$no_manifest_act = $this->probe(
+			'require $data["copy"]."/bootstrap.php"; echo json_encode($GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>16,"wordpress_version"=>"6.8.0")));',
+			array( 'copy' => $no_manifest )
+		);
+		self::assertTrue( $no_manifest_act['loaded'] );
+		self::assertSame( 'runtime_active', $no_manifest_act['code'] );
+
 		$older = $this->full_copy( 'older-healthy' );
 		$this->patch_manifest( $older . '/runtime-copy.json', array( 'package_version' => '1.0.0' ) );
+		$outside_file = $this->parent . '/outside-target.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create outside-root symlink target for pre-election containment test.
+		file_put_contents( $outside_file, "<?php\n// outside\n" );
 		$damage_cases = array(
 			'missing_lifecycle' => array( 'src/Provider/ReleaseCustodyService.php', 'unlink', 'candidate_files_missing' ),
-			'missing_manifest'  => array( 'json-manifest.php', 'unlink', 'candidate_files_missing' ),
+			'empty_manifest'    => array( 'json-manifest.php', 'empty', 'candidate_unreadable' ),
+			'symlink_outside'   => array( 'src/Contract/ReleaseVersion.php', 'symlink', 'candidate_unreadable' ),
 			'empty_lifecycle'   => array( 'src/Contract/ReleaseVersion.php', 'empty', 'candidate_unreadable' ),
 			'chmod_lifecycle'   => array( 'src/Archive/ArchiveScanner.php', 'chmod', 'candidate_unreadable' ),
 		);
@@ -526,6 +540,12 @@ PHP;
 			} elseif ( 'empty' === $mode ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate zero-byte lifecycle file in newest runtime copy.
 				file_put_contents( $target, '' );
+			} elseif ( 'symlink' === $mode ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Replace lifecycle file with a symlink pointing outside the candidate root.
+				unlink( $target );
+				if ( ! @symlink( $outside_file, $target ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Skip symlink case only on hosts denying symlinks.
+					continue;
+				}
 			} else {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Simulate unreadable lifecycle file in newest runtime copy.
 				chmod( $target, 0000 );
@@ -592,6 +612,37 @@ PHP;
 		self::assertStringContainsString( 'damaged-only-plugin', (string) ( $lone_health['check']['description'] ?? '' ) );
 		self::assertStringContainsString( '2.4.0', (string) ( $lone_health['check']['description'] ?? '' ) );
 		self::assertStringContainsString( 'damaged-only-plugin 2.4.0', implode( "\n", $lone_health['logs'] ) );
+
+		// 3b. When multiple damaged copies fail registration, broker diagnostics always attribute the highest valid SemVer (including v-prefix and +build) regardless of load order; WP-CLI includes the version even when slug is null; and a foreign object mimicking protocol 16 + active state cannot suppress fallback conflict health.
+		$damaged_lo = $this->full_copy( 'damaged-lo' );
+		$damaged_hi = $this->full_copy( 'damaged-hi' );
+		$this->patch_manifest( $damaged_lo . '/runtime-copy.json', array( 'package_version' => '1.1.0' ) );
+		$this->patch_manifest( $damaged_hi . '/runtime-copy.json', array( 'package_version' => 'v2.4.0+build.7' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Zero-byte lifecycle files on both damaged candidates.
+		file_put_contents( $damaged_lo . '/src/Provider/ReleaseCustodyService.php', '' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Zero-byte lifecycle files on both damaged candidates.
+		file_put_contents( $damaged_hi . '/src/Provider/ReleaseCustodyService.php', '' );
+		foreach ( array( array( $damaged_lo, $damaged_hi ), array( $damaged_hi, $damaged_lo ) ) as $pair_idx => $pair ) {
+			$cmp_res = $this->probe(
+				'define("WP_PLUGIN_DIR",$data["plugins"]); define("WP_CLI",true); class WP_CLI { public static array $cmds=array(); public static array $logs=array(); public static function add_command(string $n,callable $c): void { self::$cmds[$n][]=$c; } public static function log(string $m): void { self::$logs[]=$m; } } $GLOBALS["hooks"]=array(); $GLOBALS["wp_version"]="6.8.0"; function is_admin(): bool { return true; } function doing_action(string $h=""): bool { unset($h); return false; } function did_action(string $h): int { unset($h); return 0; } function add_action(string $t,callable $c,int $p=10,int $a=1): void { unset($p,$a); $GLOBALS["hooks"][$t][]=$c; } function add_filter(string $t,callable $c,int $p=10,int $a=1): void { add_action($t,$c,$p,$a); } $r1=require $data["a"]."/bootstrap.php"; require $data["b"]."/bootstrap.php"; foreach ($GLOBALS["hooks"]["after_setup_theme"] ?? array() as $cb) { $cb(); } foreach (WP_CLI::$cmds["ran-release-updater status"] ?? array() as $cb) { $cb(); } echo json_encode(array("diag"=>$r1->diagnostics(),"logs"=>WP_CLI::$logs));',
+				array(
+					'plugins' => $plugins_dir,
+					'a'       => $pair[0],
+					'b'       => $pair[1],
+				)
+			);
+			self::assertNull( $cmp_res['diag']['failing_copy_slug'], 'order:' . $pair_idx );
+			self::assertSame( 'v2.4.0+build.7', $cmp_res['diag']['failing_copy_version'], 'order:' . $pair_idx );
+		}
+		$spoof = $this->probe(
+			'define("WP_PLUGIN_DIR",$data["plugins"]); $GLOBALS["hooks"]=array(); function is_admin(): bool { return true; } function add_filter(string $t,callable $c,int $p=10,int $a=1): void { unset($p,$a); $GLOBALS["hooks"][$t][]=$c; } $GLOBALS["ran_wp_release_updater_v1_broker_p16"]=new class { public function protocol_version(): int { return 16; } public function diagnostics(): array { return array("state"=>"active"); } }; require $data["healthy"]."/bootstrap.php"; $tests=array(); foreach ($GLOBALS["hooks"]["site_status_tests"] ?? array() as $cb) { $tests=$cb($tests); } $check=isset($tests["direct"]["ran_wp_release_updater_status"]["test"]) ? ($tests["direct"]["ran_wp_release_updater_status"]["test"])() : null; echo json_encode(array("check"=>$check));',
+			array(
+				'plugins' => $plugins_dir,
+				'healthy' => $healthy_peer,
+			)
+		);
+		self::assertSame( 'critical', $spoof['check']['status'] ?? null );
+		self::assertStringContainsString( 'protocol_conflict_inactive', (string) ( $spoof['check']['description'] ?? '' ) );
 
 		// 4. Dynamic $register_health: when Copy A conflicts on missing RequestBroker.php and healthy Copy B later activates (even with 0 targets), Site Health and WP-CLI never stay stuck on protocol_conflict_inactive (in either order).
 		foreach ( array( 'broken_first', 'healthy_first' ) as $order ) {
