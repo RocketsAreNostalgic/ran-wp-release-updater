@@ -65,7 +65,7 @@ final class RequestBroker {
 
 	/** Registers a physical runtime-copy.json candidate without loading lifecycle classes. */
 	public function register_candidate( string $copy_file ): bool {
-		if ( ! $this->protocol_live() || 'inactive' === $this->state || 'conflict' === $this->state ) {
+		if ( ! $this->protocol_live() || $this->is_terminal() ) {
 			return false;
 		}
 		$root = realpath( dirname( $copy_file ) );
@@ -109,7 +109,7 @@ final class RequestBroker {
 		if ( 'active' === $this->state ) {
 			return $this->result( true, 'runtime_active' );
 		}
-		if ( 'inactive' === $this->state || 'conflict' === $this->state ) {
+		if ( $this->is_terminal() ) {
 			return $this->result( false, $this->terminal_code ?? 'runtime_selection_inactive' );
 		}
 		if ( $this->activation_attempted ) {
@@ -138,7 +138,7 @@ final class RequestBroker {
 		if ( ! $this->protocol_live() ) {
 			return $this->target_result( false, 0, 'protocol_conflict_inactive' );
 		}
-		if ( 'inactive' === $this->state || 'conflict' === $this->state ) {
+		if ( $this->is_terminal() ) {
 			return $this->target_result( false, 0, $this->terminal_code ?? 'runtime_selection_inactive' );
 		}
 		// Defer declaration validation until the winning copy's RequestProtocolValidator loads at activation.
@@ -162,8 +162,8 @@ final class RequestBroker {
 	 */
 	public function release_source( array $declaration ): array {
 		$this->protocol_live();
-		$type = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
-		if ( 'inactive' === $this->state || 'conflict' === $this->state ) {
+		$type = self::target_type( $declaration );
+		if ( $this->is_terminal() ) {
 			$this->emit_failure( 'release_source', 'runtime_unavailable', $this->terminal_code ?? 'runtime_unavailable', null, $type );
 			return $this->release_error( 'runtime_unavailable' );
 		}
@@ -311,20 +311,14 @@ final class RequestBroker {
 				try {
 					require_once $real_file;
 				} catch ( Throwable $error ) {
-					$reason = $error instanceof \ParseError ? 'runtime_parse_error' : ( $error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' );
-					return $this->disable( 'runtime_load_failed', 'runtime_load', $reason );
+					return $this->disable( 'runtime_load_failed', 'runtime_load', self::load_error_reason( $error ) );
 				}
 			}
 			if ( ! class_exists( $runtime_class, false ) ) {
 				return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
 			}
 			$loaded_origin = ( new \ReflectionClass( $runtime_class ) )->getFileName();
-			$real_origin   = is_string( $loaded_origin ) ? realpath( $loaded_origin ) : false;
-			if (
-				! is_string( $real_origin )
-				|| $real_origin !== $real_file
-				|| ! str_starts_with( str_replace( '\\', '/', $real_origin ), $norm_selected_root . '/' )
-			) {
+			if ( ! is_string( $loaded_origin ) || realpath( $loaded_origin ) !== $real_file ) {
 				return $this->disable( 'runtime_load_failed', 'runtime_load', 'candidate_unreadable' );
 			}
 		}
@@ -351,12 +345,7 @@ final class RequestBroker {
 				: fn ( string $s, string $c, string $r, ?string $d = null, ?string $t = null, ?int $i = null, ?string $sl = null, ?string $v = null ): null => $this->emit_failure( $s, $c, $r, $d, $t, $i, $sl ?? RequestProtocolValidator::copy_slug_from_path( $this->selected_root ), $v ?? $this->selected_copy_ver );
 			$handoff = require $entrypoint;
 		} catch ( Throwable $error ) {
-			if ( $error instanceof \RuntimeException && 102 === $error->getCode() ) {
-				$reason = 'candidate_unreadable';
-			} else {
-				$reason = $error instanceof \ParseError ? 'runtime_parse_error' : ( $error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' );
-			}
-			return $this->disable( 'runtime_load_failed', 'runtime_load', $reason, RequestProtocolValidator::screen_exception_class( $error ) );
+			return $this->disable( 'runtime_load_failed', 'runtime_load', self::load_error_reason( $error, true ), RequestProtocolValidator::screen_exception_class( $error ) );
 		}
 		if ( ! is_object( $handoff ) || ! is_callable( array( $handoff, 'boot' ) ) || ! is_callable( array( $handoff, 'register_target' ) ) || ! is_callable( array( $handoff, 'release_source' ) ) ) {
 			return $this->disable( 'runtime_handoff_invalid', 'runtime_handoff', 'handoff_abi_invalid' );
@@ -476,32 +465,25 @@ final class RequestBroker {
 	 * @return array{package_version:string,php_floor:string,runtime_file:string,source_root:string,wordpress_floor:string}|null
 	 */
 	private function select_candidate( string $php, string $wp, ?array &$error ): ?array {
-		if ( array() === $this->candidates ) {
+		$fail = static function ( string $reason, ?string $detail = null ) use ( &$error ): null {
 			$error = array(
-				'reason' => 'no_candidates',
-				'detail' => null,
+				'reason' => $reason,
+				'detail' => $detail,
 			);
 			return null;
+		};
+		if ( array() === $this->candidates ) {
+			return $fail( 'no_candidates' );
 		}
 		$compatible = array_values( array_filter( $this->candidates, static fn ( array $c ): bool => self::cmp( $c['php_floor'], $php ) <= 0 && self::cmp( $c['wordpress_floor'], $wp ) <= 0 ) );
 		if ( array() === $compatible ) {
 			if ( array() === array_filter( $this->candidates, static fn ( array $c ): bool => self::cmp( $c['php_floor'], $php ) <= 0 ) ) {
-				$error = array(
-					'reason' => 'php_floor_unmet',
-					'detail' => 'php ' . $php . ', required ' . self::min_floor( $this->candidates, 'php_floor' ),
-				);
-			} elseif ( array() === array_filter( $this->candidates, static fn ( array $c ): bool => self::cmp( $c['wordpress_floor'], $wp ) <= 0 ) ) {
-				$error = array(
-					'reason' => 'wp_floor_unmet',
-					'detail' => 'wp ' . $wp . ', required ' . self::min_floor( $this->candidates, 'wordpress_floor' ),
-				);
-			} else {
-				$error = array(
-					'reason' => 'environment_floors_unmet',
-					'detail' => null,
-				);
+				return $fail( 'php_floor_unmet', 'php ' . $php . ', required ' . self::min_floor( $this->candidates, 'php_floor' ) );
 			}
-			return null;
+			if ( array() === array_filter( $this->candidates, static fn ( array $c ): bool => self::cmp( $c['wordpress_floor'], $wp ) <= 0 ) ) {
+				return $fail( 'wp_floor_unmet', 'wp ' . $wp . ', required ' . self::min_floor( $this->candidates, 'wordpress_floor' ) );
+			}
+			return $fail( 'environment_floors_unmet' );
 		}
 		usort( $compatible, static fn ( array $l, array $r ): int => self::cmp( $r['package_version'], $l['package_version'] ) ?: strcmp( $l['source_root'], $r['source_root'] ) ); // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Tie-break identical semver versions by canonical source root.
 		return $compatible[0];
@@ -636,6 +618,10 @@ final class RequestBroker {
 	 * @return array{ok:bool,value:mixed}
 	 */
 	private function invoke_target_handle( int $submission_id, object $handle, string $method, string $stage, callable $valid ): array {
+		$failed = array(
+			'ok'    => false,
+			'value' => null,
+		);
 		try {
 			$value = $this->call( $handle, $method );
 		} catch ( Throwable $error ) {
@@ -645,23 +631,14 @@ final class RequestBroker {
 			if ( $this->protocol_live() ) {
 				$this->contain_target_failure( $submission_id, $stage, $stage . '_threw', $error );
 			}
-			return array(
-				'ok'    => false,
-				'value' => null,
-			);
+			return $failed;
 		}
 		if ( $this->broker_inactive() ) {
-			return array(
-				'ok'    => false,
-				'value' => null,
-			);
+			return $failed;
 		}
 		if ( ! $valid( $value ) ) {
 			$this->contain_target_failure( $submission_id, $stage, $stage . '_invalid' );
-			return array(
-				'ok'    => false,
-				'value' => null,
-			);
+			return $failed;
 		}
 		return array(
 			'ok'    => true,
@@ -718,7 +695,7 @@ final class RequestBroker {
 			}
 		}
 		$declaration = $this->submissions[ $submission_id ]['declaration'];
-		$target_type = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
+		$target_type = self::target_type( $declaration );
 		$detail      = null !== $error ? RequestProtocolValidator::screen_exception_class( $error ) : null;
 		if ( is_string( $key ) && null !== $this->selected_runtime_state && ! $this->selected_runtime_state->contain_target( $key ) ) {
 			$this->disable( 'runtime_handoff_invalid', $stage, $reason, $detail );
@@ -727,9 +704,13 @@ final class RequestBroker {
 		$this->emit_failure( $stage, 'runtime_handoff_invalid', $reason, $detail, $target_type, $submission_id, RequestProtocolValidator::copy_slug_from_path( $this->selected_root ), $this->selected_copy_ver );
 	}
 
+	private function is_terminal(): bool {
+		return 'inactive' === $this->state || 'conflict' === $this->state;
+	}
+
 	/** @phpstan-impure */
 	private function broker_inactive(): bool {
-		return ! $this->protocol_live() || null !== $this->terminal_code || in_array( $this->state, array( 'inactive', 'conflict' ), true );
+		return ! $this->protocol_live() || null !== $this->terminal_code || $this->is_terminal();
 	}
 
 	/** @phpstan-impure */
@@ -849,10 +830,24 @@ final class RequestBroker {
 		}
 		$raw_file = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
 		$this->selected_runtime_state->record_rejected_target(
-			in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null,
+			self::target_type( $declaration ),
 			null !== $raw_file ? RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
 			$code
 		);
+	}
+
+	private static function load_error_reason( Throwable $error, bool $check_code_102 = false ): string {
+		return match ( true ) {
+			$check_code_102 && $error instanceof \RuntimeException && 102 === $error->getCode() => 'candidate_unreadable',
+			$error instanceof \ParseError => 'runtime_parse_error',
+			$error instanceof \Error => 'runtime_fatal_error',
+			default => 'runtime_load_threw',
+		};
+	}
+
+	/** @param array<string,mixed> $declaration */
+	private static function target_type( array $declaration ): ?string {
+		return in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
 	}
 
 	/** @return array{accepted:bool,submission_id:int,code:string} */

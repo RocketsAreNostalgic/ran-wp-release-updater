@@ -640,6 +640,48 @@ PHP
 		self::assertNull( $result['v4'] );
 	}
 
+	public function test_runtime_load_error_reasons_distinguish_parse_fatal_code_102_and_generic_throw(): void {
+		$cases = array(
+			'parse'    => array( "<?php\nfunction (\n", 'runtime_parse_error' ),
+			'fatal'    => array( "<?php\nthrow new \\TypeError('bad');\n", 'runtime_fatal_error' ),
+			'code_102' => array( "<?php\nthrow new \\RuntimeException('missing', 102);\n", 'candidate_unreadable' ),
+			'throw'    => array( "<?php\nthrow new \\RuntimeException('boom', 0);\n", 'runtime_load_threw' ),
+		);
+		foreach ( $cases as $label => [ $source, $expected_reason ] ) {
+			$copy = $this->copy( 'load-err-' . $label, '1.0.0', $label );
+			$this->replace_runtime( $copy, $source );
+			$result = $this->probe(
+				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; if ("ran_wp_release_updater_runtime_failed_v1"===$hook) { $events[]=$payload; } } require $data["copy"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"events"=>$events));',
+				array( 'copy' => $copy )
+			);
+			self::assertFalse( $result['act']['loaded'], $label );
+			self::assertSame( 'runtime_load_failed', $result['act']['code'], $label );
+			self::assertSame( $expected_reason, $result['events'][0]['reason'] ?? null, $label );
+		}
+	}
+
+	public function test_foreign_broker_reports_broker_origin_invalid_when_protocol_matches_and_mismatch_when_it_differs(): void {
+		$copy  = $this->copy( 'foreign-same-proto', '1.0.0', 'foreign' );
+		$cases = array(
+			'same_protocol'      => array( 16, 'broker_origin_invalid', null ),
+			'different_protocol' => array( 11, 'runtime_protocol_mismatch', 'protocol 11, expected 16' ),
+		);
+		foreach ( $cases as $label => [ $reported_protocol, $expected_reason, $expected_detail ] ) {
+			$result = $this->probe(
+				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; if ("ran_wp_release_updater_runtime_failed_v1"===$hook) { $events[]=$payload; } } $foreign=new class((int) $data["proto"]) { public function __construct(private int $p) {} public function protocol_version(): int { return $this->p; } }; $GLOBALS["ran_wp_release_updater_v1_broker_p16"]=$foreign; $reg=require $data["copy"]."/bootstrap.php"; echo json_encode(array("unchanged"=>$foreign===($GLOBALS["ran_wp_release_updater_v1_broker_p16"] ?? null),"state"=>$reg->diagnostics()["state"],"events"=>$events));',
+				array(
+					'copy'  => $copy,
+					'proto' => (string) $reported_protocol,
+				)
+			);
+			self::assertTrue( $result['unchanged'], $label );
+			self::assertSame( 'conflict', $result['state'], $label );
+			self::assertSame( 'protocol_conflict_inactive', $result['events'][0]['code'] ?? null, $label );
+			self::assertSame( $expected_reason, $result['events'][0]['reason'] ?? null, $label );
+			self::assertSame( $expected_detail, $result['events'][0]['detail'] ?? null, $label );
+		}
+	}
+
 	/** @param array<string, string|list<string>> $data
 	 * @return array<string, mixed>
 	 */

@@ -76,31 +76,22 @@ final class ReleaseDownloadTransport {
 		if ( ! is_array( $raw_headers ) ) {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
+		$allowed_headers = array(
+			'accept'               => array( 'Accept', '/\A[A-Za-z0-9!#$%&\'*+.^_`|~\/,;=\s-]+\z/D' ),
+			'x-github-api-version' => array( 'X-GitHub-Api-Version', '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/D' ),
+		);
 		foreach ( $raw_headers as $name => $header_value ) {
+			$lower = is_string( $name ) ? strtolower( $name ) : '';
 			if (
-				! is_string( $name )
-				|| ! is_string( $header_value )
-				|| '' === $header_value
-				|| 1024 < strlen( $header_value )
+				! isset( $allowed_headers[ $lower ] ) || isset( $seen_lower[ $lower ] )
+				|| ! is_string( $header_value ) || '' === $header_value || 1024 < strlen( $header_value )
 				|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $header_value )
+				|| 1 !== preg_match( $allowed_headers[ $lower ][1], $header_value )
 			) {
 				throw new ReleaseFailure( 'package_incompatible' );
 			}
-			$lower = strtolower( $name );
-			if ( isset( $seen_lower[ $lower ] ) ) {
-				throw new ReleaseFailure( 'package_incompatible' );
-			}
-			if ( 'accept' === $lower && 1 === preg_match( '/\A[A-Za-z0-9!#$%&\'*+.^_`|~\/,;=\s-]+\z/D', $header_value ) ) {
-				$seen_lower[ $lower ] = true;
-				$headers['Accept']    = $header_value;
-				continue;
-			}
-			if ( 'x-github-api-version' === $lower && 1 === preg_match( '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/D', $header_value ) ) {
-				$seen_lower[ $lower ]            = true;
-				$headers['X-GitHub-Api-Version'] = $header_value;
-				continue;
-			}
-			throw new ReleaseFailure( 'package_incompatible' );
+			$seen_lower[ $lower ]                     = true;
+			$headers[ $allowed_headers[ $lower ][0] ] = $header_value;
 		}
 		$authorize = $value['authorize'] ?? null;
 		if ( null !== $authorize && ! is_callable( $authorize ) ) {
@@ -152,16 +143,19 @@ final class ReleaseDownloadTransport {
 			self::require_http_success( $status, false, $credential_present );
 			list( $identity, $sha256 ) = self::verify_downloaded_file( $path, $maximum_artifact_bytes, $expected_size, $expected_sha256 );
 			$assert_live();
-			$artifact = new TemporaryArtifact(
+			$artifact                         = new TemporaryArtifact(
 				$path,
 				$sha256,
 				$identity,
 				$liveness_guard,
 				static function () use ( $path ): void {
-					self::untrack_temp_file( $path );
+					unset( self::$active_temp_files[ $path ] );
 				}
 			);
-			self::finalize_temp_file_tracking( $path, $identity );
+			self::$active_temp_files[ $path ] = array(
+				'identity' => $identity,
+				'exact'    => true,
+			);
 			return $artifact;
 		} catch ( \Throwable $exception ) {
 			if ( is_string( $path ) && is_array( $initial ) ) {
@@ -397,10 +391,8 @@ final class ReleaseDownloadTransport {
 		if ( ! $has_signature || array() === $values ) {
 			return false;
 		}
-		foreach ( $values as $v ) {
-			if ( null === $v ) {
-				return true;
-			}
+		if ( in_array( null, $values, true ) ) {
+			return true;
 		}
 		$has_amz  = array_key_exists( 'x-amz-date', $values ) || array_key_exists( 'x-amz-expires', $values );
 		$has_goog = array_key_exists( 'x-goog-date', $values ) || array_key_exists( 'x-goog-expires', $values );
@@ -413,7 +405,7 @@ final class ReleaseDownloadTransport {
 		}
 		if ( array_key_exists( 'se', $values ) ) {
 			$se = $values['se'];
-			if ( ! is_string( $se ) || 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z\z/D', $se ) ) {
+			if ( 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z\z/D', $se ) ) {
 				return true;
 			}
 			$expires_at = self::exact_utc_date( '!Y-m-d\TH:i:s\Z', substr( $se, 0, 19 ) . 'Z' );
@@ -421,7 +413,7 @@ final class ReleaseDownloadTransport {
 		}
 		if ( array_key_exists( 'expires', $values ) ) {
 			$expires = $values['expires'];
-			return ! is_string( $expires ) || 1 !== preg_match( '/\A\d{1,12}\z/D', $expires ) || (int) $expires <= time();
+			return 1 !== preg_match( '/\A\d{1,12}\z/D', $expires ) || (int) $expires <= time();
 		}
 		$date_key    = $has_goog ? 'x-goog-date' : 'x-amz-date';
 		$expires_key = $has_goog ? 'x-goog-expires' : 'x-amz-expires';
@@ -548,12 +540,8 @@ final class ReleaseDownloadTransport {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 		}
 		if ( ! is_dir( $guarded ) ) {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Reject existing non-directory entries before attempting mkdir.
-			if ( false !== @lstat( $guarded ) ) {
-				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
-			}
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private deny-guarded temp directory before writing.
-			if ( ! @mkdir( $guarded, 0700, true ) && ! is_dir( $guarded ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Reject existing non-directory entries and create private deny-guarded temp directory.
+			if ( false !== @lstat( $guarded ) || ( ! @mkdir( $guarded, 0700, true ) && ! is_dir( $guarded ) ) ) {
 				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 			}
 		}
@@ -636,18 +624,6 @@ final class ReleaseDownloadTransport {
 				}
 			}
 		);
-	}
-
-	/** @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity */
-	private static function finalize_temp_file_tracking( string $path, array $identity ): void {
-		self::$active_temp_files[ $path ] = array(
-			'identity' => $identity,
-			'exact'    => true,
-		);
-	}
-
-	private static function untrack_temp_file( string $path ): void {
-		unset( self::$active_temp_files[ $path ] );
 	}
 
 	/** Clears any 3xx redirect response bytes written to the stream target before following Location. */
@@ -755,10 +731,7 @@ final class ReleaseDownloadTransport {
 		if ( null === $current_origin ) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'redirect_blocked' ) );
 		}
-		$headers = array( 'User-Agent' => 'ran-wp-release-updater' );
-		foreach ( $download['headers'] as $name => $value ) {
-			$headers[ $name ] = $value;
-		}
+		$headers            = array( 'User-Agent' => 'ran-wp-release-updater' ) + $download['headers'];
 		$credential_present = false;
 		if ( null !== $download['authorize'] ) {
 			list( $headers, $credential_present ) = self::apply_hop1_authorizer( $current_url, $headers, $download['authorize'] );
@@ -849,31 +822,23 @@ final class ReleaseDownloadTransport {
 		if ( ! is_array( $auth ) || array_is_list( $auth ) ) {
 			throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
 		}
-		$seen_lower = array();
+		$allowed_auth = array(
+			'authorization' => array( 'Authorization', '/\A(?:Bearer|Basic|token) [\x21-\x7E]+\z/Di' ),
+			'private-token' => array( 'Private-Token', '/\A[\x21-\x7E]+\z/D' ),
+		);
+		$seen_lower   = array();
 		foreach ( $auth as $raw_name => $raw_value ) {
-			if ( ! is_string( $raw_name ) || ! is_string( $raw_value ) || '' === $raw_value || 4096 < strlen( $raw_value ) ) {
+			$lower = is_string( $raw_name ) ? strtolower( $raw_name ) : '';
+			if (
+				! isset( $allowed_auth[ $lower ] ) || isset( $seen_lower[ $lower ] )
+				|| ! is_string( $raw_value ) || '' === $raw_value || 4096 < strlen( $raw_value )
+				|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $raw_value )
+				|| 1 !== preg_match( $allowed_auth[ $lower ][1], $raw_value )
+			) {
 				throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
 			}
-			$lower = strtolower( $raw_name );
-			if ( isset( $seen_lower[ $lower ] ) || 1 === preg_match( '/[\x00-\x1F\x7F]/', $raw_value ) ) {
-				throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
-			}
-			$seen_lower[ $lower ] = true;
-			if ( 'authorization' === $lower ) {
-				if ( 1 !== preg_match( '/\A(?:Bearer|Basic|token) [\x21-\x7E]+\z/Di', $raw_value ) ) {
-					throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
-				}
-				$headers['Authorization'] = $raw_value;
-				continue;
-			}
-			if ( 'private-token' === $lower ) {
-				if ( 1 !== preg_match( '/\A[\x21-\x7E]+\z/D', $raw_value ) ) {
-					throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
-				}
-				$headers['Private-Token'] = $raw_value;
-				continue;
-			}
-			throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
+			$seen_lower[ $lower ]                  = true;
+			$headers[ $allowed_auth[ $lower ][0] ] = $raw_value;
 		}
 		return array( $headers, true );
 	}

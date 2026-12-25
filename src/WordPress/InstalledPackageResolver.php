@@ -132,10 +132,7 @@ final class InstalledPackageResolver {
 		} else {
 			$header_result = PackageIdentityValidator::parse_header( $contents, $type );
 			if ( 'installed_header_verified' !== $header_result['code'] || ! isset( $header_result['headers'] ) ) {
-				$parsed_uri = WordPressHeaders::parse(
-					str_replace( array( "\r\n", "\r" ), "\n", substr( $contents, 0, self::MAX_HEADER_BYTES ) ),
-					array( 'UpdateURI' => 'Update URI' )
-				);
+				$parsed_uri = WordPressHeaders::parse( $contents, array( 'UpdateURI' => 'Update URI' ) );
 				$matches    = $parsed_uri['UpdateURI'] ?? array();
 				if ( 1 === count( $matches ) && '' !== $matches[0] ) {
 					$raw_update_uri = $matches[0];
@@ -329,10 +326,7 @@ final class InstalledPackageResolver {
 		if ( 'style.css' !== basename( $file ) ) {
 			return 'theme_header_file_invalid';
 		}
-		if ( 2 !== count( $parts ) ) {
-			return 'theme_nested_identity_unsupported';
-		}
-		if ( ! PackageDirectory::is_valid_name( $parts[0] ) ) {
+		if ( 2 !== count( $parts ) || ! PackageDirectory::is_valid_name( $parts[0] ) ) {
 			return 'theme_nested_identity_unsupported';
 		}
 		return array(

@@ -1724,6 +1724,76 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		}
 	}
 
+	public function test_download_header_and_hop1_authorizer_allowlists_reject_case_duplicates_and_bad_values(): void {
+		$base = array(
+			'url'             => 'https://cdn.example.test/releases/pkg.zip',
+			'allowed_origins' => array( 'https://cdn.example.test' ),
+		);
+		$ok   = \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::validate_download_descriptor(
+			$base + array(
+				'headers' => array(
+					'accept'               => 'application/octet-stream',
+					'x-github-api-version' => '2026-03-10',
+				),
+			)
+		);
+		self::assertSame(
+			array(
+				'Accept'               => 'application/octet-stream',
+				'X-GitHub-Api-Version' => '2026-03-10',
+			),
+			$ok['headers']
+		);
+
+		$bad_headers = array(
+			'duplicate case'  => array(
+				'Accept' => 'application/octet-stream',
+				'accept' => 'application/zip',
+			),
+			'bad api version' => array( 'X-GitHub-Api-Version' => '2026/03/10' ),
+			'control char'    => array( 'Accept' => "application/zip\x07" ),
+			'unknown header'  => array( 'X-Custom' => '1' ),
+		);
+		foreach ( $bad_headers as $label => $headers ) {
+			try {
+				\RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::validate_download_descriptor( $base + array( 'headers' => $headers ) );
+				self::fail( 'Expected package_incompatible for ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'package_incompatible', $failure->release_code, $label );
+			}
+		}
+
+		$bad_auth = array(
+			'duplicate case' => array(
+				'Authorization' => 'Bearer abc',
+				'authorization' => 'Bearer def',
+			),
+			'bad scheme'     => array( 'Authorization' => 'Digest abc' ),
+			'bad token'      => array( 'Private-Token' => 'has space' ),
+			'unknown header' => array( 'X-Api-Key' => 'abc' ),
+		);
+		foreach ( $bad_auth as $label => $auth_headers ) {
+			$descriptor = \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::validate_download_descriptor(
+				$base + array( 'authorize' => static fn (): array => $auth_headers )
+			);
+			try {
+				\RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::download_archive(
+					'pkg.zip',
+					null,
+					null,
+					$descriptor,
+					1024,
+					static function (): void {},
+					null
+				);
+				self::fail( 'Expected credential_unavailable for ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'credential_unavailable', $failure->release_code, $label );
+				self::assertSame( 'credential_format_invalid', $failure->fault['reason'] ?? null, $label );
+			}
+		}
+	}
+
 	private function remove_tree( string $path ): void {
 		if ( ! file_exists( $path ) ) {
 			return;
