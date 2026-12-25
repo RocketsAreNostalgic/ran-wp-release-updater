@@ -286,10 +286,11 @@ final class InstallAttempt {
 		$this->crash_guard_scheduled = false;
 		$record                      = $this->build_outcome_record();
 		$release                     = $release || null !== $record;
-		if ( $this->crash_restore_failed ) {
+		$retain_lock                 = $this->crash_restore_failed || true === $exact?->restore_failed;
+		if ( $retain_lock ) {
 			$release = false;
 		}
-		$defer_lock = ! $this->crash_restore_failed && null === $exact && ! $force && ! $this->finalizing && $release && $this->lock_owned && null !== $this->lock_token && ( $this->lock_deferred_to_shutdown || ( $this->staging_verified && $this->has_pending_core_temp_backup() ) );
+		$defer_lock = ! $retain_lock && null === $exact && ! $force && ! $this->finalizing && $release && $this->lock_owned && null !== $this->lock_token && ( $this->lock_deferred_to_shutdown || ( $this->staging_verified && $this->has_pending_core_temp_backup() ) );
 		if ( $defer_lock ) {
 			$release                         = false;
 			$this->lock_deferred_to_shutdown = true;

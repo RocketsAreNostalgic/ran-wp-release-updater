@@ -335,7 +335,7 @@ list_releases( array $conditional, bool $asset_binding = false ): array
 
 | Key | Rules |
 | --- | --- |
-| `candidates` | Required unless `not_modified: true`. Up to 8 valid items kept, highest version first (three-part tag before two-part, then `release_identity`); over 8 sets `search_exhausted: true`. |
+| `candidates` | Required unless `not_modified: true`. Up to 8 valid items kept, highest version first (three-part tag before two-part, then `release_identity`). Set `search_exhausted: true` only when pagination or source truncation prevented inspecting potentially newer releases. |
 | `not_modified`, `search_exhausted` | Optional booleans (default `false`). |
 | `conditional` | Optional `etag` in quotes, as HTTP sends it (`"abc"` or `W/"abc"`, <= 512 bytes), and `last_modified` (an HTTP date such as `Wed, 21 Oct 2026 07:28:00 GMT`, <= 128 bytes). Return an `etag` only when one response covers the whole listing. The updater saves it and sends it with the next update check, and a `not_modified` answer means no release has changed. |
 | `rate_limit` | Optional `limited`, `remaining`, `reset_at`, `retry_after`; `limited: true` reports `rate_limited`. |

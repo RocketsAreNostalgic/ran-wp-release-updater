@@ -472,6 +472,20 @@ PHP;
 		self::assertArrayNotHasKey( 'raw_update_uri', $result['dup_uri'] );
 	}
 
+	public function test_installed_headers_accept_wordpress_prereleases_matching_core_compatibility(): void {
+		$resolver = $this->resolver();
+		$req_67   = $this->file( 'plugins/req-67/main.php', $this->plugin_header( 'Requires at least: 6.7' ) );
+		$req_671  = $this->file( 'plugins/req-671/main.php', $this->plugin_header( 'Requires at least: 6.7.1' ) );
+		$req_68   = $this->file( 'plugins/req-68/main.php', $this->plugin_header( 'Requires at least: 6.8' ) );
+		foreach ( array( '6.7-RC1', '6.7-beta1-59000', '6.7-alpha-59000', '6.7-src' ) as $wp_version ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed controlled WordPress prerelease version for compatibility test.
+			$GLOBALS['wp_version'] = $wp_version;
+			self::assertSame( 'installed_identity_verified', $this->resolve_target( $resolver, $this->declaration( 'plugin', $req_67 ) )['code'], $wp_version );
+			self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $resolver, $this->declaration( 'plugin', $req_671 ) )['code'], $wp_version );
+			self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $resolver, $this->declaration( 'plugin', $req_68 ) )['code'], $wp_version );
+		}
+	}
+
 	/**
 	 * @param array<string,mixed> $declaration
 	 * @return array<string,mixed>

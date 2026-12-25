@@ -527,12 +527,26 @@ class WP_Upgrader_Skin { public mixed $result = null; }
 class Bulk_Plugin_Upgrader_Skin extends WP_Upgrader_Skin { public function flush_output(): void {} }
 class WP_Upgrader {
 	public mixed $result = null;
+	public int $maint_off = 0;
 	public function __construct( public WP_Upgrader_Skin $skin ) {}
 	public function restore_temp_backup(): bool|WP_Error {
 		$GLOBALS['ran_lock_during_restore'] = array_key_exists( 'auto_updater.lock', $GLOBALS['ran_db']->rows() );
-		return $GLOBALS['ran_fail_restore'] ? new WP_Error( 'fs_temp_backup_restore', 'Restore failed.' ) : true;
+		if ( 'restore_missing_dir' === $GLOBALS['ran_mode'] ) {
+			@unlink( $GLOBALS['ran_installed_dir'] . '/pkg.php' );
+			@rmdir( $GLOBALS['ran_installed_dir'] );
+			return true;
+		}
+		if ( 'restore_false' === $GLOBALS['ran_mode'] ) {
+			return false;
+		}
+		return 'restore_fail' === $GLOBALS['ran_mode'] ? new WP_Error( 'fs_temp_backup_restore', 'Restore failed.' ) : true;
 	}
 	public function delete_temp_backup(): bool { return true; }
+	public function maintenance_mode( bool $enable = false ): void {
+		if ( ! $enable ) {
+			++$this->maint_off;
+		}
+	}
 }
 class Plugin_Upgrader extends WP_Upgrader {
 	public function bulk_upgrade( array $plugins ): array {
@@ -629,11 +643,16 @@ $descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create(
 );
 
 $out = array();
-foreach ( array( 'restore_ok' => false, 'restore_fail' => true ) as $mode => $fail_restore ) {
+foreach ( array( 'restore_ok', 'restore_fail', 'restore_false', 'restore_missing_dir' ) as $mode ) {
+	if ( ! is_dir( $root . '/installed/pkg' ) ) {
+		mkdir( $root . '/installed/pkg', 0700, true );
+	}
+	file_put_contents( $root . '/installed/pkg/pkg.php', $hdr1 );
 	$GLOBALS['ran_hooks']               = array();
 	$GLOBALS['ran_tmp']                 = $root . '/tmp';
 	$GLOBALS['ran_staged']              = $root . '/staged/pkg';
-	$GLOBALS['ran_fail_restore']        = $fail_restore;
+	$GLOBALS['ran_installed_dir']       = $root . '/installed/pkg';
+	$GLOBALS['ran_mode']                = $mode;
 	$GLOBALS['ran_lock_during_restore'] = null;
 	$db                                 = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase( 100 );
 	$GLOBALS['ran_db']                  = $db;
@@ -707,6 +726,8 @@ foreach ( array( 'restore_ok' => false, 'restore_fail' => true ) as $mode => $fa
 			'installed_version' => '1.0.0',
 		)
 	);
+	$exact_ref = ( new ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'attempt' ) )->getValue( $updater )->exact();
+	$maint_off = $exact_ref instanceof \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation ? $exact_ref->upgrader->maint_off : null;
 	$lock_after_return = array_key_exists( 'auto_updater.lock', $db->rows() );
 	do_action( 'shutdown' );
 	$lock_after_shutdown = array_key_exists( 'auto_updater.lock', $db->rows() );
@@ -715,6 +736,7 @@ foreach ( array( 'restore_ok' => false, 'restore_fail' => true ) as $mode => $fa
 		'lock_during_restore' => $GLOBALS['ran_lock_during_restore'],
 		'lock_after_return'   => $lock_after_return,
 		'lock_after_shutdown' => $lock_after_shutdown,
+		'maint_off'           => $maint_off,
 	);
 }
 echo json_encode( $out, JSON_THROW_ON_ERROR );
@@ -742,14 +764,17 @@ PHP;
 		self::assertFalse( $res['restore_ok']['report']['finalization_pending'] );
 		self::assertSame( 'released', $res['restore_ok']['report']['finalization']['lease'] );
 
-		// When synchronous rollback fails (WP_Error), report backup_restore_pending and keep lock held until shutdown.
-		self::assertTrue( $res['restore_fail']['lock_during_restore'] );
-		self::assertTrue( $res['restore_fail']['lock_after_return'] );
-		self::assertFalse( $res['restore_fail']['lock_after_shutdown'] );
-		self::assertSame( 'pending', $res['restore_fail']['report']['status'] );
-		self::assertSame( 'backup_restore_pending', $res['restore_fail']['report']['code'] );
-		self::assertTrue( $res['restore_fail']['report']['finalization_pending'] );
-		self::assertNull( $res['restore_fail']['report']['finalization'] );
+		// When synchronous rollback fails (WP_Error, false, or missing restored folder), report backup_restore_pending, keep lock across shutdown, and retain .maintenance.
+		foreach ( array( 'restore_fail', 'restore_false', 'restore_missing_dir' ) as $fail_mode ) {
+			self::assertTrue( $res[ $fail_mode ]['lock_during_restore'], $fail_mode );
+			self::assertTrue( $res[ $fail_mode ]['lock_after_return'], $fail_mode );
+			self::assertTrue( $res[ $fail_mode ]['lock_after_shutdown'], $fail_mode );
+			self::assertSame( 0, $res[ $fail_mode ]['maint_off'], $fail_mode );
+			self::assertSame( 'pending', $res[ $fail_mode ]['report']['status'], $fail_mode );
+			self::assertSame( 'backup_restore_pending', $res[ $fail_mode ]['report']['code'], $fail_mode );
+			self::assertTrue( $res[ $fail_mode ]['report']['finalization_pending'], $fail_mode );
+			self::assertNull( $res[ $fail_mode ]['report']['finalization'], $fail_mode );
+		}
 	}
 
 	public function test_exact_install_crash_guard_and_unzip_file_use_ziparchive_refusal(): void {

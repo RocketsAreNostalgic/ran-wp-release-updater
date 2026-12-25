@@ -127,7 +127,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `policy_blocked` | Target policy is `'disabled'` or `'forced-off'`. | Change policy before updating. |
+| `policy_blocked` | Target policy is `'disabled'` or `'forced-off'`, or file modifications are disabled (`DISALLOW_FILE_MODS` / `wp_is_file_mod_allowed()`, reason `file_mods_disabled`). | Change policy or allow file modifications before updating. |
 | `runtime_liveness_lost` | Runtime or `with_operation_guard()` became inactive, or mutation `begin()` failed. | Re-establish authority and retry in a fresh request. |
 | `binding_fence_lost` | Couldn't acquire, keep, or verify WordPress's `auto_updater.lock` (`reason`: `lock_held`, `lock_token_invalid`, `core_lock_held`, `core_lock_invalid`, `lock_stale_release_failed`, `lock_stale_reinsert_failed`, or `lock_storage`; also shown alongside `binding_fence_lost` in Site Health). An earlier `upgrader_pre_download` `WP_Error` comes back unchanged instead. | If another update is running (`lock_held`, `core_lock_held`), wait and retry. If a lock is malformed (`lock_token_invalid`, `core_lock_invalid`), waiting won't help: inspect the stored lock option and remove it if it's corrupt. For `lock_stale_release_failed` or `lock_stale_reinsert_failed`, retry after confirming no competing updater is writing `auto_updater.lock`. For `lock_storage`, check the database. |
 | `target_is_working_copy` | Target folder contains `.git`, `.svn`, `.hg`, or `.bzr`, or the package directory itself is a symlink (`reason: 'target_is_symlink'`). | Update via version control or install into a regular non-symlinked directory; release updates refuse working copies and symlinked target directories. |
@@ -137,7 +137,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | `unverified_pre_download` | Pre-download check failed (`reason`: `filesystem_unsupported`, `download_token_invalid`, `descriptor_admission_rejected`, `download_version_not_admitted`, `candidate_not_eligible`, `exact_token_unexpected`, `runtime_liveness_lost`). | Refresh updates and retry from a fresh offer. |
 | `unverified_pre_download_result` | Another `upgrader_pre_download` filter returned an unexpected value. | Check conflicting plugins hooking `upgrader_pre_download`. |
 | `unverified_pre_unzip_result` | Another `pre_unzip_file` filter returned an unexpected non-null value for an owned archive. | Check conflicting plugins hooking `pre_unzip_file`. |
-| `acquisition_failed` | Couldn't inspect, download, or stage the ZIP (`reason` may be a transport/HTTP fault or `temp_unwritable`). | Check host connectivity, credentials, and temp directory permissions. |
+| `acquisition_failed` | Couldn't inspect, download, or stage the ZIP (`reason` may be a transport/HTTP fault or `temp_unwritable`, including when `DISALLOW_FILE_MODS` blocks a `WP_CONTENT_DIR` temp fallback). | Check host connectivity, credentials, file-modification policy, and temp directory permissions. |
 | `release_changed` | Release metadata or asset changed after it was offered. | Refresh updates to inspect the updated release. |
 | `download_digest_mismatch` | Downloaded bytes didn't match the expected SHA-256 digest. | Retry; if persistent, check the published asset. |
 | `download_size_mismatch` | Downloaded byte count didn't match expected size. | Retry; if persistent, check the release host. |

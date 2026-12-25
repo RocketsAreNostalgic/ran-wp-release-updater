@@ -358,9 +358,6 @@ final class ReleaseCustodyService {
 		}
 
 		self::sort_listed_releases( $candidates );
-		if ( count( $candidates ) > self::MAX_CANDIDATES ) {
-			$search_exhausted = true;
-		}
 		return array(
 			'candidates'       => array_slice( $candidates, 0, self::MAX_CANDIDATES ),
 			'conditional'      => $next_conditional,

@@ -606,12 +606,23 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		$result = $service->list_releases();
 		self::assertSame( 'v9.0.0', $result['candidates'][0]['tag'] );
 		self::assertCount( 8, $result['candidates'] );
-		self::assertTrue( $result['search_exhausted'] );
+		self::assertFalse( $result['search_exhausted'] );
 		self::assertIsArray( $result['diagnostics'] );
 		self::assertSame( 45, $result['diagnostics']['scanned_count'] );
 		self::assertSame( 9, $result['diagnostics']['dropped_count'] );
 		self::assertCount( 8, $result['diagnostics']['drops'] );
 		self::assertTrue( $result['diagnostics']['truncated'] );
+
+		$exhausted = $this->custody_service(
+			list_releases: static fn (): array => array(
+				'ok'               => true,
+				'candidates'       => $items,
+				'not_modified'     => false,
+				'search_exhausted' => true,
+			)
+		)->list_releases();
+		self::assertCount( 8, $exhausted['candidates'] );
+		self::assertTrue( $exhausted['search_exhausted'] );
 	}
 
 	public function test_custom_resolve_release_derives_assurance_facts_and_rejects_unknown_keys(): void {
@@ -1791,6 +1802,43 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				self::assertSame( 'credential_unavailable', $failure->release_code, $label );
 				self::assertSame( 'credential_format_invalid', $failure->fault['reason'] ?? null, $label );
 			}
+		}
+	}
+
+	public function test_guarded_wp_content_temp_dir_refuses_when_file_mods_disallowed(): void {
+		$repo  = dirname( __DIR__, 2 );
+		$cases = array(
+			'constant_blocks_content_tmp'  => array( 'define("DISALLOW_FILE_MODS", true);', true, 'temp_unwritable' ),
+			'helper_blocks_content_tmp'    => array( 'function wp_is_file_mod_allowed(string $ctx): bool { unset($ctx); return false; }', true, 'temp_unwritable' ),
+			'constant_allows_external_tmp' => array( 'define("DISALLOW_FILE_MODS", true);', false, 'ok' ),
+		);
+		foreach ( $cases as $label => list( $setup, $in_dir, $expect ) ) {
+			$content_dir = $this->tmp_dir . '/fm-' . $label . '-content';
+			$ext_dir     = $this->tmp_dir . '/fm-' . $label . '-ext';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp directories for file-mod policy proof.
+			mkdir( $content_dir, 0700, true );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated external temp dir for file-mod policy proof.
+			mkdir( $ext_dir, 0700, true );
+			$script = $this->tmp_dir . '/fm-' . $label . '.php';
+			$code   = "<?php\ndeclare(strict_types=1);\n" . $setup . "\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'define("WP_CONTENT_DIR", ' . var_export( $content_dir, true ) . ");\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'function get_temp_dir(): string { return ' . var_export( ( $in_dir ? $content_dir : $ext_dir ) . '/', true ) . "; }\n"
+				. "function wp_tempnam(string \$f = '', string \$d = ''): string|false { \$t = rtrim('' !== \$d ? \$d : get_temp_dir(), '/\\\\') . '/' . \$f; file_put_contents(\$t, ''); return \$t; }\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
+				. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
+				. "try { list(\$p) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('a.zip'); echo is_file(\$p) ? 'ok' : 'missing'; }"
+				. " catch (\\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure \$e) { echo \$e->fault['reason'] ?? 'missing'; }\n";
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
+			file_put_contents( $script, $code );
+			$out    = array();
+			$status = 0;
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated file-mod subprocess proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' 2>&1', $out, $status );
+			self::assertSame( 0, $status, $label . ': ' . implode( "\n", $out ) );
+			self::assertSame( $expect, trim( implode( "\n", $out ) ), $label );
+			self::assertDirectoryDoesNotExist( $content_dir . '/ran-wp-release-updater-tmp', $label );
 		}
 	}
 

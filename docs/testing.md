@@ -63,7 +63,7 @@ Use these while you work, then run `composer check` before you push:
 - **That Booster works.** It uses this package, and has its own tests.
 - **That updates work over FTP or SSH.** The updater supports only WordPress's `direct` method.
 - **That every PHP and WordPress version works.** CI tests the oldest and newest we support, not each one between.
-- **That multisite works.** It's not supported at this time. The tests only cover two sites sharing one update lock.
+- **That full multisite flows work end to end.** Multisite support is beta/experimental; CI currently tests two sites sharing one update lock.
 - **That it can resist harmful code on the same site.** Other PHP on the site can reach the same files and database.
 
 ## Where next

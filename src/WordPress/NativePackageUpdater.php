@@ -16,6 +16,7 @@ use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 use RAN\WPReleaseUpdater\V1\Dependency\TargetWorkingCopy;
 use RAN\WPReleaseUpdater\V1\Dependency\ZipArchiveInspector;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
@@ -300,15 +301,13 @@ final class NativePackageUpdater {
 		return $transient;
 	}
 
-	/**
-	 * @param array<string,mixed>|false $update
-	 * @param array<string,mixed>       $package_data
-	 * @param list<string>              $locales
-	 */
-	public function filter_update( mixed $update, array $package_data, string $package_identity, array $locales ): mixed {
+	public function filter_update( mixed $update = false, mixed $package_data = array(), mixed $package_identity = '', mixed $locales = array() ): mixed {
 		unset( $locales );
-		if ( ! hash_equals( $this->installed_identity, $package_identity ) ) {
+		if ( ! is_string( $package_identity ) || ! hash_equals( $this->installed_identity, $package_identity ) ) {
 			return $update;
+		}
+		if ( ! is_array( $package_data ) ) {
+			$package_data = array();
 		}
 		if ( null !== $this->attempt->exact() ) {
 			return false;
@@ -345,6 +344,7 @@ final class NativePackageUpdater {
 			$this->policy_blocked() => 'disabled' === $this->policy ? 'policy_disabled' : 'policy_forced_off',
 			$this->attempt->is_busy() || doing_action( 'shutdown' ) => 'runtime_busy',
 			! is_string( $release_identity ) || '' === $release_identity || ! is_string( $tag ) || '' === $tag || ! is_string( $expected_version ) || null === ReleaseVersion::normalize( $expected_version ) => 'invalid_release',
+			! ReleaseDownloadTransport::file_mod_allowed( 'ran_wp_release_updater_install' ) => 'policy_blocked',
 			! SelectedRuntimeState::direct_filesystem_available() => 'filesystem_unsupported',
 			null !== $this->target_directory_refusal_reason() => 'target_is_working_copy',
 			! $this->ensure_headers_loaded() => $this->header_failure_code ?? 'runtime_package_identity_invalid',
@@ -379,7 +379,7 @@ final class NativePackageUpdater {
 				$unwinding_observer = true;
 				throw $error;
 			}
-			$code = 'unexpected_failure';
+			$code = $exact->restore_failed ? 'backup_restore_pending' : 'unexpected_failure';
 		} finally {
 			if ( $unwinding_observer ) {
 				if ( null === $exact->finalization ) {
@@ -454,7 +454,7 @@ final class NativePackageUpdater {
 		return $this->refresh_single_target();
 	}
 
-	public function filter_plugin_information( mixed $result, string $action, mixed $arguments ): mixed {
+	public function filter_plugin_information( mixed $result = false, mixed $action = '', mixed $arguments = null ): mixed {
 		if (
 			'plugin_information' !== $action
 			|| ! is_object( $arguments )
@@ -496,7 +496,7 @@ final class NativePackageUpdater {
 		}
 	}
 
-	public function filter_auto_update( ?bool $update, mixed $item ): ?bool {
+	public function filter_auto_update( mixed $update = null, mixed $item = null ): mixed {
 		if ( ! is_object( $item ) || ! NativeTargetValidator::matches_item_identity( $item, $this->target_type, $this->installed_identity ) ) {
 			return $update;
 		}
@@ -511,7 +511,8 @@ final class NativePackageUpdater {
 			return false;
 		}
 		$descriptor = NativeOfferProjection::parse_token( is_string( $item->package ?? null ) ? $item->package : '', $this->binding_hash, $this->target_binding );
-		return SelectedRuntimeState::direct_filesystem_available()
+		return ReleaseDownloadTransport::file_mod_allowed( 'automatic_updater' )
+			&& SelectedRuntimeState::direct_filesystem_available()
 			&& $descriptor instanceof IdentityDescriptor
 			&& $this->descriptor_admitted( $descriptor )
 			&& NativeTargetValidator::newer_than_installed( $descriptor, NativeTargetValidator::loaded_headers( $this->headers )['Version'] )
@@ -542,11 +543,11 @@ final class NativePackageUpdater {
 		return $options;
 	}
 
-	/** @param array<string,mixed> $hook_extra */
-	public function filter_pre_download( mixed $reply, string $package, mixed $upgrader, array $hook_extra ): mixed {
-		if ( ! NativeTargetValidator::matches_target_identity( $hook_extra, $this->target_type, $this->installed_identity ) ) {
+	public function filter_pre_download( mixed $reply = false, mixed $package = '', mixed $upgrader = null, mixed $hook_extra = array() ): mixed {
+		if ( ! is_array( $hook_extra ) || ! NativeTargetValidator::matches_target_identity( $hook_extra, $this->target_type, $this->installed_identity ) ) {
 			return $reply;
 		}
+		$package                        = is_string( $package ) ? $package : '';
 		$this->attempt->preserved_error = null;
 		$exact                          = $this->attempt->exact();
 		if ( null !== $exact ) {
@@ -558,6 +559,9 @@ final class NativePackageUpdater {
 		}
 		if ( $this->policy_blocked() ) {
 			return $reply instanceof \WP_Error ? $reply : $this->failure( 'policy_blocked', false, 'disabled' === $this->policy ? 'policy_disabled' : 'policy_forced_off' );
+		}
+		if ( ! ReleaseDownloadTransport::file_mod_allowed( 'ran_wp_release_updater_install' ) ) {
+			return $reply instanceof \WP_Error ? $reply : $this->failure( 'policy_blocked', false, 'file_mods_disabled' );
 		}
 		if ( $this->attempt->is_native_blocked() || ! $this->live() ) {
 			$fail_closed = null !== $this->operation_guard
@@ -651,10 +655,9 @@ final class NativePackageUpdater {
 		return $owned['path'];
 	}
 
-	/** @param list<string> $needed_dirs */
-	public function filter_pre_unzip_file( mixed $pre, string $file, string $destination, array $needed_dirs, float $required_space ): mixed {
+	public function filter_pre_unzip_file( mixed $pre = null, mixed $file = '', mixed $destination = '', mixed $needed_dirs = array(), mixed $required_space = 0.0 ): mixed {
 		unset( $destination, $needed_dirs, $required_space );
-		if ( ! $this->attempt->active || ! is_string( $this->attempt->archive() ) || ! hash_equals( $this->attempt->archive(), $file ) ) {
+		if ( ! $this->attempt->active || ! is_string( $file ) || ! is_string( $this->attempt->archive() ) || ! hash_equals( $this->attempt->archive(), $file ) ) {
 			return $pre;
 		}
 		if ( null !== $pre ) {
@@ -665,7 +668,8 @@ final class NativePackageUpdater {
 		}
 		$current = $this->descriptor;
 		if (
-			! SelectedRuntimeState::direct_filesystem_available()
+			! ReleaseDownloadTransport::file_mod_allowed( 'ran_wp_release_updater_install' )
+			|| ! SelectedRuntimeState::direct_filesystem_available()
 			|| ! $this->verify_mutation_lock()
 			|| ! $current instanceof IdentityDescriptor
 			|| ! $this->descriptor_admitted( $current )
@@ -686,10 +690,9 @@ final class NativePackageUpdater {
 		return null;
 	}
 
-	/** @param array<string,mixed> $hook_extra */
-	public function filter_source_selection( mixed $source, string $remote_source, mixed $upgrader, array $hook_extra ): mixed {
+	public function filter_source_selection( mixed $source = '', mixed $remote_source = '', mixed $upgrader = null, mixed $hook_extra = array() ): mixed {
 		unset( $remote_source );
-		if ( ! $this->matches_operation( $hook_extra ) ) {
+		if ( ! is_array( $hook_extra ) || ! $this->matches_operation( $hook_extra ) ) {
 			return $source;
 		}
 		if ( $upgrader instanceof \WP_Upgrader ) {
@@ -745,9 +748,8 @@ final class NativePackageUpdater {
 		return $source;
 	}
 
-	/** @param array<string,mixed> $hook_extra */
-	public function filter_pre_install( mixed $response, array $hook_extra ): mixed {
-		if ( ! $this->matches_operation( $hook_extra ) ) {
+	public function filter_pre_install( mixed $response = true, mixed $hook_extra = array() ): mixed {
+		if ( ! is_array( $hook_extra ) || ! $this->matches_operation( $hook_extra ) ) {
 			return $response;
 		}
 		if ( $response instanceof \WP_Error ) {
@@ -774,9 +776,8 @@ final class NativePackageUpdater {
 		return $response;
 	}
 
-	/** @param array<string,mixed> $hook_extra */
-	public function capture_install_package_result( mixed $result, array $hook_extra ): mixed {
-		if ( ! $this->matches_operation( $hook_extra ) || null !== $this->attempt->exact()?->finalization ) {
+	public function capture_install_package_result( mixed $result = null, mixed $hook_extra = array() ): mixed {
+		if ( ! is_array( $hook_extra ) || ! $this->matches_operation( $hook_extra ) || null !== $this->attempt->exact()?->finalization ) {
 			return $result;
 		}
 		if ( $result instanceof \WP_Error ) {
@@ -834,18 +835,19 @@ final class NativePackageUpdater {
 		return $result;
 	}
 
-	/** @param array<string,mixed> $hook_extra */
-	public function restore_theme_error_result( mixed $upgrader, array $hook_extra ): void {
-		if ( NativeTargetValidator::matches_completion( $hook_extra, $this->target_type, $this->installed_identity ) ) {
+	public function restore_theme_error_result( mixed $upgrader = null, mixed $hook_extra = array() ): void {
+		if ( is_array( $hook_extra ) && NativeTargetValidator::matches_completion( $hook_extra, $this->target_type, $this->installed_identity ) ) {
 			$this->attempt->restore_theme_error_result( $upgrader );
 		}
 	}
 
-	/** @param array<string,mixed> $hook_extra */
-	public function observe_completion( mixed $upgrader, array $hook_extra ): void {
+	public function observe_completion( mixed $upgrader = null, mixed $hook_extra = array() ): void {
 		$exact = $this->attempt->exact();
 		if ( null === $exact ) {
 			$this->prune_disarmed_temp_restores( $upgrader instanceof \WP_Upgrader ? $upgrader : null );
+		}
+		if ( ! is_array( $hook_extra ) ) {
+			return;
 		}
 		if ( null !== $exact ) {
 			$field = 'plugin' === $this->target_type ? 'plugins' : 'themes';
@@ -862,12 +864,11 @@ final class NativePackageUpdater {
 		}
 	}
 
-	/** @param array<string,mixed> $results */
-	public function observe_automatic_results( array $results ): void {
+	public function observe_automatic_results( mixed $results = array() ): void {
 		if ( null === $this->attempt->exact() ) {
 			$this->prune_disarmed_temp_restores();
 		}
-		if ( $this->attempt->can_observe_automatic_result() && ( null !== $this->attempt->native_owner || $this->live() ) ) {
+		if ( is_array( $results ) && $this->attempt->can_observe_automatic_result() && ( null !== $this->attempt->native_owner || $this->live() ) ) {
 			$field   = 'plugin' === $this->target_type ? 'plugin' : 'theme';
 			$entries = $results[ $this->target_type ] ?? array();
 			foreach ( is_array( $entries ) ? $entries : array() as $entry ) {
@@ -961,10 +962,14 @@ final class NativePackageUpdater {
 		if ( null === $aborted ) {
 			return;
 		}
-		$restored = ExactInstallInvocation::restore_unscheduled_temp_backups( $aborted['upgrader'], $aborted['backup'] );
+		$restored = ExactInstallInvocation::restore_unscheduled_temp_backups( $aborted['upgrader'], $aborted['backup'], $this->installed_directory );
 		if ( false === $restored ) {
 			ExactInstallInvocation::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], false );
 			$this->attempt->crash_restore_failed = true;
+			$exact                               = $this->attempt->exact();
+			if ( null !== $exact ) {
+				$exact->restore_failed = true;
+			}
 			return;
 		}
 		if ( true === $restored ) {
@@ -1285,8 +1290,9 @@ final class NativePackageUpdater {
 		}
 		$headers_loaded                    = $this->ensure_headers_loaded();
 		$installed                         = $headers_loaded ? NativeTargetValidator::loaded_headers( $this->headers )['Version'] : '';
-		$this->status['installed_version'] = '' !== $installed ? $installed : null;
-		if ( ! $headers_loaded || null === ReleaseVersion::normalize_header( $installed ) ) {
+		$valid_installed                   = $headers_loaded && null !== ReleaseVersion::normalize_header( $installed );
+		$this->status['installed_version'] = $valid_installed ? $installed : null;
+		if ( ! $valid_installed ) {
 			$outcome = new DiscoveryResult(
 				reason: ! $headers_loaded && null !== $this->header_failure_code ? $this->header_failure_code : 'runtime_identity_invalid',
 				check_id: $this->start_check_observation(),
@@ -1690,7 +1696,8 @@ final class NativePackageUpdater {
 				}
 			}
 		} elseif ( false === ( $listed['not_modified'] ?? null ) ) {
-			if ( true === ( $listed['search_exhausted'] ?? null ) ) {
+			$full_window_up_to_date = 8 === count( $candidates ) && ! $rejected;
+			if ( true === ( $listed['search_exhausted'] ?? null ) && ! $full_window_up_to_date ) {
 				$search_exhausted = true;
 				if ( ! $rejected ) {
 					$reason                                    = 'search_exhausted';
@@ -1700,10 +1707,10 @@ final class NativePackageUpdater {
 				if ( $use_conditional && null !== $sent_etag ) {
 					$this->offer_projection()->clear_pending_etag( true );
 				}
-			} elseif ( ! $rejected && false === ( $listed['search_exhausted'] ?? null ) ) {
+			} elseif ( ! $rejected && ( false === ( $listed['search_exhausted'] ?? null ) || $full_window_up_to_date ) ) {
 				$reason = array() === $candidates ? 'no_candidates' : 'no_newer_candidate';
 				if ( $use_conditional ) {
-					if ( null !== $received_etag ) {
+					if ( null !== $received_etag && false === ( $listed['search_exhausted'] ?? null ) ) {
 						$this->offer_projection()->stage_etag( $received_etag, $this->binding_hash, $normalized_installed, null, $runtime_version );
 					} elseif ( null !== $sent_etag ) {
 						$this->offer_projection()->clear_pending_etag( true );
@@ -1731,10 +1738,10 @@ final class NativePackageUpdater {
 		if ( null === $installed ) {
 			$installed = $headers_loaded ? $loaded_headers['Version'] : '';
 		}
-		$this->status['installed_version'] = '' !== $installed ? $installed : null;
+		$valid_installed                   = $headers_loaded && null !== ReleaseVersion::normalize_header( $installed );
+		$this->status['installed_version'] = $valid_installed ? $installed : null;
 		if (
-			! $headers_loaded
-			|| null === ReleaseVersion::normalize_header( $installed )
+			! $valid_installed
 			|| ( null !== $runtime_uri && ! NativeTargetValidator::matches_runtime_uri( $runtime_uri, $loaded_headers, $this->update_uri, $this->target_binding ) )
 		) {
 			$reason     = ( ! $headers_loaded ? $this->header_failure_code : null ) ?? 'runtime_identity_invalid';
@@ -1909,6 +1916,9 @@ final class NativePackageUpdater {
 		if ( false !== $reply || ! SelectedRuntimeState::direct_filesystem_available() ) {
 			return $this->exact_download_failure( $exact, 'unverified_pre_download' );
 		}
+		if ( ! ReleaseDownloadTransport::file_mod_allowed( 'ran_wp_release_updater_install' ) ) {
+			return $this->exact_download_failure( $exact, 'policy_blocked', 'file_mods_disabled' );
+		}
 		$working_copy_reason = $this->target_directory_refusal_reason();
 		if ( null !== $working_copy_reason ) {
 			return $this->exact_download_failure( $exact, 'target_is_working_copy', $working_copy_reason );
@@ -2060,7 +2070,7 @@ final class NativePackageUpdater {
 		};
 		add_filter( $hook, $overlay, PHP_INT_MAX, 1 );
 		try {
-			return $exact->run( $this->installed_identity );
+			return $exact->run( $this->installed_identity, $this->installed_directory );
 		} finally {
 			remove_filter( $hook, $overlay, PHP_INT_MAX );
 			if ( $this->attempt->disarm_crash_guard() && function_exists( 'remove_action' ) ) {
@@ -2621,7 +2631,8 @@ final class NativePackageUpdater {
 
 	/** @phpstan-assert-if-true IdentityDescriptor $current */
 	private function admitted_for_stage( ?IdentityDescriptor $current ): bool {
-		return SelectedRuntimeState::direct_filesystem_available()
+		return ReleaseDownloadTransport::file_mod_allowed( 'ran_wp_release_updater_install' )
+			&& SelectedRuntimeState::direct_filesystem_available()
 			&& $this->attempt->active
 			&& $this->attempt->extraction_admitted
 			&& $this->verify_mutation_lock()

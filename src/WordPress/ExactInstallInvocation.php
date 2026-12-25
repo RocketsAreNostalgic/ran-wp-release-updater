@@ -61,7 +61,7 @@ final class ExactInstallInvocation {
 		return new self( $upgrader, $token, $installed_version, $skin );
 	}
 
-	public function run( string $identity ): mixed {
+	public function run( string $identity, string $installed_directory ): mixed {
 		$this->wordpress_started = true;
 		$level                   = ob_get_level();
 		$upgrader                = $this->upgrader;
@@ -118,7 +118,7 @@ final class ExactInstallInvocation {
 			if ( ! $backup_move_skipped ) {
 				// @phpstan-ignore instanceof.alwaysTrue (Guard against minimal upgrader stubs that do not extend WP_Upgrader.)
 				if ( $threw && ! $restore_scheduled && $upgrader instanceof \WP_Upgrader ) {
-					$restored = self::restore_unscheduled_temp_backups( $upgrader );
+					$restored = self::restore_unscheduled_temp_backups( $upgrader, null, $installed_directory );
 					if ( false === $restored ) {
 						$this->restore_failed = true;
 					} elseif ( true === $restored ) {
@@ -128,7 +128,7 @@ final class ExactInstallInvocation {
 					$this->restore_executed = true;
 					try {
 						$restored_result = $upgrader->restore_temp_backup();
-						if ( $restored_result instanceof \WP_Error ) {
+						if ( true !== $restored_result || ! self::restored_directory_exists( $installed_directory ) ) {
 							$this->restore_failed = true;
 						}
 					} catch ( \Throwable ) {
@@ -140,6 +140,12 @@ final class ExactInstallInvocation {
 						$upgrader->delete_temp_backup();
 					} catch ( \Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Do not mask the primary result if backup directory removal throws.
 					}
+				}
+			}
+			if ( method_exists( $upgrader, 'maintenance_mode' ) ) { // @phpstan-ignore function.alreadyNarrowedType (Guard against minimal upgrader stubs.)
+				try {
+					$upgrader->maintenance_mode( ! $backup_move_skipped && $this->restore_failed );
+				} catch ( \Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Do not mask the primary result if maintenance cleanup throws.
 				}
 			}
 			$this->remove_upgrade_filters( $theme_cache_args );
@@ -183,7 +189,7 @@ final class ExactInstallInvocation {
 	 * @param array<string,mixed>|null $only_backup
 	 * @return bool|null Null when no matching unscheduled backups were moved, true on restore success, false on failure.
 	 */
-	public static function restore_unscheduled_temp_backups( \WP_Upgrader $upgrader, ?array $only_backup = null ): ?bool {
+	public static function restore_unscheduled_temp_backups( \WP_Upgrader $upgrader, ?array $only_backup, string $installed_directory ): ?bool {
 		// @phpstan-ignore function.alreadyNarrowedType (Guard against minimal upgrader stubs that omit restore_temp_backup().)
 		if ( ! method_exists( $upgrader, 'restore_temp_backup' ) ) {
 			return null;
@@ -222,10 +228,20 @@ final class ExactInstallInvocation {
 			} finally {
 				$restores_prop->setValue( $upgrader, $existing );
 			}
-			return false !== $restored && ! ( $restored instanceof \WP_Error );
+			return true === $restored && self::restored_directory_exists( $installed_directory );
 		} catch ( \Throwable ) {
 			return false;
 		}
+	}
+
+	/** Confirms the restored package path exists on disk as a real (non-symlink) directory. */
+	private static function restored_directory_exists( string $installed_directory ): bool {
+		$path = rtrim( $installed_directory, '/\\' );
+		if ( '' === $path ) {
+			return false;
+		}
+		clearstatcache( true, $path );
+		return is_dir( $path ) && ! is_link( $path );
 	}
 
 	/**

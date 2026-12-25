@@ -22,7 +22,7 @@ It's in beta. Use a tagged version, and test a full update of your own plugin or
 ## Requirements and install
 
 - PHP 8.2 or newer, with the `hash`, `json`, and `zip` extensions
-- WordPress 6.5 or newer, on a single site (multisite isn't supported at this time)
+- WordPress 6.5 or newer (single-site primary; multisite support is beta/experimental)
 - WordPress's `direct` filesystem method
 - Composer 2 to build your ZIP; sites installing it don't need Composer
 

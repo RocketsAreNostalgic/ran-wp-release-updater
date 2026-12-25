@@ -337,19 +337,25 @@ final class WordPressAdminChrome {
 			return;
 		}
 		$diag    = $this->broker->diagnostics();
-		$version = $this->selected_runtime_version();
-		$state   = is_string( $diag['state'] ?? null ) ? $diag['state'] : 'unknown';
+		$cell    = static fn ( ?string $value, string $fallback ): string => null !== $value
+			? ( FailureText::strict( $value, 64 ) ?? $fallback )
+			: $fallback;
+		$version = $cell( $this->selected_runtime_version(), 'unknown' );
+		$state   = $cell( is_string( $diag['state'] ?? null ) ? $diag['state'] : null, 'unknown' );
 		\WP_CLI::log( sprintf( 'Runtime: %s (protocol %d, state: %s)', $version, RequestBroker::PROTOCOL_VERSION, $state ) );
 		$rows = array();
 		foreach ( $this->collect_target_summaries() as $t ) {
-			$rows[] = array(
-				'type'      => $t['target_type'] ?? 'unknown',
-				'target'    => $t['slug'] ?? 'unknown',
-				'state'     => $t['state'],
-				'code'      => $t['code'],
-				'installed' => $t['installed_version'] ?? '-',
-				'offered'   => $t['offered_version'] ?? '-',
-				'failure'   => $t['failure_code'] ?? $t['candidate_validation_code'] ?? '-',
+			$validation = $t['candidate_validation_code'];
+			$failure    = $t['failure_code']
+				?? ( null !== $validation && ! in_array( $validation, array( 'candidate_not_newer', 'archive_identity_verified' ), true ) ? $validation : null );
+			$rows[]     = array(
+				'type'      => $cell( $t['target_type'], 'unknown' ),
+				'target'    => $cell( $t['slug'], 'unknown' ),
+				'state'     => $cell( $t['state'], 'unknown' ),
+				'code'      => self::safe_code( $t['code'] ) ?? $cell( $t['code'], 'unknown' ),
+				'installed' => $cell( $t['installed_version'], '-' ),
+				'offered'   => $cell( $t['offered_version'], '-' ),
+				'failure'   => null !== $failure ? ( self::safe_code( $failure ) ?? $cell( $failure, '-' ) ) : '-',
 			);
 		}
 		if ( array() === $rows ) {

@@ -7,6 +7,7 @@ namespace RAN\WPReleaseUpdater\V1\Archive;
 use RAN\WPReleaseUpdater\V1\Dependency\PackageDirectory;
 use RAN\WPReleaseUpdater\V1\Dependency\PluginFileIdentifier;
 use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
+use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\WordPressHeaders;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
@@ -154,7 +155,7 @@ final class PackageIdentityValidator {
 						'detail' => $php,
 					);
 				}
-				if ( null !== $wordpress && ! self::meets_requirement( $policy['wordpress_runtime_version'], $wordpress ) ) {
+				if ( null !== $wordpress && ! self::meets_wordpress_requirement( $policy['wordpress_runtime_version'], $wordpress ) ) {
 					$failures[] = array(
 						'reason' => 'header_requires_wp_unmet',
 						'detail' => $wordpress,
@@ -379,7 +380,7 @@ final class PackageIdentityValidator {
 		if ( null !== $requires_php && ! self::meets_php_requirement( $policy['php_runtime_version'], $requires_php ) ) {
 			return ValidatedPackage::blocked( 'archive_php_requirement_incompatible' );
 		}
-		if ( null !== $requires_word_press && ! self::meets_requirement( $policy['wordpress_runtime_version'], $requires_word_press ) ) {
+		if ( null !== $requires_word_press && ! self::meets_wordpress_requirement( $policy['wordpress_runtime_version'], $requires_word_press ) ) {
 			return ValidatedPackage::blocked( 'archive_wordpress_requirement_incompatible' );
 		}
 		return array(
@@ -530,6 +531,12 @@ final class PackageIdentityValidator {
 	private static function meets_php_requirement( string $runtime_version, string $required_version ): bool {
 		$normalized = ReleaseVersion::normalize_php_version( $runtime_version );
 		return null !== $normalized && self::meets_requirement( $normalized, $required_version );
+	}
+
+	/** @internal Compares a runtime WordPress version against `Requires at least`, matching Core `is_wp_version_compatible()`. */
+	public static function meets_wordpress_requirement( string $runtime_version, string $required_version ): bool {
+		$normalized = RuntimeVersion::wordpress( $runtime_version ) ?? ReleaseVersion::normalize_header( $runtime_version );
+		return null !== $normalized && self::meets_requirement( explode( '-', $normalized, 2 )[0], $required_version );
 	}
 
 	private static function meets_requirement( string $runtime_version, string $required_version ): bool {
