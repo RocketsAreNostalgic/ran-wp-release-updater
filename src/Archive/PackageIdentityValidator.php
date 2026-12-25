@@ -72,11 +72,13 @@ final class PackageIdentityValidator {
 					$scan->failure_reason()
 				);
 			}
-			$candidate          = null;
-			$pending            = null;
-			$theme_name_missing = false;
-			$opposite_detected  = false;
-			$expanded_bytes     = 0;
+			$candidate           = null;
+			$pending             = null;
+			$candidate_failures  = null;
+			$plugin_header_count = 0;
+			$theme_name_missing  = false;
+			$opposite_detected   = false;
+			$expanded_bytes      = 0;
 			foreach ( $scan->entries() as $entry ) {
 				$parts            = explode( '/', $entry['path'] );
 				$is_theme_header  = ! $entry['directory'] && $root . '/style.css' === $entry['path'];
@@ -112,6 +114,9 @@ final class PackageIdentityValidator {
 					continue;
 				}
 				$contents = $entry_identity['prefix'];
+				if ( 'plugin' === $policy['target_type'] && self::has_plugin_name_header( $contents ) ) {
+					++$plugin_header_count;
+				}
 				$parsed   = self::parse_header( $contents, $policy['target_type'] );
 				$metadata = isset( $parsed['headers']['Name'] ) ? $parsed['headers']['Name'] : null;
 				if ( 'plugin' === $policy['target_type'] && null === $metadata ) {
@@ -162,6 +167,10 @@ final class PackageIdentityValidator {
 					);
 				}
 				if ( array() !== $failures ) {
+					if ( 'plugin' === $policy['target_type'] ) {
+						$candidate_failures ??= $failures;
+						continue;
+					}
 					return array( 'rejections' => $failures );
 				}
 				if ( null !== $candidate ) {
@@ -171,6 +180,12 @@ final class PackageIdentityValidator {
 					'package_root' => $root,
 					'main_file'    => $header,
 				);
+			}
+			if ( $plugin_header_count > 1 ) {
+				return self::rejected( 'header_plugin_ambiguous' );
+			}
+			if ( null !== $candidate_failures ) {
+				return array( 'rejections' => $candidate_failures );
 			}
 			if ( null === $candidate ) {
 				if ( null !== $pending ) {
@@ -215,6 +230,15 @@ final class PackageIdentityValidator {
 			&& strlen( $value ) <= 500
 			&& 1 === preg_match( '//u', $value )
 			&& 0 === preg_match( '/[\\p{Cc}\\p{Cf}]/u', $value );
+	}
+
+	private static function has_plugin_name_header( string $contents ): bool {
+		foreach ( WordPressHeaders::parse( $contents, array( 'Name' => 'Plugin Name' ) )['Name'] ?? array() as $value ) {
+			if ( '' !== $value ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static function has_non_empty_header( string $contents, string $label ): bool {
@@ -316,19 +340,25 @@ final class PackageIdentityValidator {
 		if ( ! $scan->is_valid() ) {
 			return ValidatedPackage::blocked( $scan->failure_code() ?? 'archive_path_unsafe', $scan->failure_reason() );
 		}
-		$header         = null;
-		$expanded_bytes = 0;
-		$expected_path  = $policy['archive_root'] . '/' . $policy['header_file'];
+		$header                  = null;
+		$sibling_plugin_detected = false;
+		$expanded_bytes          = 0;
+		$expected_path           = $policy['archive_root'] . '/' . $policy['header_file'];
 		foreach ( $scan->entries() as $entry ) {
 			$is_header = hash_equals( $expected_path, $entry['path'] );
 			if ( $is_header && ( $entry['directory'] || null !== $header ) ) {
 				return ValidatedPackage::blocked( 'archive_header_duplicate' );
 			}
 			if ( ! $entry['directory'] ) {
-				$relative       = substr( $entry['path'], strlen( $policy['archive_root'] ) + 1 );
-				$entry_index    = $entry['index'] ?? null;
-				$entry_identity = ( '' !== $relative && is_int( $entry_index ) )
-					? ZipArchiveInspector::stream_entry( $zip, $entry_index, $entry['size'], $entry['crc'] ?? null, $maximum_expanded_bytes - $expanded_bytes, $is_header ? self::MAX_HEADER_BYTES : 0 )
+				$relative              = substr( $entry['path'], strlen( $policy['archive_root'] ) + 1 );
+				$is_sibling_plugin_php = 'plugin' === $policy['target_type']
+					&& ! $is_header
+					&& ! str_contains( $relative, '/' )
+					&& str_ends_with( $relative, '.php' );
+				$capture_bytes         = ( $is_header || ( $is_sibling_plugin_php && ! $sibling_plugin_detected ) ) ? self::MAX_HEADER_BYTES : 0;
+				$entry_index           = $entry['index'] ?? null;
+				$entry_identity        = ( '' !== $relative && is_int( $entry_index ) )
+					? ZipArchiveInspector::stream_entry( $zip, $entry_index, $entry['size'], $entry['crc'] ?? null, $maximum_expanded_bytes - $expanded_bytes, $capture_bytes )
 					: array(
 						'ok'     => false,
 						'reason' => 'archive_corrupt',
@@ -341,11 +371,16 @@ final class PackageIdentityValidator {
 				$expanded_bytes += $entry_identity['size'];
 				if ( $is_header ) {
 					$header = $entry_identity['prefix'];
+				} elseif ( $is_sibling_plugin_php && ! $sibling_plugin_detected && self::has_plugin_name_header( $entry_identity['prefix'] ) ) {
+					$sibling_plugin_detected = true;
 				}
 			}
 		}
 		if ( ! is_string( $header ) ) {
 			return ValidatedPackage::blocked( 'archive_header_missing' );
+		}
+		if ( $sibling_plugin_detected ) {
+			return ValidatedPackage::blocked( 'archive_header_duplicate', 'header_plugin_ambiguous' );
 		}
 		$parsed = self::parse_header( $header, $policy['target_type'] );
 		if ( 'installed_header_verified' !== $parsed['code'] ) {
@@ -528,7 +563,8 @@ final class PackageIdentityValidator {
 			default => 'archive_metadata_identity_mismatch',
 		};
 	}
-	private static function meets_php_requirement( string $runtime_version, string $required_version ): bool {
+	/** @internal Compares a runtime PHP version against `Requires PHP`, matching Core `is_php_version_compatible()`. */
+	public static function meets_php_requirement( string $runtime_version, string $required_version ): bool {
 		$normalized = ReleaseVersion::normalize_php_version( $runtime_version );
 		return null !== $normalized && self::meets_requirement( $normalized, $required_version );
 	}
@@ -539,9 +575,24 @@ final class PackageIdentityValidator {
 		return null !== $normalized && self::meets_requirement( explode( '-', $normalized, 2 )[0], $required_version );
 	}
 
+	private static function normalize_requirement_version( string $version ): ?string {
+		if ( strlen( $version ) > ReleaseVersion::MAX_LENGTH ) {
+			return null;
+		}
+		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\z/D', $version, $matches ) ) {
+			return $matches[1] . '.0.0';
+		}
+		if ( 1 === preg_match( '/\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.0\z/D', $version, $matches ) ) {
+			return $matches[1] . '.' . $matches[2] . '.' . $matches[3];
+		}
+		return ReleaseVersion::normalize_header( $version );
+	}
+
 	private static function meets_requirement( string $runtime_version, string $required_version ): bool {
-		$comparison = ReleaseVersion::compare( $runtime_version, $required_version );
-		return null !== $comparison && $comparison >= 0; }
+		$normalized_required = self::normalize_requirement_version( $required_version );
+		$comparison          = null !== $normalized_required ? ReleaseVersion::compare( $runtime_version, $normalized_required ) : null;
+		return null !== $comparison && $comparison >= 0;
+	}
 
 	/**
 	 * @internal
@@ -580,6 +631,14 @@ final class PackageIdentityValidator {
 				'code'   => 'installed_header_invalid',
 				'header' => 'Version',
 			);
+		}
+		foreach ( array( 'RequiresPHP', 'RequiresWP' ) as $key ) {
+			if ( '' !== $result[ $key ] && null === self::normalize_requirement_version( $result[ $key ] ) ) {
+				return array(
+					'code'   => 'installed_header_invalid',
+					'header' => $key,
+				);
+			}
 		}
 		if (
 			'theme' === $type

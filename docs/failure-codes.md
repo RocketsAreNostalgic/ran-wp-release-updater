@@ -61,9 +61,9 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 | `theme_nested_identity_unsupported` | Theme `style.css` is nested or has an invalid folder name. | Keep `style.css` directly inside one valid theme folder. |
 | `installed_header_missing` | Missing `Plugin Name`/`Theme Name`, `Version`, or `Update URI`. | Add the required headers. |
 | `installed_header_ambiguous` | Duplicate header key anywhere in the first 8 KiB of the main file or `style.css` (including later comment blocks, even after code, matching WordPress `get_file_data()`). | Reword or remove the extra `Name:`-style line in the first 8 KiB (`@version` and `@author` PHPDoc tags without a colon are fine). |
-| `installed_header_invalid` | Header has invalid SemVer, invalid `Template`, or invalid characters/length. | Fix the malformed header value. |
+| `installed_header_invalid` | Header has invalid `Version`, `Requires PHP`, `Requires at least`, `Template`, or invalid characters/length. | Fix the malformed header value. |
 | `installed_update_uri_mismatch` | Installed `Update URI` doesn't match the registered repository or `canonical_update_uri`, or (when `repository` is omitted) uses a different host than the source's `web_origin`, extra path segments such as `/releases`, or a `.git` suffix. | Make the header match the canonical `<web_origin>/<repository>` URL without extra path parts or `.git`. |
-| `installed_requirement_incompatible` | Installed `Requires PHP` or `Requires at least` isn't valid or isn't met by this site. | Fix the header or upgrade PHP/WordPress. |
+| `installed_requirement_incompatible` | Installed `Requires PHP` or `Requires at least` isn't met by this site (or the runtime PHP/WordPress version couldn't be verified). | Fix the header or upgrade PHP/WordPress. |
 
 ### Runtime selection and target-fault codes
 
@@ -73,7 +73,7 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 | `runtime_candidate_invalid` | A bundled copy of the library is damaged or incomplete (in `$registrar->diagnostics()`). | Reinstall the plugin that bundles it. Listen to `ran_wp_release_updater_runtime_failed_v1` for the reason. |
 | `late_candidate_rejected` | Another copy registered after runtime selection finished. | Load all bundled copies before `after_setup_theme`. |
 | `runtime_environment_invalid` | Current PHP or WordPress version or network ID couldn't be validated. | Check `$wp_version` and PHP runtime configuration. |
-| `runtime_selection_inactive` | No bundled copy matched this site's PHP/WordPress floor. | Update bundled copies so compatible versions ship together. |
+| `runtime_selection_inactive` | No bundled copy could be used: each one needs a newer PHP or WordPress version, or has a missing, empty, or unreadable file. | Check the reported reason. Update PHP or WordPress if a version is too old; otherwise reinstall the plugin or theme that includes the damaged copy. |
 | `runtime_load_failed` | Selected `runtime.php` or a required runtime file was missing, unreadable, threw while loading, or had a class or interface already loaded from another folder. | If a file is missing or damaged, reinstall cleanly. If another plugin or autoloader loaded this library's classes directly, stop it from doing so and load this library through `bootstrap.php` instead. |
 | `runtime_handoff_invalid` | Runtime handoff failed, or this target's handle faulted (contained to this target). | Listen to `ran_wp_release_updater_runtime_failed_v1` for the exact stage and reason. |
 | `protocol_conflict_inactive` | Incompatible copies of the library couldn't share the request broker, the broker was replaced, or this plugin's own copy is damaged. | Check the reason on `ran_wp_release_updater_runtime_failed_v1`. For `candidate_files_missing` or `candidate_unreadable`, reinstall this plugin. Otherwise, update all plugins bundling the library to compatible versions. |
@@ -164,7 +164,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | `archive_path_unsafe` | Unsafe entry path, symlink/special file, root version-control folder/file (`.git`, `.svn`, `.hg`, or `.bzr` directly inside the package folder), or unnormalizable UTF-8 (`reason`: `path_*`, `component_*`, `entry_*`, `file_parent_collision`, `utf8_intl_unavailable`, `utf8_mbstring_unavailable`, `utf8_normalization_failed`). | Remove symlinks, traversal, root `.git`/`.svn`/`.hg`/`.bzr` entries, reserved names, or problematic filenames. |
 | `archive_path_duplicate` | Two entries collide after case/Unicode folding. | Remove duplicate case-colliding files from the ZIP. |
 | `archive_root_mismatch` | Top-level folder doesn't match (`reason`: `archive_empty`, `archive_root_unexpected`, `archive_root_multiple`, `archive_root_loose_file`). | Package exactly one top-level folder matching the installed folder. |
-| `archive_header_missing`, `archive_header_duplicate`, `archive_header_unreadable` | Expected main plugin file or `style.css` is missing, duplicated, or unreadable. | Include one valid main header file at the expected path. |
+| `archive_header_missing`, `archive_header_duplicate`, `archive_header_unreadable` | Expected main plugin file or `style.css` is missing, duplicated (including a second top-level plugin `.php` file with a `Plugin Name:` header), or unreadable. | Include one valid main header file at the expected path. |
 | `archive_metadata_identity_mismatch` | `Plugin Name`/`Theme Name` or child-theme `Template` changed. | Keep package name and `Template` consistent. |
 | `archive_update_uri_mismatch` | Archive `Update URI` doesn't match the target. | Set `Update URI` to the canonical repository URL. |
 | `archive_version_mismatch` | Archive `Version` header doesn't match the release tag. | Match the header `Version` to the tag before building. |
