@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\WordPress;
 
+use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
-use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 
 /**
@@ -478,8 +478,8 @@ final class InstallAttempt {
 			return false;
 		}
 		$facts         = $descriptor->to_array();
-		$target_sha256 = self::resolve_sha256( $facts['artifact_sha256'], $this->archive_proof['sha256'] );
-		$target_size   = self::resolve_size( $facts['artifact_size'], $this->archive_proof['size'] );
+		$target_sha256 = PackageIdentityValidator::resolve_expected_sha256( $facts['artifact_sha256'], $this->archive_proof['sha256'] );
+		$target_size   = PackageIdentityValidator::resolve_expected_size( $facts['artifact_size'], $this->archive_proof['size'] );
 		if ( null === $target_sha256 || null === $target_size || ! self::same_stat_identity( $path, $descriptor, $this->archive_identity, $target_size ) ) {
 			return false;
 		}
@@ -495,19 +495,8 @@ final class InstallAttempt {
 	 * @return ArchiveIdentity|null
 	 */
 	public static function stat_identity( string $path, IdentityDescriptor $descriptor, ?int $expected_size = null ): ?array {
-		$target_size = self::resolve_size( $descriptor->to_array()['artifact_size'], $expected_size );
-		$stat        = RegularFileStat::read( $path );
-		if ( null === $target_size || null === $stat || $stat['size'] !== $target_size ) {
-			return null;
-		}
-		return array(
-			'dev'   => $stat['dev'],
-			'ino'   => $stat['ino'],
-			'mode'  => $stat['mode'],
-			'mtime' => $stat['mtime'],
-			'ctime' => $stat['ctime'],
-			'size'  => $stat['size'],
-		);
+		$target_size = PackageIdentityValidator::resolve_expected_size( $descriptor->to_array()['artifact_size'], $expected_size );
+		return null !== $target_size ? PackageIdentityValidator::read_archive_identity( $path, $target_size ) : null;
 	}
 
 	/**
@@ -725,25 +714,5 @@ final class InstallAttempt {
 			}
 		}
 		return $upgraders;
-	}
-
-	private static function resolve_sha256( ?string $descriptor_sha256, ?string $expected_sha256 ): ?string {
-		if ( null !== $expected_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $expected_sha256 ) ) {
-			return null;
-		}
-		if ( null !== $descriptor_sha256 ) {
-			return null === $expected_sha256 || hash_equals( $descriptor_sha256, $expected_sha256 ) ? $descriptor_sha256 : null;
-		}
-		return $expected_sha256;
-	}
-
-	private static function resolve_size( ?int $descriptor_size, ?int $expected_size ): ?int {
-		if ( null !== $expected_size && $expected_size < 1 ) {
-			return null;
-		}
-		if ( null !== $descriptor_size ) {
-			return null === $expected_size || $descriptor_size === $expected_size ? $descriptor_size : null;
-		}
-		return $expected_size;
 	}
 }

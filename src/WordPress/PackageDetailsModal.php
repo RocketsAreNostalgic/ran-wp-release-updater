@@ -100,22 +100,13 @@ final class PackageDetailsModal {
 		$info->requires_php  = $candidate_headers['RequiresPHP'] ?? '';
 		$info->download_link = $download_token;
 		$info->external      = true;
-		$published_at        = is_string( $display['published_at'] ?? null ) ? trim( $display['published_at'] ) : '';
-		if ( 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?\z/', $published_at ) ) {
-			$info->last_updated = $published_at;
-		}
+		self::set_or_unset( $info, 'last_updated', self::valid_timestamp( $display['published_at'] ?? null ) );
 		$info->sections = array(
 			'description' => self::sanitize_html( (string) ( $candidate_headers['Description'] ?? $loaded_headers['Description'] ?? '' ), false ),
 			'changelog'   => $changelog,
 		);
-		$icons          = self::sanitize_image_map( $details_assets['icons'] ?? array() );
-		if ( array() !== $icons ) {
-			$info->icons = $icons;
-		}
-		$banners = self::sanitize_image_map( $details_assets['banners'] ?? array() );
-		if ( array() !== $banners ) {
-			$info->banners = $banners;
-		}
+		self::set_or_unset( $info, 'icons', self::sanitize_image_map( $details_assets['icons'] ?? array() ) );
+		self::set_or_unset( $info, 'banners', self::sanitize_image_map( $details_assets['banners'] ?? array() ) );
 
 		if ( function_exists( 'apply_filters' ) ) {
 			$context  = array(
@@ -140,32 +131,11 @@ final class PackageDetailsModal {
 		$info->name          = self::sanitize_plain_text( $info->name ?? null, 255 );
 		$info->requires      = self::sanitize_plain_text( $info->requires ?? null, 64 );
 		$info->requires_php  = self::sanitize_plain_text( $info->requires_php ?? null, 64 );
-		if ( isset( $info->tested ) ) {
-			$tested = self::sanitize_plain_text( $info->tested, 64 );
-			if ( '' === $tested ) {
-				unset( $info->tested );
-			} else {
-				$info->tested = $tested;
-			}
-		}
-		$info->author   = self::sanitize_html( is_string( $info->author ?? null ) ? $info->author : '', false );
-		$info->homepage = self::valid_https_url( is_string( $info->homepage ?? null ) ? $info->homepage : null ) ?? '';
-		if ( isset( $info->last_updated ) ) {
-			$updated = is_string( $info->last_updated ) ? trim( $info->last_updated ) : '';
-			if ( 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?\z/', $updated ) ) {
-				$info->last_updated = $updated;
-			} else {
-				unset( $info->last_updated );
-			}
-		}
-		if ( isset( $info->donate_link ) ) {
-			$donate = self::valid_https_url( $info->donate_link );
-			if ( null === $donate ) {
-				unset( $info->donate_link );
-			} else {
-				$info->donate_link = $donate;
-			}
-		}
+		$info->author        = self::sanitize_html( is_string( $info->author ?? null ) ? $info->author : '', false );
+		$info->homepage      = self::valid_https_url( is_string( $info->homepage ?? null ) ? $info->homepage : null ) ?? '';
+		self::set_or_unset( $info, 'tested', self::sanitize_plain_text( $info->tested ?? null, 64 ) );
+		self::set_or_unset( $info, 'last_updated', self::valid_timestamp( $info->last_updated ?? null ) );
+		self::set_or_unset( $info, 'donate_link', self::valid_https_url( $info->donate_link ?? null ) );
 		unset( $info->contributors, $info->ratings );
 
 		$clean_sections = array();
@@ -177,17 +147,8 @@ final class PackageDetailsModal {
 			}
 		}
 		$info->sections = $clean_sections;
-
-		foreach ( array( 'icons', 'banners' ) as $prop ) {
-			if ( isset( $info->$prop ) ) {
-				$clean_map = self::sanitize_image_map( $info->$prop );
-				if ( array() === $clean_map ) {
-					unset( $info->$prop );
-				} else {
-					$info->$prop = $clean_map;
-				}
-			}
-		}
+		self::set_or_unset( $info, 'icons', self::sanitize_image_map( $info->icons ?? null ) );
+		self::set_or_unset( $info, 'banners', self::sanitize_image_map( $info->banners ?? null ) );
 
 		return $info;
 	}
@@ -391,24 +352,24 @@ final class PackageDetailsModal {
 		return $clean;
 	}
 
+	private static function valid_timestamp( mixed $value ): ?string {
+		$trimmed = is_string( $value ) ? trim( $value ) : '';
+		return 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?\z/', $trimmed ) ? $trimmed : null;
+	}
+
+	private static function set_or_unset( \stdClass $info, string $prop, mixed $value ): void {
+		if ( null === $value || '' === $value || array() === $value ) {
+			unset( $info->$prop );
+		} else {
+			$info->$prop = $value;
+		}
+	}
+
 	/** @return list<array{host:string,port:int}> */
 	private static function site_asset_authorities(): array {
-		$urls = array();
-		if ( function_exists( 'plugins_url' ) ) {
-			$u = plugins_url();
-			if ( is_string( $u ) && '' !== $u ) {
-				$urls[] = $u;
-			}
-		}
-		if ( function_exists( 'content_url' ) ) {
-			$u = content_url();
-			if ( is_string( $u ) && '' !== $u ) {
-				$urls[] = $u;
-			}
-		}
 		$authorities = array();
-		foreach ( $urls as $url ) {
-			$parsed = self::parse_web_url( $url );
+		foreach ( array( 'plugins_url', 'content_url' ) as $fn ) {
+			$parsed = function_exists( $fn ) ? self::parse_web_url( $fn() ) : null;
 			if ( null !== $parsed ) {
 				$authorities[] = array(
 					'host' => $parsed['host'],

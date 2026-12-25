@@ -14,7 +14,6 @@ use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
-use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 use RuntimeException;
@@ -83,7 +82,7 @@ final class ReleaseCustodyService {
 			throw new InvalidArgumentException( 'The release custody configuration is invalid.' );
 		}
 
-		$this->binding                  = self::ordered( $configuration, self::CONFIGURATION_KEYS );
+		$this->binding                  = IdentityDescriptor::ordered( $configuration, self::CONFIGURATION_KEYS );
 		$this->list_releases_callback   = Closure::fromCallable( $list_releases );
 		$this->resolve_release_callback = Closure::fromCallable( $resolve_release );
 		$this->liveness_guard           = null === $liveness_guard ? null : Closure::fromCallable( $liveness_guard );
@@ -103,12 +102,11 @@ final class ReleaseCustodyService {
 		if ( null !== $resolved['invalid_field'] || null === $resolved['web_origin'] || null === $resolved['uri'] ) {
 			throw new InvalidArgumentException( 'The custom release origin or canonical Update URI is invalid.' );
 		}
-		$raw_wordpress = $GLOBALS['wp_version'] ?? null;
-		$wordpress     = is_string( $raw_wordpress ) ? RuntimeVersion::wordpress( $raw_wordpress ) : null;
-		$php           = RuntimeVersion::php( PHP_VERSION );
-		if ( ! is_string( $wordpress ) || ! is_string( $php ) ) {
+		$versions = SelectedRuntimeState::runtime_versions();
+		if ( null === $versions ) {
 			throw new RuntimeException( 'The release runtime is unavailable.' );
 		}
+		list( $php, $wordpress ) = $versions;
 		return new self(
 			array(
 				'canonical_repository_locator' => $declaration['repository_locator'],
@@ -478,9 +476,8 @@ final class ReleaseCustodyService {
 
 	/**
 	 * @internal Shared prospective archive validation, v2 inspection construction, and synchronous discard.
-	 * @param array<string, mixed>                           $release
-	 * @param array<string, mixed>                           $binding
-	 * @param null|callable(\Throwable, bool):ReleaseFailure $failure_mapper
+	 * @param array<string, mixed> $release
+	 * @param array<string, mixed> $binding
 	 * @return array{ProspectiveReleaseInspection,?TemporaryArtifact}
 	 */
 	public static function complete_prospective_proof(
@@ -488,8 +485,7 @@ final class ReleaseCustodyService {
 		array $release,
 		array $binding,
 		string $provider_code,
-		bool $retain_artifact,
-		?callable $failure_mapper = null
+		bool $retain_artifact
 	): array {
 		$observed_sha256 = $artifact->sha256();
 		$observed_size   = $artifact->size();
@@ -548,9 +544,7 @@ final class ReleaseCustodyService {
 			} catch ( \Throwable ) {
 				$clean = false;
 			}
-			$failure = null !== $failure_mapper
-				? $failure_mapper( $exception, $clean )
-				: ReleaseDownloadTransport::post_allocation_failure( $exception, $clean );
+			$failure = ReleaseDownloadTransport::post_allocation_failure( $exception, $clean );
 			throw $failure;
 		}
 		if ( ! $retain_artifact ) {
@@ -651,7 +645,7 @@ final class ReleaseCustodyService {
 			|| ! self::valid_zip_name( $artifact_filename )
 			|| ! IdentityDescriptor::is_bounded_opaque_identity( $artifact_identity )
 			|| ( null !== $artifact_size && ( ! is_int( $artifact_size ) || $artifact_size < 1 ) )
-			|| ( null !== $artifact_sha256 && ( ! is_string( $artifact_sha256 ) || 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $artifact_sha256 ) ) )
+			|| ( null !== $artifact_sha256 && ! IdentityDescriptor::is_sha256( $artifact_sha256 ) )
 		) {
 			throw ReleaseFailure::rejected( 'asset_metadata_invalid' );
 		}
@@ -850,7 +844,7 @@ final class ReleaseCustodyService {
 		$asset_binding = array();
 		if ( $include_binding && array_key_exists( 'artifact_identity', $release ) && IdentityDescriptor::is_bounded_opaque_identity( $release['artifact_identity'] ) ) {
 			$sha256 = $release['artifact_sha256'] ?? null;
-			if ( null === $sha256 || ( is_string( $sha256 ) && 1 === preg_match( '/\A[a-f0-9]{64}\z/D', $sha256 ) ) ) {
+			if ( null === $sha256 || IdentityDescriptor::is_sha256( $sha256 ) ) {
 				$asset_binding = array(
 					'artifact_identity' => $release['artifact_identity'],
 					'artifact_sha256'   => $sha256,
@@ -896,19 +890,8 @@ final class ReleaseCustodyService {
 				return false;
 			}
 		}
-		if ( null !== ( $facts['artifact_size'] ?? null ) && ( ! is_int( $facts['artifact_size'] ) || $facts['artifact_size'] > $this->binding['maximum_artifact_bytes'] ) ) {
-			return false;
-		}
-		if ( array_key_exists( 'maximum_artifact_bytes', $facts ) && $facts['maximum_artifact_bytes'] !== $this->binding['maximum_artifact_bytes'] ) {
-			return false;
-		}
-		foreach ( array( 'php_runtime_version', 'wordpress_runtime_version' ) as $runtime ) {
-			if ( array_key_exists( $runtime, $facts )
-				&& ( ! is_string( $facts[ $runtime ] ) || ! hash_equals( $this->binding[ $runtime ], $facts[ $runtime ] ) ) ) {
-				return false;
-			}
-		}
-		return true;
+		return null === ( $facts['artifact_size'] ?? null )
+			|| ( is_int( $facts['artifact_size'] ) && $facts['artifact_size'] <= $this->binding['maximum_artifact_bytes'] );
 	}
 
 	/**
@@ -1114,19 +1097,5 @@ final class ReleaseCustodyService {
 			'published_at'   => null,
 			'release_url'    => null,
 		);
-	}
-
-	/**
-	 * @internal Shared deterministic key-ordering helper.
-	 * @param array<string, mixed> $value
-	 * @param list<string> $keys
-	 * @return array<string, mixed>
-	 */
-	public static function ordered( array $value, array $keys ): array {
-		$ordered = array();
-		foreach ( $keys as $key ) {
-			$ordered[ $key ] = $value[ $key ];
-		}
-		return $ordered;
 	}
 }

@@ -11,7 +11,6 @@ use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
-use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
 use RAN\WPReleaseUpdater\V1\WordPress\NativeTargetValidator;
@@ -111,22 +110,15 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 	): array {
 		$locator       = $declaration['repository_locator'];
 		$repository_id = $declaration['repository_identity'];
-		if ( ! is_object( $GLOBALS['wpdb'] ?? null ) || ! function_exists( 'add_filter' ) ) {
+		$versions      = SelectedRuntimeState::runtime_versions();
+		if ( ! is_object( $GLOBALS['wpdb'] ?? null ) || ! function_exists( 'add_filter' ) || null === $versions ) {
 			return array(
 				'native' => null,
 				'code'   => 'target_composition_failed',
 			);
 		}
-		$raw_wordpress     = $GLOBALS['wp_version'] ?? null;
-		$wordpress_version = is_string( $raw_wordpress ) ? RuntimeVersion::wordpress( $raw_wordpress ) : null;
-		$php_version       = RuntimeVersion::php( PHP_VERSION );
-		if ( ! is_string( $wordpress_version ) || ! is_string( $php_version ) ) {
-			return array(
-				'native' => null,
-				'code'   => 'target_composition_failed',
-			);
-		}
-		$target_binding = array(
+		list( $php_version, $wordpress_version ) = $versions;
+		$target_binding                          = array(
 			'allow_mutable_automatic_updates' => true === ( $declaration['allow_mutable_automatic_updates'] ?? false ),
 			'canonical_repository_locator'    => $locator,
 			'canonical_update_uri'            => $uri,
@@ -143,9 +135,9 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 			'update_policy'                   => $declaration['update_policy'],
 			'wordpress_runtime_version'       => $wordpress_version,
 		);
-		$headers        = null;
-		$metadata_name  = '';
-		$theme_template = '';
+		$headers                                 = null;
+		$metadata_name                           = '';
+		$theme_template                          = '';
 		if ( null !== $preloaded_headers ) {
 			$loaded = NativeTargetValidator::load_headers(
 				static fn (): array => $preloaded_headers,

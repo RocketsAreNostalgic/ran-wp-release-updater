@@ -72,7 +72,7 @@ final class NeutralKernelBoundaryTest extends TestCase {
 		$root = dirname( __DIR__, 2 );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for repository architecture assertions without requiring WordPress filesystem initialization.
 		$runtime = (string) file_get_contents( $root . '/runtime.php' );
-		$catalog = strstr( $runtime, '/* The sealed catalog is deliberately local to this selected runtime. */' );
+		$catalog = strstr( $runtime, '/* Built-in provider dispatch is sealed to this selected runtime. */' );
 
 		self::assertIsString( $catalog );
 		self::assertStringContainsString( "'github'", $catalog );

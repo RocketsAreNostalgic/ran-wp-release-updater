@@ -10,7 +10,6 @@ use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
-use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
@@ -96,14 +95,11 @@ final class GitHubReleaseSource {
 	): ReleaseCustodyService {
 		if ( ! IdentityDescriptor::exact_keys( $configuration, self::CONFIGURATION_KEYS )
 			|| ! self::valid_locator( $configuration['canonical_repository_locator'] )
-			|| ! is_int( $configuration['maximum_artifact_bytes'] ) || 0 >= $configuration['maximum_artifact_bytes']
 			|| ! is_string( $configuration['stable_repository_identity'] )
 			|| self::canonical_decimal( $configuration['stable_repository_identity'] ) !== $configuration['stable_repository_identity']
 			|| ! self::valid_release_uri( $configuration['canonical_update_uri'], $configuration['canonical_repository_locator'] )
-			|| ! in_array( $configuration['target_type'], array( 'plugin', 'theme' ), true )
-			|| ! in_array( $configuration['release_channel'], array( 'stable', 'prerelease' ), true )
-			|| ! is_string( $configuration['php_runtime_version'] ) || null === ReleaseVersion::normalize_php_version( $configuration['php_runtime_version'] )
-			|| ! is_string( $configuration['wordpress_runtime_version'] ) || null === ReleaseVersion::normalize_header( $configuration['wordpress_runtime_version'] ) ) {
+			|| ! is_int( $configuration['maximum_artifact_bytes'] ) || 0 >= $configuration['maximum_artifact_bytes']
+			|| ! is_string( $configuration['release_channel'] ) ) {
 			throw new InvalidArgumentException( 'The GitHub release configuration is invalid.' );
 		}
 		$source = new self( $configuration['canonical_repository_locator'], $configuration['stable_repository_identity'], $configuration['canonical_update_uri'], $configuration['release_channel'], $configuration['maximum_artifact_bytes'], $credentials, $liveness_guard, $operation_guard );
@@ -136,12 +132,11 @@ final class GitHubReleaseSource {
 		if ( null === $uri ) {
 			throw new InvalidArgumentException( 'The release declaration canonical Update URI is invalid.' );
 		}
-		$raw_wp = $GLOBALS['wp_version'] ?? null;
-		$wp     = is_string( $raw_wp ) ? RuntimeVersion::wordpress( $raw_wp ) : null;
-		$php    = RuntimeVersion::php( PHP_VERSION );
-		if ( ! is_string( $wp ) || ! is_string( $php ) ) {
+		$versions = SelectedRuntimeState::runtime_versions();
+		if ( null === $versions ) {
 			throw new RuntimeException( 'The release runtime is unavailable.' );
 		}
+		list( $php, $wp ) = $versions;
 		return self::create_service(
 			array(
 				'canonical_repository_locator' => $declaration['repository_locator'],
@@ -181,25 +176,16 @@ final class GitHubReleaseSource {
 		);
 		$locator       = $declaration['repository_locator'];
 		$repository_id = $declaration['repository_identity'];
-		if ( ! self::valid_locator( $locator ) ) {
+		$derived       = self::derived_uri( $locator );
+		if ( null === $derived ) {
 			return $fail( 'repository_locator_invalid' );
 		}
 		if ( ! is_string( $repository_id ) || self::canonical_decimal( $repository_id ) !== $repository_id ) {
 			return $fail( 'repository_identity_invalid' );
 		}
-		try {
-			$uri = CanonicalUpdateUri::canonicalize( 'https://github.com/' . $locator );
-		} catch ( \Throwable ) {
-			$uri = null;
-		}
-		if ( ! is_string( $uri ) ) {
-			return $fail( 'repository_locator_invalid' );
-		}
-		if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
-			$declared = is_string( $declaration['canonical_update_uri'] ) ? CanonicalUpdateUri::canonicalize( $declaration['canonical_update_uri'] ) : null;
-			if ( null === $declared || ! hash_equals( $uri, $declared ) ) {
-				return $fail( 'declaration_invalid' );
-			}
+		$uri = self::effective_declaration_uri( $declaration );
+		if ( null === $uri ) {
+			return $fail( 'declaration_invalid' );
 		}
 		$state         = $selected_runtime_state instanceof SelectedRuntimeState ? $selected_runtime_state : null;
 		$commit_policy = match ( true ) {
@@ -247,8 +233,7 @@ final class GitHubReleaseSource {
 	 * @param array<string, mixed> $declaration
 	 */
 	public static function effective_declaration_uri( array $declaration ): ?string {
-		$locator = is_string( $declaration['repository_locator'] ?? null ) ? $declaration['repository_locator'] : '';
-		$derived = '' !== $locator && self::valid_locator( $locator ) ? CanonicalUpdateUri::canonicalize( 'https://github.com/' . $locator ) : null;
+		$derived = self::derived_uri( $declaration['repository_locator'] ?? null );
 		if ( null === $derived ) {
 			return null;
 		}
@@ -270,18 +255,14 @@ final class GitHubReleaseSource {
 		if ( ! is_string( $id ) || self::canonical_decimal( $id ) !== $id ) {
 			return 'repository_identity';
 		}
-		$locator = $declaration['repository_locator'] ?? null;
-		$derived = is_string( $locator ) && self::valid_locator( $locator ) ? CanonicalUpdateUri::canonicalize( 'https://github.com/' . $locator ) : null;
-		if ( null === $derived ) {
+		if ( null === self::derived_uri( $declaration['repository_locator'] ?? null ) ) {
 			return 'repository_locator';
 		}
-		if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
-			$declared = is_string( $declaration['canonical_update_uri'] ) ? CanonicalUpdateUri::canonicalize( $declaration['canonical_update_uri'] ) : null;
-			if ( null === $declared || ! hash_equals( $derived, $declared ) ) {
-				return 'canonical_update_uri';
-			}
-		}
-		return null;
+		return null === self::effective_declaration_uri( $declaration ) ? 'canonical_update_uri' : null;
+	}
+
+	private static function derived_uri( mixed $locator ): ?string {
+		return is_string( $locator ) && self::valid_locator( $locator ) ? CanonicalUpdateUri::canonicalize( 'https://github.com/' . $locator ) : null;
 	}
 
 	/**
@@ -837,17 +818,8 @@ final class GitHubReleaseSource {
 
 	/** @return list<array<string, mixed>> */
 	private static function decode_list( string $body ): array {
-		$trimmed = ltrim( $body );
-		if ( '' === $trimmed || '[' !== $trimmed[0] ) {
-			throw new GitHubReleaseReadUnavailable( 'The GitHub response is invalid.', 0, null, 'response_invalid' );
-		}
-		try {
-			$decoded = json_decode( $body, true, 32, JSON_THROW_ON_ERROR );
-		} catch ( \JsonException $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never rendered as HTML.
-			throw new GitHubReleaseReadUnavailable( 'The GitHub response is invalid.', 0, $exception, 'response_invalid' );
-		}
-		if ( ! is_array( $decoded ) || ! array_is_list( $decoded ) ) {
+		$decoded = self::decode_json_array( $body, '[' );
+		if ( null === $decoded || ! array_is_list( $decoded ) ) {
 			throw new GitHubReleaseReadUnavailable( 'The GitHub response is invalid.', 0, null, 'response_invalid' );
 		}
 		foreach ( $decoded as $item ) {
@@ -860,20 +832,25 @@ final class GitHubReleaseSource {
 
 	/** @return array<string, mixed> */
 	private static function decode_object( string $body ): array {
-		$trimmed = ltrim( $body );
-		if ( '' === $trimmed || '{' !== $trimmed[0] ) {
-			throw new RuntimeException( 'The GitHub response is invalid.' );
-		}
-		try {
-			$decoded = json_decode( $body, true, 32, JSON_THROW_ON_ERROR );
-		} catch ( \JsonException $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never rendered as HTML.
-			throw new RuntimeException( 'The GitHub response is invalid.', 0, $exception );
-		}
-		if ( ! is_array( $decoded ) ) {
+		$decoded = self::decode_json_array( $body, '{' );
+		if ( null === $decoded ) {
 			throw new RuntimeException( 'The GitHub response is invalid.' );
 		}
 		return $decoded;
+	}
+
+	/** @return array<array-key, mixed>|null */
+	private static function decode_json_array( string $body, string $opener ): ?array {
+		$trimmed = ltrim( $body );
+		if ( '' === $trimmed || $opener !== $trimmed[0] ) {
+			return null;
+		}
+		try {
+			$decoded = json_decode( $body, true, 32, JSON_THROW_ON_ERROR );
+		} catch ( \JsonException ) {
+			return null;
+		}
+		return is_array( $decoded ) ? $decoded : null;
 	}
 
 	/**

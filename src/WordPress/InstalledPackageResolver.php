@@ -42,26 +42,12 @@ final class InstalledPackageResolver {
 			return array( 'code' => 'installed_file_invalid' );
 		}
 
-		$file = self::normalize_path( $file );
-		clearstatcache( true, $file );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Stat path directly; failures reject safely.
-		$initial = @lstat( $file );
-		if ( ! is_array( $initial ) ) {
-			return array( 'code' => 'installed_file_missing' );
+		$probed = $this->stat_regular_file( $file );
+		if ( is_string( $probed ) ) {
+			return array( 'code' => $probed );
 		}
-		if ( is_link( $file ) ) {
-			return array( 'code' => 'installed_file_symlink' );
-		}
-		if ( ( $initial['mode'] & 0170000 ) !== 0100000 ) {
-			return array( 'code' => 'installed_file_not_regular' );
-		}
-
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve real path for containment check.
-		$real = @realpath( $file );
-		if ( ! is_string( $real ) ) {
-			return array( 'code' => 'installed_file_unreadable' );
-		}
-		$root = $this->root_for( $type, $file, $real );
+		list( $file, $real ) = $probed;
+		$root                = $this->root_for( $type, $file, $real );
 		if ( null === $root ) {
 			return array( 'code' => 'installed_file_outside_root' );
 		}
@@ -99,26 +85,11 @@ final class InstalledPackageResolver {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
 			return array( 'code' => 'installed_header_invalid' );
 		}
-		$file = self::normalize_path( $file );
-		clearstatcache( true, $file );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Stat path directly; failures reject safely.
-		$initial = @lstat( $file );
-		if ( ! is_array( $initial ) ) {
-			return array( 'code' => 'installed_file_missing' );
+		$probed = $this->stat_regular_file( $file, true );
+		if ( is_string( $probed ) ) {
+			return array( 'code' => $probed );
 		}
-		if ( is_link( $file ) ) {
-			return array( 'code' => 'installed_file_symlink' );
-		}
-		if ( ( $initial['mode'] & 0170000 ) !== 0100000 ) {
-			return array( 'code' => 'installed_file_not_regular' );
-		}
-		$before_stat = RegularFileStat::read( $file );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve real path for continuity check.
-		$real = @realpath( $file );
-		if ( null === $before_stat || ! is_string( $real ) ) {
-			return array( 'code' => 'installed_file_unreadable' );
-		}
-		$real = self::normalize_path( $real );
+		list( $file, $real, $before_stat ) = $probed;
 		if ( null !== $containment_root ) {
 			$containment_root = self::untrailingslash_path( $containment_root );
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve containment root safely.
@@ -147,20 +118,7 @@ final class InstalledPackageResolver {
 
 		$raw_update_uri = null;
 		if ( function_exists( 'get_file_data' ) ) {
-			$labels = array(
-				'Author'      => 'Author',
-				'Description' => 'Description',
-				'Name'        => 'theme' === $type ? 'Theme Name' : 'Plugin Name',
-				'PackageURI'  => 'theme' === $type ? 'Theme URI' : 'Plugin URI',
-				'RequiresPHP' => 'Requires PHP',
-				'RequiresWP'  => 'Requires at least',
-				'UpdateURI'   => 'Update URI',
-				'Version'     => 'Version',
-			);
-			if ( 'theme' === $type ) {
-				$labels['Template'] = 'Template';
-			}
-			$extracted      = get_file_data( $file, $labels );
+			$extracted      = get_file_data( $file, PackageIdentityValidator::header_labels( $type ) );
 			$duplicate      = PackageIdentityValidator::duplicate_header( $contents, $type );
 			$raw_update_uri = 'UpdateURI' !== $duplicate && is_string( $extracted['UpdateURI'] ?? null ) && '' !== $extracted['UpdateURI']
 				? $extracted['UpdateURI']
@@ -384,21 +342,52 @@ final class InstalledPackageResolver {
 		);
 	}
 
+	/**
+	 * Stats a non-symlink regular file and resolves its normalized canonical path.
+	 *
+	 * @return array{0:string,1:string,2:array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int}|null}|string
+	 */
+	private function stat_regular_file( string $file, bool $capture_stat = false ): array|string {
+		$file = self::normalize_path( $file );
+		clearstatcache( true, $file );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Stat path directly; failures reject safely.
+		$initial = @lstat( $file );
+		if ( ! is_array( $initial ) ) {
+			return 'installed_file_missing';
+		}
+		if ( is_link( $file ) ) {
+			return 'installed_file_symlink';
+		}
+		if ( ( $initial['mode'] & 0170000 ) !== 0100000 ) {
+			return 'installed_file_not_regular';
+		}
+		$stat = $capture_stat ? RegularFileStat::read( $file ) : null;
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Resolve real path for containment/continuity check.
+		$real = @realpath( $file );
+		if ( ( $capture_stat && null === $stat ) || ! is_string( $real ) ) {
+			return 'installed_file_unreadable';
+		}
+		return array( $file, self::normalize_path( $real ), $stat );
+	}
+
 	/** @param array<string,string> $headers */
 	private function requirements_incompatible( array $headers ): bool {
 		if ( null === ReleaseVersion::normalize_header( $headers['Version'] ) ) {
 			return true;
 		}
 		if ( '' !== $headers['RequiresPHP'] ) {
-			$php_version    = RuntimeVersion::php( $this->php_version ?? PHP_VERSION );
-			$php_comparison = is_string( $php_version ) ? ReleaseVersion::compare( $php_version, $headers['RequiresPHP'] ) : null;
-			if ( null === ReleaseVersion::normalize_header( $headers['RequiresPHP'] ) || null === $php_comparison || $php_comparison < 0 ) {
+			$php = RuntimeVersion::php( $this->php_version ?? PHP_VERSION );
+			$cmp = is_string( $php ) ? ReleaseVersion::compare( $php, $headers['RequiresPHP'] ) : null;
+			if ( null === $cmp || $cmp < 0 ) {
 				return true;
 			}
 		}
-		$raw_wp     = $GLOBALS['wp_version'] ?? null;
-		$wordpress  = is_string( $raw_wp ) ? RuntimeVersion::wordpress( $raw_wp ) : null;
-		$comparison = is_string( $wordpress ) ? ReleaseVersion::compare( $wordpress, $headers['RequiresWP'] ) : null;
-		return '' !== $headers['RequiresWP'] && ( null === ReleaseVersion::normalize_header( $headers['RequiresWP'] ) || null === $comparison || $comparison < 0 );
+		if ( '' === $headers['RequiresWP'] ) {
+			return false;
+		}
+		$raw_wp = $GLOBALS['wp_version'] ?? null;
+		$wp     = is_string( $raw_wp ) ? RuntimeVersion::wordpress( $raw_wp ) : null;
+		$cmp    = is_string( $wp ) ? ReleaseVersion::compare( $wp, $headers['RequiresWP'] ) : null;
+		return null === $cmp || $cmp < 0;
 	}
 }

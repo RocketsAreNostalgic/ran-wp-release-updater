@@ -72,76 +72,60 @@ final class RequestProtocolValidator {
 		if ( null === $path || '' === $path || str_contains( $path, "\0" ) ) {
 			return null;
 		}
+		$norm       = static fn ( string $p ): string => rtrim( str_replace( '\\', '/', $p ), '/' );
 		$candidates = array();
-		$logical    = rtrim( str_replace( '\\', '/', $path ), '/' );
 		$real       = realpath( $path );
 		if ( is_string( $real ) ) {
-			$norm_real    = rtrim( str_replace( '\\', '/', $real ), '/' );
+			$norm_real    = $norm( $real );
 			$candidates[] = $norm_real;
-			if ( is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ) {
-				foreach ( $GLOBALS['wp_plugin_paths'] as $alias => $target ) {
-					if ( ! is_string( $alias ) || ! is_string( $target ) || '' === $alias || '' === $target ) {
-						continue;
-					}
-					$norm_alias = rtrim( str_replace( '\\', '/', $alias ), '/' );
-					$targets    = array( rtrim( str_replace( '\\', '/', $target ), '/' ) );
-					$real_t     = str_contains( $target, "\0" ) ? false : realpath( $target );
-					if ( is_string( $real_t ) ) {
-						$targets[] = rtrim( str_replace( '\\', '/', $real_t ), '/' );
-					}
-					foreach ( array_unique( $targets ) as $norm_target ) {
-						if ( $norm_real === $norm_target || str_starts_with( $norm_real, $norm_target . '/' ) ) {
-							$candidates[] = $norm_alias . substr( $norm_real, strlen( $norm_target ) );
-							break;
-						}
+			foreach ( is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ? $GLOBALS['wp_plugin_paths'] : array() as $alias => $target ) {
+				if ( ! is_string( $alias ) || ! is_string( $target ) || '' === $alias || '' === $target ) {
+					continue;
+				}
+				$rt = str_contains( $target, "\0" ) ? false : realpath( $target );
+				foreach ( array_unique( array_filter( array( $norm( $target ), is_string( $rt ) ? $norm( $rt ) : '' ) ) ) as $nt ) {
+					if ( $norm_real === $nt || str_starts_with( $norm_real, $nt . '/' ) ) {
+						$candidates[] = $norm( $alias ) . substr( $norm_real, strlen( $nt ) );
+						break;
 					}
 				}
 			}
 		}
+		$logical = $norm( $path );
 		if ( ! in_array( $logical, $candidates, true ) ) {
 			$candidates[] = $logical;
 		}
-		$roots = array_filter(
-			array(
-				defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : null,
-				defined( 'WPMU_PLUGIN_DIR' ) ? WPMU_PLUGIN_DIR : null,
-				defined( 'WP_CONTENT_DIR' ) && '' !== WP_CONTENT_DIR ? WP_CONTENT_DIR . DIRECTORY_SEPARATOR . 'themes' : null,
-			),
-			static fn ( mixed $v ): bool => is_string( $v ) && '' !== $v
+		$roots = array(
+			defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : null,
+			defined( 'WPMU_PLUGIN_DIR' ) ? WPMU_PLUGIN_DIR : null,
+			defined( 'WP_CONTENT_DIR' ) && '' !== WP_CONTENT_DIR ? WP_CONTENT_DIR . DIRECTORY_SEPARATOR . 'themes' : null,
+			...( is_array( $GLOBALS['wp_theme_directories'] ?? null ) ? $GLOBALS['wp_theme_directories'] : array() ),
 		);
-		foreach ( is_array( $GLOBALS['wp_theme_directories'] ?? null ) ? $GLOBALS['wp_theme_directories'] : array() as $dir ) {
-			if ( is_string( $dir ) && '' !== $dir ) {
-				$roots[] = $dir;
-			}
-		}
 		if ( function_exists( 'get_theme_root' ) ) {
 			try {
-				$tr = get_theme_root();
-				if ( is_string( $tr ) && '' !== $tr ) {
-					$roots[] = $tr;
-				}
+				$roots[] = get_theme_root();
 			} catch ( \Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Treat unavailable theme-root helpers as absent roots.
 			}
 		}
 		$sorted = array();
 		foreach ( $roots as $root ) {
-			$nl = rtrim( str_replace( '\\', '/', $root ), '/' );
-			if ( '' !== $nl ) {
-				$sorted[ $nl ] = true;
+			if ( ! is_string( $root ) || '' === $root ) {
+				continue;
 			}
 			$rr = str_contains( $root, "\0" ) ? false : realpath( $root );
-			$nr = is_string( $rr ) ? rtrim( str_replace( '\\', '/', $rr ), '/' ) : '';
-			if ( '' !== $nr ) {
-				$sorted[ $nr ] = true;
+			foreach ( array( $norm( $root ), is_string( $rr ) ? $norm( $rr ) : '' ) as $nr ) {
+				if ( '' !== $nr ) {
+					$sorted[ $nr ] = true;
+				}
 			}
 		}
 		$list = array_keys( $sorted );
 		usort( $list, static fn ( string $a, string $b ): int => strlen( $b ) <=> strlen( $a ) );
-		foreach ( $candidates as $norm ) {
+		foreach ( $candidates as $cand ) {
 			foreach ( $list as $root ) {
 				$prefix = $root . '/';
-				if ( '\\' === DIRECTORY_SEPARATOR ? 0 === stripos( $norm, $prefix ) : str_starts_with( $norm, $prefix ) ) {
-					return self::screen_copy_slug( explode( '/', substr( $norm, strlen( $prefix ) ), 2 )[0] );
+				if ( '\\' === DIRECTORY_SEPARATOR ? 0 === stripos( $cand, $prefix ) : str_starts_with( $cand, $prefix ) ) {
+					return self::screen_copy_slug( explode( '/', substr( $cand, strlen( $prefix ) ), 2 )[0] );
 				}
 			}
 		}
@@ -153,15 +137,11 @@ final class RequestProtocolValidator {
 	}
 
 	public static function screen_copy_version( ?string $version ): ?string {
-		if ( null === $version || '' === $version || 64 < strlen( $version ) || 1 !== preg_match( '/\Av?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $version, $m ) ) {
-			return null;
-		}
-		foreach ( isset( $m[4] ) ? explode( '.', $m[4] ) : array() as $id ) {
-			if ( 1 === preg_match( '/\A[0-9]+\z/D', $id ) && 1 !== preg_match( '/\A(?:0|[1-9]\d*)\z/D', $id ) ) {
-				return null;
-			}
-		}
-		return ! self::has_credential_prefix( $version ) && ! self::has_secret_word( $version ) && ( ! class_exists( FailureText::class, false ) || FailureText::strict( $version, 64 ) === $version ) ? $version : null;
+		return null !== $version && '' !== $version && 64 >= strlen( $version )
+			&& 1 === preg_match( '/\Av?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $version )
+			&& ! self::has_credential_prefix( $version ) && ! self::has_secret_word( $version )
+			&& ( ! class_exists( FailureText::class, false ) || FailureText::strict( $version, 64 ) === $version )
+			? $version : null;
 	}
 
 	/** @param array<string,mixed> $value */

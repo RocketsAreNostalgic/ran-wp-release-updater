@@ -20,70 +20,56 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	$v16_validator   = static fn (): bool => class_exists( RequestProtocolValidator::class, false )
 		&& defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' )
 		&& constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) === $protocol;
-	$has_cred_prefix = static function ( string $value ): bool {
-		return 1 === preg_match( '/gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|(?<![a-z0-9])sk-|shp(?:at|ca|pa|ss)_|dop_v1_/i', $value )
-			|| 1 === preg_match( '/AKIA|ASIA|AROA|AIDA|ABIA|ACCA|AGPA|ANPA|ANVA|APKA|eyJ|AT(?:BB|CTT3|ATT3)|AIza|ya29\./', $value );
-	};
-	$safe_slug       = static function ( ?string $candidate ) use ( $v16_validator, $has_cred_prefix ): ?string {
-		if ( $v16_validator() ) {
-			return RequestProtocolValidator::screen_copy_slug( $candidate );
-		}
-		return is_string( $candidate ) && '' !== $candidate && ! str_contains( $candidate, '..' ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $candidate ) && ! $has_cred_prefix( $candidate ) ? $candidate : null;
-	};
-	$safe_version    = static function ( ?string $candidate ) use ( $v16_validator, $has_cred_prefix ): ?string {
-		if ( $v16_validator() ) {
-			return RequestProtocolValidator::screen_copy_version( $candidate );
-		}
-		return is_string( $candidate ) && 64 >= strlen( $candidate )
-			&& 1 === preg_match( '/\Av?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $candidate )
+	$has_cred_prefix = static fn ( string $value ): bool => 1 === preg_match( '/gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|(?<![a-z0-9])sk-|shp(?:at|ca|pa|ss)_|dop_v1_/i', $value )
+		|| 1 === preg_match( '/AKIA|ASIA|AROA|AIDA|ABIA|ACCA|AGPA|ANPA|ANVA|APKA|eyJ|AT(?:BB|CTT3|ATT3)|AIza|ya29\./', $value );
+	$safe_slug       = static fn ( ?string $candidate ): ?string => $v16_validator()
+		? RequestProtocolValidator::screen_copy_slug( $candidate )
+		: ( is_string( $candidate ) && '' !== $candidate && ! str_contains( $candidate, '..' ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $candidate ) && ! $has_cred_prefix( $candidate ) ? $candidate : null );
+	$safe_version    = static fn ( ?string $candidate ): ?string => $v16_validator()
+		? RequestProtocolValidator::screen_copy_version( $candidate )
+		: ( is_string( $candidate ) && 64 >= strlen( $candidate )
+			&& 1 === preg_match( '/\Av?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $candidate )
 			&& ! $has_cred_prefix( $candidate )
 			&& 1 !== preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|privatekey/i', $candidate )
-			? $candidate
-			: null;
-	};
-	$slug_from_dir   = static function ( string $dir ) use ( $v16_validator, $safe_slug ): ?string {
+			? $candidate : null );
+	$norm            = static fn ( string $path ): string => rtrim( str_replace( '\\', '/', $path ), '/' );
+	$slug_from_dir   = static function ( string $dir ) use ( $v16_validator, $safe_slug, $norm ): ?string {
 		if ( $v16_validator() ) {
 			return RequestProtocolValidator::copy_slug_from_path( $dir );
 		}
-		$candidates = array();
-		$real       = str_contains( $dir, "\0" ) ? false : realpath( $dir );
-		if ( is_string( $real ) ) {
-			$norm_real    = rtrim( str_replace( '\\', '/', $real ), '/' );
-			$candidates[] = $norm_real;
-			foreach ( is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ? $GLOBALS['wp_plugin_paths'] : array() as $alias => $target ) {
-				if ( ! is_string( $alias ) || ! is_string( $target ) || '' === $alias || '' === $target ) {
+		$real = str_contains( $dir, "\0" ) ? false : realpath( $dir );
+		if ( ! is_string( $real ) ) {
+			return null;
+		}
+		$norm_real  = $norm( $real );
+		$candidates = array( $norm_real );
+		foreach ( is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ? $GLOBALS['wp_plugin_paths'] : array() as $alias => $target ) {
+			if ( ! is_string( $alias ) || ! is_string( $target ) || '' === $alias || '' === $target ) {
+				continue;
+			}
+			$rt = str_contains( $target, "\0" ) ? false : realpath( $target );
+			foreach ( array_unique( array_filter( array( $norm( $target ), is_string( $rt ) ? $norm( $rt ) : '' ) ) ) as $nt ) {
+				if ( $norm_real === $nt || str_starts_with( $norm_real, $nt . '/' ) ) {
+					$candidates[] = $norm( $alias ) . substr( $norm_real, strlen( $nt ) );
+					break;
+				}
+			}
+		}
+		$roots = array(
+			defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : null,
+			defined( 'WPMU_PLUGIN_DIR' ) ? WPMU_PLUGIN_DIR : null,
+			defined( 'WP_CONTENT_DIR' ) && is_string( WP_CONTENT_DIR ) && '' !== WP_CONTENT_DIR ? WP_CONTENT_DIR . DIRECTORY_SEPARATOR . 'themes' : null,
+			...( is_array( $GLOBALS['wp_theme_directories'] ?? null ) ? $GLOBALS['wp_theme_directories'] : array() ),
+		);
+		foreach ( $candidates as $cand ) {
+			foreach ( $roots as $root ) {
+				if ( ! is_string( $root ) || '' === $root ) {
 					continue;
 				}
-				$norm_alias = rtrim( str_replace( '\\', '/', $alias ), '/' );
-				$rt         = str_contains( $target, "\0" ) ? false : realpath( $target );
-				foreach ( array_unique( array_filter( array( rtrim( str_replace( '\\', '/', $target ), '/' ), is_string( $rt ) ? rtrim( str_replace( '\\', '/', $rt ), '/' ) : '' ) ) ) as $nt ) {
-					if ( $norm_real === $nt || str_starts_with( $norm_real, $nt . '/' ) ) {
-						$candidates[] = $norm_alias . substr( $norm_real, strlen( $nt ) );
-						break;
-					}
-				}
-			}
-		}
-		$roots = array();
-		foreach ( array( 'WP_PLUGIN_DIR', 'WPMU_PLUGIN_DIR' ) as $const ) {
-			if ( defined( $const ) && is_string( constant( $const ) ) && '' !== constant( $const ) ) {
-				$roots[] = constant( $const );
-			}
-		}
-		if ( defined( 'WP_CONTENT_DIR' ) && is_string( WP_CONTENT_DIR ) && '' !== WP_CONTENT_DIR ) {
-			$roots[] = WP_CONTENT_DIR . DIRECTORY_SEPARATOR . 'themes';
-		}
-		foreach ( is_array( $GLOBALS['wp_theme_directories'] ?? null ) ? $GLOBALS['wp_theme_directories'] : array() as $theme_dir ) {
-			if ( is_string( $theme_dir ) && '' !== $theme_dir ) {
-				$roots[] = $theme_dir;
-			}
-		}
-		foreach ( $candidates as $norm ) {
-			foreach ( $roots as $root ) {
-				$real_root = realpath( $root );
-				foreach ( array_unique( array_filter( array( rtrim( str_replace( '\\', '/', $root ), '/' ), is_string( $real_root ) ? rtrim( str_replace( '\\', '/', $real_root ), '/' ) : '' ) ) ) as $nr ) {
-					if ( str_starts_with( $norm, $nr . '/' ) ) {
-						return $safe_slug( explode( '/', substr( $norm, strlen( $nr ) + 1 ), 2 )[0] );
+				$rr = realpath( $root );
+				foreach ( array_unique( array_filter( array( $norm( $root ), is_string( $rr ) ? $norm( $rr ) : '' ) ) ) as $nr ) {
+					if ( str_starts_with( $cand, $nr . '/' ) ) {
+						return $safe_slug( explode( '/', substr( $cand, strlen( $nr ) + 1 ), 2 )[0] );
 					}
 				}
 			}
@@ -92,19 +78,12 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	};
 	$read_copy_ver   = static function () use ( $safe_version ): ?string {
 		$path = __DIR__ . '/runtime-copy.json';
-		if ( ! is_file( $path ) ) {
-			return null;
-		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local runtime-copy.json version on bootstrap conflict diagnostics only.
-		$raw = file_get_contents( $path );
+		$raw = is_file( $path ) ? file_get_contents( $path ) : false;
 		if ( ! is_string( $raw ) ) {
 			return null;
 		}
-		try {
-			$decoded = json_decode( $raw, true, 16, JSON_THROW_ON_ERROR );
-		} catch ( Throwable ) {
-			return null;
-		}
+		$decoded = json_decode( $raw, true, 16 );
 		return is_array( $decoded ) && is_string( $decoded['package_version'] ?? null ) ? $safe_version( $decoded['package_version'] ) : null;
 	};
 	$emit_failure    = static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null, ?string $copy_slug = null, ?string $copy_version = null ) use ( $v16_validator, $safe_slug, $safe_version ): void {
@@ -136,50 +115,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			throw $error;
 		}
 	};
-	$broker_key      = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === RequestBroker::class
-		? 'ran_wp_release_updater_v1_broker_p16'
-		: 'ran_wp_release_updater_v1_broker_p16_' . hash( 'sha256', RequestBroker::class );
-	$legacy_key      = str_replace( '_v1_broker_p16', '_v1_broker', $broker_key );
-	$existing        = $GLOBALS[ $broker_key ] ?? null;
-	$broker          = null;
-	$slug            = $slug_from_dir( __DIR__ );
-	$conflict_ver    = null;
-	$preloaded_v     = class_exists( RequestProtocolValidator::class, false );
-	$preloaded_b     = class_exists( RequestBroker::class, false );
-	$validator_bad   = $preloaded_v && ! $v16_validator();
-	$broker_bad      = $preloaded_b && ( ! defined( RequestBroker::class . '::PROTOCOL_VERSION' ) || constant( RequestBroker::class . '::PROTOCOL_VERSION' ) !== $protocol );
-	$foreign_legacy  = null === $existing && isset( $GLOBALS[ $legacy_key ] );
-	$loaded_protocol = ( $preloaded_v && defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) )
-		? constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' )
-		: ( ( $preloaded_b && defined( RequestBroker::class . '::PROTOCOL_VERSION' ) ) ? constant( RequestBroker::class . '::PROTOCOL_VERSION' ) : null );
-	if ( ! is_int( $loaded_protocol ) ) {
-		$legacy = $GLOBALS[ $legacy_key ] ?? null;
-		if ( is_object( $legacy ) && is_callable( array( $legacy, 'protocol_version' ) ) ) {
-			try {
-				$legacy_protocol = $legacy->protocol_version();
-				if ( is_int( $legacy_protocol ) ) {
-					$loaded_protocol = $legacy_protocol;
-				}
-			} catch ( Throwable ) {
-				$loaded_protocol = null;
-			}
-		}
-	}
-	$load_fail = null;
-	if ( ! $validator_bad && ! $broker_bad && ! $foreign_legacy && null === $existing ) {
-		foreach ( array( 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php', 'src/Runtime/RequestBroker.php' ) as $rel_check ) {
-			$check_path = __DIR__ . '/' . $rel_check;
-			if ( ! is_file( $check_path ) ) {
-				$load_fail = 'candidate_files_missing';
-				break;
-			}
-			if ( ! is_readable( $check_path ) || 0 === filesize( $check_path ) ) {
-				$load_fail = 'candidate_unreadable';
-				break;
-			}
-		}
-	}
-	$register_conflict_health = static function ( string $code, bool $critical ): void {
+	$register_health = static function ( string $code, bool $critical ): void {
 		$flag = 'ran_wp_release_updater_conflict_health_registered';
 		if ( true === ( $GLOBALS[ $flag ] ?? false ) ) {
 			return;
@@ -187,18 +123,14 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Key is prefixed ran_wp_release_updater_conflict_health_registered.
 		$GLOBALS[ $flag ] = true;
 		$safe_code        = 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $code ) ? $code : 'runtime_inactive';
-		$is_admin         = function_exists( 'is_admin' ) && is_admin();
-		$is_cron          = defined( 'DOING_CRON' ) && true === constant( 'DOING_CRON' );
-		if ( ( $is_admin || $is_cron ) && function_exists( 'add_filter' ) ) {
+		if ( ( ( function_exists( 'is_admin' ) && is_admin() ) || ( defined( 'DOING_CRON' ) && true === constant( 'DOING_CRON' ) ) ) && function_exists( 'add_filter' ) ) {
 			add_filter(
 				'site_status_tests',
 				static function ( mixed $tests ) use ( $safe_code, $critical ): mixed {
 					if ( ! is_array( $tests ) ) {
 						return $tests;
 					}
-					if ( ! isset( $tests['direct'] ) || ! is_array( $tests['direct'] ) ) {
-						$tests['direct'] = array();
-					}
+					$tests['direct'] = is_array( $tests['direct'] ?? null ) ? $tests['direct'] : array();
 					if ( isset( $tests['direct']['ran_wp_release_updater_status'] ) ) {
 						return $tests;
 					}
@@ -231,13 +163,61 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			);
 		}
 	};
+
+	$broker_key      = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === RequestBroker::class
+		? 'ran_wp_release_updater_v1_broker_p16'
+		: 'ran_wp_release_updater_v1_broker_p16_' . hash( 'sha256', RequestBroker::class );
+	$legacy_key      = str_replace( '_v1_broker_p16', '_v1_broker', $broker_key );
+	$existing        = $GLOBALS[ $broker_key ] ?? null;
+	$broker          = null;
+	$conflict_slug   = null;
+	$conflict_ver    = null;
+	$preloaded_v     = class_exists( RequestProtocolValidator::class, false );
+	$preloaded_b     = class_exists( RequestBroker::class, false );
+	$validator_bad   = $preloaded_v && ! $v16_validator();
+	$broker_bad      = $preloaded_b && ( ! defined( RequestBroker::class . '::PROTOCOL_VERSION' ) || constant( RequestBroker::class . '::PROTOCOL_VERSION' ) !== $protocol );
+	$foreign_legacy  = null === $existing && isset( $GLOBALS[ $legacy_key ] );
+	$read_protocol   = static function ( mixed $obj ): ?int {
+		if ( ! is_object( $obj ) || ! is_callable( array( $obj, 'protocol_version' ) ) ) {
+			return null;
+		}
+		try {
+			$ver = $obj->protocol_version();
+			return is_int( $ver ) ? $ver : null;
+		} catch ( Throwable ) {
+			return null;
+		}
+	};
+	$loaded_protocol = ( $preloaded_v && defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) )
+		? constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' )
+		: ( ( $preloaded_b && defined( RequestBroker::class . '::PROTOCOL_VERSION' ) ) ? constant( RequestBroker::class . '::PROTOCOL_VERSION' ) : null );
+	if ( ! is_int( $loaded_protocol ) ) {
+		$loaded_protocol = $read_protocol( $GLOBALS[ $legacy_key ] ?? null );
+	}
+	$fail_conflict = static function ( string $reason, ?int $reported = null ) use ( $protocol, $slug_from_dir, $read_copy_ver, $emit_failure, $register_health, &$conflict_slug, &$conflict_ver ): void {
+		$conflict_slug = $slug_from_dir( __DIR__ );
+		$conflict_ver  = $read_copy_ver();
+		$detail        = is_int( $reported ) && $reported !== $protocol ? 'protocol ' . $reported . ', expected ' . $protocol : null;
+		$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $reason, $detail, null, null, $conflict_slug, $conflict_ver );
+		$register_health( 'protocol_conflict_inactive', true );
+	};
+	$load_fail     = null;
+	if ( ! $validator_bad && ! $broker_bad && ! $foreign_legacy && null === $existing ) {
+		foreach ( array( 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php', 'src/Runtime/RequestBroker.php' ) as $rel_check ) {
+			$check_path = __DIR__ . '/' . $rel_check;
+			if ( ! is_file( $check_path ) ) {
+				$load_fail = 'candidate_files_missing';
+				break;
+			}
+			if ( ! is_readable( $check_path ) || 0 === filesize( $check_path ) ) {
+				$load_fail = 'candidate_unreadable';
+				break;
+			}
+		}
+	}
+
 	if ( $validator_bad || $broker_bad || $foreign_legacy || null !== $load_fail ) {
-		$conflict_ver    = $read_copy_ver();
-		$conflict_detail = null === $load_fail && is_int( $loaded_protocol ) && $loaded_protocol !== $protocol
-			? 'protocol ' . $loaded_protocol . ', expected ' . $protocol
-			: null;
-		$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $load_fail ?? 'runtime_protocol_mismatch', $conflict_detail, null, null, $slug, $conflict_ver );
-		$register_conflict_health( 'protocol_conflict_inactive', true );
+		$fail_conflict( $load_fail ?? 'runtime_protocol_mismatch', null === $load_fail ? $loaded_protocol : null );
 	} elseif ( null === $existing ) {
 		if ( ! class_exists( RequestBroker::class, false ) ) {
 			try {
@@ -266,7 +246,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			if ( $can_schedule ) {
 				add_action(
 					'after_setup_theme',
-					static function () use ( $broker, $protocol, $register_conflict_health ): void {
+					static function () use ( $broker, $protocol, $register_health ): void {
 						$res = $broker->activate(
 							array(
 								'php_version'       => PHP_VERSION,
@@ -277,40 +257,30 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 						if ( true !== ( $res['loaded'] ?? false ) ) {
 							$code     = is_string( $res['code'] ?? null ) ? $res['code'] : 'runtime_selection_inactive';
 							$critical = 'conflict' === ( $res['state'] ?? null ) || 'protocol_conflict_inactive' === $code;
-							$register_conflict_health( $code, $critical );
+							$register_health( $code, $critical );
 						}
 					},
 					PHP_INT_MAX,
 					0
 				);
 			} elseif ( $missed ) {
-				$register_conflict_health( 'activation_boundary_missed', false );
+				$register_health( 'activation_boundary_missed', false );
 			}
 		} else {
-			$conflict_ver    = $read_copy_ver();
-			$conflict_detail = null === $load_fail && is_int( $loaded_protocol ) && $loaded_protocol !== $protocol
-				? 'protocol ' . $loaded_protocol . ', expected ' . $protocol
-				: null;
-			$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $load_fail ?? 'candidate_unreadable', $conflict_detail, null, null, $slug, $conflict_ver );
-			$register_conflict_health( 'protocol_conflict_inactive', true );
+			$fail_conflict( $load_fail ?? 'candidate_unreadable', null === $load_fail ? $loaded_protocol : null );
 		}
-	} elseif ( $existing instanceof RequestBroker && is_callable( array( $existing, 'protocol_version' ) ) && $protocol === $existing->protocol_version() ) {
+	} elseif ( $existing instanceof RequestBroker && $protocol === $read_protocol( $existing ) ) {
 		$broker = $existing;
 	} else {
 		// Never unset an already-live broker belonging to another protocol generation or host object.
-		$conflict_ver = $read_copy_ver();
-		$reported     = is_object( $existing ) && is_callable( array( $existing, 'protocol_version' ) ) ? $existing->protocol_version() : null;
-		if ( ! is_int( $reported ) && is_int( $loaded_protocol ) && $loaded_protocol !== $protocol ) {
-			$reported = $loaded_protocol;
-		}
-		$emit_failure( 'bootstrap', 'protocol_conflict_inactive', is_int( $reported ) ? 'runtime_protocol_mismatch' : 'broker_origin_invalid', is_int( $reported ) ? 'protocol ' . $reported . ', expected ' . $protocol : null, null, null, $slug, $conflict_ver );
-		$register_conflict_health( 'protocol_conflict_inactive', true );
+		$reported = $read_protocol( $existing ) ?? ( is_int( $loaded_protocol ) && $loaded_protocol !== $protocol ? $loaded_protocol : null );
+		$fail_conflict( is_int( $reported ) ? 'runtime_protocol_mismatch' : 'broker_origin_invalid', $reported );
 	}
 	if ( $broker instanceof RequestBroker ) {
 		$broker->register_candidate( __DIR__ . '/runtime-copy.json' );
 	}
 
-	return new class( $broker, __DIR__, $slug, $conflict_ver ) {
+	return new class( $broker, __DIR__, $conflict_slug, $conflict_ver ) {
 		/** @var array<string,mixed> */
 		private array $opts                   = array(
 			'operation_guard'          => null,
@@ -560,14 +530,16 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			if ( $this->allow_mutable ) {
 				$extra['allow_mutable_automatic_updates'] = true;
 			}
-			if ( 'plugin' === $type && ! $show_check_link ) {
-				$extra['show_check_link'] = false;
-			}
-			if ( 'plugin' === $type && array() !== $icons ) {
-				$extra['icons'] = $icons;
-			}
-			if ( 'plugin' === $type && array() !== $banners ) {
-				$extra['banners'] = $banners;
+			if ( 'plugin' === $type ) {
+				if ( ! $show_check_link ) {
+					$extra['show_check_link'] = false;
+				}
+				if ( array() !== $icons ) {
+					$extra['icons'] = $icons;
+				}
+				if ( array() !== $banners ) {
+					$extra['banners'] = $banners;
+				}
 			}
 			$declaration = $this->append_optional(
 				array(

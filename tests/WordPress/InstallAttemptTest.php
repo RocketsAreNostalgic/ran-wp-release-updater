@@ -49,6 +49,9 @@ final class InstallAttemptTest extends TestCase {
 
 		$identity = InstallAttempt::stat_identity( $path, $descriptor );
 		self::assertIsArray( $identity );
+		$identity_keys = array_keys( $identity );
+		sort( $identity_keys, SORT_STRING );
+		self::assertSame( array( 'ctime', 'dev', 'ino', 'mode', 'mtime', 'size' ), $identity_keys );
 		self::assertTrue( InstallAttempt::same_stat_identity( $path, $descriptor, $identity ) );
 		self::assertNull( InstallAttempt::stat_identity( $this->dir . '/missing.zip', $descriptor ) );
 		self::assertNull( InstallAttempt::stat_identity( $path, $descriptor, strlen( $bytes ) + 1 ) );

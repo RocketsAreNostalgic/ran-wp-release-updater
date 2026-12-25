@@ -23,10 +23,9 @@ final class SealedProviderCatalogTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
 		$runtime = (string) file_get_contents( dirname( __DIR__, 2 ) . '/runtime.php' );
 
-		self::assertStringContainsString( "'github' => array(", $runtime );
-		self::assertMatchesRegularExpression( "/'native'\s*=>\s*static function/", $runtime );
-		self::assertMatchesRegularExpression( "/'release'\s*=>\s*static function/", $runtime );
-		self::assertStringContainsString( 'private array $provider_catalog', $runtime );
+		self::assertStringContainsString( "'github' => \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource::compose_from_declaration", $runtime );
+		self::assertStringContainsString( "'github' => new \\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseSource( \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource::from_release_declaration", $runtime );
+		self::assertStringNotContainsString( 'private array $provider_catalog', $runtime );
 		self::assertStringNotContainsString( "'synthetic'", $runtime );
 		$seams = array(
 			'registerProvider',
@@ -256,10 +255,29 @@ PHP;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
 		$runtime = (string) file_get_contents( $source . '/runtime.php' );
 		if ( $synthetic ) {
-			$needle      = "\n\t);\n\n\treturn new class(";
-			$replacement = "\n" . $this->synthetic_catalog_entry() . $needle;
-			$runtime     = str_replace( $needle, $replacement, $runtime, $count );
-			self::assertSame( 1, $count, 'The synthetic fixture must replace exactly one catalog literal.' );
+			$runtime = str_replace(
+				"return 'github' === \$provider_code;",
+				"return 'github' === \$provider_code || 'synthetic' === \$provider_code;",
+				$runtime,
+				$supports_count
+			);
+			self::assertSame( 1, $supports_count, 'The synthetic fixture must extend supports_builtin_provider().' );
+			$target_needle = "compose_from_declaration( \$d, \$resolved, \$header_loader, \$identity, network_id: \$network_id, selected_runtime_state: \$selected_runtime_state, preloaded_headers: \$preloaded_headers ),\n\t\t\t\tdefault  => null,";
+			$runtime       = str_replace(
+				$target_needle,
+				"compose_from_declaration( \$d, \$resolved, \$header_loader, \$identity, network_id: \$network_id, selected_runtime_state: \$selected_runtime_state, preloaded_headers: \$preloaded_headers ),\n" . $this->synthetic_target_arm() . "\n\t\t\t\tdefault  => null,",
+				$runtime,
+				$target_count
+			);
+			self::assertSame( 1, $target_count, 'The synthetic fixture must extend compose_builtin_target().' );
+			$release_needle = "from_release_declaration( \$d, \$state ), \$state ),\n\t\t\t\tdefault  => null,";
+			$runtime        = str_replace(
+				$release_needle,
+				"from_release_declaration( \$d, \$state ), \$state ),\n" . $this->synthetic_release_arm() . "\n\t\t\t\tdefault  => null,",
+				$runtime,
+				$release_count
+			);
+			self::assertSame( 1, $release_count, 'The synthetic fixture must extend compose_builtin_release().' );
 		}
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
@@ -276,10 +294,9 @@ PHP;
 		return $root;
 	}
 
-	private function synthetic_catalog_entry(): string {
+	private function synthetic_target_arm(): string {
 		return <<<'PHP'
-	'synthetic' => array(
-	'native' => static function( array $d, array $resolved, \Closure $header_loader, string $identity, int $networkId, mixed $selectedRuntimeState ): array {
+				'synthetic' => ( static function( array $d, array $resolved, \Closure $header_loader, string $identity, int $networkId, mixed $selectedRuntimeState ): array {
 		$loaded = $header_loader();
 		if ( 'installed_header_verified' !== ( $loaded['code'] ?? null ) || ! is_array( $loaded['headers'] ?? null ) ) {
 			return array( 'native' => null, 'code' => is_string( $loaded['code'] ?? null ) ? $loaded['code'] : 'installed_header_invalid' );
@@ -366,8 +383,13 @@ PHP;
 			$native->register();
 		}
 		return array( 'native' => $native, 'code' => 'target_composition_failed' );
-	},
-		'release' => static function( array $declaration, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): object {
+	} )( $d, $resolved, $header_loader, $identity, $network_id, $selected_runtime_state ),
+PHP;
+	}
+
+	private function synthetic_release_arm(): string {
+		return <<<'PHP'
+				'synthetic' => ( static function( array $declaration, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): object {
 			if ('synthetic' !== ($declaration['provider_code'] ?? null) || 'opaque_repository_id' !== ($declaration['repository_identity'] ?? null)) throw new \InvalidArgumentException('Synthetic declaration mismatch.');
 			$service = new class {
 				public function list(array $conditional=array()): array { unset($conditional); ++$GLOBALS['p0_2_synthetic_release_calls']; return array('candidates'=>array(),'conditional'=>array('etag'=>null,'last_modified'=>null),'diagnostics'=>null,'not_modified'=>false,'rate_limit'=>array('limited'=>false,'remaining'=>null,'reset_at'=>null,'retry_after'=>0),'search_exhausted'=>false); }
@@ -375,8 +397,7 @@ PHP;
 				public function acquire(string $releaseId,string $tag,string $fingerprint): array { unset($releaseId,$tag,$fingerprint); throw new \RuntimeException('Synthetic acquisition must not run.'); }
 			};
 			return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource($service, $state);
-		},
-	),
+		} )( $d, $state ),
 PHP;
 	}
 

@@ -8,7 +8,8 @@ use InvalidArgumentException;
 
 final readonly class IdentityDescriptor {
 
-	private const ASSURANCE_FACT_KEYS = array(
+	/** @internal Shared ordered assurance-fact key catalog. */
+	public const ASSURANCE_FACT_KEYS = array(
 		'exact_artifact_identity',
 		'exact_commit_identity',
 		'exact_reacquisition_supported',
@@ -18,7 +19,7 @@ final readonly class IdentityDescriptor {
 		'repository_identity_stable',
 		'trusted_digest_source',
 	);
-	private const FACT_KEYS           = array(
+	private const FACT_KEYS          = array(
 		'artifact_filename',
 		'artifact_identity',
 		'artifact_sha256',
@@ -37,7 +38,7 @@ final readonly class IdentityDescriptor {
 		'target_type',
 		'version',
 	);
-	private const DESCRIPTOR_KEYS     = array(
+	private const DESCRIPTOR_KEYS    = array(
 		'artifact_filename',
 		'artifact_identity',
 		'artifact_sha256',
@@ -138,7 +139,8 @@ final readonly class IdentityDescriptor {
 			&& $valid_size && $valid_sha256;
 	}
 
-	private static function valid_assurance_facts( mixed $value ): bool {
+	/** @internal Validates the closed boolean assurance-fact map. */
+	public static function valid_assurance_facts( mixed $value ): bool {
 		if ( ! self::exact_keys( $value, self::ASSURANCE_FACT_KEYS ) ) {
 			return false;
 		}
@@ -155,26 +157,34 @@ final readonly class IdentityDescriptor {
 	 * @return array<string,mixed>
 	 */
 	private static function canonical_facts( array $facts ): array {
-		$canonical = array();
-		foreach ( self::FACT_KEYS as $key ) {
-			if ( 'assurance_facts' === $key ) {
-				$canonical[ $key ] = array();
-				foreach ( self::ASSURANCE_FACT_KEYS as $fact ) {
-					$canonical[ $key ][ $fact ] = $facts[ $key ][ $fact ];
-				}
-			} else {
-				$canonical[ $key ] = $facts[ $key ];
-			}
-		}
+		$canonical                    = self::ordered( $facts, self::FACT_KEYS );
+		$canonical['assurance_facts'] = self::ordered( $facts['assurance_facts'], self::ASSURANCE_FACT_KEYS );
 		return $canonical;
+	}
+
+	/**
+	 * @internal Shared deterministic key-ordering helper.
+	 * @param array<string, mixed> $value
+	 * @param list<string>         $keys
+	 * @return array<string, mixed>
+	 */
+	public static function ordered( array $value, array $keys ): array {
+		$ordered = array();
+		foreach ( $keys as $key ) {
+			$ordered[ $key ] = $value[ $key ];
+		}
+		return $ordered;
 	}
 
 	/** @param array<string, mixed> $facts */
 	private static function fingerprint_facts( array $facts ): string {
 		return 'v1:' . hash( 'sha256', self::canonical_json( $facts ) );
 	}
-	/** @param array<string,mixed> $value */
-	private static function canonical_json( array $value ): string {
+	/**
+	 * @internal Encodes canonical JSON without WordPress filters.
+	 * @param array<string,mixed> $value
+	 */
+	public static function canonical_json( array $value ): string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Canonical JSON without WordPress filters.
 		return json_encode( $value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 	}
@@ -195,7 +205,8 @@ final readonly class IdentityDescriptor {
 		return true;
 	}
 
-	private static function is_sha256( mixed $value ): bool {
+	/** @internal Validates a canonical lowercase 64-hex SHA-256 digest. */
+	public static function is_sha256( mixed $value ): bool {
 		return is_string( $value ) && 1 === preg_match( '/\A[a-f0-9]{64}\z/D', $value );
 	}
 }
