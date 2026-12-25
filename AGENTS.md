@@ -128,6 +128,19 @@ boundaries, and `test` for unit tests followed by the no-dev consumer proof.
   Git objects, refs, tags, remotes, or internal planning evidence from another
   repository.
 
+## Pre-implementation LoC budget gate
+
+Before coding any PR projected to exceed **`+100` net production NCLOC** (or **`+400` net test
+NCLOC**), **any `perf` change exceeding `+50` net production NCLOC**, or **any work that would
+exceed an already-approved feature budget**, stop and obtain explicit maintainer sign-off with
+receipts: exact projected prod/test NCLOC delta, why simplifying existing code cannot solve it,
+and — for `perf` — a measured before/after benchmark on a representative production setup (e.g.
+warm OPcache, not cold-only micro-cases) proving the gain justifies the complexity. Lightweight
+spikes and prototypes used to size the change or gather these receipts are allowed before
+sign-off; do not open the implementation PR from them until it is given. Once a feature's
+projected budget is approved, proceed without re-gating unless implementation exceeds it. Adding
+`0` new concrete types never exempts net growth poured into existing files.
+
 ## Blacksmith AI prohibition
 
 Blacksmith is approved only as GitHub Actions runner infrastructure where a
