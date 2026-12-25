@@ -7,6 +7,7 @@ namespace RAN\WPReleaseUpdater\V1\WordPress;
 use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+use RAN\WPReleaseUpdater\V1\Dependency\WordPressUpgraderSupport;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 
 /**
@@ -274,7 +275,7 @@ final class InstallAttempt {
 	 *
 	 * @return array{exact:?ExactInstallInvocation,owner:?string,artifact:?TemporaryArtifact,record:?array{outcome:string,source:string,wordpress_code:string|null,release_identity:string,version:string,last_observed_step:string|null,recorded_at:int},release:bool,lock_token:?string,lock_owned:bool,lock_multi:bool,defer_lock:bool,remove_crash_guard:bool,native_outcome:string}|null
 	 */
-	public function prepare_clear( bool $release, bool $force, bool $shutdown ): ?array {
+	public function prepare_clear( bool $release, bool $force, bool $shutdown, ?string $installed_directory = null ): ?array {
 		$exact = $this->exact;
 		if ( null !== $exact?->finalization
 			|| ( $this->native_beginning && ( ! $shutdown || ! $this->finalizing ) )
@@ -286,7 +287,11 @@ final class InstallAttempt {
 		$this->crash_guard_scheduled = false;
 		$record                      = $this->build_outcome_record();
 		$release                     = $release || null !== $record;
-		$retain_lock                 = $this->crash_restore_failed || true === $exact?->restore_failed;
+		$deferred_restore_missing    = $this->lock_deferred_to_shutdown
+			&& ( $this->finalizing || $force )
+			&& null !== $installed_directory
+			&& ! WordPressUpgraderSupport::restored_directory_exists( $installed_directory );
+		$retain_lock                 = $this->crash_restore_failed || true === $exact?->restore_failed || $deferred_restore_missing;
 		if ( $retain_lock ) {
 			$release = false;
 		}

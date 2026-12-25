@@ -347,6 +347,7 @@ final class NativePackageUpdater {
 			! is_string( $release_identity ) || '' === $release_identity || ! is_string( $tag ) || '' === $tag || ! is_string( $expected_version ) || null === ReleaseVersion::normalize( $expected_version ) => 'invalid_release',
 			! ReleaseDownloadTransport::file_mod_allowed( 'ran_wp_release_updater_install' ) => 'policy_blocked',
 			! SelectedRuntimeState::direct_filesystem_available() => 'filesystem_unsupported',
+			defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active() => 'maintenance_active',
 			null !== $this->target_directory_refusal_reason() => 'target_is_working_copy',
 			! $this->ensure_headers_loaded() => $this->header_failure_code ?? 'runtime_package_identity_invalid',
 			default => null,
@@ -868,10 +869,13 @@ final class NativePackageUpdater {
 	}
 
 	public function observe_automatic_results( mixed $results = array() ): void {
+		if ( ! is_array( $results ) ) {
+			return;
+		}
 		if ( null === $this->attempt->exact() ) {
 			$this->prune_disarmed_temp_restores();
 		}
-		if ( is_array( $results ) && $this->attempt->can_observe_automatic_result() && ( null !== $this->attempt->native_owner || $this->live() ) ) {
+		if ( $this->attempt->can_observe_automatic_result() && ( null !== $this->attempt->native_owner || $this->live() ) ) {
 			$field   = 'plugin' === $this->target_type ? 'plugin' : 'theme';
 			$entries = $results[ $this->target_type ] ?? array();
 			foreach ( is_array( $entries ) ? $entries : array() as $entry ) {
@@ -1979,6 +1983,9 @@ final class NativePackageUpdater {
 		}
 		$exact->lease_claimed = true;
 		$this->schedule_finalization();
+		if ( defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active() ) {
+			return 'maintenance_active';
+		}
 		try {
 			$descriptor = $this->inspect_exact_descriptor( $release_identity, $tag );
 		} catch ( ReleaseFailure $failure ) {
@@ -2510,7 +2517,7 @@ final class NativePackageUpdater {
 
 	private function clear_pending( bool $release = true, bool $force = false, bool $suppress_observer_actions = false ): void {
 		$shutdown = null !== $this->attempt->exact() && doing_action( 'shutdown' );
-		$s        = $this->attempt->prepare_clear( $release, $force, $shutdown );
+		$s        = $this->attempt->prepare_clear( $release, $force, $shutdown, $this->installed_directory );
 		if ( null === $s ) {
 			return;
 		}

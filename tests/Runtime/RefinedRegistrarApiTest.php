@@ -1652,4 +1652,50 @@ PHP
 		self::assertCount( 1, $dep_res['load_events'] );
 		self::assertSame( 'runtime_parse_error', $dep_res['load_events'][0]['reason'] ?? null );
 	}
+
+	public function test_bootstrap_after_setup_theme_prefers_wp_get_wp_version_over_tampered_global(): void {
+		$copy = $this->copy_runtime_tree( 'bootstrap-wp-getter', '2.0.0' );
+		foreach ( array(
+			'getter_wins_over_tampered_global' => array(
+				'getter'   => '7.0.0',
+				'global'   => 'invalid',
+				'expected' => array( 'active', true ),
+			),
+			'invalid_getter_fails_closed'      => array(
+				'getter'   => 'invalid',
+				'global'   => '7.0.0',
+				'expected' => array( 'inactive', false ),
+			),
+			'fallback_without_getter'          => array(
+				'getter'   => null,
+				'global'   => '6.6.0',
+				'expected' => array( 'active', true ),
+			),
+		) as $label => $case ) {
+			$getter_code = null === $case['getter'] ? '' : 'function wp_get_wp_version(): string { return (string) $GLOBALS[\'ran_getter_ver\']; }';
+			$res         = $this->run_probe(
+				$getter_code . <<<'PHP'
+$GLOBALS['ran_getter_ver'] = $data['getter'];
+$GLOBALS['wp_version']     = $data['global'];
+$reg = require $data['copy'] . '/bootstrap.php';
+foreach ( $GLOBALS['ran_test_hooks']['after_setup_theme'] ?? array() as $cb ) {
+	$cb();
+}
+$diag = $reg->diagnostics();
+echo json_encode( array( 'state' => $diag['state'], 'active' => 'active' === $diag['state'], 'codes' => array_column( $diag['diagnostics'], 'code' ) ) );
+PHP
+				,
+				array(
+					'copy'   => $copy,
+					'getter' => $case['getter'] ?? '',
+					'global' => $case['global'],
+				),
+				false
+			);
+			self::assertSame( $case['expected'], array( $res['state'], $res['active'] ), $label );
+			if ( 'invalid_getter_fails_closed' === $label ) {
+				self::assertContains( 'runtime_environment_invalid', $res['codes'] );
+			}
+		}
+	}
 }

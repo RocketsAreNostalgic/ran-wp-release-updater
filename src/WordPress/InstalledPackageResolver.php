@@ -64,6 +64,16 @@ final class InstalledPackageResolver {
 		if ( is_string( $identity ) ) {
 			return array( 'code' => $identity );
 		}
+		if ( 'theme' === $type && function_exists( 'get_theme_root' ) ) {
+			$active_root = get_theme_root( $identity['identity'] );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify WordPress's active root for this theme slug matches the resolved root.
+			$active_real = is_string( $active_root ) && '' !== $active_root ? @realpath( $active_root ) : false;
+			$norm_active = is_string( $active_real ) ? self::normalize_path( $active_real ) : null;
+			$root_match  = null !== $norm_active && ( 'Windows' === PHP_OS_FAMILY ? 0 === strcasecmp( $norm_active, $root['real'] ) : $norm_active === $root['real'] );
+			if ( ! $root_match ) {
+				return array( 'code' => 'installed_file_outside_root' );
+			}
+		}
 
 		return array(
 			'archive_root'               => $identity['root'],
@@ -226,6 +236,14 @@ final class InstalledPackageResolver {
 					$this->add_root( $roots, $directory, $directory );
 				}
 			}
+			// Sort theme roots deepest-first so a shorter parent root (e.g. wp-content/themes) cannot overwrite a nested root (e.g. wp-content/themes/vip).
+			uasort(
+				$roots,
+				static function ( array $left, array $right ): int {
+					$real_cmp = strlen( $right['real'] ) <=> strlen( $left['real'] );
+					return 0 !== $real_cmp ? $real_cmp : ( strlen( $right['logical'] ) <=> strlen( $left['logical'] ) );
+				}
+			);
 		}
 
 		$matches = array();
@@ -238,6 +256,13 @@ final class InstalledPackageResolver {
 				$logical_file = $root['logical'] . substr( $file, strlen( $root['real'] ) );
 			}
 			if ( is_string( $logical_file ) ) {
+				if ( 'theme' === $type ) {
+					foreach ( $matches as $existing ) {
+						if ( $this->inside( $existing['real'], $root['real'] ) ) {
+							continue 2;
+						}
+					}
+				}
 				$matches[ $logical_file ] = array(
 					'logical'  => $root['logical'],
 					'real'     => $root['real'],

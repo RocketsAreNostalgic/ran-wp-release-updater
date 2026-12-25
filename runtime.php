@@ -291,10 +291,17 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				return $this->failure( $id, 'runtime_environment_invalid', $d );
 			}
 			try {
+				$theme_directories = is_array( $GLOBALS['wp_theme_directories'] ?? null ) ? array_values( $GLOBALS['wp_theme_directories'] ) : array();
+				if ( function_exists( 'get_theme_root' ) ) {
+					$default_theme_root = get_theme_root();
+					if ( is_string( $default_theme_root ) && '' !== $default_theme_root && ! in_array( $default_theme_root, $theme_directories, true ) ) {
+						$theme_directories[] = $default_theme_root;
+					}
+				}
 				$installed = new \RAN\WPReleaseUpdater\V1\WordPress\InstalledPackageResolver(
 					defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '',
 					is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ? $GLOBALS['wp_plugin_paths'] : array(),
-					is_array( $GLOBALS['wp_theme_directories'] ?? null ) ? array_values( $GLOBALS['wp_theme_directories'] ) : array(),
+					$theme_directories,
 				);
 				$resolved  = $installed->resolve_location( $d );
 				if ( 'installed_location_verified' !== ( $resolved['code'] ?? null ) ) {
