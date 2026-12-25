@@ -274,7 +274,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	} else {
 		// Never unset an already-live broker belonging to another protocol generation or host object.
 		$reported = $read_protocol( $existing ) ?? ( is_int( $loaded_protocol ) && $loaded_protocol !== $protocol ? $loaded_protocol : null );
-		$fail_conflict( is_int( $reported ) ? 'runtime_protocol_mismatch' : 'broker_origin_invalid', $reported );
+		$fail_conflict( is_int( $reported ) && $reported !== $protocol ? 'runtime_protocol_mismatch' : 'broker_origin_invalid', $reported );
 	}
 	if ( $broker instanceof RequestBroker ) {
 		$broker->register_candidate( __DIR__ . '/runtime-copy.json' );

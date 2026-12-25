@@ -660,6 +660,28 @@ PHP
 		}
 	}
 
+	public function test_foreign_broker_reports_broker_origin_invalid_when_protocol_matches_and_mismatch_when_it_differs(): void {
+		$copy  = $this->copy( 'foreign-same-proto', '1.0.0', 'foreign' );
+		$cases = array(
+			'same_protocol'      => array( 16, 'broker_origin_invalid', null ),
+			'different_protocol' => array( 11, 'runtime_protocol_mismatch', 'protocol 11, expected 16' ),
+		);
+		foreach ( $cases as $label => [ $reported_protocol, $expected_reason, $expected_detail ] ) {
+			$result = $this->probe(
+				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; if ("ran_wp_release_updater_runtime_failed_v1"===$hook) { $events[]=$payload; } } $foreign=new class((int) $data["proto"]) { public function __construct(private int $p) {} public function protocol_version(): int { return $this->p; } }; $GLOBALS["ran_wp_release_updater_v1_broker_p16"]=$foreign; $reg=require $data["copy"]."/bootstrap.php"; echo json_encode(array("unchanged"=>$foreign===($GLOBALS["ran_wp_release_updater_v1_broker_p16"] ?? null),"state"=>$reg->diagnostics()["state"],"events"=>$events));',
+				array(
+					'copy'  => $copy,
+					'proto' => (string) $reported_protocol,
+				)
+			);
+			self::assertTrue( $result['unchanged'], $label );
+			self::assertSame( 'conflict', $result['state'], $label );
+			self::assertSame( 'protocol_conflict_inactive', $result['events'][0]['code'] ?? null, $label );
+			self::assertSame( $expected_reason, $result['events'][0]['reason'] ?? null, $label );
+			self::assertSame( $expected_detail, $result['events'][0]['detail'] ?? null, $label );
+		}
+	}
+
 	/** @param array<string, string|list<string>> $data
 	 * @return array<string, mixed>
 	 */
