@@ -6876,13 +6876,14 @@ PHP;
 			list( $updater, , , $descriptor, $binding ) = $this->subject();
 			$valid_token                                = $this->token( $descriptor, $binding );
 			$pre_cases                                  = array(
-				'exact_token_unexpected'        => array( 'ran-wp-release-updater:exact:v1:abc', 'direct', true, '1.0.0' ),
-				'filesystem_unsupported'        => array( $valid_token, 'ssh2', true, '1.0.0' ),
-				'download_token_invalid'        => array( 'not-a-valid-token', 'direct', true, '1.0.0' ),
-				'descriptor_admission_rejected' => array( $valid_token, 'direct', false, '1.0.0' ),
-				'download_version_not_admitted' => array( $valid_token, 'direct', true, '2.0.0' ),
+				'exact_token_unexpected'              => array( 'ran-wp-release-updater:exact:v1:abc', 'direct', true, '1.0.0', 'exact_token_unexpected' ),
+				'filesystem_unsupported'              => array( $valid_token, 'ssh2', true, '1.0.0', 'filesystem_unsupported' ),
+				'download_token_invalid'              => array( 'not-a-valid-token', 'direct', true, '1.0.0', 'download_token_invalid' ),
+				'descriptor_admission_rejected'       => array( $valid_token, 'direct', false, '1.0.0', 'descriptor_admission_rejected' ),
+				'download_version_not_admitted_same'  => array( $valid_token, 'direct', true, '2.0.0', 'download_version_not_admitted' ),
+				'download_version_not_admitted_older' => array( $valid_token, 'direct', true, '3.0.0', 'download_version_not_admitted' ),
 			);
-			foreach ( $pre_cases as $expected_reason => list( $package, $fs_method, $admit, $installed_ver ) ) {
+			foreach ( $pre_cases as $label => list( $package, $fs_method, $admit, $installed_ver, $expected_reason ) ) {
 				list( $case_updater )                                     = $this->subject(
 					descriptor_admission: static fn (): bool => $admit,
 					installed_version: $installed_ver
@@ -6896,11 +6897,11 @@ PHP;
 					unset( $GLOBALS['ran_wp_release_updater_test_filesystem_method'] );
 					\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::reset_direct_filesystem_cache();
 				}
-				self::assertInstanceOf( \WP_Error::class, $err, $expected_reason );
-				self::assertSame( 'ran_wp_release_updater_unverified_pre_download', $err->get_error_code(), $expected_reason );
-				self::assertSame( $expected_reason, $err->get_error_data()['reason'] ?? null, $expected_reason );
-				self::assertSame( $expected_reason, $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['reason'] ?? null, $expected_reason );
-				self::assertSame( 'admission', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['stage'] ?? null, $expected_reason );
+				self::assertInstanceOf( \WP_Error::class, $err, $label );
+				self::assertSame( 'ran_wp_release_updater_unverified_pre_download', $err->get_error_code(), $label );
+				self::assertSame( $expected_reason, $err->get_error_data()['reason'] ?? null, $label );
+				self::assertSame( $expected_reason, $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['reason'] ?? null, $label );
+				self::assertSame( 'admission', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['stage'] ?? null, $label );
 			}
 
 			// F26/F27: refresh_download_binding and acquire_owned_archive preserve ReleaseFailure fault & archive reasons.
