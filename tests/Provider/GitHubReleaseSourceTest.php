@@ -1285,7 +1285,15 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$result['diagnostics']
 			);
 			self::assertCount( 8, $result['candidates'] );
-			self::assertTrue( $result['search_exhausted'] );
+			self::assertFalse( $result['search_exhausted'] );
+			$full_page = array();
+			for ( $index = 1; $index <= 20; ++$index ) {
+				$full_page[] = $this->release( 100 + $index, 'v1.' . $index . '.0', immutable: false );
+			}
+			$GLOBALS['ran_github_responses'] = array( $this->response( 200, $full_page ) );
+			$full_result                     = ( $this->create_adapter( $this->binding() ) )->list_releases();
+			self::assertCount( 8, $full_result['candidates'] );
+			self::assertTrue( $full_result['search_exhausted'] );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 304, array() ) );
 			self::assertNull( ( $this->create_adapter( $this->binding() ) )->list_releases()['diagnostics'] );
 		}
@@ -2101,7 +2109,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$GLOBALS['ran_github_requests'][1][1]['headers']
 			);
 			self::assertCount( 8, $result['candidates'] );
-			self::assertTrue( $result['search_exhausted'] );
+			self::assertFalse( $result['search_exhausted'] );
 			// Page one's ETag can't vouch for later pages, so a multi-request scan must not return it.
 			self::assertNull( $result['conditional']['etag'] ?? null );
 		}

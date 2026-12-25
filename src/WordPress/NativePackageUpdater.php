@@ -666,10 +666,12 @@ final class NativePackageUpdater {
 		if ( ! $this->live() ) {
 			return $this->fail_pending( 'runtime_liveness_lost' );
 		}
+		if ( ! ReleaseDownloadTransport::file_mod_allowed( 'ran_wp_release_updater_install' ) ) {
+			return $this->fail_pending( 'policy_blocked', false, 'file_mods_disabled' );
+		}
 		$current = $this->descriptor;
 		if (
-			! ReleaseDownloadTransport::file_mod_allowed( 'ran_wp_release_updater_install' )
-			|| ! SelectedRuntimeState::direct_filesystem_available()
+			! SelectedRuntimeState::direct_filesystem_available()
 			|| ! $this->verify_mutation_lock()
 			|| ! $current instanceof IdentityDescriptor
 			|| ! $this->descriptor_admitted( $current )
@@ -1696,8 +1698,7 @@ final class NativePackageUpdater {
 				}
 			}
 		} elseif ( false === ( $listed['not_modified'] ?? null ) ) {
-			$full_window_up_to_date = 8 === count( $candidates ) && ! $rejected;
-			if ( true === ( $listed['search_exhausted'] ?? null ) && ! $full_window_up_to_date ) {
+			if ( true === ( $listed['search_exhausted'] ?? null ) ) {
 				$search_exhausted = true;
 				if ( ! $rejected ) {
 					$reason                                    = 'search_exhausted';
@@ -1707,10 +1708,10 @@ final class NativePackageUpdater {
 				if ( $use_conditional && null !== $sent_etag ) {
 					$this->offer_projection()->clear_pending_etag( true );
 				}
-			} elseif ( ! $rejected && ( false === ( $listed['search_exhausted'] ?? null ) || $full_window_up_to_date ) ) {
+			} elseif ( ! $rejected && false === ( $listed['search_exhausted'] ?? null ) ) {
 				$reason = array() === $candidates ? 'no_candidates' : 'no_newer_candidate';
 				if ( $use_conditional ) {
-					if ( null !== $received_etag && false === ( $listed['search_exhausted'] ?? null ) ) {
+					if ( null !== $received_etag ) {
 						$this->offer_projection()->stage_etag( $received_etag, $this->binding_hash, $normalized_installed, null, $runtime_version );
 					} elseif ( null !== $sent_etag ) {
 						$this->offer_projection()->clear_pending_etag( true );

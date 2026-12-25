@@ -116,7 +116,7 @@ Update URI: https://github.com/acme/example-plugin
 ```
 
 - `Plugin Name` (or `Theme Name`), `Version`, and `Update URI` are required.
-- `Requires PHP` and `Requires at least` are optional; if present, they must be valid and met by the site.
+- `Requires PHP` and `Requires at least` are optional; if present, they must be valid and met by the site. WordPress pre-releases count as their final version, so `6.7-RC1` meets `Requires at least: 6.7`.
 - For child themes, `Template` must stay identical across updates; a standalone theme can't become a child theme or vice versa.
 - `Update URI` must be the canonical `https://...` URL with no credentials, port, query string, fragment, release path, or trailing slash.
 - Header parsing and duplicate-header checks scan the full first 8 KiB of the main file or `style.css` (including later comment blocks, even after code), matching WordPress `get_file_data()`. Keep each header key once in the first 8 KiB and avoid `Version:`/`Author:`-style lines in later comments (`@version` and `@author` PHPDoc tags without a colon are fine); an installed package with a duplicate header in the first 8 KiB can't update itself out of it.
@@ -308,7 +308,7 @@ $release_updater->refresh();
 
 - **Direct filesystem and file modifications required:** Only WordPress's `direct` filesystem method is supported (sites using FTP or SSH stay passive without prompting for credentials). Sites that disable file modifications (`DISALLOW_FILE_MODS` or the `file_mod_allowed` filter returning `false`) refuse installs, automatic updates, and guarded `WP_CONTENT_DIR` temporary-directory creation fail-closed.
 - **Version-control working copies and symlinked package folders:** Any target folder containing `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, or symlink), or any package directory that is itself a symlink, is always refused (`target_is_working_copy`). Parent folders and Composer metadata don't trigger this.
-- **Multisite:** Single-site installations are the primary target; multisite support is beta/experimental. The updater does not disable itself on multisite and honors network update capabilities (`update_plugins` / `update_themes`), but tokens are not scoped per site on a network, so test carefully before enabling on multisite.
+- **Multisite:** Single-site installations are the primary target; multisite support is in beta (it should work, but isn't thoroughly tested yet). The updater doesn't turn itself off on multisite and honors network update capabilities (`update_plugins` / `update_themes`), and your token isn't tied to one site of the network, so check who can reach it before you enable the updater there.
 - **Security boundary:** The updater verifies packages before and after WordPress installs them, but can't isolate other PHP running as the same system user. See [Security when plugins share a copy](architecture.md#security-when-plugins-share-a-copy), [Security boundary and non-goals](architecture.md#security-boundary-and-non-goals), and [Security](../SECURITY.md).
 
 Look up any `code`, `candidate_validation_code`, `failure_code`, or `WP_Error` code in [Failure codes](failure-codes.md).

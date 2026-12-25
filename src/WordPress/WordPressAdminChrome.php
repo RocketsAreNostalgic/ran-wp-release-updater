@@ -6,6 +6,7 @@ namespace RAN\WPReleaseUpdater\V1\WordPress;
 
 use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
+use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
 /**
@@ -350,7 +351,7 @@ final class WordPressAdminChrome {
 				?? ( null !== $validation && ! in_array( $validation, array( 'candidate_not_newer', 'archive_identity_verified' ), true ) ? $validation : null );
 			$rows[]     = array(
 				'type'      => $cell( $t['target_type'], 'unknown' ),
-				'target'    => $cell( $t['slug'], 'unknown' ),
+				'target'    => RequestProtocolValidator::screen_copy_slug( $t['slug'] ) ?? 'unknown',
 				'state'     => $cell( $t['state'], 'unknown' ),
 				'code'      => self::safe_code( $t['code'] ) ?? $cell( $t['code'], 'unknown' ),
 				'installed' => $cell( $t['installed_version'], '-' ),

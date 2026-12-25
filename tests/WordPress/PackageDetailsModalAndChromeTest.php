@@ -960,9 +960,10 @@ $state->set_runtime_version( "1.0.0\x1b[31m" );
 $broker = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker( false, $state );
 $GLOBALS[ \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::global_key() ] = $broker;
 $chrome = new \RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome( $broker, $state, static fn (): array => array(
-	array( 'target_type' => 'plugin', 'slug' => 'healthy-plugin', 'state' => 'active', 'code' => 'target_active', 'installed_version' => '1.2.3', 'offered_version' => null, 'failure_code' => null, 'candidate_validation_code' => 'candidate_not_newer' ),
-	array( 'target_type' => 'plugin', 'slug' => 'private-plugin', 'state' => 'active', 'code' => 'target_active', 'installed_version' => '1.0.0', 'offered_version' => null, 'failure_code' => null, 'candidate_validation_code' => 'credential_unavailable' ),
+	array( 'target_type' => 'plugin', 'slug' => 'two-factor-auth', 'state' => 'active', 'code' => 'target_active', 'installed_version' => '1.2.3', 'offered_version' => null, 'failure_code' => null, 'candidate_validation_code' => 'candidate_not_newer' ),
+	array( 'target_type' => 'plugin', 'slug' => 'cookie-notice', 'state' => 'active', 'code' => 'target_active', 'installed_version' => '1.0.0', 'offered_version' => null, 'failure_code' => null, 'candidate_validation_code' => 'credential_unavailable' ),
 	array( 'target_type' => 'plugin', 'slug' => "bad\x1b[31mslug", 'state' => 'active', 'code' => 'target_active', 'installed_version' => "1.0.0\nEVIL", 'offered_version' => 'https://secret.invalid/path', 'failure_code' => "fail\x1b[31m", 'candidate_validation_code' => null ),
+	array( 'target_type' => 'plugin', 'slug' => 'ghp_1234567890abcdef', 'state' => 'active', 'code' => 'target_active', 'installed_version' => '1.0.0', 'offered_version' => null, 'failure_code' => null, 'candidate_validation_code' => null ),
 ) );
 $chrome->cli_status();
 echo json_encode( WP_CLI::$logs, JSON_THROW_ON_ERROR );
@@ -980,11 +981,12 @@ PHP;
 		}
 		self::assertSame( 0, $status, implode( "\n", $out ) );
 		$logs = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
-		self::assertCount( 4, $logs );
+		self::assertCount( 5, $logs );
 		self::assertStringContainsString( 'Runtime: unknown ', $logs[0] );
 		self::assertStringNotContainsString( "\x1b", implode( "\n", $logs ) );
-		self::assertSame( "plugin\thealthy-plugin\tactive\ttarget_active\t1.2.3\t-\t-", $logs[1] );
-		self::assertSame( "plugin\tprivate-plugin\tactive\ttarget_active\t1.0.0\t-\tcredential_unavailable", $logs[2] );
+		self::assertSame( "plugin\ttwo-factor-auth\tactive\ttarget_active\t1.2.3\t-\t-", $logs[1] );
+		self::assertSame( "plugin\tcookie-notice\tactive\ttarget_active\t1.0.0\t-\tcredential_unavailable", $logs[2] );
 		self::assertSame( "plugin\tunknown\tactive\ttarget_active\t-\t-\t-", $logs[3] );
+		self::assertSame( "plugin\tunknown\tactive\ttarget_active\t1.0.0\t-\t-", $logs[4] );
 	}
 }

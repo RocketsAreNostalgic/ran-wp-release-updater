@@ -388,7 +388,7 @@ final class GitHubReleaseSource {
 				$offset    = max( $offset, $page_start + count( $decoded ) );
 				$page_full = count( $decoded ) === $per_page;
 				if ( count( $candidates ) >= self::MAX_CANDIDATES || ! $page_full ) {
-					$search_exhausted = count( $candidates ) > self::MAX_CANDIDATES || $page_full;
+					$search_exhausted = $page_full;
 					break;
 				}
 				if ( $offset >= $max_items || $requests >= self::MAX_LIST_REQUESTS || $response_bytes >= self::RELEASE_LIST_BYTES_LIMIT ) {
