@@ -550,10 +550,12 @@ PHP
 
 	public function test_semver_ordering_handles_prereleases_build_metadata_v_prefix_and_large_numeric_identifiers(): void {
 		$pairs = array(
+			array( '1.0.0-1', '1.0.0-alpha' ),
 			array( '1.0.0-alpha', '1.0.0-alpha.1' ),
 			array( '1.0.0-alpha.1', '1.0.0-beta' ),
 			array( '1.0.0-beta.2', '1.0.0-beta.11' ),
 			array( '1.0.0-beta.11', '1.0.0-rc.1' ),
+			array( '1.0.0-pl.1', '1.0.0' ),
 			array( '1.0.0-rc.1', '1.0.0' ),
 			array( 'v1.0.0', '1.0.1' ),
 			array( '1.0.0-beta.20261221123456789012', '1.0.0-beta.20261221123456789013' ),
@@ -574,6 +576,37 @@ PHP
 			self::assertTrue( $result['loaded'], $lower_ver . ' < ' . $higher_ver );
 			self::assertSame( basename( $higher ), $result['selected'], $lower_ver . ' < ' . $higher_ver );
 		}
+
+		// Build metadata is ignored for precedence (tie-breaks deterministically by canonical root), and leading-zero numeric prereleases are rejected.
+		$meta_a  = $this->copy( 'a-meta', '1.0.0+build.z', 'a' );
+		$meta_b  = $this->copy( 'z-meta', '1.0.0+build.a', 'b' );
+		$bad_pre = $this->copy( 'bad-pre', '1.0.0-01', 'bad' );
+		$meta    = $this->probe(
+			'$ev=array(); function do_action(string $h,mixed $p=null): void { global $ev; if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $ev[]=$p; } } require $data["b"]."/bootstrap.php"; require $data["a"]."/bootstrap.php"; require $data["bad"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("loaded"=>$act["loaded"],"selected"=>trim((string) file_get_contents($data["selected"])),"events"=>$ev));',
+			array(
+				'a'        => $meta_a,
+				'b'        => $meta_b,
+				'bad'      => $bad_pre,
+				'selected' => $this->parent . '/selected.txt',
+			)
+		);
+		self::assertTrue( $meta['loaded'] );
+		self::assertSame( basename( $meta_a ), $meta['selected'] );
+		self::assertSame( array( 'manifest_version_invalid', 'package_version' ), array( $meta['events'][0]['reason'] ?? null, $meta['events'][0]['detail'] ?? null ) );
+	}
+
+	public function test_bootstrap_conflict_registers_site_health_and_wp_cli_fallback_once(): void {
+		$copy   = $this->copy( 'conflict-health', '1.0.0', 'conflict' );
+		$result = $this->probe(
+			'define("WP_CLI", true); class WP_CLI { public static array $cmds=array(); public static array $logs=array(); public static function add_command(string $n, callable $c): void { self::$cmds[$n][]=$c; } public static function log(string $m): void { self::$logs[]=$m; } } $GLOBALS["filters"]=array(); function is_admin(): bool { return true; } function add_filter(string $t, callable $c): void { $GLOBALS["filters"][$t][]=$c; } $GLOBALS["ran_wp_release_updater_v1_broker_p16"]=new stdClass(); require $data["copy"]."/bootstrap.php"; require $data["copy"]."/bootstrap.php"; $tests=array(); foreach ($GLOBALS["filters"]["site_status_tests"] ?? array() as $cb) { $tests=$cb($tests); } $check=isset($tests["direct"]["ran_wp_release_updater_status"]["test"]) ? ($tests["direct"]["ran_wp_release_updater_status"]["test"])() : null; foreach (WP_CLI::$cmds["ran-release-updater status"] ?? array() as $cb) { $cb(); } echo json_encode(array("filter_count"=>count($GLOBALS["filters"]["site_status_tests"] ?? array()),"cli_count"=>count(WP_CLI::$cmds["ran-release-updater status"] ?? array()),"check"=>$check,"logs"=>WP_CLI::$logs));',
+			array( 'copy' => $copy )
+		);
+		self::assertSame( 1, $result['filter_count'] );
+		self::assertSame( 1, $result['cli_count'] );
+		self::assertSame( 'critical', $result['check']['status'] ?? null );
+		self::assertSame( 'red', $result['check']['badge']['color'] ?? null );
+		self::assertStringContainsString( 'protocol_conflict_inactive', (string) ( $result['check']['description'] ?? '' ) );
+		self::assertSame( array( 'Runtime: inactive (state: conflict, code: protocol_conflict_inactive)' ), $result['logs'] );
 	}
 
 	public function test_json_manifest_rejects_missing_file_or_invalid_origins_at_register_time(): void {

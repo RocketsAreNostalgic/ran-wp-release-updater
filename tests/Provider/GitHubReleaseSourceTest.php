@@ -4991,6 +4991,84 @@ PHP;
 			}
 		}
 
+		public function test_github_declaration_validation_preserves_failure_code_and_field_precedence(): void {
+			$base_declaration = array(
+				'target_type'              => 'plugin',
+				'installed_file'           => '/plugins/fixture/fixture.php',
+				'provider_code'            => 'github',
+				'repository_locator'       => 'owner/repository',
+				'repository_identity'      => '99',
+				'channel'                  => 'stable',
+				'update_policy'            => 'manual',
+				'credential_resolver'      => null,
+				'maximum_artifact_bytes'   => 1048576,
+				'operation_guard'          => null,
+				'native_mutation_begin'    => null,
+				'native_mutation_complete' => null,
+				'descriptor_admission'     => null,
+			);
+			$resolved         = array(
+				'archive_root' => 'fixture',
+				'header_file'  => 'fixture.php',
+			);
+			$headers          = static fn (): array => array( 'code' => 'installed_header_missing' );
+
+			$both_bad = GitHubReleaseSource::compose_from_declaration(
+				array_replace(
+					$base_declaration,
+					array(
+						'repository_locator'  => 'not-a-locator',
+						'repository_identity' => 'not-numeric',
+					)
+				),
+				$resolved,
+				$headers,
+				'fixture/fixture.php',
+				1,
+				null
+			);
+			self::assertSame( 'repository_locator_invalid', $both_bad['code'] );
+			self::assertNull( $both_bad['native'] );
+
+			$bad_id = GitHubReleaseSource::compose_from_declaration(
+				array_replace( $base_declaration, array( 'repository_identity' => '0' ) ),
+				$resolved,
+				$headers,
+				'fixture/fixture.php',
+				1,
+				null
+			);
+			self::assertSame( 'repository_identity_invalid', $bad_id['code'] );
+
+			$bad_uri = GitHubReleaseSource::compose_from_declaration(
+				$base_declaration + array( 'canonical_update_uri' => 'https://github.com/other/repository' ),
+				$resolved,
+				$headers,
+				'fixture/fixture.php',
+				1,
+				null
+			);
+			self::assertSame( 'declaration_invalid', $bad_uri['code'] );
+
+			self::assertSame(
+				'repository_identity',
+				GitHubReleaseSource::invalid_release_field(
+					array_replace(
+						$base_declaration,
+						array(
+							'repository_locator'  => 'bad',
+							'repository_identity' => '0',
+						)
+					)
+				)
+			);
+			self::assertSame( 'repository_locator', GitHubReleaseSource::invalid_release_field( array_replace( $base_declaration, array( 'repository_locator' => 'bad' ) ) ) );
+			self::assertSame( 'canonical_update_uri', GitHubReleaseSource::invalid_release_field( $base_declaration + array( 'canonical_update_uri' => 'https://github.com/other/repository' ) ) );
+			self::assertNull( GitHubReleaseSource::invalid_release_field( $base_declaration ) );
+			self::assertSame( 'https://github.com/owner/repository', GitHubReleaseSource::effective_declaration_uri( $base_declaration ) );
+			self::assertNull( GitHubReleaseSource::effective_declaration_uri( $base_declaration + array( 'canonical_update_uri' => 'https://github.com/other/repository' ) ) );
+		}
+
 		private function assert_all_temporary_paths_absent(): void {
 			self::assertNotEmpty( $GLOBALS['ran_github_temp_paths'] );
 			foreach ( $GLOBALS['ran_github_temp_paths'] as $path ) {
