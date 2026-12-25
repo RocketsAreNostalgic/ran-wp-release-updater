@@ -8,7 +8,6 @@ use Closure;
 use InvalidArgumentException;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
-use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
@@ -97,7 +96,8 @@ final class GitHubReleaseSource {
 			|| ! self::valid_locator( $configuration['canonical_repository_locator'] )
 			|| ! is_string( $configuration['stable_repository_identity'] )
 			|| self::canonical_decimal( $configuration['stable_repository_identity'] ) !== $configuration['stable_repository_identity']
-			|| ! self::valid_release_uri( $configuration['canonical_update_uri'], $configuration['canonical_repository_locator'] )
+			|| ! is_string( $configuration['canonical_update_uri'] )
+			|| ! hash_equals( self::WEB_ORIGIN . '/' . $configuration['canonical_repository_locator'], $configuration['canonical_update_uri'] )
 			|| ! is_int( $configuration['maximum_artifact_bytes'] ) || 0 >= $configuration['maximum_artifact_bytes']
 			|| ! is_string( $configuration['release_channel'] ) ) {
 			throw new InvalidArgumentException( 'The GitHub release configuration is invalid.' );
@@ -334,12 +334,7 @@ final class GitHubReleaseSource {
 						break;
 					}
 					++$diagnostics['scanned_count'];
-					++$diagnostics['dropped_count'];
-					if ( count( $diagnostics['drops'] ) < self::MAX_CANDIDATES ) {
-						$diagnostics['drops'][] = ReleaseRejection::sample( null, null, 'release_metadata_invalid' );
-					} else {
-						$diagnostics['truncated'] = true;
-					}
+					ReleaseCustodyService::record_listing_drop( $diagnostics, null, null, 'release_metadata_invalid' );
 					++$offset;
 					if ( $offset >= $max_items || $requests >= self::MAX_LIST_REQUESTS ) {
 						$search_exhausted = true;
@@ -379,12 +374,7 @@ final class GitHubReleaseSource {
 					$reason    = '';
 					$candidate = $this->project_listed_release( $release, $reason, $asset_binding );
 					if ( null === $candidate ) {
-						++$diagnostics['dropped_count'];
-						if ( count( $diagnostics['drops'] ) < self::MAX_CANDIDATES ) {
-							$diagnostics['drops'][] = ReleaseRejection::sample( self::provider_identity( $release['id'] ?? null ), $release['tag_name'] ?? null, $reason );
-						} else {
-							$diagnostics['truncated'] = true;
-						}
+						ReleaseCustodyService::record_listing_drop( $diagnostics, self::provider_identity( $release['id'] ?? null ), $release['tag_name'] ?? null, $reason );
 						continue;
 					}
 					if ( ! isset( $seen[ $candidate['release_identity'] ] ) ) {
@@ -796,18 +786,11 @@ final class GitHubReleaseSource {
 		if ( $exception instanceof ReleaseFailure ) {
 			return self::failure_envelope( $exception );
 		}
-		if ( $exception instanceof GitHubReleaseReadUnavailable && 1001 === $exception->getCode() ) {
+		if ( $exception instanceof GitHubReleaseReadUnavailable && ( 1001 === $exception->getCode() || null !== $exception->fault_reason ) ) {
 			return array(
 				'ok'    => false,
-				'code'  => 'credential_unavailable',
+				'code'  => 1001 === $exception->getCode() ? 'credential_unavailable' : 'operation_failed',
 				'fault' => array( 'reason' => $exception->fault_reason ?? 'credential_resolver_failed' ),
-			);
-		}
-		if ( $exception instanceof GitHubReleaseReadUnavailable && null !== $exception->fault_reason ) {
-			return array(
-				'ok'    => false,
-				'code'  => 'operation_failed',
-				'fault' => array( 'reason' => $exception->fault_reason ),
 			);
 		}
 		return array(
@@ -894,10 +877,6 @@ final class GitHubReleaseSource {
 
 	private static function provider_identity( mixed $value ): ?string {
 		return is_int( $value ) && $value > 0 ? (string) $value : null;
-	}
-
-	private static function valid_release_uri( mixed $uri, string $locator ): bool {
-		return is_string( $uri ) && hash_equals( 'https://github.com/' . $locator, $uri );
 	}
 
 	private static function valid_release_page( mixed $url, string $locator ): bool {

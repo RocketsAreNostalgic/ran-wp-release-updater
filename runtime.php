@@ -83,31 +83,30 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			$failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
 		}
 		: null;
-
-	foreach ( $runtime_files as $runtime_class => $relative ) {
-		$symbol = str_starts_with( $runtime_class, $ns_prefix )
-			? $runtime_class
-			: $ns_prefix . substr( $runtime_class, strlen( $canonical_ns ) );
-		$file   = $runtime_root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
+	$resolve_file = static function ( string $file ) use ( $norm_runtime_root ): string {
 		if ( ! is_file( $file ) ) {
 			throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
 		}
-		$real_target = realpath( $file );
+		$real = realpath( $file );
 		if (
-			! is_string( $real_target )
-			|| ! is_file( $real_target )
-			|| ! str_starts_with( str_replace( '\\', '/', $real_target ), $norm_runtime_root . '/' )
+			! is_string( $real )
+			|| ! is_file( $real )
+			|| ! str_starts_with( str_replace( '\\', '/', $real ), $norm_runtime_root . '/' )
 		) {
 			throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
 		}
+		return $real;
+	};
+
+	foreach ( $runtime_files as $runtime_class => $relative ) {
+		$symbol      = str_starts_with( $runtime_class, $ns_prefix )
+			? $runtime_class
+			: $ns_prefix . substr( $runtime_class, strlen( $canonical_ns ) );
+		$file        = $runtime_root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $relative );
+		$real_target = $resolve_file( $file );
 		if ( class_exists( $symbol, false ) || interface_exists( $symbol, false ) ) {
 			$loaded_file = ( new ReflectionClass( $symbol ) )->getFileName();
-			$real_loaded = is_string( $loaded_file ) ? realpath( $loaded_file ) : false;
-			if (
-				! is_string( $real_loaded )
-				|| $real_loaded !== $real_target
-				|| ! str_starts_with( str_replace( '\\', '/', $real_loaded ), $norm_runtime_root . '/' )
-			) {
+			if ( ! is_string( $loaded_file ) || realpath( $loaded_file ) !== $real_target ) {
 				throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
 			}
 			continue;
@@ -123,23 +122,12 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 	}
 
 	if ( array() !== $classmap ) {
-		$load_symbol = static function ( string $symbol ) use ( $classmap, $norm_runtime_root ): void {
+		$load_symbol = static function ( string $symbol ) use ( $classmap, $resolve_file ): void {
 			$file = $classmap[ $symbol ] ?? null;
 			if ( null === $file || class_exists( $symbol, false ) || interface_exists( $symbol, false ) ) {
 				return;
 			}
-			if ( ! is_file( $file ) ) {
-				throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
-			}
-			$real = realpath( $file );
-			if (
-				! is_string( $real )
-				|| ! is_file( $real )
-				|| ! str_starts_with( str_replace( '\\', '/', $real ), $norm_runtime_root . '/' )
-			) {
-				throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
-			}
-			require_once $real;
+			require_once $resolve_file( $file );
 			if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
 				throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
 			}
@@ -284,7 +272,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			if ( ! is_int( $id ) || 0 >= $id || ! is_array( $d ) ) {
 				throw new RuntimeException( 'Invalid target submission.', 202 );
 			}
-			$target_type = in_array( $d['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $d['target_type'] : null;
+			$target_type = $this->target_type( $d );
 			if ( null === $this->network_id ) {
 				$this->emit( 'target_composition', 'runtime_environment_invalid', 'network_id_invalid', null, $target_type, $id );
 				return $this->failure( $id, 'runtime_environment_invalid', $d );
@@ -432,13 +420,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		 * @return array{accepted:bool,code:string,source_handle:object|null}
 		 */
 		public function release_source( array $declaration ): array {
-			$target_type = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
-			if ( ! $this->live() ) {
-				$this->emit( 'release_source', 'runtime_unavailable', 'runtime_not_live', null, $target_type );
-				return $this->release_failure( 'runtime_unavailable' );
-			}
-			$state = $this->selected_runtime_state;
-			if ( ! $state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ) {
+			$target_type = $this->target_type( $declaration );
+			$state       = $this->selected_runtime_state;
+			if ( ! $this->live() || ! $state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ) {
 				$this->emit( 'release_source', 'runtime_unavailable', 'runtime_not_live', null, $target_type );
 				return $this->release_failure( 'runtime_unavailable' );
 			}
@@ -834,8 +818,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				$status         = is_callable( array( $handle, 'status' ) ) ? $handle->status() : array();
 				$status         = is_array( $status ) ? $status : array();
 				$native         = is_array( $status['native'] ?? null ) ? $status['native'] : array();
-				$raw_file       = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
-				$target_type    = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
+				$target_type    = $this->target_type( $declaration );
 				$persisted      = null !== $target_type
 					? \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( $target_type, $entry['identity'] )
 					: null;
@@ -845,7 +828,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 					: null;
 				$summaries[]    = array(
 					'target_type'               => $target_type,
-					'slug'                      => null !== $raw_file ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
+					'slug'                      => $this->copy_slug( $declaration ),
 					'state'                     => is_string( $status['state'] ?? null ) ? $status['state'] : 'inactive',
 					'code'                      => is_string( $status['code'] ?? null ) ? $status['code'] : 'declaration_invalid',
 					'installed_version'         => is_string( $native['installed_version'] ?? null ) ? $native['installed_version'] : ( $persisted['installed_version'] ?? null ),
@@ -864,10 +847,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		private function failure( int $id, string $code, ?array $declaration = null ): array {
 			$this->admin_chrome()?->register();
 			if ( null !== $declaration && 32 > count( $this->failed_targets ) ) {
-				$raw_file               = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
 				$this->failed_targets[] = array(
-					'target_type' => in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null,
-					'slug'        => null !== $raw_file ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null,
+					'target_type' => $this->target_type( $declaration ),
+					'slug'        => $this->copy_slug( $declaration ),
 					'code'        => $code,
 				);
 			}
@@ -878,6 +860,15 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				'target_key'    => null,
 				'target_handle' => null,
 			);
+		}
+		/** @param array<string,mixed> $declaration */
+		private function target_type( array $declaration ): ?string {
+			return in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
+		}
+		/** @param array<string,mixed> $declaration */
+		private function copy_slug( array $declaration ): ?string {
+			$raw_file = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
+			return null !== $raw_file ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null;
 		}
 	};
 } )( $ran_wp_release_updater_selected_state ?? null, $ran_wp_release_updater_emit_failure ?? null, $ran_wp_release_updater_selected_root ?? null );

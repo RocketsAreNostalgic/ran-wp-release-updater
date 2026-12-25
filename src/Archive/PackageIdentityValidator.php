@@ -82,18 +82,16 @@ final class PackageIdentityValidator {
 				$is_plugin_header = 2 === count( $parts )
 					&& ! $entry['directory']
 					&& str_ends_with( $parts[1], '.php' );
-				$header           = 'theme' === $policy['target_type']
-					? ( $is_theme_header ? 'style.css' : null )
-					: (
-						$is_plugin_header
-						? $parts[1]
-						: null
-					);
-				$opposite_header  = 'theme' === $policy['target_type'] ? $is_plugin_header : $is_theme_header;
-				$expected_size    = $entry['directory'] ? 0 : $entry['size'];
-				$capture_bytes    = ( null !== $header || ( ! $opposite_detected && $opposite_header ) ) ? self::MAX_HEADER_BYTES : 0;
-				$entry_index      = $entry['index'] ?? null;
-				$entry_identity   = is_int( $entry_index )
+				$header           = match ( true ) {
+					'theme' === $policy['target_type'] => $is_theme_header ? 'style.css' : null,
+					$is_plugin_header                  => $parts[1],
+					default                            => null,
+				};
+				$opposite_header = 'theme' === $policy['target_type'] ? $is_plugin_header : $is_theme_header;
+				$expected_size   = $entry['directory'] ? 0 : $entry['size'];
+				$capture_bytes   = ( null !== $header || ( ! $opposite_detected && $opposite_header ) ) ? self::MAX_HEADER_BYTES : 0;
+				$entry_index     = $entry['index'] ?? null;
+				$entry_identity  = is_int( $entry_index )
 					? ZipArchiveInspector::stream_entry( $zip, $entry_index, $expected_size, $entry['crc'] ?? null, $maximum_expanded_bytes - $expanded_bytes, $capture_bytes )
 					: array(
 						'ok'     => false,
@@ -163,7 +161,7 @@ final class PackageIdentityValidator {
 					);
 				}
 				if ( array() !== $failures ) {
-					return self::rejected_all( $failures );
+					return array( 'rejections' => $failures );
 				}
 				if ( null !== $candidate ) {
 					return self::rejected( 'header_plugin_ambiguous' );
@@ -201,33 +199,27 @@ final class PackageIdentityValidator {
 
 	/** @return array{rejections:non-empty-list<array{reason:string,detail:?string}>} */
 	private static function rejected( string $reason, ?string $detail = null ): array {
-		return self::rejected_all(
-			array(
+		return array(
+			'rejections' => array(
 				array(
 					'reason' => $reason,
 					'detail' => $detail,
 				),
-			)
+			),
 		);
 	}
 
-	/**
-	 * @param non-empty-list<array{reason:string,detail:?string}> $rejections
-	 * @return array{rejections:non-empty-list<array{reason:string,detail:?string}>}
-	 */
-	private static function rejected_all( array $rejections ): array {
-		return array( 'rejections' => $rejections );
+	private static function valid_header_value( mixed $value ): bool {
+		return is_string( $value )
+			&& strlen( $value ) <= 500
+			&& 1 === preg_match( '//u', $value )
+			&& 0 === preg_match( '/[\\p{Cc}\\p{Cf}]/u', $value );
 	}
 
 	private static function has_non_empty_header( string $contents, string $label ): bool {
 		$parsed = WordPressHeaders::parse( $contents, array( 'Name' => $label ) );
 		foreach ( $parsed['Name'] ?? array() as $value ) {
-			if (
-				'' !== $value
-				&& strlen( $value ) <= 500
-				&& 1 === preg_match( '//u', $value )
-				&& 0 === preg_match( '/[\\p{Cc}\\p{Cf}]/u', $value )
-			) {
+			if ( '' !== $value && self::valid_header_value( $value ) ) {
 				return true;
 			}
 		}
@@ -365,10 +357,10 @@ final class PackageIdentityValidator {
 		$template            = $headers['Template'] ?? null;
 		$requires_php        = '' !== ( $headers['RequiresPHP'] ?? '' ) ? $headers['RequiresPHP'] : null;
 		$requires_word_press = '' !== ( $headers['RequiresWP'] ?? '' ) ? $headers['RequiresWP'] : null;
-		if ( null === $name || ! hash_equals( $policy['metadata_name'], $name ) ) {
-			return ValidatedPackage::blocked( 'archive_metadata_identity_mismatch' );
-		}
-		if ( null === $template || ! hash_equals( $policy['theme_template'], $template ) ) {
+		if (
+			null === $name || ! hash_equals( $policy['metadata_name'], $name )
+			|| null === $template || ! hash_equals( $policy['theme_template'], $template )
+		) {
 			return ValidatedPackage::blocked( 'archive_metadata_identity_mismatch' );
 		}
 		if ( null === $uri || null === CanonicalUpdateUri::canonicalize_boundaries(
@@ -506,22 +498,14 @@ final class PackageIdentityValidator {
 	 * @param array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int} $identity
 	 */
 	private function matches_opened_archive( string $path, array $facts, array $identity, bool $digest_verified ): bool {
-		return $digest_verified && 0 !== $identity['ino']
-			? $this->matches_archive_stat( $path, $facts, $identity )
-			: $this->matches_archive_identity( $path, $facts, $identity );
-	}
-
-	/**
-	 * @phpstan-impure
-	 * @param array<string,mixed> $facts
-	 * @param array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int} $identity
-	 */
-	private function matches_archive_identity( string $path, array $facts, array $identity ): bool {
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Hash local bytes; failure rejects quietly.
-		$digest = @hash_file( 'sha256', $path );
-		return is_string( $digest )
-			&& hash_equals( $facts['artifact_sha256'], $digest )
-			&& $this->matches_archive_stat( $path, $facts, $identity );
+		if ( ! $digest_verified || 0 === $identity['ino'] ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Hash local bytes; failure rejects quietly.
+			$digest = @hash_file( 'sha256', $path );
+			if ( ! is_string( $digest ) || ! hash_equals( $facts['artifact_sha256'], $digest ) ) {
+				return false;
+			}
+		}
+		return $this->matches_archive_stat( $path, $facts, $identity );
 	}
 
 	/**
@@ -561,39 +545,20 @@ final class PackageIdentityValidator {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
 			return array( 'code' => 'installed_header_invalid' );
 		}
-		$keys = array( 'Author', 'Description', 'Name', 'PackageURI', 'RequiresPHP', 'RequiresWP', 'UpdateURI', 'Version' );
-		if ( 'theme' === $type ) {
-			$keys[] = 'Template';
-			sort( $keys, SORT_STRING );
-		}
-		$result = array(
-			'Author'      => '',
-			'Description' => '',
-			'Name'        => '',
-			'PackageURI'  => '',
-			'RequiresPHP' => '',
-			'RequiresWP'  => '',
-			'Template'    => '',
-			'UpdateURI'   => '',
-			'Version'     => '',
-		);
-		foreach ( $keys as $key ) {
+		$all_keys = array( 'Author', 'Description', 'Name', 'PackageURI', 'RequiresPHP', 'RequiresWP', 'Template', 'UpdateURI', 'Version' );
+		$result   = array_fill_keys( $all_keys, '' );
+		foreach ( $all_keys as $key ) {
+			if ( 'plugin' === $type && 'Template' === $key ) {
+				continue;
+			}
 			$value = $raw_headers[ $key ] ?? '';
-			if (
-				! is_string( $value )
-				|| ! preg_match( '//u', $value )
-				|| strlen( $value ) > 500
-				|| 1 === preg_match( '/[\\p{Cc}\\p{Cf}]/u', $value )
-			) {
+			if ( ! self::valid_header_value( $value ) ) {
 				return array(
 					'code'   => 'installed_header_invalid',
 					'header' => $key,
 				);
 			}
 			$result[ $key ] = $value;
-		}
-		if ( 'plugin' === $type ) {
-			$result['Template'] = '';
 		}
 		foreach ( array( 'Name', 'Version', 'UpdateURI' ) as $key ) {
 			if ( '' === $result[ $key ] ) {

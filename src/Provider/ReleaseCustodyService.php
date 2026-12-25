@@ -156,21 +156,16 @@ final class ReleaseCustodyService {
 		if ( ! IdentityDescriptor::is_bounded_opaque_identity( $locator, 512 ) ) {
 			return $fail( 'repository_locator', $web_origin );
 		}
-		if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
-			$declared = is_string( $declaration['canonical_update_uri'] ) ? CanonicalUpdateUri::canonicalize( $declaration['canonical_update_uri'] ) : null;
-			if ( null === $declared || ! str_starts_with( $declared, $web_origin . '/' ) || strlen( $declared ) <= strlen( $web_origin ) + 1 ) {
-				return $fail( 'canonical_update_uri', $web_origin );
-			}
-			return array(
-				'web_origin'    => $web_origin,
-				'uri'           => $declared,
-				'invalid_field' => null,
-			);
+		$has_declared = array_key_exists( 'canonical_update_uri', $declaration );
+		$uri          = $has_declared
+			? ( is_string( $declaration['canonical_update_uri'] ) ? CanonicalUpdateUri::canonicalize( $declaration['canonical_update_uri'] ) : null )
+			: CanonicalUpdateUri::canonicalize( $web_origin . '/' . $locator );
+		if ( null === $uri || ! str_starts_with( $uri, $web_origin . '/' ) || strlen( $uri ) <= strlen( $web_origin ) + 1 ) {
+			return $fail( $has_declared ? 'canonical_update_uri' : 'repository_locator', $web_origin );
 		}
-		$derived = CanonicalUpdateUri::canonicalize( $web_origin . '/' . $locator );
-		return null === $derived ? $fail( 'repository_locator', $web_origin ) : array(
+		return array(
 			'web_origin'    => $web_origin,
-			'uri'           => $derived,
+			'uri'           => $uri,
 			'invalid_field' => null,
 		);
 	}
@@ -258,13 +253,13 @@ final class ReleaseCustodyService {
 		callable $assert_live
 	): array {
 		if ( ! $artifact instanceof TemporaryArtifact || ( null !== $expected_fingerprint && ! hash_equals( $expected_fingerprint, $fresh->fingerprint_value() ) ) ) {
-			$clean = ! $artifact instanceof TemporaryArtifact || ( $artifact->discard() || $artifact->discard() );
+			$clean = ! $artifact instanceof TemporaryArtifact || self::safe_discard( $artifact );
 			throw new ReleaseFailure( 'release_changed', null, $clean ? 'complete' : 'failed' );
 		}
 		try {
 			$assert_live();
 		} catch ( ReleaseFailure $failure ) {
-			$clean   = $artifact->discard() || $artifact->discard();
+			$clean   = self::safe_discard( $artifact );
 			$rethrow = new ReleaseFailure( $failure->release_code, $failure->retry_after, $clean ? 'complete' : 'failed', $failure, null, null, $failure->rejections, $failure->fault );
 			throw $rethrow;
 		}
@@ -348,16 +343,12 @@ final class ReleaseCustodyService {
 			$reason    = '';
 			$candidate = $this->listed_release( $item, $reason, $asset_binding );
 			if ( null === $candidate ) {
-				++$diagnostics['dropped_count'];
-				if ( count( $diagnostics['drops'] ) < self::MAX_CANDIDATES ) {
-					$diagnostics['drops'][] = ReleaseRejection::sample(
-						is_array( $item ) ? ( $item['release_identity'] ?? null ) : null,
-						is_array( $item ) ? ( $item['tag'] ?? null ) : null,
-						$reason
-					);
-				} else {
-					$diagnostics['truncated'] = true;
-				}
+				self::record_listing_drop(
+					$diagnostics,
+					is_array( $item ) ? ( $item['release_identity'] ?? null ) : null,
+					is_array( $item ) ? ( $item['tag'] ?? null ) : null,
+					$reason
+				);
 				continue;
 			}
 			if ( ! isset( $seen[ $candidate['release_identity'] ] ) ) {
@@ -378,6 +369,19 @@ final class ReleaseCustodyService {
 			'rate_limit'       => $rate_limit,
 			'search_exhausted' => $search_exhausted,
 		);
+	}
+
+	/**
+	 * @internal Appends a dropped listing sample up to the bounded MAX_CANDIDATES cap and flags truncation.
+	 * @param array{scanned_count:int,dropped_count:int,drops:list<array{release_identity:?string,tag:?string,reason:string}>,truncated:bool} $diagnostics
+	 */
+	public static function record_listing_drop( array &$diagnostics, mixed $release_identity, mixed $tag, string $reason ): void {
+		++$diagnostics['dropped_count'];
+		if ( count( $diagnostics['drops'] ) < self::MAX_CANDIDATES ) {
+			$diagnostics['drops'][] = ReleaseRejection::sample( $release_identity, $tag, $reason );
+		} else {
+			$diagnostics['truncated'] = true;
+		}
 	}
 
 	/**
@@ -414,15 +418,7 @@ final class ReleaseCustodyService {
 		}
 		list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
 		list( $facts )                           = $this->resolve_facts( $release_identity, $expected_tag, null, true, $allow_listed_cache );
-		return IdentityDescriptor::create(
-			array_merge(
-				$facts,
-				array(
-					'installed_package_identity' => $installed_package_identity,
-					'provider_code'              => $this->binding['provider_code'],
-				)
-			)
-		);
+		return $this->build_descriptor( $facts, $installed_package_identity );
 	}
 
 	public function acquire_installed( IdentityDescriptor $descriptor ): TemporaryArtifact {
@@ -431,15 +427,7 @@ final class ReleaseCustodyService {
 			throw new InvalidArgumentException( 'The release descriptor does not match the bound target.' );
 		}
 		list( $fresh, $download ) = $this->resolve_facts( $facts['release_identity'], $facts['tag'], $facts, true );
-		$fresh_descriptor         = IdentityDescriptor::create(
-			array_merge(
-				$fresh,
-				array(
-					'installed_package_identity' => $facts['installed_package_identity'],
-					'provider_code'              => $this->binding['provider_code'],
-				)
-			)
-		);
+		$fresh_descriptor         = $this->build_descriptor( $fresh, $facts['installed_package_identity'] );
 		if ( ! hash_equals( $descriptor->fingerprint_value(), $fresh_descriptor->fingerprint_value() ) ) {
 			throw new ReleaseFailure( 'release_changed' );
 		}
@@ -451,14 +439,26 @@ final class ReleaseCustodyService {
 		);
 	}
 
+	/** @param array<string, mixed> $facts */
+	private function build_descriptor( array $facts, string $installed_package_identity ): IdentityDescriptor {
+		return IdentityDescriptor::create(
+			array_merge(
+				$facts,
+				array(
+					'installed_package_identity' => $installed_package_identity,
+					'provider_code'              => $this->binding['provider_code'],
+				)
+			)
+		);
+	}
+
 	/** @return array{ProspectiveReleaseInspection,?TemporaryArtifact} */
 	private function prospective_proof(
 		string $release_identity,
 		?string $expected_tag,
-		bool $retain_artifact,
-		bool $throw_invalid_argument = false
+		bool $retain_artifact
 	): array {
-		list( $release, $download ) = $this->resolve_facts( $release_identity, $expected_tag, null, $throw_invalid_argument );
+		list( $release, $download ) = $this->resolve_facts( $release_identity, $expected_tag );
 		$artifact                   = $this->download_archive(
 			$release['artifact_filename'],
 			$release['artifact_size'],
@@ -538,22 +538,24 @@ final class ReleaseCustodyService {
 				)
 			);
 		} catch ( \Throwable $exception ) {
-			$clean = false;
-			try {
-				$clean = $artifact->discard() || $artifact->discard();
-			} catch ( \Throwable ) {
-				$clean = false;
-			}
-			$failure = ReleaseDownloadTransport::post_allocation_failure( $exception, $clean );
+			$failure = ReleaseDownloadTransport::post_allocation_failure( $exception, self::safe_discard( $artifact ) );
 			throw $failure;
 		}
 		if ( ! $retain_artifact ) {
-			if ( ! ( $artifact->discard() || $artifact->discard() ) ) {
+			if ( ! self::safe_discard( $artifact ) ) {
 				throw new ReleaseFailure( 'cleanup_failed', null, 'failed' );
 			}
 			return array( $inspection, null );
 		}
 		return array( $inspection, $artifact );
+	}
+
+	private static function safe_discard( TemporaryArtifact $artifact ): bool {
+		try {
+			return $artifact->discard() || $artifact->discard();
+		} catch ( \Throwable ) {
+			return false;
+		}
 	}
 
 	/**
@@ -1009,14 +1011,8 @@ final class ReleaseCustodyService {
 
 	/** @return array{etag:?string,last_modified:?string} */
 	private static function normalize_conditional_response( mixed $value ): array {
-		if ( ! is_array( $value ) ) {
-			return array(
-				'etag'          => null,
-				'last_modified' => null,
-			);
-		}
-		$etag          = $value['etag'] ?? null;
-		$last_modified = $value['last_modified'] ?? null;
+		$etag          = is_array( $value ) ? ( $value['etag'] ?? null ) : null;
+		$last_modified = is_array( $value ) ? ( $value['last_modified'] ?? null ) : null;
 		return array(
 			'etag'          => is_string( $etag ) && self::valid_etag( $etag ) ? $etag : null,
 			'last_modified' => is_string( $last_modified ) && self::valid_last_modified( $last_modified ) ? $last_modified : null,
@@ -1025,14 +1021,7 @@ final class ReleaseCustodyService {
 
 	/** @return array{limited:bool,remaining:?int,reset_at:?int,retry_after:?int} */
 	private static function normalize_rate_limit( mixed $value ): array {
-		if ( ! is_array( $value ) ) {
-			return array(
-				'limited'     => false,
-				'remaining'   => null,
-				'reset_at'    => null,
-				'retry_after' => 0,
-			);
-		}
+		$value       = is_array( $value ) ? $value : array();
 		$limited     = true === ( $value['limited'] ?? false );
 		$remaining   = is_int( $value['remaining'] ?? null ) && $value['remaining'] >= 0 ? $value['remaining'] : null;
 		$reset_at    = is_int( $value['reset_at'] ?? null ) && $value['reset_at'] >= 0 ? $value['reset_at'] : null;
