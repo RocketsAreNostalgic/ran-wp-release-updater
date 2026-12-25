@@ -347,6 +347,7 @@ final class NativePackageUpdater {
 			! is_string( $release_identity ) || '' === $release_identity || ! is_string( $tag ) || '' === $tag || ! is_string( $expected_version ) || null === ReleaseVersion::normalize( $expected_version ) => 'invalid_release',
 			! ReleaseDownloadTransport::file_mod_allowed( 'ran_wp_release_updater_install' ) => 'policy_blocked',
 			! SelectedRuntimeState::direct_filesystem_available() => 'filesystem_unsupported',
+			defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active() => 'maintenance_active',
 			null !== $this->target_directory_refusal_reason() => 'target_is_working_copy',
 			! $this->ensure_headers_loaded() => $this->header_failure_code ?? 'runtime_package_identity_invalid',
 			default => null,
@@ -868,10 +869,13 @@ final class NativePackageUpdater {
 	}
 
 	public function observe_automatic_results( mixed $results = array() ): void {
+		if ( ! is_array( $results ) ) {
+			return;
+		}
 		if ( null === $this->attempt->exact() ) {
 			$this->prune_disarmed_temp_restores();
 		}
-		if ( is_array( $results ) && $this->attempt->can_observe_automatic_result() && ( null !== $this->attempt->native_owner || $this->live() ) ) {
+		if ( $this->attempt->can_observe_automatic_result() && ( null !== $this->attempt->native_owner || $this->live() ) ) {
 			$field   = 'plugin' === $this->target_type ? 'plugin' : 'theme';
 			$entries = $results[ $this->target_type ] ?? array();
 			foreach ( is_array( $entries ) ? $entries : array() as $entry ) {
@@ -977,6 +981,8 @@ final class NativePackageUpdater {
 		}
 		if ( true === $restored ) {
 			WordPressUpgraderSupport::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], true );
+		}
+		if ( true === $restored || true === $this->attempt->exact()?->entered_maintenance ) {
 			$sibling_restore_pending = function_exists( 'has_action' )
 				&& false !== has_action( 'shutdown', array( $aborted['upgrader'], 'restore_temp_backup' ) );
 			if ( ! $sibling_restore_pending && defined( 'ABSPATH' ) && is_file( ABSPATH . '.maintenance' ) ) {
@@ -1979,6 +1985,9 @@ final class NativePackageUpdater {
 		}
 		$exact->lease_claimed = true;
 		$this->schedule_finalization();
+		if ( defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active() ) {
+			return 'maintenance_active';
+		}
 		try {
 			$descriptor = $this->inspect_exact_descriptor( $release_identity, $tag );
 		} catch ( ReleaseFailure $failure ) {
@@ -2012,17 +2021,16 @@ final class NativePackageUpdater {
 			return $failure ?? 'acquisition_identity_invalid';
 		}
 		if ( null === $facts['artifact_sha256'] && ! hash_equals( $confirmation['artifact_sha256'], $exact->archive['sha256'] ) ) {
-			$cleanup_failed = ! InstallAttempt::discard_artifact( $exact->archive['artifact'] );
-			$exact->archive = null;
-			if ( $cleanup_failed ) {
-				$exact->artifact_cleanup_failed = true;
-				$this->report_cleanup_failure( 'cleanup_failed' );
-			}
+			$this->discard_exact_archive( $exact );
 			return 'confirmation_changed';
 		}
 		$exact->archive_identity = $exact->archive['identity'];
 		if ( ! $this->live() || ! $this->descriptor_admitted( $descriptor ) || ! $this->verify_mutation_lock() ) {
 			return $this->fail_exact_binding_fence();
+		}
+		if ( defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active() ) {
+			$this->discard_exact_archive( $exact );
+			return 'maintenance_active';
 		}
 
 		$offer  = $this->offer_projection()->offer_entry(
@@ -2057,6 +2065,19 @@ final class NativePackageUpdater {
 		$exact->ready_to_commit = true;
 		$this->finalize_pending_install();
 		return 'update_completed';
+	}
+
+	/** Discards a staged exact-install archive before Core execution, recording cleanup failure if unlink fails. */
+	private function discard_exact_archive( ExactInstallInvocation $exact ): void {
+		if ( null === $exact->archive ) {
+			return;
+		}
+		$cleanup_failed = ! InstallAttempt::discard_artifact( $exact->archive['artifact'] );
+		$exact->archive = null;
+		if ( $cleanup_failed ) {
+			$exact->artifact_cleanup_failed = true;
+			$this->report_cleanup_failure( 'cleanup_failed' );
+		}
 	}
 
 	/** Records the lock failure reason on exact-install pre-Core binding-fence refusals. */
@@ -2510,7 +2531,7 @@ final class NativePackageUpdater {
 
 	private function clear_pending( bool $release = true, bool $force = false, bool $suppress_observer_actions = false ): void {
 		$shutdown = null !== $this->attempt->exact() && doing_action( 'shutdown' );
-		$s        = $this->attempt->prepare_clear( $release, $force, $shutdown );
+		$s        = $this->attempt->prepare_clear( $release, $force, $shutdown, $this->installed_directory );
 		if ( null === $s ) {
 			return;
 		}

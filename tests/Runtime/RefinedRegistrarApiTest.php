@@ -1652,4 +1652,28 @@ PHP
 		self::assertCount( 1, $dep_res['load_events'] );
 		self::assertSame( 'runtime_parse_error', $dep_res['load_events'][0]['reason'] ?? null );
 	}
+
+	public function test_bootstrap_after_setup_theme_prefers_wp_get_wp_version_over_tampered_global(): void {
+		$copy = $this->copy_runtime_tree( 'bootstrap-wp-getter', '2.0.0' );
+		foreach ( array(
+			'getter_wins_over_tampered_global' => array( '7.0.0', 'invalid', 'active' ),
+			'invalid_getter_fails_closed'      => array( 'invalid', '7.0.0', 'inactive' ),
+			'fallback_without_getter'          => array( null, '6.6.0', 'active' ),
+		) as $label => list( $getter, $global, $expected ) ) {
+			$fn  = null === $getter ? '' : 'function wp_get_wp_version(): string { return (string) $GLOBALS[\'ran_getter_ver\']; }';
+			$res = $this->run_probe(
+				$fn . '$GLOBALS["ran_getter_ver"]=$data["g"];$GLOBALS["wp_version"]=$data["w"];$r=require $data["c"]."/bootstrap.php";foreach($GLOBALS["ran_test_hooks"]["after_setup_theme"]??[] as $cb){$cb();}$d=$r->diagnostics();echo json_encode(["s"=>$d["state"],"c"=>array_column($d["diagnostics"],"code")]);',
+				array(
+					'c' => $copy,
+					'g' => $getter ?? '',
+					'w' => $global,
+				),
+				false
+			);
+			self::assertSame( $expected, $res['s'], $label );
+			if ( 'invalid_getter_fails_closed' === $label ) {
+				self::assertContains( 'runtime_environment_invalid', $res['c'] );
+			}
+		}
+	}
 }

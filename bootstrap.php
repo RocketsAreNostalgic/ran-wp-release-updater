@@ -278,11 +278,12 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				add_action(
 					'after_setup_theme',
 					static function () use ( $broker, $protocol, $register_health ): void {
-						$res = $broker->activate(
+						$raw_wp = function_exists( 'wp_get_wp_version' ) ? wp_get_wp_version() : ( $GLOBALS['wp_version'] ?? null );
+						$res    = $broker->activate(
 							array(
 								'php_version'       => PHP_VERSION,
 								'runtime_protocol'  => $protocol,
-								'wordpress_version' => is_string( $GLOBALS['wp_version'] ?? null ) ? $GLOBALS['wp_version'] : '',
+								'wordpress_version' => is_string( $raw_wp ) ? $raw_wp : '',
 							)
 						);
 						if ( true !== ( $res['loaded'] ?? false ) ) {

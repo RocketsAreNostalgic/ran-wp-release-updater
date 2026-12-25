@@ -303,29 +303,38 @@ final class NativeTempBackupDisarmTest extends TestCase {
 		$upgrader                         = new \Plugin_Upgrader();
 		list( $backup, $extra, $options ) = $this->scenario_context( 'plugin', false );
 
-		// Part 1: standalone post-move failure retains auto_updater.lock until finalize_pending_install() at shutdown.
-		$db_lock = ( new \ReflectionProperty( NativePackageUpdater::class, 'updater_lock' ) )->getValue( $updater );
-		$fake_db = ( new \ReflectionProperty( $db_lock, 'wpdb' ) )->getValue( $db_lock );
-		$token   = '1000.' . str_repeat( '2', 27 );
-		$fake_db->seed_option( 'auto_updater.lock', $token );
-		$attempt = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
-		$attempt->bind_lock( $token, true, false );
-		$attempt->set_backup_context( $upgrader );
-		( new \ReflectionProperty( $attempt, 'active' ) )->setValue( $attempt, true );
-		( new \ReflectionProperty( $attempt, 'staging_verified' ) )->setValue( $attempt, true );
+		// Part 1: standalone post-move failure retains auto_updater.lock until finalize_pending_install() at shutdown (and requires real non-symlink restored directory).
+		$real_pkg_dir = rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-tbd-real-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real installed target directory to prove confirmed deferred restore releases lock.
+		mkdir( $real_pkg_dir, 0700, true );
+		try {
+			$updater = $this->make_updater( 'plugin', null, 'target-slug', $real_pkg_dir );
+			$db_lock = ( new \ReflectionProperty( NativePackageUpdater::class, 'updater_lock' ) )->getValue( $updater );
+			$fake_db = ( new \ReflectionProperty( $db_lock, 'wpdb' ) )->getValue( $db_lock );
+			$token   = '1000.' . str_repeat( '2', 27 );
+			$fake_db->seed_option( 'auto_updater.lock', $token );
+			$attempt = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+			$attempt->bind_lock( $token, true, false );
+			$attempt->set_backup_context( $upgrader );
+			( new \ReflectionProperty( $attempt, 'active' ) )->setValue( $attempt, true );
+			( new \ReflectionProperty( $attempt, 'staging_verified' ) )->setValue( $attempt, true );
 
-		$this->record_moved_backup( $upgrader, $backup );
-		$this->queue_failed_restore( $upgrader, $backup );
+			$this->record_moved_backup( $upgrader, $backup );
+			$this->queue_failed_restore( $upgrader, $backup );
 
-		$err = $updater->capture_install_package_result( new \WP_Error( 'copy_failed', 'Copy failed after move.' ), $extra );
-		self::assertInstanceOf( \WP_Error::class, $err );
-		// Lock must STILL be held while Core's shutdown:10 restore_temp_backup is pending.
-		self::assertArrayHasKey( 'auto_updater.lock', $fake_db->rows() );
+			$err = $updater->capture_install_package_result( new \WP_Error( 'copy_failed', 'Copy failed after move.' ), $extra );
+			self::assertInstanceOf( \WP_Error::class, $err );
+			// Lock must STILL be held while Core's shutdown:10 restore_temp_backup is pending.
+			self::assertArrayHasKey( 'auto_updater.lock', $fake_db->rows() );
 
-		// Shutdown runs restore_temp_backup (10), delete_temp_backup (100), then finalize_pending_install (PHP_INT_MAX) which releases lock.
-		do_action( 'shutdown' );
-		self::assertSame( array( $backup ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
-		self::assertSame( array(), $fake_db->rows() );
+			// Shutdown runs restore_temp_backup (10), delete_temp_backup (100), then finalize_pending_install (PHP_INT_MAX) which releases lock.
+			do_action( 'shutdown' );
+			self::assertSame( array( $backup ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
+			self::assertSame( array(), $fake_db->rows() );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean synthetic target directory.
+			rmdir( $real_pkg_dir );
+		}
 
 		// Part 2: mid-copy abort where Core moved temp_backups but never scheduled shutdown:10 restore_temp_backup.
 		$GLOBALS['ran_wp_release_updater_test_tbd_hooks']    = array();
@@ -345,55 +354,108 @@ final class NativeTempBackupDisarmTest extends TestCase {
 
 	public function test_standalone_bulk_post_move_failure_settles_multi_run_lock_for_sibling_item(): void {
 		$shared_db = new FakeOptionDatabase();
-		$updater_a = $this->make_updater( 'plugin', $shared_db, 'managed-a' );
-		$updater_b = $this->make_updater( 'plugin', $shared_db, 'managed-b' );
-		$upgrader  = new \Plugin_Upgrader();
-		$backup_a  = array(
-			'slug' => 'managed-a',
-			'src'  => '/tmp/plugins',
-			'dir'  => 'plugins',
-		);
-		$extra_a   = array(
-			'plugin'      => 'managed-a/managed-a.php',
-			'type'        => 'plugin',
-			'action'      => 'update',
-			'temp_backup' => $backup_a,
-		);
+		$dir_a     = rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-tbd-a-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real target directory for bulk deferred-shutdown restore check.
+		mkdir( $dir_a, 0700, true );
+		try {
+			$updater_a = $this->make_updater( 'plugin', $shared_db, 'managed-a', $dir_a );
+			$updater_b = $this->make_updater( 'plugin', $shared_db, 'managed-b' );
+			$upgrader  = new \Plugin_Upgrader();
+			$backup_a  = array(
+				'slug' => 'managed-a',
+				'src'  => '/tmp/plugins',
+				'dir'  => 'plugins',
+			);
+			$extra_a   = array(
+				'plugin'      => 'managed-a/managed-a.php',
+				'type'        => 'plugin',
+				'action'      => 'update',
+				'temp_backup' => $backup_a,
+			);
 
-		$lock_a = ( new \ReflectionProperty( NativePackageUpdater::class, 'updater_lock' ) )->getValue( $updater_a );
-		$token  = $lock_a->acquire_multi_run();
-		self::assertIsString( $token );
-		$attempt_a = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater_a );
-		$attempt_a->bind_lock( $token, true, true );
-		$attempt_a->set_backup_context( $upgrader );
-		( new \ReflectionProperty( $attempt_a, 'active' ) )->setValue( $attempt_a, true );
-		( new \ReflectionProperty( $attempt_a, 'staging_verified' ) )->setValue( $attempt_a, true );
-		( new \ReflectionProperty( $attempt_a, 'multi_run' ) )->setValue( $attempt_a, true );
+			$lock_a = ( new \ReflectionProperty( NativePackageUpdater::class, 'updater_lock' ) )->getValue( $updater_a );
+			$token  = $lock_a->acquire_multi_run();
+			self::assertIsString( $token );
+			$attempt_a = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater_a );
+			$attempt_a->bind_lock( $token, true, true );
+			$attempt_a->set_backup_context( $upgrader );
+			( new \ReflectionProperty( $attempt_a, 'active' ) )->setValue( $attempt_a, true );
+			( new \ReflectionProperty( $attempt_a, 'staging_verified' ) )->setValue( $attempt_a, true );
+			( new \ReflectionProperty( $attempt_a, 'multi_run' ) )->setValue( $attempt_a, true );
 
-		$this->record_moved_backup( $upgrader, $backup_a );
-		$this->queue_failed_restore( $upgrader, $backup_a );
+			$this->record_moved_backup( $upgrader, $backup_a );
+			$this->queue_failed_restore( $upgrader, $backup_a );
 
-		$err = $updater_a->capture_install_package_result( new \WP_Error( 'copy_failed', 'Copy failed after move.' ), $extra_a );
-		self::assertInstanceOf( \WP_Error::class, $err );
-		// Lock stays held until shutdown, AND multi-run state is settled so managed-b can acquire it.
-		self::assertArrayHasKey( 'auto_updater.lock', $shared_db->rows() );
-		// Calling refresh() or re-entering pre-download on managed-a before shutdown must NOT release its deferred lock.
-		self::assertFalse( $updater_a->refresh() );
-		$retry = $updater_a->filter_pre_download( false, 'ran-wp-release-updater:invalid', $upgrader, $extra_a );
-		self::assertInstanceOf( \WP_Error::class, $retry );
-		self::assertArrayHasKey( 'auto_updater.lock', $shared_db->rows() );
+			$err = $updater_a->capture_install_package_result( new \WP_Error( 'copy_failed', 'Copy failed after move.' ), $extra_a );
+			self::assertInstanceOf( \WP_Error::class, $err );
+			// Lock stays held until shutdown, AND multi-run state is settled so managed-b can acquire it.
+			self::assertArrayHasKey( 'auto_updater.lock', $shared_db->rows() );
+			// Calling refresh() or re-entering pre-download on managed-a before shutdown must NOT release its deferred lock.
+			self::assertFalse( $updater_a->refresh() );
+			$retry = $updater_a->filter_pre_download( false, 'ran-wp-release-updater:invalid', $upgrader, $extra_a );
+			self::assertInstanceOf( \WP_Error::class, $retry );
+			self::assertArrayHasKey( 'auto_updater.lock', $shared_db->rows() );
 
-		$lock_b  = ( new \ReflectionProperty( NativePackageUpdater::class, 'updater_lock' ) )->getValue( $updater_b );
-		$token_b = $lock_b->acquire_multi_run();
-		self::assertSame( $token, $token_b );
-		$lock_b->mark_multi_run_settled( $token_b );
-		self::assertTrue( $lock_b->release_multi_run( $token_b ) );
-		// managed-a still holds refcount 1 until shutdown restore finishes.
-		self::assertArrayHasKey( 'auto_updater.lock', $shared_db->rows() );
+			$lock_b  = ( new \ReflectionProperty( NativePackageUpdater::class, 'updater_lock' ) )->getValue( $updater_b );
+			$token_b = $lock_b->acquire_multi_run();
+			self::assertSame( $token, $token_b );
+			$lock_b->mark_multi_run_settled( $token_b );
+			self::assertTrue( $lock_b->release_multi_run( $token_b ) );
+			// managed-a still holds refcount 1 until shutdown restore finishes.
+			self::assertArrayHasKey( 'auto_updater.lock', $shared_db->rows() );
 
-		do_action( 'shutdown' );
-		self::assertSame( array( $backup_a ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
-		self::assertSame( array(), $shared_db->rows() );
+			do_action( 'shutdown' );
+			self::assertSame( array( $backup_a ), $GLOBALS['ran_wp_release_updater_test_tbd_restored'] );
+			self::assertSame( array(), $shared_db->rows() );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean synthetic bulk target directory.
+			rmdir( $dir_a );
+		}
+	}
+
+	public function test_deferred_shutdown_retains_lock_when_restored_directory_is_missing_or_symlinked(): void {
+		$tmp_root    = rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-tbd-verify-' . bin2hex( random_bytes( 6 ) );
+		$real_target = $tmp_root . '/real-dir';
+		$link_target = $tmp_root . '/link-dir';
+		$missing_dir = $tmp_root . '/missing-dir';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directory for symlink target control.
+		mkdir( $real_target, 0700, true );
+		symlink( $real_target, $link_target );
+		try {
+			foreach ( array(
+				'missing' => array( $missing_dir, true ),
+				'symlink' => array( $link_target, true ),
+				'real'    => array( $real_target, false ),
+			) as $label => [$target_dir, $expect_retained] ) {
+				$GLOBALS['ran_wp_release_updater_test_tbd_hooks']    = array();
+				$GLOBALS['ran_wp_release_updater_test_tbd_restored'] = array();
+				list( $backup, $extra )                              = $this->scenario_context( 'plugin', false );
+				$db      = new FakeOptionDatabase();
+				$updater = $this->make_updater( 'plugin', $db, 'target-slug', $target_dir );
+				$token   = '1000.' . str_repeat( '4', 27 );
+				$db->seed_option( 'auto_updater.lock', $token );
+				$upgrader = new \Plugin_Upgrader();
+				$attempt  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+				$attempt->bind_lock( $token, true, false );
+				$attempt->set_backup_context( $upgrader );
+				( new \ReflectionProperty( $attempt, 'active' ) )->setValue( $attempt, true );
+				( new \ReflectionProperty( $attempt, 'staging_verified' ) )->setValue( $attempt, true );
+				$this->record_moved_backup( $upgrader, $backup );
+				$this->queue_failed_restore( $upgrader, $backup );
+
+				$updater->capture_install_package_result( new \WP_Error( 'copy_failed', 'Copy failed.' ), $extra );
+				self::assertArrayHasKey( 'auto_updater.lock', $db->rows(), $label . ' before shutdown' );
+				do_action( 'shutdown' );
+				if ( $expect_retained ) {
+					self::assertArrayHasKey( 'auto_updater.lock', $db->rows(), $label . ' must retain lock when restored dir is invalid' );
+				} else {
+					self::assertSame( array(), $db->rows(), $label . ' must release lock when restored dir exists' );
+				}
+			}
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean temporary restore-verification fixtures.
+			unlink( $link_target ) && rmdir( $real_target ) && rmdir( $tmp_root );
+		}
 	}
 
 	public function test_bulk_crash_guard_restores_only_aborted_item_without_rolling_back_or_double_restoring_siblings(): void {
@@ -1331,7 +1393,7 @@ PHP;
 		);
 	}
 
-	private function make_updater( string $type, ?FakeOptionDatabase $database = null, string $slug = 'target-slug' ): NativePackageUpdater {
+	private function make_updater( string $type, ?FakeOptionDatabase $database = null, string $slug = 'target-slug', ?string $installed_directory = null ): NativePackageUpdater {
 		$identity = 'plugin' === $type ? $slug . '/' . $slug . '.php' : $slug;
 		$uri      = 'https://github.com/example/' . $slug;
 		$headers  = array_combine(
@@ -1340,7 +1402,7 @@ PHP;
 		);
 		$config   = array_combine(
 			array( 'headers', 'installed_directory', 'installed_package_identity', 'policy', 'target_type', 'update_uri' ),
-			array( $headers, '/tmp/' . $type . 's/' . $slug, $identity, 'automatic', $type, $uri )
+			array( $headers, $installed_directory ?? '/tmp/' . $type . 's/' . $slug, $identity, 'automatic', $type, $uri )
 		);
 		$binding  = array_combine(
 			array( 'canonical_repository_locator', 'canonical_update_uri', 'installed_package_identity', 'maximum_artifact_bytes', 'network_id', 'php_runtime_version', 'provider_code', 'release_channel', 'stable_repository_identity', 'target_type', 'theme_template', 'update_policy', 'wordpress_runtime_version' ),

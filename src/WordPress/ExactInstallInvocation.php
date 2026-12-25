@@ -31,6 +31,7 @@ final class ExactInstallInvocation {
 	public bool $artifact_cleanup_failed = false;
 	public bool $restore_executed        = false;
 	public bool $restore_failed          = false;
+	public bool $entered_maintenance     = false;
 	public ?string $download_failure     = null;
 	/** @var Finalization|null */
 	public ?array $finalization = null;
@@ -70,12 +71,24 @@ final class ExactInstallInvocation {
 		$theme_cache_args        = $upgrader instanceof \Theme_Upgrader ? WordPressUpgraderSupport::theme_cache_action_arguments() : null;
 		$source_admitted         = false;
 		$install_package_error   = null;
+		$had_active_maintenance  = defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active();
 		// Core's translation upgrader uses its own output-flushing skin. Leave its offers for a later update.
 		$defer_translations = static fn (): bool => false;
-		$observe_source     = static function ( mixed $source, mixed $remote_source = null, mixed $calling_upgrader = null ) use ( $upgrader, &$source_admitted ): mixed {
+		$observe_source     = function ( mixed $source, mixed $remote_source = null, mixed $calling_upgrader = null ) use ( $upgrader, &$source_admitted, $had_active_maintenance ): mixed {
 			unset( $remote_source );
 			if ( $calling_upgrader === $upgrader && ! ( $source instanceof \WP_Error ) ) {
 				$source_admitted = true;
+				if (
+					! $had_active_maintenance
+					&& ! ( defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active() )
+					&& $upgrader instanceof \Theme_Upgrader
+					&& function_exists( 'is_multisite' )
+					&& is_multisite()
+					&& method_exists( $upgrader, 'maintenance_mode' ) // @phpstan-ignore function.alreadyNarrowedType (Guard against minimal upgrader stubs.)
+				) {
+					$upgrader->maintenance_mode( true );
+					$this->entered_maintenance = true;
+				}
 			}
 			return $source;
 		};
@@ -144,9 +157,19 @@ final class ExactInstallInvocation {
 				}
 			}
 			if ( method_exists( $upgrader, 'maintenance_mode' ) ) { // @phpstan-ignore function.alreadyNarrowedType (Guard against minimal upgrader stubs.)
-				try {
-					$upgrader->maintenance_mode( ! $backup_move_skipped && $this->restore_failed );
-				} catch ( \Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Do not mask the primary result if maintenance cleanup throws.
+				$maintenance_enable = match ( true ) {
+					! $backup_move_skipped && $this->restore_failed => true,
+					! $had_active_maintenance && ( ! $backup_move_skipped || $this->entered_maintenance || ( defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active() ) ) => false,
+					default => null,
+				};
+				if ( null !== $maintenance_enable ) {
+					if ( ! $maintenance_enable ) {
+						$this->entered_maintenance = false;
+					}
+					try {
+						$upgrader->maintenance_mode( $maintenance_enable );
+					} catch ( \Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Do not mask the primary result if maintenance cleanup throws.
+					}
 				}
 			}
 			WordPressUpgraderSupport::cleanup_upgrader_hooks( $upgrader, $theme_cache_args );

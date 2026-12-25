@@ -507,6 +507,101 @@ PHP;
 		self::assertSame( 'installed_header_invalid', $this->resolve_target( $resolver, $this->declaration( 'plugin', $malformed_wp ) )['code'] );
 	}
 
+	public function test_nested_theme_roots_select_deepest_root_and_verify_active_get_theme_root(): void {
+		$nested_theme = $this->file( 'themes/vip/demo/style.css', $this->theme_header() );
+		$parent_theme = $this->file( 'themes/demo/style.css', $this->theme_header() );
+		$vip_theme    = $this->file( 'themes/vip/style.css', $this->theme_header() );
+		$non_root     = $this->file( 'themes/group/demo/style.css', $this->theme_header() );
+		symlink( $this->root . '/themes', $this->root . '/themes-alias' );
+
+		// Both orders (including aliased parent first) select themes/vip for vip/demo/style.css, while vip/style.css resolves vip under parent.
+		foreach ( array(
+			array( $this->root . '/themes', $this->root . '/themes/vip' ),
+			array( $this->root . '/themes/vip', $this->root . '/themes' ),
+			array( $this->root . '/themes-alias', $this->root . '/themes/vip' ),
+		) as $roots ) {
+			$resolver = new InstalledPackageResolver( $this->root . '/plugins', array(), $roots );
+			$nested   = $this->resolve_target( $resolver, $this->declaration( 'theme', $nested_theme ) );
+			self::assertSame( array( 'installed_identity_verified', 'demo' ), array( $nested['code'], $nested['installed_package_identity'] ) );
+			self::assertSame( 'installed_identity_verified', $this->resolve_target( $resolver, $this->declaration( 'theme', $parent_theme ) )['code'] );
+			self::assertSame( 'vip', $this->resolve_target( $resolver, $this->declaration( 'theme', $vip_theme ) )['installed_package_identity'] );
+			self::assertSame( 'theme_nested_identity_unsupported', $this->resolve_target( $resolver, $this->declaration( 'theme', $non_root ) )['code'] );
+		}
+
+		// Two distinct symlink aliases to the exact same real theme directory remain ambiguous.
+		symlink( $this->root . '/themes/vip', $this->root . '/alias-a' );
+		symlink( $this->root . '/themes/vip', $this->root . '/alias-b' );
+		$ambiguous = new InstalledPackageResolver( $this->root . '/plugins', array(), array( $this->root . '/alias-a', $this->root . '/alias-b' ) );
+		self::assertSame( 'installed_file_root_ambiguous', $this->resolve_target( $ambiguous, $this->declaration( 'theme', $nested_theme ) )['code'] );
+
+		// Subprocess with get_theme_root($slug) verifies per-slug shadow check, symlink-alias dedup, and empty-global fallback.
+		$script     = $this->root . '/theme-root-probe.php';
+		$facts_file = $this->root . '/theme-root-facts.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Encode exact fixture facts for an isolated process.
+		$encoded = json_encode(
+			array(
+				'bootstrap'    => dirname( __DIR__ ) . '/bootstrap.php',
+				'runtime'      => dirname( __DIR__, 2 ) . '/runtime.php',
+				'plugins'      => $this->root . '/plugins',
+				'parent_root'  => $this->root . '/themes',
+				'vip_root'     => $this->root . '/themes/vip',
+				'vip_alias'    => $this->root . '/alias-a',
+				'parent_theme' => $parent_theme,
+				'nested_theme' => $nested_theme,
+			),
+			JSON_THROW_ON_ERROR
+		);
+		$fixture = <<<'PHP'
+<?php
+$facts = json_decode( (string) file_get_contents( $argv[1] ), true, 64, JSON_THROW_ON_ERROR );
+$GLOBALS['ran_slug_root']    = $facts['vip_root'];
+$GLOBALS['ran_default_root'] = $facts['parent_root'];
+function get_theme_root( string $stylesheet = '' ): string { return 'demo' === $stylesheet ? $GLOBALS['ran_slug_root'] : $GLOBALS['ran_default_root']; }
+require $facts['bootstrap'];
+$resolver = new \RAN\WPReleaseUpdater\V1\WordPress\InstalledPackageResolver( $facts['plugins'], array(), array( $facts['parent_root'], $facts['vip_root'] ) );
+$active   = $resolver->resolve_location( array( 'target_type' => 'theme', 'installed_file' => $facts['nested_theme'] ) );
+$shadowed = $resolver->resolve_location( array( 'target_type' => 'theme', 'installed_file' => $facts['parent_theme'] ) );
+// Verify runtime.php dedup (alias already in $wp_theme_directories + canonical get_theme_root()) and empty-$wp_theme_directories fallback.
+$GLOBALS['ran_default_root']     = $facts['vip_root'];
+$GLOBALS['wp_theme_directories'] = array( $facts['vip_alias'] );
+$GLOBALS['wp_version']           = '6.8.0';
+$GLOBALS['wpdb']                 = new class { public string $options = 'wp_options'; public string $sitemeta = 'wp_sitemeta'; public string $base_prefix = 'wp_'; };
+$GLOBALS['ran_hooks']            = array();
+function add_filter( string $h, callable $c, int $p = 10, int $a = 1 ): bool { unset( $a ); $GLOBALS['ran_hooks'][ $h ][ $p ][] = $c; return true; }
+function add_action( string $h, callable $c, int $p = 10, int $a = 1 ): bool { return add_filter( $h, $c, $p, $a ); }
+function is_admin(): bool { return false; }
+function doing_action( ?string $h = null ): bool { unset( $h ); return false; }
+function did_action( string $h ): int { unset( $h ); return 0; }
+function get_current_network_id(): int { return 1; }
+define( 'WP_PLUGIN_DIR', $facts['plugins'] );
+define( 'FS_METHOD', 'direct' );
+$reg   = require dirname( $facts['runtime'] ) . '/bootstrap.php';
+$h1    = $reg->theme( $facts['nested_theme'], 'acme/demo', '1' );
+$h1->register();
+foreach ( $GLOBALS['ran_hooks']['after_setup_theme'][ PHP_INT_MAX ] ?? array() as $cb ) { $cb(); }
+$s1 = $h1->status();
+$GLOBALS['wp_theme_directories'] = array();
+$h2 = $reg->theme( $facts['nested_theme'], 'acme/demo', '1' );
+$h2->register();
+$s2 = $h2->status();
+echo json_encode( array( 'active' => array( $active['code'], $active['installed_package_identity'] ?? null ), 'shadowed' => $shadowed['code'], 'dedup' => array( $s1['code'] ?? null, $s1['state'] ?? null ), 'fallback' => array( $s2['code'] ?? null, $s2['state'] ?? null ) ), JSON_THROW_ON_ERROR );
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated theme-root verification script and fixture JSON.
+		file_put_contents( $script, $fixture );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write fixture JSON for isolated process.
+		file_put_contents( $facts_file, $encoded );
+		$output = array();
+		$status = 0;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run theme-root subprocess with get_theme_root() stub.
+		exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( $facts_file ) . ' 2>&1', $output, $status );
+		self::assertSame( 0, $status, implode( "\n", $output ) );
+		$res = json_decode( implode( "\n", $output ), true, 32, JSON_THROW_ON_ERROR );
+		self::assertSame( array( 'installed_location_verified', 'demo' ), $res['active'] );
+		self::assertSame( 'installed_file_outside_root', $res['shadowed'] );
+		self::assertSame( array( 'target_active', 'active' ), $res['dedup'] );
+		self::assertSame( array( 'target_active', 'active' ), $res['fallback'] );
+	}
+
 	/**
 	 * @param array<string,mixed> $declaration
 	 * @return array<string,mixed>
