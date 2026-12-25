@@ -474,14 +474,14 @@ PHP
 
 	public function test_incomplete_bootstrap_copy_fails_closed_without_fatal_error(): void {
 		$cases = array(
-			array( 'src/Runtime/RequestProtocolValidator.php', 'unlink', 'candidate_files_missing' ),
-			array( 'src/Runtime/SelectedRuntimeState.php', 'unlink', 'candidate_files_missing' ),
-			array( 'src/Runtime/RequestBroker.php', 'unlink', 'candidate_files_missing' ),
-			array( 'src/Runtime/RequestProtocolValidator.php', 'empty', 'candidate_unreadable' ),
-			array( 'src/Runtime/SelectedRuntimeState.php', 'empty', 'candidate_unreadable' ),
-			array( 'src/Runtime/RequestBroker.php', 'empty', 'candidate_unreadable' ),
+			array( 'src/Runtime/RequestProtocolValidator.php', 'unlink', 'candidate_files_missing', false ),
+			array( 'src/Runtime/SelectedRuntimeState.php', 'unlink', 'candidate_files_missing', false ),
+			array( 'src/Runtime/RequestBroker.php', 'unlink', 'candidate_files_missing', true ),
+			array( 'src/Runtime/RequestProtocolValidator.php', 'empty', 'candidate_unreadable', false ),
+			array( 'src/Runtime/SelectedRuntimeState.php', 'empty', 'candidate_unreadable', false ),
+			array( 'src/Runtime/RequestBroker.php', 'empty', 'candidate_unreadable', true ),
 		);
-		foreach ( $cases as $index => [ $target_file, $mode, $expected_reason ] ) {
+		foreach ( $cases as $index => [ $target_file, $mode, $expected_reason, $broker_damaged ] ) {
 			$broken  = $this->copy( 'broken-' . $index, '0.1.0-beta.2', 'broken' );
 			$healthy = $this->copy( 'healthy-' . $index, '0.1.0-beta.2', 'healthy' );
 			if ( 'unlink' === $mode ) {
@@ -492,19 +492,33 @@ PHP
 				file_put_contents( $broken . '/' . $target_file, '' );
 			}
 			$result = $this->probe(
-				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=array("hook"=>$hook,"payload"=>$payload); } $broken=require $data["broken"]."/bootstrap.php"; $handle=$broken->plugin("/missing.php","acme/example","123","github"); $registered=$handle->register(); $inspect=$broken->releases("plugin","acme/example","123","github")->inspect("1","v1.0.0"); $global_before=isset($GLOBALS["ran_wp_release_updater_v1_broker_p16"]); $healthy=require $data["healthy"]."/bootstrap.php"; echo json_encode(array("broken_state"=>$broken->diagnostics()["state"],"registered"=>$registered,"status"=>$handle->status()["code"],"inspect"=>$inspect["code"],"global_before"=>$global_before,"healthy_state"=>$healthy->diagnostics()["state"],"healthy_candidates"=>$healthy->diagnostics()["candidate_count"],"events"=>$events));',
+				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=array("hook"=>$hook,"payload"=>$payload); } $broken=require $data["broken"]."/bootstrap.php"; $handle=$broken->plugin("/missing.php","acme/example","123","github"); $registered=$handle->register(); $inspect=$broken->releases("plugin","acme/example","123","github")->inspect("1","v1.0.0"); $global_before=isset($GLOBALS["ran_wp_release_updater_v1_broker_p16"]); $broken_candidates=$broken->diagnostics()["candidate_count"]; $healthy=require $data["healthy"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("broken_state"=>$broken->diagnostics()["state"],"broken_candidates"=>$broken_candidates,"registered"=>$registered,"status"=>$handle->status()["code"],"inspect"=>$inspect["code"],"global_before"=>$global_before,"healthy_state"=>$healthy->diagnostics()["state"],"healthy_candidates"=>$healthy->diagnostics()["candidate_count"],"act"=>$act,"selected"=>is_file($data["selected"]) ? trim((string) file_get_contents($data["selected"])) : null,"events"=>$events));',
 				array(
-					'broken'  => $broken,
-					'healthy' => $healthy,
+					'broken'   => $broken,
+					'healthy'  => $healthy,
+					'selected' => $this->parent . '/selected.txt',
 				)
 			);
-			self::assertSame( 'conflict', $result['broken_state'], $target_file . ':' . $mode );
-			self::assertFalse( $result['registered'], $target_file . ':' . $mode );
-			self::assertSame( 'protocol_conflict_inactive', $result['status'], $target_file . ':' . $mode );
-			self::assertSame( 'runtime_unavailable', $result['inspect'], $target_file . ':' . $mode );
-			self::assertFalse( $result['global_before'], $target_file . ':' . $mode );
-			self::assertSame( 'collecting', $result['healthy_state'], $target_file . ':' . $mode );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Reset selection marker between isolated cases.
+			@unlink( $this->parent . '/selected.txt' );
+			if ( $broker_damaged ) {
+				self::assertSame( 'conflict', $result['broken_state'], $target_file . ':' . $mode );
+				self::assertFalse( $result['registered'], $target_file . ':' . $mode );
+				self::assertSame( 'protocol_conflict_inactive', $result['status'], $target_file . ':' . $mode );
+				self::assertSame( 'runtime_unavailable', $result['inspect'], $target_file . ':' . $mode );
+				self::assertFalse( $result['global_before'], $target_file . ':' . $mode );
+			} else {
+				self::assertSame( 'active', $result['broken_state'], $target_file . ':' . $mode );
+				self::assertSame( 0, $result['broken_candidates'], $target_file . ':' . $mode );
+				self::assertTrue( $result['registered'], $target_file . ':' . $mode );
+				self::assertSame( 'target_composition_failed', $result['status'], $target_file . ':' . $mode );
+				self::assertSame( 'runtime_not_ready', $result['inspect'], $target_file . ':' . $mode );
+				self::assertTrue( $result['global_before'], $target_file . ':' . $mode );
+			}
+			self::assertTrue( $result['act']['loaded'], $target_file . ':' . $mode );
+			self::assertSame( 'active', $result['healthy_state'], $target_file . ':' . $mode );
 			self::assertSame( 1, $result['healthy_candidates'], $target_file . ':' . $mode );
+			self::assertSame( basename( $healthy ), $result['selected'], $target_file . ':' . $mode );
 			self::assertSame( $expected_reason, $result['events'][0]['payload']['reason'], $target_file . ':' . $mode );
 		}
 	}

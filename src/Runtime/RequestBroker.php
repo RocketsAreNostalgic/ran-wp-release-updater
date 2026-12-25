@@ -25,12 +25,14 @@ final class RequestBroker {
 	private string $state              = 'collecting';
 	private int $next_submission_id    = 1;
 	/** @var array<int,array{declaration:array<string,mixed>,accepted?:bool,key?:string,handle?:object,terminal_code?:string,fault_code?:string,fault_reason?:string,last_status?:array<string,mixed>}> */
-	private array $submissions         = array();
-	private ?object $handoff           = null;
-	private ?string $selected_root     = null;
-	private ?string $selected_copy_ver = null;
-	private ?string $failing_copy_slug = null;
-	private ?string $failing_copy_ver  = null;
+	private array $submissions          = array();
+	private ?object $handoff            = null;
+	private ?string $selected_root      = null;
+	private ?string $selected_copy_ver  = null;
+	private ?string $failing_copy_slug  = null;
+	private ?string $failing_copy_ver   = null;
+	private ?string $last_rejected_slug = null;
+	private ?string $last_rejected_ver  = null;
 	/** @var array<string, object> */
 	private array $target_handles  = array();
 	private ?string $terminal_code = null;
@@ -80,8 +82,14 @@ final class RequestBroker {
 		$error     = null;
 		$candidate = $this->read_candidate( $copy_file, $error );
 		if ( null === $candidate ) {
+			$slug = $this->resolve_copy_slug( dirname( $copy_file ) );
+			$ver  = $error['version'] ?? null;
+			if ( ( null !== $slug || null !== $ver ) && ( ( null === $this->last_rejected_slug && null === $this->last_rejected_ver ) || ( null !== $ver && ( null === $this->last_rejected_ver || 0 < self::cmp( $ver, $this->last_rejected_ver ) ) ) ) ) {
+				$this->last_rejected_slug = $slug;
+				$this->last_rejected_ver  = $ver;
+			}
 			$this->diagnose( 'runtime_candidate_invalid' );
-			$this->emit_failure( 'candidate_registration', 'runtime_candidate_invalid', $error['reason'] ?? 'runtime_candidate_invalid', $error['detail'] ?? null, null, null, $this->resolve_copy_slug( dirname( $copy_file ) ) );
+			$this->emit_failure( 'candidate_registration', 'runtime_candidate_invalid', $error['reason'] ?? 'runtime_candidate_invalid', $error['detail'] ?? null, null, null, $slug, $ver );
 			return false;
 		}
 		if ( isset( $this->candidate_roots[ $candidate['source_root'] ] ) ) {
@@ -291,7 +299,8 @@ final class RequestBroker {
 		}
 		$selected = $this->select_candidate( $php, $wp, $sel_error );
 		if ( null === $selected ) {
-			return $this->disable( 'runtime_selection_inactive', 'runtime_selection', $sel_error['reason'] ?? 'runtime_selection_inactive', $sel_error['detail'] ?? null );
+			$no_cand = 'no_candidates' === ( $sel_error['reason'] ?? null );
+			return $this->disable( 'runtime_selection_inactive', 'runtime_selection', $sel_error['reason'] ?? 'runtime_selection_inactive', $sel_error['detail'] ?? null, $no_cand ? $this->last_rejected_slug : null, $no_cand ? $this->last_rejected_ver : null );
 		}
 		$this->selected_root = $selected['source_root'];
 		$norm_selected_root  = rtrim( str_replace( '\\', '/', $selected['source_root'] ), '/' );
@@ -406,14 +415,16 @@ final class RequestBroker {
 	}
 
 	/**
-	 * @param array{reason:string,detail:?string}|null $error
+	 * @param array{reason:string,detail:?string,version:?string}|null $error
 	 * @return array{package_version:string,php_floor:string,runtime_file:string,source_root:string,wordpress_floor:string}|null
 	 */
 	private function read_candidate( string $copy_file, ?array &$error ): ?array {
-		$fail = static function ( string $r, ?string $d = null ) use ( &$error ): null {
+		$version = null;
+		$fail    = static function ( string $r, ?string $d = null ) use ( &$error, &$version ): null {
 			$error = array(
-				'reason' => $r,
-				'detail' => $d,
+				'reason'  => $r,
+				'detail'  => $d,
+				'version' => $version,
 			);
 			return null;
 		};
@@ -446,9 +457,26 @@ final class RequestBroker {
 				return $fail( 'manifest_version_invalid', $field );
 			}
 		}
-		foreach ( array( 'bootstrap.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $rel_file ) {
-			if ( ! is_file( $root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $rel_file ) ) ) {
+		$version  = $facts['package_version'];
+		$required = array( 'bootstrap.php', 'runtime.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' );
+		$runtime  = $root . DIRECTORY_SEPARATOR . 'runtime.php';
+		if ( is_file( $runtime ) && is_readable( $runtime ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect local candidate runtime.php classmap before election.
+			$runtime_src = file_get_contents( $runtime );
+			if ( false === $runtime_src ) {
+				return $fail( 'candidate_unreadable' );
+			}
+			if ( 0 < preg_match_all( "/=>\\s*'(src\\/[A-Za-z0-9_\\/]+\\.php)'/", $runtime_src, $matches ) ) {
+				$required = array_merge( $required, $matches[1] );
+			}
+		}
+		foreach ( $required as $rel_file ) {
+			$path = $root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $rel_file );
+			if ( ! is_file( $path ) ) {
 				return $fail( 'candidate_files_missing' );
+			}
+			if ( ! is_readable( $path ) || 0 >= (int) filesize( $path ) ) {
+				return $fail( 'candidate_unreadable' );
 			}
 		}
 		return array(

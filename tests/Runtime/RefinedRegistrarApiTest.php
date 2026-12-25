@@ -1384,4 +1384,183 @@ PHP
 		self::assertTrue( $res['refreshed'] );
 		self::assertSame( '1.0.1', $res['after_version'] );
 	}
+
+	public function test_frontend_lazy_load_fault_revokes_runtime_state_and_fails_closed_without_uncaught_exception(): void {
+		$this->write_plugin( 'example-plugin', 'https://github.com/acme/example-plugin' );
+
+		// 1. SelectedRuntimeState::revoke() propagates from a target-scoped child to owner and siblings.
+		$revoke_res = $this->run_probe(
+			<<<'PHP'
+require_once dirname( $data['bootstrap'] ) . '/src/Runtime/RequestBroker.php';
+require_once dirname( $data['bootstrap'] ) . '/src/Runtime/SelectedRuntimeState.php';
+$broker = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker( false, null, null, true );
+$GLOBALS[ \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::global_key() ] = $broker;
+$state  = new \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState( $broker );
+$t1     = $state->for_target( 'k1' );
+$t2     = $state->for_target( 'k2' );
+$t1->revoke( 'runtime_load_failed' );
+echo json_encode( array(
+	'owner_live' => $state->broker_is_live(),
+	't1_live'    => $t1->broker_is_live(),
+	't2_live'    => $t2->broker_is_live(),
+	'owner_code' => $state->liveness_code(),
+	't2_code'    => $t2->liveness_code(),
+	'readiness'  => $state->release_readiness_code(),
+) );
+PHP
+		);
+		self::assertFalse( $revoke_res['owner_live'] );
+		self::assertFalse( $revoke_res['t1_live'] );
+		self::assertFalse( $revoke_res['t2_live'] );
+		self::assertSame( 'runtime_load_failed', $revoke_res['owner_code'] );
+		self::assertSame( 'runtime_load_failed', $revoke_res['t2_code'] );
+		self::assertSame( 'runtime_unavailable', $revoke_res['readiness'] );
+
+		// 2. Front-end/REST $preload_all fault on a 0-byte deferred file revokes SelectedRuntimeState, emits runtime_load_failed once, and fails closed across WordPress filter callbacks without uncaught RuntimeException(102).
+		$preload_copy = $this->copy_runtime_tree( 'lazy-revoke-preload', '2.0.0' );
+		$preload_res  = $this->run_probe(
+			<<<'PHP'
+$GLOBALS['ran_events'] = array();
+function do_action( string $tag, mixed ...$args ): void {
+	if ( 'ran_wp_release_updater_runtime_failed_v1' === $tag ) {
+		$GLOBALS['ran_events'][] = $args[0];
+	}
+}
+$reg = require $data['copy'] . '/bootstrap.php';
+$h   = $reg->plugin( $data['plugin'], 'acme/example-plugin', '42' );
+$h->register();
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+$deferred_before = ! class_exists( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class, false )
+	&& ! class_exists( \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::class, false );
+file_put_contents( $data['copy'] . '/src/Provider/ReleaseCustodyService.php', '' );
+$opts = array( 'package' => 'unrelated.zip' );
+foreach ( $GLOBALS['ran_test_hooks']['upgrader_package_options'] ?? array() as $cb ) {
+	$opts = $cb( $opts );
+}
+foreach ( $GLOBALS['ran_test_hooks']['delete_plugin'] ?? array() as $cb ) {
+	$cb( 'unrelated/unrelated.php' );
+}
+$update_result = false;
+foreach ( $GLOBALS['ran_test_hooks']['update_plugins_github.com'] ?? array() as $cb ) {
+	$update_result = $cb( $update_result, array( 'Version' => '1.0.0', 'UpdateURI' => 'https://github.com/acme/example-plugin' ), 'example-plugin/example-plugin.php', array() );
+}
+$check_result = null;
+foreach ( $GLOBALS['ran_test_hooks']['ran_wp_release_updater_check_releases_v1'] ?? array() as $cb ) {
+	$check_result = $cb( $check_result, 'plugin', 'example-plugin/example-plugin.php' );
+}
+$stored = (object) array( 'response' => array(), 'no_update' => array() );
+foreach ( $GLOBALS['ran_test_hooks']['pre_set_site_transient_update_plugins'] ?? array() as $cb ) {
+	$stored = $cb( $stored );
+}
+$rel_list = $reg->releases( 'plugin', 'acme/example-plugin', '42', 'github' )->list();
+echo json_encode( array(
+	'loaded'          => $act['loaded'],
+	'deferred_before' => $deferred_before,
+	'opts_same'       => array( 'package' => 'unrelated.zip' ) === $opts,
+	'status'          => $h->status(),
+	'diagnostics'     => $h->diagnostics(),
+	'refresh'         => $h->refresh(),
+	'update_result'   => $update_result,
+	'check_result'    => $check_result,
+	'stored_object'   => is_object( $stored ),
+	'rel_list'        => $rel_list,
+	'load_events'     => array_values( array_filter( $GLOBALS['ran_events'], static fn ( array $e ): bool => 'runtime_load_failed' === ( $e['code'] ?? null ) ) ),
+	'release_events'  => array_values( array_filter( $GLOBALS['ran_events'], static fn ( array $e ): bool => 'release_source' === ( $e['stage'] ?? null ) ) ),
+) );
+PHP
+			,
+			array( 'copy' => $preload_copy ),
+			false
+		);
+		self::assertTrue( $preload_res['loaded'] );
+		self::assertTrue( $preload_res['deferred_before'] );
+		self::assertTrue( $preload_res['opts_same'] );
+		self::assertSame( 'inactive', $preload_res['status']['state'] );
+		self::assertSame( 'runtime_load_failed', $preload_res['status']['code'] );
+		self::assertSame( array( array( 'code' => 'runtime_load_failed' ) ), $preload_res['diagnostics']['diagnostics'] );
+		self::assertFalse( $preload_res['refresh'] );
+		self::assertFalse( $preload_res['update_result'] );
+		self::assertNull( $preload_res['check_result'] );
+		self::assertTrue( $preload_res['stored_object'] );
+		self::assertFalse( $preload_res['rel_list']['ok'] );
+		self::assertSame( 'runtime_unavailable', $preload_res['rel_list']['code'] );
+		self::assertCount( 1, $preload_res['load_events'] );
+		self::assertSame( array( 'runtime_load', 'runtime_load_failed', 'candidate_unreadable' ), array( $preload_res['load_events'][0]['stage'], $preload_res['load_events'][0]['code'], $preload_res['load_events'][0]['reason'] ) );
+		self::assertSame( 'runtime_not_live', $preload_res['release_events'][0]['reason'] ?? null );
+
+		// 3. Front-end/REST direct $load_symbol fault (without $preload_all) on a 0-byte or unreadable deferred file revokes SelectedRuntimeState and emits runtime_load_failed once without uncaught HTTP 500.
+		foreach ( array( 'empty', 'chmod' ) as $mode ) {
+			$direct_copy = $this->copy_runtime_tree( 'lazy-revoke-direct-' . $mode, '2.0.0' );
+			$target_file = $direct_copy . '/src/Provider/GitHub/GitHubApiClient.php';
+			try {
+				$direct_res = $this->run_probe(
+					<<<'PHP'
+$GLOBALS['ran_events'] = array();
+function do_action( string $tag, mixed ...$args ): void {
+	if ( 'ran_wp_release_updater_runtime_failed_v1' === $tag ) {
+		$GLOBALS['ran_events'][] = $args[0];
+	}
+}
+$reg = require $data['copy'] . '/bootstrap.php';
+$h   = $reg->plugin( $data['plugin'], 'acme/example-plugin', '42' );
+$h->register();
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+if ( 'empty' === $data['mode'] ) {
+	file_put_contents( $data['target'], '' );
+} else {
+	chmod( $data['target'], 0000 );
+	if ( is_readable( $data['target'] ) ) {
+		chmod( $data['target'], 0600 );
+		echo json_encode( array( 'skipped' => true ) );
+		exit( 0 );
+	}
+}
+$rel1 = $reg->releases( 'plugin', 'acme/example-plugin', '42', 'github' )->list();
+$rel2 = $reg->releases( 'plugin', 'acme/example-plugin', '42', 'github' )->list();
+$upd  = false;
+foreach ( $GLOBALS['ran_test_hooks']['update_plugins_github.com'] ?? array() as $cb ) {
+	$upd = $cb( $upd, array( 'Version' => '1.0.0', 'UpdateURI' => 'https://github.com/acme/example-plugin' ), 'example-plugin/example-plugin.php', array() );
+}
+$load_events = array_values( array_filter( $GLOBALS['ran_events'], static fn ( array $e ): bool => 'runtime_load_failed' === ( $e['code'] ?? null ) ) );
+echo json_encode( array(
+	'skipped'     => false,
+	'loaded'      => $act['loaded'],
+	'rel1'        => $rel1,
+	'rel2'        => $rel2,
+	'upd'         => $upd,
+	'status'      => $h->status(),
+	'refresh'     => $h->refresh(),
+	'load_events' => $load_events,
+) );
+PHP
+					,
+					array(
+						'copy'   => $direct_copy,
+						'mode'   => $mode,
+						'target' => $target_file,
+					),
+					false
+				);
+				if ( true === ( $direct_res['skipped'] ?? false ) ) {
+					continue;
+				}
+				self::assertTrue( $direct_res['loaded'], $mode );
+				self::assertFalse( $direct_res['rel1']['ok'], $mode );
+				self::assertSame( 'runtime_unavailable', $direct_res['rel1']['code'], $mode );
+				self::assertFalse( $direct_res['rel2']['ok'], $mode );
+				self::assertSame( 'runtime_unavailable', $direct_res['rel2']['code'], $mode );
+				self::assertFalse( $direct_res['upd'], $mode );
+				self::assertSame( 'inactive', $direct_res['status']['state'], $mode );
+				self::assertSame( 'runtime_load_failed', $direct_res['status']['code'], $mode );
+				self::assertFalse( $direct_res['refresh'], $mode );
+				self::assertCount( 1, $direct_res['load_events'], $mode );
+				self::assertSame( 'candidate_unreadable', $direct_res['load_events'][0]['reason'] ?? null, $mode );
+			} finally {
+				if ( 'chmod' === $mode && is_file( $target_file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore fixture permissions before teardown.
+					chmod( $target_file, 0600 );
+				}
+			}
+		}
+	}
 }

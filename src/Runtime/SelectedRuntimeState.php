@@ -13,6 +13,7 @@ final class SelectedRuntimeState {
 	private ?self $parent            = null;
 	private ?string $target_key      = null;
 	private ?string $runtime_version = null;
+	private ?string $revoked_code    = null;
 	/** @var array<string,true> */
 	private array $scoped_targets = array();
 	/** @var array<string,true> */
@@ -82,6 +83,12 @@ final class SelectedRuntimeState {
 		return $scoped;
 	}
 
+	/** @internal Revokes request-local runtime liveness after a mid-request runtime load fault. */
+	public function revoke( string $code = 'runtime_load_failed' ): void {
+		$owner                 = $this->parent ?? $this;
+		$owner->revoked_code ??= '' !== $code ? $code : 'runtime_load_failed';
+	}
+
 	public function broker_is_live(): bool {
 		return null === $this->liveness_code();
 	}
@@ -91,6 +98,9 @@ final class SelectedRuntimeState {
 		if ( null !== $this->parent ) {
 			return $this->parent->liveness_code()
 				?? ( null !== $this->target_key && isset( $this->parent->contained_targets[ $this->target_key ] ) ? 'runtime_handoff_invalid' : null );
+		}
+		if ( null !== $this->revoked_code ) {
+			return $this->revoked_code;
 		}
 		if ( ! $this->broker instanceof RequestBroker || ( $GLOBALS[ RequestBroker::global_key() ] ?? null ) !== $this->broker ) {
 			return 'protocol_conflict_inactive';

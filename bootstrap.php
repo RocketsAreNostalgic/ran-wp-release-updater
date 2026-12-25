@@ -115,68 +115,10 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			throw $error;
 		}
 	};
-	$register_health = static function ( string $code, bool $critical ): void {
-		$flag = 'ran_wp_release_updater_conflict_health_registered';
-		if ( true === ( $GLOBALS[ $flag ] ?? false ) ) {
-			return;
-		}
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Key is prefixed ran_wp_release_updater_conflict_health_registered.
-		$GLOBALS[ $flag ] = true;
-		$safe_code        = 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $code ) ? $code : 'runtime_inactive';
-		if ( ( ( function_exists( 'is_admin' ) && is_admin() ) || ( defined( 'DOING_CRON' ) && true === constant( 'DOING_CRON' ) ) ) && function_exists( 'add_filter' ) ) {
-			add_filter(
-				'site_status_tests',
-				static function ( mixed $tests ) use ( $safe_code, $critical ): mixed {
-					if ( ! is_array( $tests ) ) {
-						return $tests;
-					}
-					$tests['direct'] = is_array( $tests['direct'] ?? null ) ? $tests['direct'] : array();
-					if ( isset( $tests['direct']['ran_wp_release_updater_status'] ) ) {
-						return $tests;
-					}
-					$tests['direct']['ran_wp_release_updater_status'] = array(
-						'label' => 'RAN WP Release Updater status',
-						'test'  => static fn (): array => array(
-							'label'       => $critical ? 'Release updater runtime conflict detected' : 'Release updater runtime is inactive',
-							'status'      => $critical ? 'critical' : 'recommended',
-							'badge'       => array(
-								'label' => 'Updates',
-								'color' => $critical ? 'red' : 'orange',
-							),
-							'description' => '<p>The release updater could not activate (' . htmlspecialchars( $safe_code, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . ').</p>',
-							'actions'     => '',
-							'test'        => 'ran_wp_release_updater_status',
-						),
-					);
-					return $tests;
-				},
-				10,
-				1
-			);
-		}
-		if ( defined( 'WP_CLI' ) && true === constant( 'WP_CLI' ) && class_exists( '\\WP_CLI' ) ) {
-			\WP_CLI::add_command(
-				'ran-release-updater status',
-				static function () use ( $safe_code, $critical ): void {
-					\WP_CLI::log( sprintf( 'Runtime: inactive (state: %s, code: %s)', $critical ? 'conflict' : 'inactive', $safe_code ) );
-				}
-			);
-		}
-	};
-
 	$broker_key      = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === RequestBroker::class
 		? 'ran_wp_release_updater_v1_broker_p16'
 		: 'ran_wp_release_updater_v1_broker_p16_' . hash( 'sha256', RequestBroker::class );
 	$legacy_key      = str_replace( '_v1_broker_p16', '_v1_broker', $broker_key );
-	$existing        = $GLOBALS[ $broker_key ] ?? null;
-	$broker          = null;
-	$conflict_slug   = null;
-	$conflict_ver    = null;
-	$preloaded_v     = class_exists( RequestProtocolValidator::class, false );
-	$preloaded_b     = class_exists( RequestBroker::class, false );
-	$validator_bad   = $preloaded_v && ! $v16_validator();
-	$broker_bad      = $preloaded_b && ( ! defined( RequestBroker::class . '::PROTOCOL_VERSION' ) || constant( RequestBroker::class . '::PROTOCOL_VERSION' ) !== $protocol );
-	$foreign_legacy  = null === $existing && isset( $GLOBALS[ $legacy_key ] );
 	$read_protocol   = static function ( mixed $obj ): ?int {
 		if ( ! is_object( $obj ) || ! is_callable( array( $obj, 'protocol_version' ) ) ) {
 			return null;
@@ -188,6 +130,110 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			return null;
 		}
 	};
+	$broker_health   = static function ( string $fallback_code, bool $fallback_crit, ?string $fallback_slug, ?string $fallback_ver ) use ( $broker_key, $protocol, $read_protocol, $safe_slug, $safe_version ): ?array {
+		$cur = $GLOBALS[ $broker_key ] ?? null;
+		if ( is_object( $cur ) && $protocol === $read_protocol( $cur ) && is_callable( array( $cur, 'diagnostics' ) ) ) {
+			try {
+				$diag = $cur->diagnostics();
+			} catch ( Throwable ) {
+				$diag = null;
+			}
+			$state = is_array( $diag ) && is_string( $diag['state'] ?? null ) ? $diag['state'] : null;
+			if ( 'active' === $state ) {
+				return null;
+			}
+			if ( 'inactive' === $state || 'conflict' === $state ) {
+				$entries = is_array( $diag['diagnostics'] ?? null ) ? $diag['diagnostics'] : array();
+				$last    = array() !== $entries ? $entries[ count( $entries ) - 1 ] : null;
+				$code    = is_array( $last ) && is_string( $last['code'] ?? null ) && 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $last['code'] ) ? $last['code'] : $fallback_code;
+				return array(
+					'code'     => $code,
+					'critical' => 'conflict' === $state || 'protocol_conflict_inactive' === $code,
+					'slug'     => $safe_slug( is_string( $diag['failing_copy_slug'] ?? null ) ? $diag['failing_copy_slug'] : null ),
+					'ver'      => $safe_version( is_string( $diag['failing_copy_version'] ?? null ) ? $diag['failing_copy_version'] : null ),
+				);
+			}
+		}
+		return array(
+			'code'     => $fallback_code,
+			'critical' => $fallback_crit,
+			'slug'     => $fallback_slug,
+			'ver'      => $fallback_ver,
+		);
+	};
+	$register_health = static function ( string $code, bool $critical, ?string $copy_slug = null, ?string $copy_ver = null ) use ( $broker_health, $safe_slug, $safe_version ): void {
+		$safe_code = 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $code ) ? $code : 'runtime_inactive';
+		$init_slug = $safe_slug( $copy_slug );
+		$init_ver  = $safe_version( $copy_ver );
+		$resolve   = static fn (): ?array => $broker_health( $safe_code, $critical, $init_slug, $init_ver );
+		$flag      = 'ran_wp_release_updater_conflict_health_registered';
+		if ( null === $resolve() || true === ( $GLOBALS[ $flag ] ?? false ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Key is prefixed ran_wp_release_updater_conflict_health_registered.
+		$GLOBALS[ $flag ] = true;
+		if ( ( ( function_exists( 'is_admin' ) && is_admin() ) || ( defined( 'DOING_CRON' ) && true === constant( 'DOING_CRON' ) ) ) && function_exists( 'add_filter' ) ) {
+			add_filter(
+				'site_status_tests',
+				static function ( mixed $tests ) use ( $resolve ): mixed {
+					if ( ! is_array( $tests ) || null === $resolve() ) {
+						return $tests;
+					}
+					$tests['direct'] = is_array( $tests['direct'] ?? null ) ? $tests['direct'] : array();
+					if ( isset( $tests['direct']['ran_wp_release_updater_status'] ) ) {
+						return $tests;
+					}
+					$tests['direct']['ran_wp_release_updater_status'] = array(
+						'label' => 'RAN WP Release Updater status',
+						'test'  => static function () use ( $resolve ): array {
+							$info = $resolve();
+							$copy = null !== $info ? implode( ' ', array_filter( array( $info['slug'], $info['ver'] ), 'is_string' ) ) : '';
+							$crit = null !== $info && $info['critical'];
+							return array(
+								'label'       => null === $info ? 'Release updater targets are healthy' : ( $crit ? 'Release updater runtime conflict detected' : 'Release updater runtime is inactive' ),
+								'status'      => null === $info ? 'good' : ( $crit ? 'critical' : 'recommended' ),
+								'badge'       => array(
+									'label' => 'Updates',
+									'color' => null === $info ? 'blue' : ( $crit ? 'red' : 'orange' ),
+								),
+								'description' => null === $info
+									? '<p>The release updater runtime is active.</p>'
+									: '<p>The release updater could not activate (' . htmlspecialchars( $info['code'] . ( '' !== $copy ? '; copy: ' . $copy : '' ), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . ').</p>',
+								'actions'     => '',
+								'test'        => 'ran_wp_release_updater_status',
+							);
+						},
+					);
+					return $tests;
+				},
+				10,
+				1
+			);
+		}
+		if ( defined( 'WP_CLI' ) && true === constant( 'WP_CLI' ) && class_exists( '\\WP_CLI' ) ) {
+			\WP_CLI::add_command(
+				'ran-release-updater status',
+				static function () use ( $resolve ): void {
+					$info = $resolve();
+					if ( null === $info ) {
+						return;
+					}
+					$copy = null !== $info['slug'] ? ', copy: ' . $info['slug'] . ( null !== $info['ver'] ? ' ' . $info['ver'] : '' ) : '';
+					\WP_CLI::log( sprintf( 'Runtime: inactive (state: %s, code: %s%s)', $info['critical'] ? 'conflict' : 'inactive', $info['code'], $copy ) );
+				}
+			);
+		}
+	};
+
+	$existing        = $GLOBALS[ $broker_key ] ?? null;
+	$broker          = null;
+	$conflict_slug   = null;
+	$conflict_ver    = null;
+	$preloaded_v     = class_exists( RequestProtocolValidator::class, false );
+	$preloaded_b     = class_exists( RequestBroker::class, false );
+	$validator_bad   = $preloaded_v && ! $v16_validator();
+	$broker_bad      = $preloaded_b && ( ! defined( RequestBroker::class . '::PROTOCOL_VERSION' ) || constant( RequestBroker::class . '::PROTOCOL_VERSION' ) !== $protocol );
+	$foreign_legacy  = null === $existing && isset( $GLOBALS[ $legacy_key ] );
 	$loaded_protocol = ( $preloaded_v && defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) )
 		? constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' )
 		: ( ( $preloaded_b && defined( RequestBroker::class . '::PROTOCOL_VERSION' ) ) ? constant( RequestBroker::class . '::PROTOCOL_VERSION' ) : null );
@@ -199,20 +245,15 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		$conflict_ver  = $read_copy_ver();
 		$detail        = is_int( $reported ) && $reported !== $protocol ? 'protocol ' . $reported . ', expected ' . $protocol : null;
 		$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $reason, $detail, null, null, $conflict_slug, $conflict_ver );
-		$register_health( 'protocol_conflict_inactive', true );
+		$register_health( 'protocol_conflict_inactive', true, $conflict_slug, $conflict_ver );
 	};
 	$load_fail     = null;
 	if ( ! $validator_bad && ! $broker_bad && ! $foreign_legacy && null === $existing ) {
-		foreach ( array( 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php', 'src/Runtime/RequestBroker.php' ) as $rel_check ) {
-			$check_path = __DIR__ . '/' . $rel_check;
-			if ( ! is_file( $check_path ) ) {
-				$load_fail = 'candidate_files_missing';
-				break;
-			}
-			if ( ! is_readable( $check_path ) || 0 === filesize( $check_path ) ) {
-				$load_fail = 'candidate_unreadable';
-				break;
-			}
+		$check_path = __DIR__ . '/src/Runtime/RequestBroker.php';
+		if ( ! is_file( $check_path ) ) {
+			$load_fail = 'candidate_files_missing';
+		} elseif ( ! is_readable( $check_path ) || 0 === filesize( $check_path ) ) {
+			$load_fail = 'candidate_unreadable';
 		}
 	}
 
@@ -255,16 +296,17 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 							)
 						);
 						if ( true !== ( $res['loaded'] ?? false ) ) {
+							$diag     = $broker->diagnostics();
 							$code     = is_string( $res['code'] ?? null ) ? $res['code'] : 'runtime_selection_inactive';
 							$critical = 'conflict' === ( $res['state'] ?? null ) || 'protocol_conflict_inactive' === $code;
-							$register_health( $code, $critical );
+							$register_health( $code, $critical, is_string( $diag['failing_copy_slug'] ?? null ) ? $diag['failing_copy_slug'] : null, is_string( $diag['failing_copy_version'] ?? null ) ? $diag['failing_copy_version'] : null );
 						}
 					},
 					PHP_INT_MAX,
 					0
 				);
 			} elseif ( $missed ) {
-				$register_health( 'activation_boundary_missed', false );
+				$register_health( 'activation_boundary_missed', false, $slug_from_dir( __DIR__ ), $read_copy_ver() );
 			}
 		} else {
 			$fail_conflict( $load_fail ?? 'candidate_unreadable', null === $load_fail ? $loaded_protocol : null );
