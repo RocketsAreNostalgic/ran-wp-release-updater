@@ -169,14 +169,12 @@ final class NativeOfferProjection {
 		return array() !== ( new \ReflectionObject( $transient ) )->getAttributes( \AllowDynamicProperties::class );
 	}
 
-	/** Writes a named property onto a WordPress transient object. */
-	public static function set_transient_property( object $transient, string $name, mixed $value ): void {
-		$transient->$name = $value;
+	private static function transient_name( string $target_type ): string {
+		return 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
 	}
 
-	/** Removes a named property from a WordPress transient object. */
-	public static function unset_transient_property( object $transient, string $name ): void {
-		unset( $transient->$name );
+	private static function set_prop( object $transient, string $name, mixed $value ): void {
+		$transient->$name = $value;
 	}
 
 	/** Returns the cached response entry for the installed identity when present on the transient. */
@@ -261,7 +259,7 @@ final class NativeOfferProjection {
 			if ( ! function_exists( 'get_site_transient' ) ) {
 				return null;
 			}
-			$transient = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
+			$transient = get_site_transient( self::transient_name( $target_type ) );
 		}
 		$property = self::CONDITIONAL_PROPERTY;
 		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) || ! is_array( $transient->$property ?? null ) ) {
@@ -303,7 +301,7 @@ final class NativeOfferProjection {
 		if ( ! ReleaseCustodyService::valid_etag( $etag ) || '' === $runtime_version || ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return;
 		}
-		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$name      = self::transient_name( $target_type );
 		$transient = get_site_transient( $name );
 		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) ) {
 			return;
@@ -319,7 +317,7 @@ final class NativeOfferProjection {
 		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return;
 		}
-		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$name      = self::transient_name( $target_type );
 		$transient = get_site_transient( $name );
 		$property  = self::CONDITIONAL_PROPERTY;
 		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) || ! is_array( $transient->$property ?? null ) || ! array_key_exists( $this->installed_identity, $transient->$property ) ) {
@@ -346,7 +344,7 @@ final class NativeOfferProjection {
 			if ( ! function_exists( 'get_site_transient' ) ) {
 				return null;
 			}
-			$transient = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
+			$transient = get_site_transient( self::transient_name( $target_type ) );
 		}
 		$descriptor = null;
 		if ( is_object( $transient ) ) {
@@ -471,7 +469,7 @@ final class NativeOfferProjection {
 		} else {
 			$view = self::try_clone( $transient ) ?? $transient;
 			if ( ! isset( $view->response ) && ( $view instanceof \stdClass || property_exists( $view, 'response' ) ) ) {
-				self::set_transient_property( $view, 'response', array() );
+				$view->response = array();
 			}
 		}
 		if ( ! is_array( $view->response ?? null ) ) {
@@ -492,7 +490,7 @@ final class NativeOfferProjection {
 		}
 		$response_map                              = $view->response;
 		$response_map[ $this->installed_identity ] = 'plugin' === $target_type ? (object) $this->authorized_offer : $this->authorized_offer;
-		self::set_transient_property( $view, 'response', $response_map );
+		$view->response                            = $response_map;
 		return $view;
 	}
 
@@ -513,14 +511,14 @@ final class NativeOfferProjection {
 		$checked_map                              = is_array( $view->checked ?? null ) ? $view->checked : array();
 		$response[ $this->installed_identity ]    = $cloned_offer;
 		$checked_map[ $this->installed_identity ] = $cached['checked'];
-		self::set_transient_property( $view, 'response', $response );
-		self::set_transient_property( $view, 'checked', $checked_map );
+		self::set_prop( $view, 'response', $response );
+		self::set_prop( $view, 'checked', $checked_map );
 		$advisories = is_array( $view->$property ?? null ) ? $view->$property : array();
 		unset( $advisories[ $this->installed_identity ] );
 		if ( array() === $advisories ) {
-			self::unset_transient_property( $view, $property );
+			unset( $view->$property );
 		} else {
-			self::set_transient_property( $view, $property, $advisories );
+			self::set_prop( $view, $property, $advisories );
 		}
 		return $view;
 	}
@@ -565,7 +563,7 @@ final class NativeOfferProjection {
 				// Core's version comparison can place an eligible prerelease advisory in no_update.
 				$no_update_map = $transient->no_update;
 				unset( $no_update_map[ $this->installed_identity ] );
-				self::set_transient_property( $transient, 'no_update', $no_update_map );
+				$transient->no_update = $no_update_map;
 				if ( null === $entry ) {
 					$this->displaced_ordinary_offer = null;
 					return $this->finish_metadata_storage( $transient, $no_update, $no_update_token, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
@@ -581,7 +579,7 @@ final class NativeOfferProjection {
 		if ( is_string( $package ) && str_starts_with( $package, self::METADATA_TOKEN_PREFIX ) ) {
 			$response_map = $transient->response;
 			unset( $response_map[ $this->installed_identity ] );
-			self::set_transient_property( $transient, 'response', $response_map );
+			$transient->response            = $response_map;
 			$this->displaced_ordinary_offer = null;
 			return $this->finish_metadata_storage( $transient, $entry, $package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
 		}
@@ -590,11 +588,11 @@ final class NativeOfferProjection {
 		if ( $is_exact || $is_authorized ) {
 			$response_map = $transient->response;
 			unset( $response_map[ $this->installed_identity ] );
-			self::set_transient_property( $transient, 'response', $response_map );
+			$transient->response = $response_map;
 			if ( is_array( $transient->checked ?? null ) ) {
 				$checked_map = $transient->checked;
 				unset( $checked_map[ $this->installed_identity ] );
-				self::set_transient_property( $transient, 'checked', $checked_map );
+				$transient->checked = $checked_map;
 			}
 			if ( $is_authorized ) {
 				if ( null !== $this->displaced_ordinary_offer ) {
@@ -605,13 +603,13 @@ final class NativeOfferProjection {
 					if ( null !== $restored_checked ) {
 						$checked_map                              = is_array( $transient->checked ?? null ) ? $transient->checked : array();
 						$checked_map[ $this->installed_identity ] = $restored_checked;
-						self::set_transient_property( $transient, 'checked', $checked_map );
+						self::set_prop( $transient, 'checked', $checked_map );
 					}
 					if ( is_string( $restored_package ) && str_starts_with( $restored_package, self::METADATA_TOKEN_PREFIX ) ) {
 						return $this->finish_metadata_storage( $transient, $restored_entry, $restored_package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
 					}
 					$response_map[ $this->installed_identity ] = $restored_entry;
-					self::set_transient_property( $transient, 'response', $response_map );
+					self::set_prop( $transient, 'response', $response_map );
 				}
 				$this->apply_non_offer_etag( $transient, $can_store_metadata );
 				return true;
@@ -664,7 +662,7 @@ final class NativeOfferProjection {
 		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return false;
 		}
-		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$name      = self::transient_name( $target_type );
 		$transient = get_site_transient( $name );
 		if ( ! is_object( $transient ) ) {
 			$transient = (object) array(
@@ -672,7 +670,7 @@ final class NativeOfferProjection {
 				'no_update' => array(),
 			);
 		} elseif ( ! isset( $transient->response ) && ( $transient instanceof \stdClass || property_exists( $transient, 'response' ) ) ) {
-			self::set_transient_property( $transient, 'response', array() );
+			$transient->response = array();
 		}
 		if ( ! is_array( $transient->response ?? null ) ) {
 			return false;
@@ -688,14 +686,14 @@ final class NativeOfferProjection {
 		if ( is_array( $transient->no_update ?? null ) ) {
 			$no_update_map = $transient->no_update;
 			unset( $no_update_map[ $this->installed_identity ] );
-			self::set_transient_property( $transient, 'no_update', $no_update_map );
+			$transient->no_update = $no_update_map;
 		}
 		$response_map[ $this->installed_identity ] = 'plugin' === $target_type ? (object) $offer : $offer;
-		self::set_transient_property( $transient, 'response', $response_map );
+		$transient->response                       = $response_map;
 		if ( is_array( $transient->checked ?? null ) ) {
 			$checked_map                              = $transient->checked;
 			$checked_map[ $this->installed_identity ] = $installed;
-			self::set_transient_property( $transient, 'checked', $checked_map );
+			$transient->checked                       = $checked_map;
 		}
 		$this->apply_etag_sidecar( $transient );
 		$this->apply_last_check_sidecar( $transient );
@@ -721,7 +719,7 @@ final class NativeOfferProjection {
 		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return false;
 		}
-		$name                = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$name                = self::transient_name( $target_type );
 		$transient           = get_site_transient( $name );
 		$expected_last_check = $this->pending_last_check;
 		$has_pending_issue   = is_array( $expected_last_check )
@@ -742,12 +740,12 @@ final class NativeOfferProjection {
 		if ( is_array( $transient->response ?? null ) ) {
 			$response_map = $transient->response;
 			unset( $response_map[ $this->installed_identity ] );
-			self::set_transient_property( $transient, 'response', $response_map );
+			$transient->response = $response_map;
 		}
 		if ( is_array( $transient->no_update ?? null ) ) {
 			$no_update_map = $transient->no_update;
 			unset( $no_update_map[ $this->installed_identity ] );
-			self::set_transient_property( $transient, 'no_update', $no_update_map );
+			$transient->no_update = $no_update_map;
 		}
 		$this->forget_metadata( $transient );
 		$this->apply_etag_sidecar( $transient );
@@ -755,7 +753,7 @@ final class NativeOfferProjection {
 		if ( is_array( $transient->checked ?? null ) ) {
 			$checked_map                              = $transient->checked;
 			$checked_map[ $this->installed_identity ] = $installed;
-			self::set_transient_property( $transient, 'checked', $checked_map );
+			$transient->checked                       = $checked_map;
 		}
 		if ( true === self::write_site_transient( $name, $transient ) ) {
 			return true;
@@ -787,7 +785,7 @@ final class NativeOfferProjection {
 		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return;
 		}
-		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$name      = self::transient_name( $target_type );
 		$transient = get_site_transient( $name );
 		if ( ! is_object( $transient ) ) {
 			return;
@@ -797,8 +795,8 @@ final class NativeOfferProjection {
 			if ( is_array( $transient->{$prop} ?? null ) && array_key_exists( $this->installed_identity, $transient->{$prop} ) ) {
 				$map = $transient->{$prop};
 				unset( $map[ $this->installed_identity ] );
-				self::set_transient_property( $transient, $prop, $map );
-				$changed = true;
+				$transient->$prop = $map;
+				$changed          = true;
 			}
 		}
 		$cache_property = self::CACHE_PROPERTY;
@@ -813,7 +811,7 @@ final class NativeOfferProjection {
 
 	/** @param TargetBinding $target_binding */
 	public function cached_offer_descriptor( string $target_type, string $binding_hash, array $target_binding ): ?IdentityDescriptor {
-		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$name      = self::transient_name( $target_type );
 		$transient = function_exists( 'get_site_transient' ) ? get_site_transient( $name ) : false;
 		return is_object( $transient ) ? $this->cached_descriptor( $transient, $binding_hash, $target_binding ) : null;
 	}
@@ -829,7 +827,7 @@ final class NativeOfferProjection {
 		if ( self::supports_metadata_cache( $transient ) && is_array( $transient->$property ?? null ) ) {
 			$advisories = $transient->$property;
 			unset( $advisories[ $this->installed_identity ] );
-			self::set_transient_property( $transient, $property, $advisories );
+			$transient->$property = $advisories;
 		}
 	}
 
@@ -841,9 +839,9 @@ final class NativeOfferProjection {
 		$entries = $transient->$property;
 		unset( $entries[ $this->installed_identity ] );
 		if ( array() === $entries ) {
-			self::unset_transient_property( $transient, $property );
+			unset( $transient->$property );
 		} else {
-			self::set_transient_property( $transient, $property, $entries );
+			$transient->$property = $entries;
 		}
 	}
 
@@ -855,7 +853,7 @@ final class NativeOfferProjection {
 		$entries  = is_array( $transient->$property ?? null ) ? $transient->$property : array();
 		if ( null !== $this->pending_etag ) {
 			$entries[ $this->installed_identity ] = $this->pending_etag;
-			self::set_transient_property( $transient, $property, $entries );
+			self::set_prop( $transient, $property, $entries );
 			$this->pending_etag = null;
 			return;
 		}
@@ -886,7 +884,7 @@ final class NativeOfferProjection {
 		if ( is_array( $transient->checked ?? null ) ) {
 			$checked_map = $transient->checked;
 			unset( $checked_map[ $this->installed_identity ] );
-			self::set_transient_property( $transient, 'checked', $checked_map );
+			$transient->checked = $checked_map;
 		}
 		// Cold plugin checks on the WordPress floor can omit checked entirely.
 		$checked    = is_string( $checked ) ? $checked : $installed_version;
@@ -905,7 +903,7 @@ final class NativeOfferProjection {
 				'offer'   => $entry,
 				'checked' => $checked,
 			);
-			self::set_transient_property( $transient, $property, $advisories );
+			self::set_prop( $transient, $property, $advisories );
 			return true;
 		}
 		$this->forget_metadata( $transient );
@@ -1034,7 +1032,8 @@ final class NativeOfferProjection {
 		}
 	}
 
-	private static function safe_diagnostic_code( string $value ): ?string {
+	/** @internal Validates closed snake_case diagnostic codes without stripping documented codes such as credential_unavailable. */
+	public static function safe_diagnostic_code( string $value ): ?string {
 		return 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $value ) ? $value : null;
 	}
 
@@ -1074,7 +1073,7 @@ final class NativeOfferProjection {
 			if ( ! function_exists( 'get_site_transient' ) ) {
 				return array();
 			}
-			$transient = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
+			$transient = get_site_transient( self::transient_name( $target_type ) );
 		}
 		$property = self::LAST_CHECK_PROPERTY;
 		if ( ! is_object( $transient ) || ! self::supports_metadata_cache( $transient ) || ! is_array( $transient->$property ?? null ) ) {
@@ -1098,7 +1097,7 @@ final class NativeOfferProjection {
 			return;
 		}
 		$preserved[ $transient ] = true;
-		$previous                = get_site_transient( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
+		$previous                = get_site_transient( self::transient_name( $target_type ) );
 		if ( ! is_object( $previous ) || $previous === $transient || ! self::supports_metadata_cache( $previous ) ) {
 			return;
 		}
@@ -1119,7 +1118,7 @@ final class NativeOfferProjection {
 				if ( self::LAST_CHECK_PROPERTY === $property && 64 < count( $current_map ) ) {
 					$current_map = array_slice( $current_map, -64, 64, true );
 				}
-				self::set_transient_property( $transient, $property, $current_map );
+				self::set_prop( $transient, $property, $current_map );
 			}
 		}
 	}
@@ -1168,7 +1167,7 @@ final class NativeOfferProjection {
 		if ( ! function_exists( 'get_site_transient' ) || ! function_exists( 'set_site_transient' ) ) {
 			return;
 		}
-		$name      = 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
+		$name      = self::transient_name( $target_type );
 		$transient = get_site_transient( $name );
 		if ( ! is_object( $transient ) ) {
 			if ( ! $create_if_missing ) {
@@ -1207,7 +1206,7 @@ final class NativeOfferProjection {
 		if ( 64 < count( $map ) ) {
 			$map = array_slice( $map, -64, 64, true );
 		}
-		self::set_transient_property( $transient, $property, $map );
+		self::set_prop( $transient, $property, $map );
 		return true;
 	}
 

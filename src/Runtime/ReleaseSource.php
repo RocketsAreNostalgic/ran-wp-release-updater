@@ -77,15 +77,7 @@ final class ReleaseSource {
 				'inspect' => 'release_inspected',
 				'acquire' => 'release_acquired',
 			};
-			return array(
-				'ok'             => true,
-				'code'           => $code,
-				'value'          => $value,
-				'retry_after'    => null,
-				'cleanup_status' => $cleanup,
-				'rejections'     => null,
-				'fault'          => null,
-			);
+			return self::envelope( true, $code, $cleanup, $value );
 		} catch ( \Throwable $error ) {
 			if ( null !== $artifact ) {
 				$cleanup = $this->discard( $artifact );
@@ -119,14 +111,24 @@ final class ReleaseSource {
 			$retry   = null;
 			$cleanup = in_array( $cleanup, array( 'not_applicable', 'complete', 'failed' ), true ) ? $cleanup : 'failed';
 		}
+		return self::envelope( false, $code, $cleanup, null, $retry, $code === $failure->release_code && array() !== $failure->rejections ? $failure->rejections : null, $failure->fault );
+	}
+
+	/**
+	 * @param array<string,mixed>|null                       $value
+	 * @param list<array{reason:string,detail:?string}>|null $rejections
+	 * @param array<string,mixed>|null                       $fault
+	 * @return array<string,mixed>
+	 */
+	private static function envelope( bool $ok, string $code, string $cleanup, ?array $value = null, ?int $retry = null, ?array $rejections = null, ?array $fault = null ): array {
 		return array(
-			'ok'             => false,
+			'ok'             => $ok,
 			'code'           => $code,
-			'value'          => null,
+			'value'          => $value,
 			'retry_after'    => $retry,
 			'cleanup_status' => $cleanup,
-			'rejections'     => $code === $failure->release_code && array() !== $failure->rejections ? $failure->rejections : null,
-			'fault'          => $failure->fault,
+			'rejections'     => $rejections,
+			'fault'          => $fault,
 		);
 	}
 

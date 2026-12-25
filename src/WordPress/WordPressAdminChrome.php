@@ -138,31 +138,39 @@ final class WordPressAdminChrome {
 
 		if ( array() === $issues ) {
 			$version = FailureText::strict( $this->selected_runtime_version(), 64 ) ?? 'unknown';
-			return array(
-				'label'       => 'Release updater targets are healthy',
-				'status'      => 'good',
-				'badge'       => array(
-					'label' => 'Updates',
-					'color' => 'blue',
-				),
-				'description' => '<p>' . self::esc_html( 'Active runtime copy ' . $version . ' (protocol ' . RequestBroker::PROTOCOL_VERSION . ') with ' . count( $summaries ) . ' enrolled target(s).' ) . '</p>',
-				'actions'     => '',
-				'test'        => 'ran_wp_release_updater_status',
+			return self::site_health_payload(
+				'Release updater targets are healthy',
+				'good',
+				'blue',
+				'<p>' . self::esc( 'Active runtime copy ' . $version . ' (protocol ' . RequestBroker::PROTOCOL_VERSION . ') with ' . count( $summaries ) . ' enrolled target(s).' ) . '</p>'
 			);
 		}
 
 		$list_items = array_map(
-			static fn ( string $line ): string => '<li>' . self::esc_html( $line ) . '</li>',
+			static fn ( string $line ): string => '<li>' . self::esc( $line ) . '</li>',
 			$issues
 		);
+		return self::site_health_payload(
+			$critical ? 'Release updater runtime conflict detected' : 'One or more release updater targets need attention',
+			$critical ? 'critical' : 'recommended',
+			$critical ? 'red' : 'orange',
+			'<p>Some release-tracked packages are inactive or reported an update-check failure:</p><ul>' . implode( '', $list_items ) . '</ul>'
+		);
+	}
+
+	/**
+	 * @param 'good'|'recommended'|'critical' $status
+	 * @return array{label:string,status:'good'|'recommended'|'critical',badge:array{label:string,color:string},description:string,actions:string,test:string}
+	 */
+	private static function site_health_payload( string $label, string $status, string $color, string $description ): array {
 		return array(
-			'label'       => $critical ? 'Release updater runtime conflict detected' : 'One or more release updater targets need attention',
-			'status'      => $critical ? 'critical' : 'recommended',
+			'label'       => $label,
+			'status'      => $status,
 			'badge'       => array(
 				'label' => 'Updates',
-				'color' => $critical ? 'red' : 'orange',
+				'color' => $color,
 			),
-			'description' => '<p>Some release-tracked packages are inactive or reported an update-check failure:</p><ul>' . implode( '', $list_items ) . '</ul>',
+			'description' => $description,
 			'actions'     => '',
 			'test'        => 'ran_wp_release_updater_status',
 		);
@@ -190,7 +198,7 @@ final class WordPressAdminChrome {
 		$nonce   = (string) wp_create_nonce( self::ACTION_CHECK . '_' . $plugin_file );
 		$network = function_exists( 'is_network_admin' ) && is_network_admin() ? '&network=1' : '';
 		$url     = admin_url( 'admin-post.php?action=' . self::ACTION_CHECK . '&target=' . rawurlencode( $plugin_file ) . $network . '&_wpnonce=' . rawurlencode( $nonce ) );
-		$href    = function_exists( 'esc_url' ) ? esc_url( $url ) : self::esc_attr( $url );
+		$href    = function_exists( 'esc_url' ) ? esc_url( $url ) : self::esc( $url );
 		$links[] = '<a href="' . $href . '">Check for updates</a>';
 		return $links;
 	}
@@ -216,9 +224,7 @@ final class WordPressAdminChrome {
 				'redirect' => null,
 			);
 		}
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Target identity is matched strictly against registered targets and verified via check_admin_referer() immediately below.
-		$raw_target = isset( $_GET['target'] ) && is_string( $_GET['target'] ) ? ( function_exists( 'wp_unslash' ) ? wp_unslash( $_GET['target'] ) : $_GET['target'] ) : '';
-		$target     = trim( (string) $raw_target );
+		$target = trim( self::query_param( 'target' ) );
 		if ( '' === $target || true !== ( $this->plugin_links[ $target ] ?? false ) ) {
 			if ( function_exists( 'wp_die' ) ) {
 				wp_die( 'Unknown update target.', '', array( 'response' => 400 ) );
@@ -289,22 +295,16 @@ final class WordPressAdminChrome {
 		if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'update_plugins' ) ) {
 			return;
 		}
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Verified via wp_verify_nonce() immediately below.
-		$nonce = isset( $_GET[ self::NOTICE_NONCE_KEY ] ) && is_string( $_GET[ self::NOTICE_NONCE_KEY ] ) ? ( function_exists( 'wp_unslash' ) ? wp_unslash( $_GET[ self::NOTICE_NONCE_KEY ] ) : $_GET[ self::NOTICE_NONCE_KEY ] ) : '';
-		if ( ! function_exists( 'wp_verify_nonce' ) || false === wp_verify_nonce( (string) $nonce, self::NOTICE_NONCE_KEY ) ) {
+		$nonce = self::query_param( self::NOTICE_NONCE_KEY );
+		if ( ! function_exists( 'wp_verify_nonce' ) || false === wp_verify_nonce( $nonce, self::NOTICE_NONCE_KEY ) ) {
 			return;
 		}
-		if ( ! isset( $_GET[ self::NOTICE_RESULT ] ) || ! is_string( $_GET[ self::NOTICE_RESULT ] ) ) {
+		$result = self::query_param( self::NOTICE_RESULT );
+		if ( '' === $result ) {
 			return;
 		}
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Matched against a closed literal set below.
-		$result = (string) ( function_exists( 'wp_unslash' ) ? wp_unslash( $_GET[ self::NOTICE_RESULT ] ) : $_GET[ self::NOTICE_RESULT ] );
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Screened strictly through FailureText::strict() immediately below.
-		$raw_target = isset( $_GET[ self::NOTICE_TARGET ] ) && is_string( $_GET[ self::NOTICE_TARGET ] ) ? ( function_exists( 'wp_unslash' ) ? wp_unslash( $_GET[ self::NOTICE_TARGET ] ) : $_GET[ self::NOTICE_TARGET ] ) : 'plugin';
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Matched against closed snake_case diagnostic identifier format below.
-		$raw_reason = isset( $_GET[ self::NOTICE_REASON ] ) && is_string( $_GET[ self::NOTICE_REASON ] ) ? ( function_exists( 'wp_unslash' ) ? wp_unslash( $_GET[ self::NOTICE_REASON ] ) : $_GET[ self::NOTICE_REASON ] ) : 'unexpected_failure';
-		$target     = FailureText::strict( (string) $raw_target, 64 ) ?? 'plugin';
-		$reason     = self::safe_code( (string) $raw_reason ) ?? 'unexpected_failure';
+		$target = FailureText::strict( self::query_param( self::NOTICE_TARGET, 'plugin' ), 64 ) ?? 'plugin';
+		$reason = self::safe_code( self::query_param( self::NOTICE_REASON, 'unexpected_failure' ) ) ?? 'unexpected_failure';
 
 		$class   = 'failed' === $result ? 'notice-warning' : 'notice-info';
 		$message = match ( $result ) {
@@ -321,8 +321,8 @@ final class WordPressAdminChrome {
 			echo '<div class="notice ' . esc_attr( $class ) . ' is-dismissible"><p>' . esc_html( $message ) . '</p></div>';
 			return;
 		}
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Non-WordPress fallback uses htmlspecialchars() via self::esc_attr() and self::esc_html().
-		echo '<div class="notice ' . self::esc_attr( $class ) . ' is-dismissible"><p>' . self::esc_html( $message ) . '</p></div>';
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Non-WordPress fallback uses htmlspecialchars() via self::esc().
+		echo '<div class="notice ' . self::esc( $class ) . ' is-dismissible"><p>' . self::esc( $message ) . '</p></div>';
 	}
 
 	/**
@@ -398,16 +398,16 @@ final class WordPressAdminChrome {
 		return $summaries;
 	}
 
-	/** Validates closed snake_case diagnostic codes without dropping documented codes such as credential_unavailable. */
+	private static function query_param( string $key, string $fallback = '' ): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Callers verify nonces and strictly screen/match every returned parameter.
+		return isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ? (string) ( function_exists( 'wp_unslash' ) ? wp_unslash( $_GET[ $key ] ) : $_GET[ $key ] ) : $fallback;
+	}
+
 	private static function safe_code( ?string $value ): ?string {
-		return is_string( $value ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $value ) ? $value : null;
+		return is_string( $value ) ? NativeOfferProjection::safe_diagnostic_code( $value ) : null;
 	}
 
-	private static function esc_html( string $value ): string {
-		return htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
-	}
-
-	private static function esc_attr( string $value ): string {
+	private static function esc( string $value ): string {
 		return htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
 	}
 }

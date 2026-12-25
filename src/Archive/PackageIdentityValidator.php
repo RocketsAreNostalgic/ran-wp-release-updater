@@ -36,31 +36,12 @@ final class PackageIdentityValidator {
 	 * @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null A package, ordered closed rejection reasons, or null for a failure with no safe reason.
 	 */
 	public function inspect_prospective( array $policy, string $archive_path, bool $digest_verified = false ): ?array {
-		if ( count( $policy ) !== count( self::PROSPECTIVE_POLICY_KEYS ) ) {
-			return null;
-		}
-		foreach ( self::PROSPECTIVE_POLICY_KEYS as $key ) {
-			if ( ! array_key_exists( $key, $policy ) ) {
-				return null;
-			}
-		}
 		if (
-			! is_string( $policy['artifact_sha256'] )
-			|| 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $policy['artifact_sha256'] )
-			|| ! is_int( $policy['artifact_size'] )
-			|| $policy['artifact_size'] < 1
-			|| ! is_int( $policy['maximum_artifact_bytes'] )
-			|| $policy['maximum_artifact_bytes'] < 1
-			|| $policy['artifact_size'] > $policy['maximum_artifact_bytes']
-			|| ! is_string( $policy['canonical_update_uri'] )
-			|| CanonicalUpdateUri::canonicalize( $policy['canonical_update_uri'] ) !== $policy['canonical_update_uri']
+			! IdentityDescriptor::exact_keys( $policy, self::PROSPECTIVE_POLICY_KEYS )
+			|| ! IdentityDescriptor::is_sha256( $policy['artifact_sha256'] )
+			|| ! is_int( $policy['artifact_size'] ) || $policy['artifact_size'] < 1
+			|| ! is_int( $policy['maximum_artifact_bytes'] ) || $policy['maximum_artifact_bytes'] < $policy['artifact_size']
 			|| ! in_array( $policy['target_type'], array( 'plugin', 'theme' ), true )
-			|| ! is_string( $policy['version'] )
-			|| null === ReleaseVersion::normalize( $policy['version'] )
-			|| ! is_string( $policy['php_runtime_version'] )
-			|| null === ReleaseVersion::normalize_php_version( $policy['php_runtime_version'] )
-			|| ! is_string( $policy['wordpress_runtime_version'] )
-			|| null === ReleaseVersion::normalize_header( $policy['wordpress_runtime_version'] )
 		) {
 			return null;
 		}
@@ -426,8 +407,9 @@ final class PackageIdentityValidator {
 		);
 	}
 
-	private static function resolve_expected_sha256( ?string $descriptor_sha256, ?string $observed_sha256 ): ?string {
-		if ( null !== $observed_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $observed_sha256 ) ) {
+	/** @internal Reconciles an optional descriptor SHA-256 against an observed digest. */
+	public static function resolve_expected_sha256( ?string $descriptor_sha256, ?string $observed_sha256 ): ?string {
+		if ( null !== $observed_sha256 && ! IdentityDescriptor::is_sha256( $observed_sha256 ) ) {
 			return null;
 		}
 		if ( null !== $descriptor_sha256 ) {
@@ -436,7 +418,8 @@ final class PackageIdentityValidator {
 		return $observed_sha256;
 	}
 
-	private static function resolve_expected_size( ?int $descriptor_size, ?int $observed_size, ?int $maximum_bytes = null ): ?int {
+	/** @internal Reconciles an optional descriptor byte size against an observed size and ceiling. */
+	public static function resolve_expected_size( ?int $descriptor_size, ?int $observed_size, ?int $maximum_bytes = null ): ?int {
 		if ( null !== $observed_size && ( $observed_size < 1 || ( null !== $maximum_bytes && $observed_size > $maximum_bytes ) ) ) {
 			return null;
 		}
@@ -455,39 +438,33 @@ final class PackageIdentityValidator {
 
 	/** @param array<string, mixed> $policy */
 	private function valid_policy( IdentityDescriptor $descriptor, array $policy ): bool {
-		if ( count( $policy ) !== count( self::POLICY_KEYS ) ) {
-			return false;
-		}
-		foreach ( self::POLICY_KEYS as $key ) {
-			if ( ! array_key_exists( $key, $policy ) || ( 'maximum_artifact_bytes' === $key ? ! is_int( $policy[ $key ] ) : ! is_string( $policy[ $key ] ) ) ) {
-				return false;
-			}
-		}
-		if ( $policy['maximum_artifact_bytes'] < 1 || ( null !== $descriptor->to_array()['artifact_size'] && $descriptor->to_array()['artifact_size'] > $policy['maximum_artifact_bytes'] ) ) {
-			return false;
-		}
-		if ( ( 'plugin' === $policy['target_type'] && '' !== $policy['theme_template'] ) || ( 'theme' === $policy['target_type'] && '' !== $policy['theme_template'] && ! PackageDirectory::is_valid_name( $policy['theme_template'] ) ) ) {
+		if ( ! IdentityDescriptor::exact_keys( $policy, self::POLICY_KEYS ) ) {
 			return false;
 		}
 		$facts = $descriptor->to_array();
+		if (
+			! is_int( $policy['maximum_artifact_bytes'] ) || $policy['maximum_artifact_bytes'] < 1
+			|| ( null !== $facts['artifact_size'] && $facts['artifact_size'] > $policy['maximum_artifact_bytes'] )
+		) {
+			return false;
+		}
 		foreach ( array( 'installed_package_identity', 'provider_code', 'repository_identity', 'repository_locator', 'target_type' ) as $key ) {
-			if ( ! hash_equals( $facts[ $key ], $policy[ $key ] ) ) {
+			if ( ! is_string( $policy[ $key ] ) || ! hash_equals( $facts[ $key ], $policy[ $key ] ) ) {
 				return false;
 			}
 		}
-		if ( ( 'plugin' === $policy['target_type'] && $policy['installed_package_identity'] !== $policy['archive_root'] . '/' . $policy['header_file'] ) || ( 'theme' === $policy['target_type'] && ( $policy['installed_package_identity'] !== $policy['archive_root'] || 'style.css' !== $policy['header_file'] ) ) ) {
-			return false;
-		}
+		$is_plugin = 'plugin' === $policy['target_type'];
 		if (
-			! PackageDirectory::is_valid_name( $policy['archive_root'] )
-			|| ( 'plugin' === $policy['target_type']
-				? ( ! str_ends_with( $policy['header_file'], '.php' ) || strlen( $policy['header_file'] ) > 104 || str_contains( $policy['header_file'], '/' ) || ! PluginFileIdentifier::is_valid( $policy['header_file'] ) )
-				: 'style.css' !== $policy['header_file'] )
-			|| '' === $policy['metadata_name']
-			|| strlen( $policy['metadata_name'] ) > 500
-			|| 1 === preg_match( '/[\x00-\x1f\x7f]/', $policy['metadata_name'] )
-			|| null === ReleaseVersion::normalize_php_version( $policy['php_runtime_version'] )
-			|| null === ReleaseVersion::normalize_header( $policy['wordpress_runtime_version'] )
+			! is_string( $policy['theme_template'] )
+			|| ( $is_plugin ? '' !== $policy['theme_template'] : ( '' !== $policy['theme_template'] && ! PackageDirectory::is_valid_name( $policy['theme_template'] ) ) )
+			|| ! is_string( $policy['archive_root'] ) || ! PackageDirectory::is_valid_name( $policy['archive_root'] )
+			|| ! is_string( $policy['header_file'] )
+			|| ( $is_plugin
+				? ( $policy['installed_package_identity'] !== $policy['archive_root'] . '/' . $policy['header_file']
+					|| ! str_ends_with( $policy['header_file'], '.php' ) || strlen( $policy['header_file'] ) > 104 || str_contains( $policy['header_file'], '/' ) || ! PluginFileIdentifier::is_valid( $policy['header_file'] ) )
+				: ( $policy['installed_package_identity'] !== $policy['archive_root'] || 'style.css' !== $policy['header_file'] ) )
+			|| ! is_string( $policy['metadata_name'] ) || '' === $policy['metadata_name']
+			|| ! is_string( $policy['configuration_update_uri'] ) || ! is_string( $policy['offer_update_uri'] ) || ! is_string( $policy['staged_package_update_uri'] )
 		) {
 			return false;
 		}
@@ -507,17 +484,7 @@ final class PackageIdentityValidator {
 	 */
 	private function archive_stat( string $path, array $facts ): ?array {
 		$stat = RegularFileStat::read( $path );
-		if ( null === $stat || ! is_readable( $path ) || $stat['size'] !== $facts['artifact_size'] ) {
-			return null;
-		}
-		return array(
-			'dev'   => $stat['dev'],
-			'ino'   => $stat['ino'],
-			'mode'  => $stat['mode'],
-			'mtime' => $stat['mtime'],
-			'ctime' => $stat['ctime'],
-			'size'  => $stat['size'],
-		);
+		return null !== $stat && is_readable( $path ) && $stat['size'] === $facts['artifact_size'] ? $stat : null;
 	}
 
 	/**
@@ -551,15 +518,7 @@ final class PackageIdentityValidator {
 	 */
 	private function matches_archive_stat( string $path, array $facts, array $identity ): bool {
 		$stat = RegularFileStat::read( $path );
-		if ( null === $stat || $stat['size'] !== $facts['artifact_size'] ) {
-			return false;
-		}
-		foreach ( $identity as $key => $value ) {
-			if ( $stat[ $key ] !== $value ) {
-				return false;
-			}
-		}
-		return true;
+		return null !== $stat && $stat['size'] === $facts['artifact_size'] && $stat === $identity;
 	}
 
 	/** @param array{code:string,header?:string} $parsed */
@@ -702,8 +661,11 @@ final class PackageIdentityValidator {
 		return $validated;
 	}
 
-	/** @return array<string,string> */
-	private static function header_labels( string $type ): array {
+	/**
+	 * @internal Shared WordPress header label map for plugins and themes.
+	 * @return array<string,string>
+	 */
+	public static function header_labels( string $type ): array {
 		$labels = array(
 			'Author'      => 'Author',
 			'Description' => 'Description',

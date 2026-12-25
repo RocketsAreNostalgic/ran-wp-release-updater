@@ -6,6 +6,7 @@ namespace RAN\WPReleaseUpdater\V1\Provider\GitHub;
 
 use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
+use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 
 /** Owns bounded WordPress HTTP metadata transport, redirect validation, and response projection for GitHub. */
 final class GitHubApiClient {
@@ -92,26 +93,23 @@ final class GitHubApiClient {
 
 	/** @param array<string,mixed> $response */
 	public static function response_code( array $response ): int {
-		if ( ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
+		try {
+			return ReleaseDownloadTransport::response_code( $response );
+		} catch ( ReleaseFailure $error ) {
+			if ( 'response_invalid' === ( $error->fault['reason'] ?? null ) ) {
+				throw new GitHubReleaseReadUnavailable( 'The GitHub response status is invalid.', 0, null, 'response_invalid' );
+			}
 			throw new GitHubReleaseReadUnavailable( 'The WordPress HTTP response API is unavailable.' );
 		}
-		$status = wp_remote_retrieve_response_code( $response );
-		if ( is_string( $status ) && 1 === preg_match( '/\A[1-5]\d{2}\z/D', $status ) ) {
-			$status = (int) $status;
-		}
-		if ( ! is_int( $status ) || $status < 100 || $status > 599 ) {
-			throw new GitHubReleaseReadUnavailable( 'The GitHub response status is invalid.', 0, null, 'response_invalid' );
-		}
-		return $status;
 	}
 
 	/** @param array<string,mixed> $response */
 	public static function response_header( array $response, string $name ): ?string {
-		if ( ! function_exists( 'wp_remote_retrieve_header' ) ) {
+		try {
+			return ReleaseDownloadTransport::response_header( $response, $name );
+		} catch ( ReleaseFailure ) {
 			throw new GitHubReleaseReadUnavailable( 'The WordPress HTTP response API is unavailable.' );
 		}
-		$value = wp_remote_retrieve_header( $response, $name );
-		return is_string( $value ) || is_numeric( $value ) ? (string) $value : null;
 	}
 
 	/** @param array<string,mixed> $response */

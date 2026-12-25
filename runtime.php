@@ -195,42 +195,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		? 'ran_wp_release_updater_v1_broker_p16'
 		: 'ran_wp_release_updater_v1_broker_p16_' . hash( 'sha256', \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class );
 
-	/* The sealed catalog is deliberately local to this selected runtime. */
-	$provider_catalog = array(
-		'github' => array(
-			'native'                => static function (
-				array $d,
-				array $resolved,
-				Closure $header_loader,
-				string $identity,
-				int $network_id,
-				mixed $selected_runtime_state,
-				?array $preloaded_headers = null
-			): array {
-				/** @var array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null $preloaded_headers */
-				return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::compose_from_declaration( $d, $resolved, $header_loader, $identity, network_id: $network_id, selected_runtime_state: $selected_runtime_state, preloaded_headers: $preloaded_headers );
-			},
-			'release'               => static function ( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): object {
-				$service = \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::from_release_declaration( $d, $state );
-				return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( $service, $state );
-			},
-			'invalid_release_field' => static function ( array $d ): ?string {
-				return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::invalid_release_field( $d );
-			},
-			'effective_uri'         => static function ( array $d ): ?string {
-				return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::effective_declaration_uri( $d );
-			},
-			'web_origin'            => static fn (): string => \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::WEB_ORIGIN,
-			'valid_locator'         => static function ( string $locator ): bool {
-				return \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::valid_locator( $locator );
-			},
-		),
-	);
-
 	return new class(
 		$GLOBALS[ $broker_key ] ?? null,
 		$selected_state,
-		$provider_catalog,
 		$emit_runtime_failure,
 		$broker_key,
 		$runtime_root,
@@ -242,8 +209,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		private ?int $network_id;
 		private ?\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome $admin_chrome = null;
 
-		/** @param array<string,array{native:Closure,release:Closure,invalid_release_field?:Closure,effective_uri?:Closure,web_origin?:Closure|string,valid_locator?:Closure}> $provider_catalog */
-		public function __construct( private mixed $broker, private mixed $selected_runtime_state, private array $provider_catalog, private ?Closure $emit_failure, private string $broker_key, private string $runtime_root ) {
+		public function __construct( private mixed $broker, private mixed $selected_runtime_state, private ?Closure $emit_failure, private string $broker_key, private string $runtime_root ) {
 			$this->network_id = $this->network_id();
 		}
 		private function admin_chrome(): ?\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome {
@@ -369,32 +335,28 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 					return $this->failure( $id, 'declaration_invalid', $raw_d );
 				}
 				$has_custom_source = isset( $d['source'] ) && is_array( $d['source'] );
-				$provider          = $has_custom_source
-				? static function ( array $declaration, array $resolved_target, Closure $loader, string $pkg_identity, int $net_id, mixed $state, ?array $loaded_headers = null ): array {
-					/** @var array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null $loaded_headers */
-					return \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter::compose_from_declaration( $declaration, $resolved_target, $loader, $pkg_identity, $net_id, $state, $loaded_headers );
-				}
-				: ( $this->provider_catalog[ $d['provider_code'] ?? '' ]['native'] ?? null );
-				if ( ! $provider instanceof Closure ) {
+				if ( ! $has_custom_source && ! $this->supports_builtin_provider( $d['provider_code'] ?? '' ) ) {
 					return $this->failure( $id, 'unsupported_provider', $raw_d );
 				}
 				if (
-				is_object( $this->selected_runtime_state )
-				&& is_callable( array( $this->selected_runtime_state, 'operation_started' ) )
-				&& true === $this->selected_runtime_state->operation_started( $type )
+					is_object( $this->selected_runtime_state )
+					&& is_callable( array( $this->selected_runtime_state, 'operation_started' ) )
+					&& true === $this->selected_runtime_state->operation_started( $type )
 				) {
-						$handle                = $this->deferred_handle();
-						$this->targets[ $key ] = array(
-							'declaration' => $raw_d,
-							'handle'      => $handle,
-							'identity'    => $identity,
-						);
-						return $this->accepted( $id, 'declaration_deferred_operation_started', $key, $handle );
+					$handle                = $this->deferred_handle();
+					$this->targets[ $key ] = array(
+						'declaration' => $raw_d,
+						'handle'      => $handle,
+						'identity'    => $identity,
+					);
+					return $this->accepted( $id, 'declaration_deferred_operation_started', $key, $handle );
 				}
 				$target_state = is_object( $this->selected_runtime_state ) && is_callable( array( $this->selected_runtime_state, 'for_target' ) )
 					? $this->selected_runtime_state->for_target( $key )
 					: $this->selected_runtime_state;
-				$composition  = $provider( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state, $preloaded_headers );
+				$composition  = $has_custom_source
+					? \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter::compose_from_declaration( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state, $preloaded_headers )
+					: $this->compose_builtin_target( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state, $preloaded_headers );
 			} catch ( Throwable $error ) {
 				$this->emit( 'target_composition', 'target_composition_failed', 'target_composition_threw', \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error ), $target_type, $id );
 				return $this->failure( $id, 'target_composition_failed', $d );
@@ -409,33 +371,22 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			}
 			$broker_live           = fn (): bool => $this->live();
 			$handle                = new class( $native, $broker_live, $target_state ) {
-				public function __construct( private object $native, private Closure $broker_live, private mixed $selected_runtime_state ) {
-				}
+				/** @param \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater $native */
+				public function __construct( private object $native, private Closure $broker_live, private mixed $selected_runtime_state ) {}
 				private function live(): bool {
 					return ( $this->broker_live )()
-					&& ( ! is_object( $this->selected_runtime_state )
-						|| ! is_callable( array( $this->selected_runtime_state, 'broker_is_live' ) )
-						|| true === $this->selected_runtime_state->broker_is_live() );
+						&& ( ! is_object( $this->selected_runtime_state )
+							|| ! is_callable( array( $this->selected_runtime_state, 'broker_is_live' ) )
+							|| true === $this->selected_runtime_state->broker_is_live() );
 				}
 				/** @return array<string,mixed> */
 				public function status(): array {
-					if ( ! is_callable( array( $this->native, 'status' ) ) ) {
-						throw new RuntimeException( 'Invalid native handle.' );
-					}
-					if ( $this->live() ) {
-						return array(
-							'state'                => 'active',
-							'declaration_accepted' => true,
-							'hooks_registered'     => true,
-							'code'                 => 'target_active',
-							'native'               => $this->native->status(),
-						);
-					}
+					$live = $this->live();
 					return array(
-						'state'                => 'inactive',
+						'state'                => $live ? 'active' : 'inactive',
 						'declaration_accepted' => true,
 						'hooks_registered'     => true,
-						'code'                 => $this->liveness_code(),
+						'code'                 => $live ? 'target_active' : $this->liveness_code(),
 						'native'               => $this->native->status(),
 					);
 				}
@@ -447,22 +398,13 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 							'diagnostics' => array( array( 'code' => $this->liveness_code() ) ),
 						);
 					}
-					if ( ! is_callable( array( $this->native, 'diagnostics' ) ) ) {
-						throw new RuntimeException( 'Invalid native handle.' );
-					}
 					return array(
 						'state'       => 'active',
-						'diagnostics' => array_map( static fn( string $code ): array => array( 'code' => $code ), $this->native->diagnostics() ),
+						'diagnostics' => array_map( static fn ( string $code ): array => array( 'code' => $code ), $this->native->diagnostics() ),
 					);
 				}
 				public function refresh(): bool {
-					if ( ! $this->live() ) {
-						return false;
-					}
-					if ( ! is_callable( array( $this->native, 'refresh' ) ) ) {
-						throw new RuntimeException( 'Invalid native handle.' );
-					}
-					return $this->native->refresh();
+					return $this->live() && $this->native->refresh();
 				}
 				private function liveness_code(): string {
 					if ( is_object( $this->selected_runtime_state ) && is_callable( array( $this->selected_runtime_state, 'liveness_code' ) ) ) {
@@ -511,37 +453,24 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				return $this->release_failure( 'invalid_configuration' );
 			}
 			$has_custom_source = isset( $declaration['source'] ) && is_array( $declaration['source'] );
-			$compose           = $has_custom_source
-			? static function ( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $runtime_state ): object {
-				$service = \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::from_release_declaration( $d, $runtime_state );
-				return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( $service, $runtime_state );
-			}
-			: ( $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['release'] ?? null );
-			if ( ! $compose instanceof Closure ) {
+			if ( ! $has_custom_source && ! $this->supports_builtin_provider( $declaration['provider_code'] ?? '' ) ) {
 				$this->emit( 'release_source', 'unsupported_provider', 'unsupported_provider', null, $target_type );
 				return $this->release_failure( 'unsupported_provider' );
 			}
 			try {
-				$source = $compose( $declaration, $state );
+				$source = $has_custom_source
+					? new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::from_release_declaration( $declaration, $state ), $state )
+					: $this->compose_builtin_release( $declaration, $state );
 			} catch ( \InvalidArgumentException ) {
-				$field_checker = $has_custom_source
-				? static fn ( array $d ): ?string => \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::invalid_release_field( $d )
-				: ( $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['invalid_release_field'] ?? null );
-				$field         = $field_checker instanceof Closure ? $field_checker( $declaration ) : null;
+				$field = $has_custom_source
+					? \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::invalid_release_field( $declaration )
+					: ( 'github' === ( $declaration['provider_code'] ?? '' ) ? \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::invalid_release_field( $declaration ) : null );
 				$this->emit( 'release_source', 'invalid_configuration', 'release_declaration_invalid', is_string( $field ) ? $field : null, $target_type );
 				return $this->release_failure( 'invalid_configuration' );
 			} catch ( Throwable $error ) {
-				$raw_wp = $GLOBALS['wp_version'] ?? null;
-				if ( ! is_string( $raw_wp ) || null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::wordpress( $raw_wp ) ) {
-							$reason = 'wp_version_invalid';
-							$detail = null;
-				} elseif ( null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::php( PHP_VERSION ) ) {
-					$reason = 'php_version_invalid';
-					$detail = null;
-				} else {
-					$reason = 'release_source_composition_threw';
-					$detail = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error );
-				}
+				$version_reason = $this->runtime_version_error();
+				$reason         = $version_reason ?? 'release_source_composition_threw';
+				$detail         = null === $version_reason ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error ) : null;
 				$this->emit( 'release_source', 'runtime_unavailable', $reason, $detail, $target_type );
 				return $this->release_failure( 'runtime_unavailable' );
 			}
@@ -555,6 +484,13 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			$this->emit( 'release_source', 'runtime_unavailable', 'release_source_composition_failed', null, $target_type );
 			return $this->release_failure( 'runtime_unavailable' );
 		}
+		private function runtime_version_error(): ?string {
+			$raw_wp = $GLOBALS['wp_version'] ?? null;
+			if ( ! is_string( $raw_wp ) || null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::wordpress( $raw_wp ) ) {
+				return 'wp_version_invalid';
+			}
+			return null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::php( PHP_VERSION ) ? 'php_version_invalid' : null;
+		}
 		/** @param array<string,mixed> $declaration */
 		private function composition_failure_reason( array $declaration ): string {
 			if ( ! is_object( $GLOBALS['wpdb'] ?? null ) ) {
@@ -563,15 +499,12 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			if ( ! function_exists( 'add_filter' ) ) {
 				return 'wordpress_hooks_unavailable';
 			}
-			$raw_wp = $GLOBALS['wp_version'] ?? null;
-			if ( ! is_string( $raw_wp ) || null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::wordpress( $raw_wp ) ) {
-				return 'wp_version_invalid';
-			}
-			if ( null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::php( PHP_VERSION ) ) {
-				return 'php_version_invalid';
+			$version_error = $this->runtime_version_error();
+			if ( null !== $version_error ) {
+				return $version_error;
 			}
 			if ( ( null === ( $declaration['native_mutation_begin'] ?? null ) ) !== ( null === ( $declaration['native_mutation_complete'] ?? null ) )
-			|| ( null === ( $declaration['operation_guard'] ?? null ) && null !== ( $declaration['native_mutation_begin'] ?? null ) ) ) {
+				|| ( null === ( $declaration['operation_guard'] ?? null ) && null !== ( $declaration['native_mutation_begin'] ?? null ) ) ) {
 				return 'mutation_callbacks_invalid';
 			}
 			return 'target_composition_failed';
@@ -689,10 +622,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				}
 				$has_custom    = isset( $declaration['source'] ) || isset( $declaration['source_spec'] );
 				$provider_code = is_string( $declaration['provider_code'] ?? null ) ? $declaration['provider_code'] : '';
-				$catalog_entry = $has_custom ? null : ( $this->provider_catalog[ $provider_code ] ?? null );
 				$raw_origin    = $has_custom
 					? ( ( $declaration['source'] ?? $declaration['source_spec'] )['web_origin'] ?? null )
-					: ( is_array( $catalog_entry ) ? ( ( $catalog_entry['web_origin'] ?? null ) instanceof Closure ? ( $catalog_entry['web_origin'] )() : ( $catalog_entry['web_origin'] ?? null ) ) : null );
+					: ( 'github' === $provider_code ? \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::WEB_ORIGIN : null );
 				if ( ! is_string( $raw_origin ) ) {
 					return $has_custom ? 'declaration_invalid' : 'unsupported_provider';
 				}
@@ -718,8 +650,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				if ( '' === $inferred || str_ends_with( strtolower( $inferred ), '.git' ) || ! \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::opaque( $inferred, 512 ) ) {
 					return 'installed_update_uri_mismatch';
 				}
-				$locator_validator = is_array( $catalog_entry ) ? ( $catalog_entry['valid_locator'] ?? null ) : null;
-				if ( $locator_validator instanceof Closure && true !== $locator_validator( $inferred ) ) {
+				if ( ! $has_custom && 'github' === $provider_code && ! \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::valid_locator( $inferred ) ) {
 					return 'installed_update_uri_mismatch';
 				}
 				$declaration['repository_locator'] = $inferred;
@@ -815,8 +746,33 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				$uris = \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::resolve_declaration_uris( $declaration + array( 'source' => $src ) );
 				return null === $uris['invalid_field'] ? $uris['uri'] : null;
 			}
-			$resolver = $this->provider_catalog[ $declaration['provider_code'] ?? '' ]['effective_uri'] ?? null;
-			return $resolver instanceof Closure ? $resolver( $declaration ) : null;
+			return 'github' === ( $declaration['provider_code'] ?? '' )
+				? \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::effective_declaration_uri( $declaration )
+				: null;
+		}
+		/* Built-in provider dispatch is sealed to this selected runtime. */
+		private function supports_builtin_provider( mixed $provider_code ): bool {
+			return 'github' === $provider_code;
+		}
+		/**
+		 * @param array<string,mixed>                                                            $d
+		 * @param array<string,mixed>                                                            $resolved
+		 * @param Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
+		 * @param array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null   $preloaded_headers
+		 * @return array{native:?\RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater,code:string}|null
+		 */
+		private function compose_builtin_target( array $d, array $resolved, Closure $header_loader, string $identity, int $network_id, mixed $selected_runtime_state, ?array $preloaded_headers ): ?array {
+			return match ( $d['provider_code'] ?? '' ) {
+				'github' => \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::compose_from_declaration( $d, $resolved, $header_loader, $identity, network_id: $network_id, selected_runtime_state: $selected_runtime_state, preloaded_headers: $preloaded_headers ),
+				default  => null,
+			};
+		}
+		/** @param array<string,mixed> $d */
+		private function compose_builtin_release( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): ?object {
+			return match ( $d['provider_code'] ?? '' ) {
+				'github' => new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::from_release_declaration( $d, $state ), $state ),
+				default  => null,
+			};
 		}
 		private function deferred_handle(): object {
 			return new class() {

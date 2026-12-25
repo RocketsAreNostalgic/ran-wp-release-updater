@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Runtime;
 
+use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\WordPressDirectFilesystem;
 
 /** Request-local ownership of the selected protocol-16 broker. */
@@ -159,6 +160,16 @@ final class SelectedRuntimeState {
 		}
 	}
 
+	/**
+	 * @internal Returns normalized [PHP, WordPress] runtime versions, or null when either is unavailable.
+	 * @return array{0:string,1:string}|null
+	 */
+	public static function runtime_versions(): ?array {
+		$php = self::normalize_php_version( PHP_VERSION );
+		$wp  = self::normalize_word_press_version( $GLOBALS['wp_version'] ?? null );
+		return null !== $php && null !== $wp ? array( $php, $wp ) : null;
+	}
+
 	/** @internal */
 	public static function current_php_version( string $version = PHP_VERSION ): string {
 		return self::normalize_php_version( $version ) ?? $version;
@@ -166,13 +177,13 @@ final class SelectedRuntimeState {
 
 	/** @internal Clears the per-request direct-filesystem probe cache (for isolated test fixtures). */
 	public static function reset_direct_filesystem_cache(): void {
-		self::load_filesystem_probe();
+		self::load_dependency( WordPressDirectFilesystem::class, 'WordPressDirectFilesystem.php' );
 		WordPressDirectFilesystem::reset_cache();
 	}
 
 	/** @internal Shared WordPress direct-filesystem check failing closed when WordPress filesystem APIs are absent. */
 	public static function direct_filesystem_available(): bool {
-		self::load_filesystem_probe();
+		self::load_dependency( WordPressDirectFilesystem::class, 'WordPressDirectFilesystem.php' );
 		if ( ! function_exists( 'get_filesystem_method' ) && defined( 'ABSPATH' ) ) {
 			$file_api = rtrim( (string) constant( 'ABSPATH' ), '/\\' ) . '/wp-admin/includes/file.php';
 			if ( is_file( $file_api ) && is_readable( $file_api ) ) {
@@ -188,29 +199,26 @@ final class SelectedRuntimeState {
 
 	/** @internal */
 	public static function normalize_php_version( mixed $value ): ?string {
-		return self::normalize_runtime_version( $value, true );
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		self::load_dependency( RuntimeVersion::class, 'RuntimeVersion.php' );
+		return RuntimeVersion::php( $value );
 	}
 
 	/** @internal */
 	public static function normalize_word_press_version( mixed $value ): ?string {
-		return self::normalize_runtime_version( $value, false );
-	}
-
-	private static function normalize_runtime_version( mixed $value, bool $is_php ): ?string {
-		$pattern = $is_php
-			? '/\A((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:\.((?:0|[1-9][0-9]*)))?(?:[-~]?(dev|alpha|beta|rc)(?:\.?((?:0|[1-9][0-9]*)))?)?(?:(?!-(?:dev|alpha|beta|rc)(?=[0-9.+_~-]|\z))[-+][A-Za-z0-9]+(?:[.+_~-][A-Za-z0-9]+)*)?\z/i'
-			: '/\A((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:\.((?:0|[1-9][0-9]*)))?(?:-(?:(alpha|beta|rc)(?:\.?((?:0|[1-9][0-9]*)))?(?:-[1-9][0-9]*)?(?:-src)?|(src)))?\z/i';
-		if ( ! is_string( $value ) || 100 < strlen( $value ) || 1 !== preg_match( $pattern, $value, $m, PREG_UNMATCHED_AS_NULL ) ) {
+		if ( ! is_string( $value ) ) {
 			return null;
 		}
-		$stage = $is_php ? $m[3] : ( $m[3] ?? $m[5] ?? null );
-		$core  = $m[1] . '.' . ( $m[2] ?? '0' ) . ( null !== $stage ? '-' . strtolower( $stage ) . ( 'src' === strtolower( $stage ) ? '' : '.' . ( $m[4] ?? '0' ) ) : '' );
-		return 100 >= strlen( $core ) ? $core : null;
+		self::load_dependency( RuntimeVersion::class, 'RuntimeVersion.php' );
+		return RuntimeVersion::wordpress( $value );
 	}
 
-	private static function load_filesystem_probe(): void {
-		if ( ! class_exists( WordPressDirectFilesystem::class, false ) ) {
-			require_once dirname( __DIR__ ) . '/Dependency/WordPressDirectFilesystem.php';
+	/** @param class-string $class_name */
+	private static function load_dependency( string $class_name, string $file ): void {
+		if ( ! class_exists( $class_name, false ) ) {
+			require_once dirname( __DIR__ ) . '/Dependency/' . $file;
 		}
 	}
 }

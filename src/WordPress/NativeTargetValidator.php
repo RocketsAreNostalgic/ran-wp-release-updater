@@ -89,26 +89,16 @@ final class NativeTargetValidator {
 		) {
 			return null;
 		}
-		$normalized = array(
-			'canonical_repository_locator' => $value['canonical_repository_locator'],
-			'canonical_update_uri'         => $value['canonical_update_uri'],
-			'installed_package_identity'   => $value['installed_package_identity'],
-			'maximum_artifact_bytes'       => $value['maximum_artifact_bytes'],
-			'network_id'                   => $value['network_id'],
-			'php_runtime_version'          => $value['php_runtime_version'],
-			'provider_code'                => $value['provider_code'],
-			'release_channel'              => $value['release_channel'],
-			'stable_repository_identity'   => $value['stable_repository_identity'],
-			'target_type'                  => $value['target_type'],
-			'theme_template'               => $value['theme_template'],
-			'update_policy'                => $value['update_policy'],
-			'wordpress_runtime_version'    => $value['wordpress_runtime_version'],
-		);
+		$normalized = array();
+		foreach ( self::TARGET_BINDING_KEYS as $key ) {
+			$normalized[ $key ] = $value[ $key ];
+		}
 		if ( true === $allow_mutable || 'builtin:' . $value['provider_code'] !== $source_identity ) {
 			$normalized['allow_mutable_automatic_updates'] = $allow_mutable;
 			$normalized['source_identity']                 = $source_identity;
 			ksort( $normalized, SORT_STRING );
 		}
+		/** @var TargetBinding $normalized */
 		return $normalized;
 	}
 
@@ -148,61 +138,6 @@ final class NativeTargetValidator {
 	}
 
 	/**
-	 * @param array<string,mixed> $configuration
-	 * @param TargetBinding       $facts
-	 */
-	public static function valid_configuration( array $configuration, array $facts, bool $lazy_headers = false ): bool {
-		$headers  = $configuration['headers'] ?? null;
-		$deferred = $lazy_headers && null === $headers;
-		if (
-			! IdentityDescriptor::exact_keys( $configuration, self::CONFIGURATION_KEYS )
-			|| ! is_string( $configuration['installed_directory'] )
-			|| ( ! $deferred && ( ! is_array( $headers ) || ! IdentityDescriptor::exact_keys( $headers, self::HEADER_KEYS ) ) )
-			|| ! is_string( $configuration['update_uri'] )
-			|| ! in_array( $configuration['policy'], array( 'disabled', 'forced-off', 'manual', 'automatic' ), true )
-			|| ! self::valid_native_identity( $configuration['target_type'], $configuration['installed_package_identity'] )
-		) {
-			return false;
-		}
-		$directory = str_replace( '\\', '/', $configuration['installed_directory'] );
-		if ( ! str_starts_with( $directory, '/' ) && 1 !== preg_match( '/\A[A-Za-z]:\//D', $directory ) ) {
-			return false;
-		}
-		if ( $configuration['target_type'] !== $facts['target_type'] || ! hash_equals( $configuration['installed_package_identity'], $facts['installed_package_identity'] ) ) {
-			return false;
-		}
-		if ( $deferred ) {
-			return CanonicalUpdateUri::canonicalize_boundaries(
-				array(
-					'archive_preflight' => $facts['canonical_update_uri'],
-					'configuration'     => $configuration['update_uri'],
-					'offer'             => $facts['canonical_update_uri'],
-					'staged_package'    => $facts['canonical_update_uri'],
-				)
-			) === $facts['canonical_update_uri'];
-		}
-		if ( ! is_array( $headers ) ) {
-			return false;
-		}
-		foreach ( $headers as $header ) {
-			if ( ! is_string( $header ) || strlen( $header ) > 8192 ) {
-				return false;
-			}
-		}
-		if ( null === ReleaseVersion::normalize_header( $headers['Version'] ) ) {
-			return false;
-		}
-		return CanonicalUpdateUri::canonicalize_boundaries(
-			array(
-				'archive_preflight' => $facts['canonical_update_uri'],
-				'configuration'     => $configuration['update_uri'],
-				'offer'             => $headers['UpdateURI'],
-				'staged_package'    => $facts['canonical_update_uri'],
-			)
-		) === $facts['canonical_update_uri'];
-	}
-
-	/**
 	 * Loads, normalizes, and verifies lazy installed-package headers against the bound target identity.
 	 *
 	 * @param \Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $loader
@@ -210,14 +145,15 @@ final class NativeTargetValidator {
 	 * @return array{ok:true,headers:array<string,string>,target_binding:TargetBinding,binding_hash:string,template:string}|array{ok:false,code:string,raw_update_uri:?string}
 	 */
 	public static function load_headers( \Closure $loader, string $target_type, string $update_uri, array $target_binding ): array {
+		$fail = static fn ( string $code, ?string $raw_uri = null ): array => array(
+			'ok'             => false,
+			'code'           => $code,
+			'raw_update_uri' => $raw_uri,
+		);
 		try {
 			$result = $loader();
 		} catch ( \Throwable ) {
-			return array(
-				'ok'             => false,
-				'code'           => 'installed_header_invalid',
-				'raw_update_uri' => null,
-			);
+			return $fail( 'installed_header_invalid' );
 		}
 		$code    = is_string( $result['code'] ?? null ) ? $result['code'] : 'installed_header_invalid';
 		$headers = $result['headers'] ?? null;
@@ -225,19 +161,11 @@ final class NativeTargetValidator {
 			? $result['raw_update_uri']
 			: ( is_array( $headers ) && is_string( $headers['UpdateURI'] ?? null ) && '' !== $headers['UpdateURI'] ? $headers['UpdateURI'] : null );
 		if ( 'installed_header_verified' !== $code || ! is_array( $headers ) ) {
-			return array(
-				'ok'             => false,
-				'code'           => $code,
-				'raw_update_uri' => $raw_uri,
-			);
+			return $fail( $code, $raw_uri );
 		}
 		$template = $headers['Template'] ?? '';
 		if ( ! self::valid_theme_template( $target_type, $template ) ) {
-			return array(
-				'ok'             => false,
-				'code'           => 'installed_header_invalid',
-				'raw_update_uri' => $raw_uri,
-			);
+			return $fail( 'installed_header_invalid', $raw_uri );
 		}
 		$normalized_headers = array(
 			'Author'      => is_string( $headers['Author'] ?? null ) ? $headers['Author'] : '',
@@ -253,45 +181,20 @@ final class NativeTargetValidator {
 		);
 		foreach ( $normalized_headers as $value ) {
 			if ( strlen( $value ) > 8192 ) {
-				return array(
-					'ok'             => false,
-					'code'           => 'installed_header_invalid',
-					'raw_update_uri' => $raw_uri,
-				);
+				return $fail( 'installed_header_invalid', $raw_uri );
 			}
 		}
 		if ( null === ReleaseVersion::normalize_header( $normalized_headers['Version'] ) ) {
-			return array(
-				'ok'             => false,
-				'code'           => 'installed_header_invalid',
-				'raw_update_uri' => $raw_uri,
-			);
+			return $fail( 'installed_header_invalid', $raw_uri );
 		}
-		if (
-			CanonicalUpdateUri::canonicalize_boundaries(
-				array(
-					'archive_preflight' => $target_binding['canonical_update_uri'],
-					'configuration'     => $update_uri,
-					'offer'             => $normalized_headers['UpdateURI'],
-					'staged_package'    => $target_binding['canonical_update_uri'],
-				)
-			) !== $update_uri
-		) {
-			return array(
-				'ok'             => false,
-				'code'           => 'installed_update_uri_mismatch',
-				'raw_update_uri' => $raw_uri,
-			);
+		if ( CanonicalUpdateUri::canonicalize( $normalized_headers['UpdateURI'] ) !== $update_uri ) {
+			return $fail( 'installed_update_uri_mismatch', $raw_uri );
 		}
 		$binding                   = $target_binding;
 		$binding['theme_template'] = $template;
 		$binding_hash              = self::compute_binding_hash( $binding );
 		if ( null === $binding_hash ) {
-			return array(
-				'ok'             => false,
-				'code'           => 'installed_header_invalid',
-				'raw_update_uri' => $raw_uri,
-			);
+			return $fail( 'installed_header_invalid', $raw_uri );
 		}
 		return array(
 			'ok'             => true,
@@ -407,11 +310,8 @@ final class NativeTargetValidator {
 
 	/** @param array<string,mixed> $extra */
 	public static function matches_operation( array $extra, string $target_type, string $installed_identity ): bool {
-		$identity = 'plugin' === $target_type ? ( $extra['plugin'] ?? null ) : ( $extra['theme'] ?? null );
-		if ( ! is_string( $identity ) || ! hash_equals( $installed_identity, $identity ) ) {
-			return false;
-		}
-		return ( ! array_key_exists( 'action', $extra ) || 'update' === $extra['action'] )
+		return self::matches_target_identity( $extra, $target_type, $installed_identity )
+			&& ( ! array_key_exists( 'action', $extra ) || 'update' === $extra['action'] )
 			&& ( ! array_key_exists( 'type', $extra ) || $target_type === $extra['type'] );
 	}
 
@@ -626,29 +526,47 @@ final class NativeTargetValidator {
 	 * @return array{binding_facts:TargetBinding,uri:string,binding_hash:string}|null
 	 */
 	public static function validate_configuration_inputs( array $configuration, array $target_binding, array $archive_policy, bool $lazy_headers ): ?array {
-		$binding_facts = self::normalize_target_binding( $target_binding );
-		if ( null === $binding_facts ) {
-			return null;
-		}
+		$facts = self::normalize_target_binding( $target_binding );
 		if (
-			! self::valid_configuration( $configuration, $binding_facts, $lazy_headers )
-			|| $configuration['policy'] !== $binding_facts['update_policy']
-			|| ! array_key_exists( 'theme_template', $archive_policy )
-			|| ! is_string( $archive_policy['theme_template'] )
-			|| ! hash_equals( $binding_facts['theme_template'], $archive_policy['theme_template'] )
+			null === $facts
+			|| ! IdentityDescriptor::exact_keys( $configuration, self::CONFIGURATION_KEYS )
+			|| ! is_string( $configuration['installed_directory'] )
+			|| ! is_string( $configuration['update_uri'] )
+			|| $configuration['policy'] !== $facts['update_policy']
+			|| $configuration['target_type'] !== $facts['target_type']
+			|| ! is_string( $configuration['installed_package_identity'] )
+			|| ! hash_equals( $facts['installed_package_identity'], $configuration['installed_package_identity'] )
+			|| ! self::valid_native_identity( $facts['target_type'], $facts['installed_package_identity'] )
+			|| ! is_string( $archive_policy['theme_template'] ?? null )
+			|| ! hash_equals( $facts['theme_template'], $archive_policy['theme_template'] )
 		) {
 			return null;
 		}
+		$directory = str_replace( '\\', '/', $configuration['installed_directory'] );
+		if ( ! str_starts_with( $directory, '/' ) && 1 !== preg_match( '/\A[A-Za-z]:\//D', $directory ) ) {
+			return null;
+		}
 		$uri = CanonicalUpdateUri::canonicalize( $configuration['update_uri'] );
-		if ( ! is_string( $uri ) ) {
+		if ( $uri !== $facts['canonical_update_uri'] ) {
 			return null;
 		}
-		$binding_hash = self::compute_binding_hash( $binding_facts );
-		if ( null === $binding_hash ) {
-			return null;
+		$headers = $configuration['headers'] ?? null;
+		if ( ! ( $lazy_headers && null === $headers ) ) {
+			if ( ! is_array( $headers ) || ! IdentityDescriptor::exact_keys( $headers, self::HEADER_KEYS ) ) {
+				return null;
+			}
+			foreach ( $headers as $header ) {
+				if ( ! is_string( $header ) || strlen( $header ) > 8192 ) {
+					return null;
+				}
+			}
+			if ( null === ReleaseVersion::normalize_header( $headers['Version'] ) || CanonicalUpdateUri::canonicalize( $headers['UpdateURI'] ) !== $uri ) {
+				return null;
+			}
 		}
-		return array(
-			'binding_facts' => $binding_facts,
+		$binding_hash = self::compute_binding_hash( $facts );
+		return null === $binding_hash ? null : array(
+			'binding_facts' => $facts,
 			'uri'           => $uri,
 			'binding_hash'  => $binding_hash,
 		);
