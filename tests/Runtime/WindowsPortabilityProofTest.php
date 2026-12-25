@@ -95,18 +95,20 @@ final class WindowsPortabilityProofTest extends TestCase {
 		file_put_contents( $owned, 'archive' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for native file custody fixtures.
 		file_put_contents( $variant, 'archive' );
-		$identity = \RAN\WPReleaseUpdater\V1\Archive\FileCustody::identity( $owned );
+		$identity = \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::read_stat( $owned );
 		self::assertIsArray( $identity );
 		$artifact = new \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact( $owned, (string) hash_file( 'sha256', $owned ), $identity );
 		self::assertTrue( $artifact->discard() );
 		self::assertFileDoesNotExist( $owned );
-		self::assertTrue( \RAN\WPReleaseUpdater\V1\Archive\FileCustody::absent( $owned ) );
+		self::assertTrue( \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::is_absent( $owned ) );
 		if ( 'Windows' === PHP_OS_FAMILY || file_exists( $directory . DIRECTORY_SEPARATOR . 'case.zip' ) ) {
 			// Names differing only in case are one entry here, so the variant is present.
-			self::assertFalse( \RAN\WPReleaseUpdater\V1\Archive\FileCustody::absent( $directory . DIRECTORY_SEPARATOR . 'case.zip' ) );
+			self::assertFalse( \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::is_absent( $directory . DIRECTORY_SEPARATOR . 'case.zip' ) );
 		}
-		self::assertTrue( \RAN\WPReleaseUpdater\V1\Archive\FileCustody::delete( $variant ) );
-		self::assertTrue( \RAN\WPReleaseUpdater\V1\Archive\FileCustody::absent( $variant ) );
+		$variant_identity = \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::read_stat( $variant );
+		self::assertIsArray( $variant_identity );
+		self::assertTrue( \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::delete_owned( $variant, $variant_identity, (string) hash_file( 'sha256', $variant ) ) );
+		self::assertTrue( \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::is_absent( $variant ) );
 	}
 
 	public function test_runtime_reentry_normalizes_expected_and_loaded_class_paths_via_realpath(): void {

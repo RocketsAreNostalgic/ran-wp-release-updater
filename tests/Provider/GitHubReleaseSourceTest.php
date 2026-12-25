@@ -169,8 +169,8 @@ namespace RAN\WPReleaseUpdater\V1\Provider {
 }
 
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- This fixture colocates foreign global stubs and namespaced test or injected provider seams. Keep global WordPress stubs and namespaced test code in the same isolated fixture.
-namespace RAN\WPReleaseUpdater\V1\Archive {
-	/** Scoped test seam for the service's synchronous two-attempt cleanup through the shared file custody. */
+namespace RAN\WPReleaseUpdater\V1\Dependency {
+	/** Scoped test seam for the service's synchronous two-attempt cleanup through the shared temporary archive helper. */
 	function unlink( string $path ): bool {
 		if ( ( $GLOBALS['ran_github_unlink_warnings'] ?? 0 ) > 0 ) {
 			--$GLOBALS['ran_github_unlink_warnings'];
@@ -185,10 +185,7 @@ namespace RAN\WPReleaseUpdater\V1\Archive {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- The namespaced test seam delegates to native unlink after the injected deletion-failure case.
 		return \unlink( $path );
 	}
-}
 
-// phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- This fixture colocates foreign global stubs and namespaced test or injected provider seams. Keep global WordPress stubs and namespaced test code in the same isolated fixture.
-namespace RAN\WPReleaseUpdater\V1\Dependency {
 	/**
 	 * @return array<int|string,int>|false
 	 */
@@ -211,7 +208,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 	use RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock;
 	use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 	use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
-	use RAN\WPReleaseUpdater\V1\Archive\FileCustody;
+	use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseReadUnavailable;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
@@ -1560,7 +1557,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$path = $directory . '/artifact.zip';
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for the hidden archive fixture.
 			file_put_contents( $path, 'archive' );
-			$identity = FileCustody::identity( $path );
+			$identity = TemporaryArchive::read_stat( $path );
 			self::assertIsArray( $identity );
 			try {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove every permission from the real parent directory to hide the still-present archive.

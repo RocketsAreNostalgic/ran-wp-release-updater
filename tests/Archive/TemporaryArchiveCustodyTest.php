@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Tests\Archive;
 
 use PHPUnit\Framework\TestCase;
-use RAN\WPReleaseUpdater\V1\Archive\FileCustody;
+use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive;
 
-final class FileCustodyTest extends TestCase {
+final class TemporaryArchiveCustodyTest extends TestCase {
 
 	private string $directory;
 
@@ -41,22 +41,14 @@ final class FileCustodyTest extends TestCase {
 		@rmdir( $this->directory );
 	}
 
-	public function test_windows_listing_compares_names_case_insensitively(): void {
-		$this->write( 'inside/ARTIFACT.ZIP' );
-		$variant = $this->directory . '/inside/artifact.zip';
-		if ( file_exists( $variant ) ) {
-			self::markTestSkipped( 'A case-insensitive filesystem already resolves the variant before listing.' );
-		}
-		self::assertFalse( $this->absent_for( $variant, true ) );
-		self::assertTrue( $this->absent_for( $variant, false ) );
-		self::assertTrue( $this->absent_for( $this->directory . '/inside/missing.zip', true ) );
-	}
-
 	public function test_successful_deletion_needs_no_listing_permission(): void {
 		if ( 'Windows' === PHP_OS_FAMILY ) {
 			self::markTestSkipped( 'POSIX directory permissions model the separate Windows listing right.' );
 		}
-		$path = $this->write( 'inside/artifact.zip' );
+		$path     = $this->write( 'inside/artifact.zip' );
+		$identity = TemporaryArchive::read_stat( $path );
+		self::assertIsArray( $identity );
+		$sha256 = (string) hash_file( 'sha256', $path );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Allow deletion and traversal but deny listing, like a Windows directory without FILE_LIST_DIRECTORY.
 		chmod( $this->directory . '/inside', 0300 );
 		try {
@@ -64,8 +56,7 @@ final class FileCustodyTest extends TestCase {
 			if ( false !== @scandir( $this->directory . '/inside' ) ) {  // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Probe whether this process enforces the listing denial.
 				self::markTestSkipped( 'This process bypasses directory permissions.' );
 			}
-			self::assertTrue( FileCustody::delete( $path ) );
-			self::assertFalse( $this->absent_for( $path, true ), 'Without listing permission a Windows-style absence proof stays inconclusive.' );
+			self::assertTrue( TemporaryArchive::delete_owned( $path, $identity, $sha256 ) );
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the fixture directory permissions.
 			chmod( $this->directory . '/inside', 0700 );
@@ -109,11 +100,11 @@ $artifact = ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Archive\TemporaryAr
 ( new \ReflectionProperty( $artifact, 'identity' ) )->setValue( $artifact, $identity );
 echo json_encode(
 	array(
-		'restricted'      => '' !== (string) ini_get( 'open_basedir' ),
-		'absent'          => \RAN\WPReleaseUpdater\V1\Archive\FileCustody::absent( $path ),
-		'missing_absent'  => \RAN\WPReleaseUpdater\V1\Archive\FileCustody::absent( dirname( $path ) . '/missing.zip' ),
-		'store_removed'   => \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::remove_temp_file( $path, $identity ),
-		'discarded'       => $artifact->discard(),
+		'restricted'     => '' !== (string) ini_get( 'open_basedir' ),
+		'absent'         => \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::is_absent( $path ),
+		'missing_absent' => \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::is_absent( dirname( $path ) . '/missing.zip' ),
+		'store_removed'  => \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::remove_temp_file( $path, $identity ),
+		'discarded'      => $artifact->discard(),
 	),
 	JSON_THROW_ON_ERROR
 );
@@ -136,12 +127,6 @@ PHP
 		);
 		self::assertTrue( is_link( $path ) );
 		self::assertFileExists( $target );
-	}
-
-	private function absent_for( string $path, bool $windows ): bool {
-		$result = ( new \ReflectionMethod( FileCustody::class, 'absent_for' ) )->invoke( null, $path, $windows );
-		self::assertIsBool( $result );
-		return $result;
 	}
 
 	private function write( string $relative ): string {

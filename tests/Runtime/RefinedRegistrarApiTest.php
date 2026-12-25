@@ -754,6 +754,33 @@ PHP
 		self::assertSame( 'symlinked-plugin', $res['slug'] );
 		self::assertSame( array( true, true, true ), $res['results'] );
 		self::assertSame( 1, $res['fs_calls'] );
+
+		$fallback = $this->run_probe(
+			<<<'PHP'
+require_once dirname( $data['bootstrap'] ) . '/src/Runtime/SelectedRuntimeState.php';
+function wp_get_wp_version(): string {
+	return '6.9-beta1';
+}
+$GLOBALS['wp_version']    = 'invalid';
+$wp_ver                   = \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::current_wordpress_version();
+$versions                 = \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::runtime_versions();
+$with_const               = \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::direct_filesystem_available();
+$GLOBALS['wp_filesystem'] = new stdClass();
+$with_foreign_fs          = \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState::direct_filesystem_available();
+echo json_encode(
+	array(
+		'wp_ver'          => $wp_ver,
+		'runtime_wp'      => is_array( $versions ) ? $versions[1] : null,
+		'with_const'      => $with_const,
+		'with_foreign_fs' => $with_foreign_fs,
+	)
+);
+PHP
+		);
+		self::assertSame( '6.9.0-beta.1', $fallback['wp_ver'] );
+		self::assertSame( '6.9.0-beta.1', $fallback['runtime_wp'] );
+		self::assertTrue( $fallback['with_const'] );
+		self::assertFalse( $fallback['with_foreign_fs'] );
 	}
 
 	public function test_custom_source_with_github_provider_keeps_case_sensitive_dedup_and_empty_boot_handles_legacy_state(): void {
