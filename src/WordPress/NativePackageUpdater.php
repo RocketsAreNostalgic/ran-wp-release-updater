@@ -1549,6 +1549,7 @@ final class NativePackageUpdater {
 		$sent_offer_fingerprint  = null;
 		$reason                  = 'release_list_failed';
 		$search_exhausted        = false;
+		$saw_not_newer           = false;
 		$rejected                = false;
 		$skipped_newer_candidate = false;
 		$normalized_installed    = ReleaseVersion::normalize_header( $installed );
@@ -1622,9 +1623,12 @@ final class NativePackageUpdater {
 				return $result( 'candidate_invalid' );
 			}
 			$relationship = ReleaseVersion::relationship( $candidate['version'], $installed );
-			if ( $rejected && in_array( $relationship, array( ReleaseVersion::RELATIONSHIP_SAME, ReleaseVersion::RELATIONSHIP_OLDER ), true ) ) {
-				// A later non-candidate cannot replace the facts for the retained rejection.
-				continue;
+			if ( in_array( $relationship, array( ReleaseVersion::RELATIONSHIP_SAME, ReleaseVersion::RELATIONSHIP_OLDER ), true ) ) {
+				$saw_not_newer = true;
+				if ( $rejected ) {
+					// A later non-candidate cannot replace the facts for the retained rejection.
+					continue;
+				}
 			}
 			$this->status['candidate_tag']     = $candidate['tag'];
 			$this->status['candidate_version'] = $candidate['version'];
@@ -1719,6 +1723,9 @@ final class NativePackageUpdater {
 				}
 			} elseif ( $use_conditional && ( $rejected || null !== $sent_etag ) ) {
 				$this->offer_projection()->clear_pending_etag( true );
+			}
+			if ( $rejected && ! $saw_not_newer && 8 === count( $candidates ) ) {
+				$search_exhausted = true;
 			}
 		}
 		return $result( $reason, exhausted: $search_exhausted, rejection: $newest_rejection, fault: $check_fault );

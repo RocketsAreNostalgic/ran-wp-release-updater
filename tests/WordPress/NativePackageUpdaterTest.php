@@ -7999,67 +7999,70 @@ PHP;
 		}
 
 		public function test_over_eight_valid_historical_releases_distinguishes_complete_from_truncated_scans(): void {
+			$make_cand                 = static fn ( string $id, string $ver ): array => array(
+				'release_identity' => $id,
+				'tag'              => 'v' . $ver,
+				'version'          => $ver,
+			);
+			$make_list                 = static fn ( array $candidates, bool $exhausted, ?string $etag = null ): array => array(
+				'candidates'       => $candidates,
+				'conditional'      => null !== $etag ? array( 'etag' => $etag ) : array(),
+				'not_modified'     => false,
+				'search_exhausted' => $exhausted,
+			);
 			list( $updater, $adapter ) = $this->subject( 'manual', installed_version: '1.10.0' );
-			$eight                     = array_map(
-				static fn ( int $i ): array => array(
-					'release_identity' => 'rel-' . $i,
-					'tag'              => 'v1.' . $i . '.0',
-					'version'          => 10 === $i ? '1.10.0' : '1.0.' . $i,
-				),
-				range( 10, 3 )
+			$eight                     = array_map( static fn ( int $i ): array => $make_cand( 'rel-' . $i, 10 === $i ? '1.10.0' : '1.0.' . $i ), range( 10, 3 ) );
+			$etag_prop                 = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::CONDITIONAL_PROPERTY;
+			$plugin_hdr                = array(
+				'Version'   => '1.10.0',
+				'UpdateURI' => $this->uri(),
 			);
-			$adapter->list_response    = array(
-				'candidates'       => $eight,
-				'conditional'      => array( 'etag' => '"complete-8"' ),
-				'not_modified'     => false,
-				'search_exhausted' => false,
-			);
-			$complete                  = $this->manual_check( $updater );
-			self::assertSame( array( 'succeeded', 'no_newer_candidate' ), array( $complete['status'], $complete['reason'] ) );
 
-			// Real truncation with 8 non-newer candidates still reports search_exhausted and never caches an ETag.
-			$adapter->list_response = array(
-				'candidates'       => $eight,
-				'conditional'      => array( 'etag' => '"truncated-8"' ),
-				'not_modified'     => false,
-				'search_exhausted' => true,
-			);
+			// Complete 8-candidate window with no newer releases reports no_newer_candidate and persists its ETag through filter_store_update().
+			$adapter->list_response = $make_list( $eight, false, '"complete-8"' );
+			$complete               = $this->manual_check( $updater );
+			self::assertSame( array( 'succeeded', 'no_newer_candidate' ), array( $complete['status'], $complete['reason'] ) );
+			$updater->filter_update( false, $plugin_hdr, 'package/package.php', array() );
+			$stored_complete = $updater->filter_store_update( (object) array( 'response' => array() ) );
+			self::assertSame( '"complete-8"', is_object( $stored_complete ) ? ( $stored_complete->{$etag_prop}['package/package.php']['etag'] ?? null ) : null );
+
+			// Real truncation with 8 non-newer candidates still reports search_exhausted and never persists an ETag.
+			$adapter->list_response = $make_list( $eight, true, '"truncated-8"' );
 			$truncated              = $this->manual_check( $updater );
 			self::assertSame( array( 'failed', 'search_exhausted' ), array( $truncated['status'], $truncated['reason'] ) );
-			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array( 'response' => array() );
-			$updater->filter_update(
-				false,
-				array(
-					'Version'   => '1.10.0',
-					'UpdateURI' => $this->uri(),
-				),
-				'package/package.php',
-				array()
-			);
-			$etags = $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->{\RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::CONDITIONAL_PROPERTY} ?? array();
-			self::assertArrayNotHasKey( 'package/package.php', $etags );
+			$updater->filter_update( false, $plugin_hdr, 'package/package.php', array() );
+			$stored_truncated = $updater->filter_store_update( (object) array( 'response' => array() ) );
+			self::assertArrayNotHasKey( 'package/package.php', is_object( $stored_truncated ) ? ( $stored_truncated->{$etag_prop} ?? array() ) : array() );
 
 			// Real truncation with 8 non-newer candidates re-checks and retains a valid cached 2.0.0 offer.
 			list( $cached_updater, $cached_adapter ) = $this->subject( 'manual', installed_version: '1.0.0' );
 			$seeded                                  = $this->offer( $cached_updater );
 			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array( 'response' => array( 'package/package.php' => (object) $seeded ) );
-			$cached_adapter->list_response = array(
-				'candidates'       => array_map(
-					static fn ( int $i ): array => array(
-						'release_identity' => 'old-' . $i,
-						'tag'              => 'v0.9.' . $i,
-						'version'          => '0.9.' . $i,
-					),
-					range( 8, 1 )
-				),
-				'not_modified'     => false,
-				'search_exhausted' => true,
-			);
+			$cached_adapter->list_response = $make_list( array_map( static fn ( int $i ): array => $make_cand( 'old-' . $i, '0.9.' . $i ), range( 8, 1 ) ), true );
 			$cached_adapter->inspect_calls = 0;
 			$rechecked                     = $cached_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 			self::assertIsArray( $rechecked );
 			self::assertSame( array( 'update_available', 1 ), array( $rechecked['reason'], $cached_adapter->inspect_calls ) );
 			self::assertArrayHasKey( 'package/package.php', $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->response );
+
+			// Complete 9+ release listing whose top 8 newer candidates all fail inspection still re-checks and preserves a valid cached 2.0.0 offer beyond the 8-candidate window.
+			$bad_eight = array_map( static fn ( int $i ): array => $make_cand( 'bad-' . $i, '2.' . $i . '.0' ), range( 9, 2 ) );
+			foreach ( range( 9, 2 ) as $i ) {
+				$cached_adapter->inspect_outcomes[ 'bad-' . $i ] = new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure( 'release_unavailable' );
+			}
+			$cached_adapter->list_response = $make_list( $bad_eight, false );
+			$cached_adapter->inspect_calls = 0;
+			$window_rechecked              = $cached_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $window_rechecked );
+			self::assertSame( array( 'update_available', 9 ), array( $window_rechecked['reason'], $cached_adapter->inspect_calls ) );
+			self::assertArrayHasKey( 'package/package.php', $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->response );
+
+			// When a complete 8-candidate window already reaches an installed/older version, no newer cached offer can hide beyond it so no recheck occurs.
+			$cached_adapter->list_response = $make_list( array_merge( array_slice( $bad_eight, 0, 7 ), array( $make_cand( 'same-1', '1.0.0' ) ) ), false );
+			$cached_adapter->inspect_calls = 0;
+			$no_recheck                    = $cached_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $no_recheck );
+			self::assertSame( array( 'candidate_rejected', 7 ), array( $no_recheck['reason'], $cached_adapter->inspect_calls ) );
 		}
 
 		public function test_file_mod_disallowed_blocks_native_and_exact_mutations_fail_closed(): void {
