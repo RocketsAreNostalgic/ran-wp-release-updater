@@ -94,6 +94,38 @@ final class ProspectiveReleaseInspectionSchemaTest extends TestCase {
 		self::assertSame( $inspection->fingerprint_value(), ProspectiveReleaseInspection::create( $reordered )->fingerprint_value() );
 	}
 
+	public function test_create_rejects_malformed_contract_fields(): void {
+		$bad_cases = array(
+			'version'                   => 'broken',
+			'tag'                       => 'bad tag',
+			'provider_code'             => 'BAD!',
+			'channel'                   => 'nightly',
+			'canonical_update_uri'      => 'http://example.com/acme/pkg',
+			'artifact_filename'         => 'not-a-zip.tar',
+			'php_runtime_version'       => 'invalid',
+			'wordpress_runtime_version' => 'invalid',
+			'release_identity'          => '',
+			'repository_identity'       => '',
+			'repository_locator'        => '',
+			'artifact_identity'         => '',
+		);
+		foreach ( $bad_cases as $field => $bad_value ) {
+			$facts           = $this->facts();
+			$facts[ $field ] = $bad_value;
+			try {
+				ProspectiveReleaseInspection::create( $facts );
+				self::fail( 'Expected InvalidArgumentException for ' . $field );
+			} catch ( \InvalidArgumentException ) {
+				$this->addToAssertionCount( 1 );
+			}
+		}
+		$facts = $this->facts();
+		$facts['assurance_facts']['exact_commit_identity'] = false;
+		$facts['commit_identity']                          = "bad\ncommit";
+		$this->expectException( \InvalidArgumentException::class );
+		ProspectiveReleaseInspection::create( $facts );
+	}
+
 	/** @return array<string,mixed> */
 	private function facts(): array {
 		return array(

@@ -173,6 +173,7 @@ final class NativeOfferProjection {
 		return 'plugin' === $target_type ? 'update_plugins' : 'update_themes';
 	}
 
+	/** Writes a named property onto an object-typed transient where PHPStan rejects direct dynamic property assignment. */
 	private static function set_prop( object $transient, string $name, mixed $value ): void {
 		$transient->$name = $value;
 	}

@@ -63,11 +63,23 @@ final readonly class ProspectiveReleaseInspection {
 		$root      = $value['package_root'];
 		$main      = $value['main_file'];
 		return ( 'plugin' === $type || 'theme' === $type )
+			&& IdentityDescriptor::is_bounded_opaque_identity( $value['repository_locator'], 512 )
+			&& IdentityDescriptor::is_bounded_opaque_identity( $value['repository_identity'] )
+			&& IdentityDescriptor::is_bounded_opaque_identity( $value['release_identity'] )
+			&& IdentityDescriptor::is_exact_tag( $value['tag'] )
+			&& ( $assurance['exact_commit_identity'] ? IdentityDescriptor::is_bounded_opaque_identity( $value['commit_identity'] ) : ( null === $value['commit_identity'] || IdentityDescriptor::is_bounded_opaque_identity( $value['commit_identity'] ) ) )
 			&& ( $assurance['trusted_digest_source'] || ( ! $assurance['publication_immutable'] && ! $assurance['provenance_verified'] ) )
-			&& ( ! $assurance['exact_commit_identity'] || IdentityDescriptor::is_bounded_opaque_identity( $value['commit_identity'] ) )
+			&& IdentityDescriptor::is_bounded_opaque_identity( $value['artifact_identity'] )
+			&& is_string( $value['artifact_filename'] ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,215}\.zip\z/Di', $value['artifact_filename'] )
 			&& is_int( $value['artifact_size'] ) && 1 <= $value['artifact_size']
 			&& is_int( $value['maximum_artifact_bytes'] ) && $value['maximum_artifact_bytes'] >= $value['artifact_size']
+			&& IdentityDescriptor::is_provider_code( $value['provider_code'] )
 			&& IdentityDescriptor::is_sha256( $value['artifact_sha256'] )
+			&& is_string( $value['canonical_update_uri'] ) && CanonicalUpdateUri::canonicalize( $value['canonical_update_uri'] ) === $value['canonical_update_uri']
+			&& ( 'stable' === $value['channel'] || 'prerelease' === $value['channel'] )
+			&& is_string( $value['version'] ) && null !== ReleaseVersion::normalize( $value['version'] )
+			&& is_string( $value['php_runtime_version'] ) && null !== ReleaseVersion::normalize_php_version( $value['php_runtime_version'] )
+			&& is_string( $value['wordpress_runtime_version'] ) && null !== ReleaseVersion::normalize_header( $value['wordpress_runtime_version'] )
 			&& is_string( $root ) && PackageDirectory::is_valid_name( $root )
 			&& is_string( $main ) && self::valid_main_file( $type, $main );
 	}

@@ -22,6 +22,7 @@ if ( 'runtime_failed' === $ran_wp_release_updater_stage ) {
 		require dirname( __DIR__, 2 ) . '/bootstrap.php';
 	};
 } elseif ( 'operation_failed' === $ran_wp_release_updater_stage ) {
+	require dirname( __DIR__, 2 ) . '/src/Runtime/RequestProtocolValidator.php';
 	require dirname( __DIR__, 2 ) . '/src/WordPress/NativeFailureCatalog.php';
 	require dirname( __DIR__, 2 ) . '/src/WordPress/NativeOfferProjection.php';
 	require dirname( __DIR__, 2 ) . '/src/WordPress/NativePackageUpdater.php';
@@ -40,6 +41,7 @@ if ( 'runtime_failed' === $ran_wp_release_updater_stage ) {
 		$ran_wp_release_updater_method->invoke( $ran_wp_release_updater_instance, 'acquisition_failed', 'acquisition_failed', null, 'acquire' );
 	};
 } else {
+	require dirname( __DIR__, 2 ) . '/src/Runtime/RequestProtocolValidator.php';
 	require dirname( __DIR__, 2 ) . '/src/WordPress/NativeFailureCatalog.php';
 	require dirname( __DIR__, 2 ) . '/src/WordPress/NativeOfferProjection.php';
 	require dirname( __DIR__, 2 ) . '/src/WordPress/NativePackageUpdater.php';

@@ -479,12 +479,25 @@ final class PackageIdentityValidator {
 	}
 
 	/**
+	 * @internal Reads the six-field archive stat identity matching the expected byte size.
+	 * @phpstan-impure
+	 * @return array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int}|null
+	 */
+	public static function read_archive_identity( string $path, int $expected_size ): ?array {
+		$stat = RegularFileStat::read( $path );
+		if ( null === $stat || $stat['size'] !== $expected_size ) {
+			return null;
+		}
+		unset( $stat['nlink'], $stat['uid'], $stat['gid'] );
+		return $stat;
+	}
+
+	/**
 	 * @param array<string,mixed> $facts
 	 * @return array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int}|null
 	 */
 	private function archive_stat( string $path, array $facts ): ?array {
-		$stat = RegularFileStat::read( $path );
-		return null !== $stat && is_readable( $path ) && $stat['size'] === $facts['artifact_size'] ? $stat : null;
+		return is_readable( $path ) ? self::read_archive_identity( $path, $facts['artifact_size'] ) : null;
 	}
 
 	/**
@@ -517,8 +530,7 @@ final class PackageIdentityValidator {
 	 * @param array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int} $identity
 	 */
 	private function matches_archive_stat( string $path, array $facts, array $identity ): bool {
-		$stat = RegularFileStat::read( $path );
-		return null !== $stat && $stat['size'] === $facts['artifact_size'] && $stat === $identity;
+		return self::read_archive_identity( $path, $facts['artifact_size'] ) === $identity;
 	}
 
 	/** @param array{code:string,header?:string} $parsed */

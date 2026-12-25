@@ -127,10 +127,13 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			add_filter(
 				'site_status_tests',
 				static function ( mixed $tests ) use ( $safe_code, $critical ): mixed {
-					if ( ! is_array( $tests ) || isset( $tests['direct']['ran_wp_release_updater_status'] ) ) {
+					if ( ! is_array( $tests ) ) {
 						return $tests;
 					}
-					$tests['direct']                                  = is_array( $tests['direct'] ?? null ) ? $tests['direct'] : array();
+					$tests['direct'] = is_array( $tests['direct'] ?? null ) ? $tests['direct'] : array();
+					if ( isset( $tests['direct']['ran_wp_release_updater_status'] ) ) {
+						return $tests;
+					}
 					$tests['direct']['ran_wp_release_updater_status'] = array(
 						'label' => 'RAN WP Release Updater status',
 						'test'  => static fn (): array => array(

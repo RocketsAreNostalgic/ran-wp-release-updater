@@ -7,7 +7,6 @@ namespace RAN\WPReleaseUpdater\V1\WordPress;
 use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
-use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 
 /**
@@ -497,8 +496,7 @@ final class InstallAttempt {
 	 */
 	public static function stat_identity( string $path, IdentityDescriptor $descriptor, ?int $expected_size = null ): ?array {
 		$target_size = PackageIdentityValidator::resolve_expected_size( $descriptor->to_array()['artifact_size'], $expected_size );
-		$stat        = RegularFileStat::read( $path );
-		return null !== $target_size && null !== $stat && $stat['size'] === $target_size ? $stat : null;
+		return null !== $target_size ? PackageIdentityValidator::read_archive_identity( $path, $target_size ) : null;
 	}
 
 	/**
