@@ -213,7 +213,6 @@ final class NativePackageUpdater {
 		}
 		add_filter( 'ran_wp_release_updater_check_releases_v1', array( $this, 'filter_check_releases' ), 10, 3 );
 		add_filter( 'ran_wp_release_updater_refresh_target_v1', array( $this, 'filter_refresh_target' ), 10, 3 );
-		add_filter( 'ran_wp_release_updater_offer_release_v1', array( $this, 'filter_offer_release' ), 10, 6 );
 		add_filter( 'ran_wp_release_updater_install_exact_release_v1', array( $this, 'filter_install_exact_release' ), 10, 8 );
 		add_filter( 'plugin' === $this->target_type ? 'auto_update_plugin' : 'auto_update_theme', array( $this, 'filter_auto_update' ), 10, 2 );
 		add_filter( 'upgrader_package_options', array( $this, 'capture_package_options' ), PHP_INT_MAX, 1 );
@@ -236,13 +235,6 @@ final class NativePackageUpdater {
 	}
 
 	public function filter_cached_update( mixed $transient ): mixed {
-		$projection = $this->offer_projection;
-		if ( null !== $projection && $projection->has_authorized_offer() && $this->live() ) {
-			$projected = $projection->project_authorized_offer( $transient, $this->target_type, $this->binding_hash, $this->target_binding );
-			if ( null !== $projected ) {
-				return $projected;
-			}
-		}
 		if ( ! is_object( $transient ) || ! is_array( $transient->response ?? null ) || ! array_key_exists( $this->installed_identity, $transient->response ) ) {
 			$property = NativeOfferProjection::CACHE_PROPERTY;
 			if (
@@ -279,7 +271,7 @@ final class NativePackageUpdater {
 		return $transient;
 	}
 
-	/** Keep metadata advisories out of the native cache and request-authorised releases out of storage. */
+	/** Keep metadata advisories and orphaned exact-install entries out of storage. */
 	public function filter_store_update( mixed $transient ): mixed {
 		if ( ! is_object( $transient ) ) {
 			return $transient;
@@ -343,31 +335,6 @@ final class NativePackageUpdater {
 		$snapshot = $epoch === $this->refresh_epoch ? $prior_transient : null;
 		$this->complete_check_observation( $outcome->check_id, $outcome->reason, $outcome->newest_rejection, $outcome->check_fault, 'stage', $snapshot );
 		return null !== $this->operation_guard && ! $this->live() ? false : $result;
-	}
-
-	/** Authorizes one exact verified release for this request (older only when $older_intended is true). */
-	public function filter_offer_release( mixed $result, mixed $target_type, mixed $installed_identity, mixed $release_identity, mixed $tag, mixed $older_intended = false ): mixed {
-		if ( $target_type !== $this->target_type || ! is_string( $installed_identity ) || ! hash_equals( $this->installed_identity, $installed_identity ) ) {
-			return $result;
-		}
-		if ( null !== $this->attempt->exact() ) {
-			return self::offer_report( 'runtime_busy' );
-		}
-		$this->offer_projection()->clear_authorized_offer();
-		if ( ! $this->live() ) {
-			return $result;
-		}
-		$previous = $this->status;
-		try {
-			return $this->authorize_release(
-				is_string( $release_identity ) ? $release_identity : '',
-				is_string( $tag ) ? $tag : '',
-				true === $older_intended
-			);
-		} finally {
-			// Authorising is not a check: native status stays as the last native check left it.
-			$this->status = $previous;
-		}
 	}
 
 	/** Requires the host's confirmed inspection and installed header on every exact-install call. */
@@ -607,8 +574,6 @@ final class NativePackageUpdater {
 		if ( str_starts_with( $package, self::EXACT_TOKEN_PREFIX ) ) {
 			return $this->failure( 'unverified_pre_download', false, 'exact_token_unexpected' );
 		}
-		// Every download attempt for this target consumes the authorisation; a later attempt needs a new one.
-		$held = $this->offer_projection()->consume_authorized_fingerprint();
 		if ( $this->policy_blocked() ) {
 			return $reply instanceof \WP_Error ? $reply : $this->failure( 'policy_blocked', false, 'disabled' === $this->policy ? 'policy_disabled' : 'policy_forced_off' );
 		}
@@ -633,12 +598,11 @@ final class NativePackageUpdater {
 			return $reply instanceof \WP_Error ? $reply : $this->failure( $working_copy ? 'target_is_working_copy' : ( $this->header_failure_code ?? 'unverified_pre_download' ), false, $working_copy ? $working_copy_reason : null );
 		}
 		$token      = NativeOfferProjection::parse_token( $package, $this->binding_hash, $this->target_binding );
-		$authorized = $token instanceof IdentityDescriptor && null !== $held && hash_equals( $held, $token->fingerprint_value() );
 		$pre_reason = match ( true ) {
 			! SelectedRuntimeState::direct_filesystem_available() => 'filesystem_unsupported',
 			! $token instanceof IdentityDescriptor => 'download_token_invalid',
 			! $this->descriptor_admitted( $token ) => 'descriptor_admission_rejected',
-			! NativeTargetValidator::download_version_admitted( $token, NativeTargetValidator::loaded_headers( $this->headers )['Version'], $authorized ) => 'download_version_not_admitted',
+			! NativeTargetValidator::newer_than_installed( $token, NativeTargetValidator::loaded_headers( $this->headers )['Version'] ) => 'download_version_not_admitted',
 			! NativeTargetValidator::manual_eligible( $token ) => 'candidate_not_eligible',
 			default => null,
 		};
@@ -664,7 +628,7 @@ final class NativePackageUpdater {
 		$refresh_reason = null;
 		$refresh_detail = null;
 		$refresh_fault  = null;
-		$fresh          = $this->refresh_download_binding( $token, $authorized, $refresh_reason, $refresh_detail, $refresh_fault );
+		$fresh          = $this->refresh_download_binding( $token, false, $refresh_reason, $refresh_detail, $refresh_fault );
 		if ( is_string( $fresh ) ) {
 			return $this->fail_pending( $fresh, false, $refresh_reason, $refresh_detail, null, $refresh_fault );
 		}
@@ -984,7 +948,6 @@ final class NativePackageUpdater {
 				return;
 			}
 			if ( $this->attempt->mark_verified_success() ) {
-				$this->offer_projection()->clear_displaced_ordinary_offer();
 				$this->headers = $this->offer_projection()->sync_installed_headers( $descriptor, NativeTargetValidator::loaded_headers( $this->headers ) );
 				NativeOfferProjection::record_install_success( $this->target_type, $this->installed_identity, (string) $descriptor->to_array()['version'] );
 			}
@@ -1977,117 +1940,11 @@ final class NativePackageUpdater {
 		return $cached;
 	}
 
-	/** @return array{status:string,code:string,version:string|null,relationship:string|null} */
-	private function authorize_release( string $release_identity, string $tag, bool $older_intended ): array {
-		if ( $this->policy_blocked() ) {
-			return self::offer_report( 'disabled' === $this->policy ? 'policy_disabled' : 'policy_forced_off' );
-		}
-		if ( $this->attempt->is_busy() ) {
-			return self::offer_report( 'runtime_busy' );
-		}
-		$this->begin_operation();
-		if ( ! SelectedRuntimeState::direct_filesystem_available() ) {
-			return self::offer_report( 'filesystem_unsupported' );
-		}
-		if ( ! $this->ensure_headers_loaded() ) {
-			return self::offer_report( $this->header_failure_code ?? 'runtime_package_identity_invalid' );
-		}
-		try {
-			$descriptor = $this->inspect_exact_descriptor( $release_identity, $tag );
-		} catch ( ReleaseFailure $failure ) {
-			return self::offer_report( 'plan_feature_unavailable' === $failure->release_code ? 'plan_feature_unavailable' : 'release_unavailable' );
-		} catch ( \Throwable ) {
-			return self::offer_report( 'release_unavailable' );
-		}
-		$facts        = $descriptor->to_array();
-		$version      = (string) $facts['version'];
-		$relationship = ReleaseVersion::relationship( $version, NativeTargetValidator::loaded_headers( $this->headers )['Version'] );
-		$older        = ReleaseVersion::RELATIONSHIP_OLDER === $relationship;
-		if ( ReleaseVersion::RELATIONSHIP_INVALID === $relationship || ( $older && ! $older_intended ) ) {
-			return self::offer_report( $older ? 'release_older' : 'invalid_release', $version, $relationship );
-		}
-		if ( ! NativeTargetValidator::manual_eligible( $descriptor ) ) {
-			return self::offer_report( 'candidate_not_eligible', $version, $relationship );
-		}
-		if ( ! $this->descriptor_admitted( $descriptor ) ) {
-			$this->status['candidate_validation_code'] = 'candidate_admission_rejected';
-			return self::offer_report( 'candidate_admission_rejected', $version, $relationship );
-		}
-		if ( ! hash_equals( $release_identity, $facts['release_identity'] ) || ! hash_equals( $tag, $facts['tag'] ) || 0 !== ReleaseVersion::compare( $version, $facts['version'] ) ) {
-			$this->status['candidate_validation_code'] = 'candidate_descriptor_mismatch';
-			return self::offer_report( 'candidate_descriptor_mismatch', $version, $relationship );
-		}
-		$failure = $this->verify_selected_archive( $descriptor );
-		if ( null !== $failure ) {
-			return self::offer_report( $failure, $version, $relationship );
-		}
-		$token = NativeOfferProjection::encode_token( $descriptor, $this->binding_hash, self::LEGACY_TOKEN_PREFIX );
-		if ( null === $token || ! $this->live() ) {
-			return self::offer_report( null === $token ? 'offer_token_unavailable' : 'runtime_liveness_lost', $version, $relationship );
-		}
-		// WordPress adds new_version when it saves a check; a supplied offer is never saved, so it carries its own.
-		$offer = $this->offer_projection()->offer_entry(
-			$descriptor,
-			$token,
-			false,
-			$this->target_type,
-			$this->binding_hash,
-			$this->offer_projection()->candidate_headers_for( $descriptor, NativeTargetValidator::loaded_headers( $this->headers ) )
-		) + array( 'new_version' => $version );
-		$this->offer_projection()->set_authorized_offer( $offer, $descriptor->fingerprint_value() );
-		return self::offer_report( 'release_authorized', $version, $relationship );
-	}
-
 	/** Inspects a target release freshly with full commit proof without reusing discovery-listing cache. */
 	private function inspect_exact_descriptor( string $release_identity, string $tag ): IdentityDescriptor {
 		$descriptor = $this->adapter->inspect( $release_identity, $tag );
 		NativeTargetValidator::assert_descriptor_binding( $descriptor, $this->target_binding );
 		return $descriptor;
-	}
-
-	/** Verify a specifically requested release and discard its inspection bytes. */
-	private function verify_selected_archive( IdentityDescriptor $descriptor ): ?string {
-		$artifact = null;
-		try {
-			$artifact = $this->adapter->acquire( $descriptor );
-			$proof    = $artifact->inspect(
-				fn ( string $path ) => $this->validator()->validate( $descriptor, $this->archive_policy, $path, $artifact->sha256(), $artifact->size(), true )
-			);
-		} catch ( ReleaseFailure $failure ) {
-			if ( null !== $artifact && ! InstallAttempt::discard_artifact( $artifact ) ) {
-				$this->report_cleanup_failure( 'cleanup_failed' );
-			}
-			if ( null !== $failure->rejection_reason ) {
-				return $failure->rejection_reason;
-			}
-			return ReleaseFailure::valid_code( $failure->release_code ) ? $failure->release_code : 'candidate_validation_failed';
-		} catch ( \Throwable ) {
-			if ( null !== $artifact && ! InstallAttempt::discard_artifact( $artifact ) ) {
-				$this->report_cleanup_failure( 'cleanup_failed' );
-			}
-			return 'candidate_validation_failed';
-		}
-		if ( ! InstallAttempt::discard_artifact( $artifact ) ) {
-			$this->report_cleanup_failure( 'cleanup_failed' );
-		}
-		if ( ! $proof->is_valid() ) {
-			return $proof->code();
-		}
-		if ( ! $this->descriptor_admitted( $descriptor ) ) {
-			return 'candidate_admission_rejected';
-		}
-		$this->offer_projection()->remember_candidate_headers( $descriptor, $proof, NativeTargetValidator::loaded_headers( $this->headers ) );
-		return null;
-	}
-
-	/** @return array{status:string,code:string,version:string|null,relationship:string|null} */
-	private static function offer_report( string $code, ?string $version = null, ?string $relationship = null ): array {
-		return array(
-			'status'       => 'release_authorized' === $code ? 'authorized' : 'refused',
-			'code'         => $code,
-			'version'      => $version,
-			'relationship' => $relationship,
-		);
 	}
 
 	/** @param array<string,mixed> $hook_extra */
@@ -2260,7 +2117,6 @@ final class NativePackageUpdater {
 			$copy['response'][ $this->installed_identity ] = 'plugin' === $this->target_type ? (object) $offer : $offer;
 			return (object) $copy;
 		};
-		$this->offer_projection()->clear_authorized_offer();
 		add_filter( $hook, $overlay, PHP_INT_MAX, 1 );
 		try {
 			return $exact->run( $this->installed_identity );
@@ -2284,7 +2140,7 @@ final class NativePackageUpdater {
 	 */
 	private function refresh_download_binding(
 		IdentityDescriptor $token,
-		bool $authorized,
+		bool $exact_install,
 		?string &$reason = null,
 		?string &$detail = null,
 		?array &$fault = null
@@ -2304,7 +2160,7 @@ final class NativePackageUpdater {
 				$reason = $fault['reason'];
 				$detail = $fault['detail'];
 			}
-			if ( ! $authorized && NativeFailureCatalog::can_reject_candidate( $failure ) ) {
+			if ( ! $exact_install && NativeFailureCatalog::can_reject_candidate( $failure ) ) {
 				return 'release_changed';
 			}
 			return 'acquisition_failed';
@@ -2324,7 +2180,7 @@ final class NativePackageUpdater {
 			$reason = 'descriptor_admission_rejected';
 			return 'unverified_pre_download';
 		}
-		if ( ! NativeTargetValidator::download_version_admitted( $fresh, NativeTargetValidator::loaded_headers( $this->headers )['Version'], $authorized ) ) {
+		if ( ! NativeTargetValidator::download_version_admitted( $fresh, NativeTargetValidator::loaded_headers( $this->headers )['Version'], $exact_install ) ) {
 			$reason = 'download_version_not_admitted';
 			return 'unverified_pre_download';
 		}

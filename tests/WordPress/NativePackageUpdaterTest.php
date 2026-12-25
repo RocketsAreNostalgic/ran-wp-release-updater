@@ -773,24 +773,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 'candidate_admission_rejected', $updater->status()['candidate_validation_code'] );
 		}
 
-		public function test_descriptor_admission_flip_during_explicit_inspection_refuses_authorization(): void {
-			$admit                     = true;
-			$validator                 = new PackageIdentityValidator(
-				static function () use ( &$admit ): void {
-					$admit = false;
-				}
-			);
-			list( $updater, $adapter ) = $this->subject(
-				validator: $validator,
-				descriptor_admission: static function () use ( &$admit ): bool {
-					return $admit; }
-			);
-			$this->assert_refused( 'candidate_admission_rejected', $this->offer_release( $updater ) );
-			self::assertSame( 1, $adapter->acquire_calls );
-			self::assertFileDoesNotExist( $adapter->acquired_paths[0] );
-			self::assertNull( $this->supplied( $updater ) );
-		}
-
 		public function test_descriptor_admission_removes_unprovable_or_rejected_cached_offer(): void {
 			$admit           = true;
 			list( $updater ) = $this->subject(
@@ -1083,7 +1065,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( array(), $database->read_option_names() );
 			$updater->register();
 			$updater->register();
-			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 			self::assertContains( array( 'filter', 'ran_wp_release_updater_refresh_target_v1', array( $updater, 'filter_refresh_target' ), 10, 3 ), $GLOBALS['ran_wp_release_updater_test_hooks'] );
 			self::assertContains( array( 'filter', 'ran_wp_release_updater_install_exact_release_v1', array( $updater, 'filter_install_exact_release' ), 10, 8 ), $GLOBALS['ran_wp_release_updater_test_hooks'] );
 			self::assertSame( array( 0, 0, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
@@ -1771,43 +1753,30 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 		}
 		#[\PHPUnit\Framework\Attributes\DataProvider( 'acquisition_failures' )]
-		public function test_acquisition_failures_do_not_affect_advisories_and_refuse_explicit_authorization( \Throwable $failure, string $expected_code ): void {
+		public function test_acquisition_failures_do_not_affect_advisories_and_fail_download( \Throwable $failure, ?string $expected_reason ): void {
 			list( $updater, $adapter, , $descriptor )                     = $this->subject();
 			$adapter->acquire_outcomes[ $descriptor->release_identity() ] = $failure;
 
-			$this->offer( $updater );
+			$offer = $this->offer( $updater );
 			self::assertSame( array( 1, 1, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
 			self::assertSame( $descriptor->release_identity(), $updater->status()['offered_release_identity'] );
-			$this->assert_refused( $expected_code, $this->offer_release( $updater ) );
+			$result = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertInstanceOf( \WP_Error::class, $result );
+			self::assertSame( 'acquisition_failed', $updater->status()['failure_code'] );
+			self::assertSame( $expected_reason, $updater->last_failure_reason() );
 			self::assertSame( array( 1, 2, 1 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
 		}
-		/** @return array<string,array{\Throwable,string}> */
+		/** @return array<string,array{\Throwable,?string}> */
 		public static function acquisition_failures(): array {
 			return array(
 				'rate limited'                 => array( new ReleaseFailure( 'rate_limited', 60 ), 'rate_limited' ),
 				'operation failed'             => array( new ReleaseFailure( 'operation_failed' ), 'operation_failed' ),
-				'unknown exception'            => array( new \RuntimeException( 'unexpected' ), 'candidate_validation_failed' ),
-				'concrete release unavailable' => array( new ReleaseFailure( 'release_unavailable' ), 'release_unavailable' ),
-				'package incompatible'         => array( new ReleaseFailure( 'package_incompatible' ), 'package_incompatible' ),
+				'unknown exception'            => array( new \RuntimeException( 'unexpected' ), null ),
+				'concrete release unavailable' => array( new ReleaseFailure( 'release_unavailable' ), 'operation_failed' ),
+				'package incompatible'         => array( new ReleaseFailure( 'package_incompatible' ), 'operation_failed' ),
 			);
 		}
-		public function test_failed_artifact_cleanup_refuses_explicit_authorization(): void {
-			$validator  = new PackageIdentityValidator();
-			$after_open = new \ReflectionProperty( $validator, 'after_open' );
-			$after_open->setValue(
-				$validator,
-				static function ( string $path ): void {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set real fixture permission bits for archive custody and permission-boundary checks.
-					chmod( $path, 0644 );
-				}
-			);
-			list( $updater, $adapter ) = $this->subject( validator: $validator );
-			$this->assert_refused( 'candidate_validation_failed', $this->offer_release( $updater ) );
-			self::assertSame( array( 0, 1, 1 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			self::assertNull( $this->supplied( $updater ) );
-			self::assertFileExists( $adapter->acquired_paths[0] );
-		}
-		public function test_failed_explicit_validation_discards_an_unchanged_artifact(): void {
+		public function test_failed_download_validation_discards_an_unchanged_artifact(): void {
 			$validator  = new PackageIdentityValidator();
 			$after_open = new \ReflectionProperty( $validator, 'after_open' );
 			$after_open->setValue(
@@ -1818,12 +1787,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				}
 			);
 			list( $updater, $adapter ) = $this->subject( validator: $validator );
-			$this->assert_refused( 'candidate_validation_failed', $this->offer_release( $updater ) );
-			self::assertSame( array( 0, 1, 1 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			self::assertNull( $this->supplied( $updater ) );
+			$offer                     = $this->offer( $updater );
+			$result                    = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertInstanceOf( \WP_Error::class, $result );
+			self::assertSame( 'acquisition_identity_invalid', $updater->status()['failure_code'] );
+			self::assertSame( array( 1, 2, 1 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
 			self::assertFileDoesNotExist( $adapter->acquired_paths[0] );
 		}
-		public function test_failed_explicit_validation_preserves_a_changed_artifact(): void {
+		public function test_failed_download_validation_preserves_a_changed_artifact(): void {
 			$validator  = new PackageIdentityValidator();
 			$after_open = new \ReflectionProperty( $validator, 'after_open' );
 			$after_open->setValue(
@@ -1835,9 +1806,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				}
 			);
 			list( $updater, $adapter ) = $this->subject( validator: $validator );
-			$this->assert_refused( 'candidate_validation_failed', $this->offer_release( $updater ) );
-			self::assertSame( array( 0, 1, 1 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			self::assertNull( $this->supplied( $updater ) );
+			$offer                     = $this->offer( $updater );
+			$result                    = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertInstanceOf( \WP_Error::class, $result );
+			self::assertSame( 'acquisition_failed', $updater->status()['failure_code'] );
+			self::assertSame( array( 1, 2, 1 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
 			self::assertFileExists( $adapter->acquired_paths[0] );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for installed-package lifecycle fixtures without requiring WordPress filesystem initialization.
 			self::assertSame( 'replacement bytes', file_get_contents( $adapter->acquired_paths[0] ) );
@@ -2029,7 +2002,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$property->setValue( $broker, 'active' );
 			list( $updater, $adapter, $database ) = $this->subject( 'manual', null, 'stable', false, $state );
 			$updater->register();
-			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 
 			foreach ( array( 'stale_global', 'wrong_protocol' ) as $failure ) {
 				if ( 'stale_global' === $failure ) {
@@ -2068,7 +2041,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				self::assertSame( 'source', $updater->filter_source_selection( 'source', 'remote', null, $this->extra() ), $failure );
 				self::assertSame( 'install', $updater->filter_pre_install( 'install', $this->extra() ), $failure );
 				self::assertSame( 'result', $updater->capture_install_package_result( 'result', $this->extra() ), $failure );
-				self::assertNull( $updater->filter_offer_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0' ), $failure );
+				self::assertNull( $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0', false, array( 'confirmation_token' => 'tok' ) ), $failure );
 				$updater->observe_completion(
 					null,
 					array(
@@ -2468,7 +2441,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 			$updater->register();
-			self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 16, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 			$offer = $updater->filter_update(
 				false,
 				array(
@@ -2493,7 +2466,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				$stock = new \Theme_Upgrader();
 				$GLOBALS['ran_wp_release_updater_test_doing_action'] = $automatic_action ? 'wp_maybe_auto_update' : null;
 				self::assertSame( $stage, $updater->filter_source_selection( $stage, '/tmp', $stock, $extra ) );
-				self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+				self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 				if ( $failed_result ) {
 					$original      = new \WP_Error( 'post_copy_failed', 'Post-copy failure.' );
 					$stock->result = $original;
@@ -2505,11 +2478,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					self::assertNotSame( $original, $outgoing );
 					$bridged = ! $automatic_action && ! $replace_skin;
 					self::assertSame( $bridged ? null : $original, $stock->result );
-					self::assertSame( $bridged ? 19 : 18, count( $GLOBALS['ran_wp_release_updater_test_hooks'] ) );
+					self::assertSame( $bridged ? 18 : 17, count( $GLOBALS['ran_wp_release_updater_test_hooks'] ) );
 					if ( $bridged ) {
 						self::assertSame(
 							array( 'action', 'upgrader_process_complete', array( $updater, 'restore_theme_error_result' ), PHP_INT_MIN, 2 ),
-							$GLOBALS['ran_wp_release_updater_test_hooks'][18]
+							$GLOBALS['ran_wp_release_updater_test_hooks'][17]
 						);
 					}
 					$stock->skin->result = $outgoing;
@@ -3169,11 +3142,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				self::assertSame( 'newer_release_observed', $report['reason'], $label );
 				self::assertNull( $report['candidate_validation_code'], $label );
 				self::assertSame( 0, $adapter->acquire_calls, $label );
-				$this->assert_refused( $expected_code, $this->offer_release( $updater ) );
-				self::assertSame( 1, $adapter->acquire_calls, $label );
 				self::assertCount( 2, $events, $label );
 				self::assertSame( 'ran_wp_release_updater_check_completed_v1', $events[1][0], $label );
 				self::assertNull( $events[1][1]['candidate_validation_code'] );
+				$offer  = $this->offer( $updater );
+				$result = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+				self::assertInstanceOf( \WP_Error::class, $result, $label );
+				self::assertSame( $expected_code, $updater->status()['failure_code'], $label );
+				self::assertSame( 1, $adapter->acquire_calls, $label );
 			}
 
 			self::assertFalse( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::is_candidate_validation_code( 'unlisted_code' ) );
@@ -4131,211 +4107,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$pruned_na           = $updater->filter_store_update( $non_array );
 			self::assertSame( array( 'other/other.php' => $sibling ), $pruned_na->ran_wp_release_updater_metadata_offers );
 		}
-		private const OFFER_FILTER = 'ran_wp_release_updater_offer_release_v1';
-		/** @return array<string,mixed> */
-		private function offer_release( NativePackageUpdater $updater, string $release_identity = 'release:2', string $tag = 'v2.0.0', mixed $older_intended = false ): array {
-			$report = $updater->filter_offer_release( null, 'plugin', 'package/package.php', $release_identity, $tag, $older_intended );
-			self::assertIsArray( $report );
-			return $report;
-		}
-		/**
-		 * The plugin entry a WordPress read of the update check would find for this target, as an array.
-		 *
-		 * @return array<string,mixed>|null
-		 */
-		private function supplied( NativePackageUpdater $updater ): ?array {
-			$transient = $updater->filter_cached_update( (object) array( 'response' => array() ) );
-			self::assertIsObject( $transient );
-			$entry = $transient->response['package/package.php'] ?? null;
-			return is_object( $entry ) ? get_object_vars( $entry ) : null;
-		}
-		/** @param array<string,mixed> $report */
-		private function assert_refused( string $code, array $report ): void {
-			self::assertSame( array( 'status', 'code', 'version', 'relationship' ), array_keys( $report ) );
-			self::assertSame( array( 'refused', $code ), array( $report['status'], $report['code'] ) );
-		}
-		public function test_offer_release_installs_an_authorised_equal_release_with_one_fresh_acquisition(): void {
-			list( $updater, $adapter ) = $this->subject( 'automatic', installed_version: '2.0.0' );
-			$updater->register();
-			// WordPress passes the host's sixth argument, the older-release intent, only if it is registered.
-			self::assertSame( 6, array_column( $GLOBALS['ran_wp_release_updater_test_hooks'], 4, 1 )[ self::OFFER_FILTER ] ?? null );
-			$hooks = $GLOBALS['ran_wp_release_updater_test_hooks'];
-			self::assertSame(
-				array(
-					'status'       => 'authorized',
-					'code'         => 'release_authorized',
-					'version'      => '2.0.0',
-					'relationship' => 'same',
-				),
-				$this->offer_release( $updater )
-			);
-			// One inspection and one validated acquisition, with no listing.
-			self::assertSame( array( 0, 1, 1 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			// The usual target registration owns both transient filters.
-			self::assertSame( $hooks, $GLOBALS['ran_wp_release_updater_test_hooks'] );
-			$registered = array_column( $hooks, 3, 1 );
-			self::assertSame( 10, $registered['site_transient_update_plugins'] );
-			self::assertSame( PHP_INT_MAX, $registered['pre_set_site_transient_update_plugins'] );
-			$entry = $this->supplied( $updater );
-			self::assertIsArray( $entry );
-			self::assertSame( array( '2.0.0', '2.0.0', false, 'package/package.php' ), array( $entry['version'], $entry['new_version'], $entry['autoupdate'], $entry['plugin'] ) );
-			// An authorised equal release never becomes an automatic update.
-			self::assertFalse( $updater->filter_auto_update( true, (object) $entry ) );
-			$this->complete( $updater, $entry['package'] );
-			self::assertSame( array( 0, 2, 2 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			$outcome = $this->retained_outcome( $updater );
-			self::assertSame( array( 'verified_success', 'release:2', '2.0.0' ), array( $outcome['outcome'], $outcome['release_identity'], $outcome['version'] ) );
-			// The attempt consumed the authorisation: nothing is supplied and a second attempt is refused.
-			self::assertNull( $this->supplied( $updater ) );
-			self::assertInstanceOf( \WP_Error::class, $updater->filter_pre_download( false, $entry['package'], null, $this->extra() ) );
-		}
-		public function test_offer_release_installs_a_chosen_newer_release_that_is_not_the_newest(): void {
-			list( $updater, $adapter ) = $this->subject();
-			$adapter->list_response    = array(
-				'candidates' => array(
-					array(
-						'release_identity' => 'release:3',
-						'tag'              => 'v3.0.0',
-						'version'          => '3.0.0',
-					),
-				),
-			);
-			self::assertSame( array( 'authorized', 'release_authorized', '2.0.0', 'newer' ), array_values( $this->offer_release( $updater ) ) );
-			$entry = $this->supplied( $updater );
-			self::assertIsArray( $entry );
-			$this->complete( $updater, $entry['package'] );
-			self::assertSame( 0, $adapter->list_calls );
-			self::assertSame( 'release:2', $this->retained_outcome( $updater )['release_identity'] );
-		}
-		public function test_offer_release_refuses_with_nothing_supplied(): void {
-			list( $older ) = $this->subject( installed_version: '3.0.0' );
-			$report        = $this->offer_release( $older );
-			$this->assert_refused( 'release_older', $report );
-			self::assertSame( array( '2.0.0', 'older' ), array( $report['version'], $report['relationship'] ) );
-			self::assertNull( $this->supplied( $older ) );
-			list( $mismatch ) = $this->subject();
-			$this->assert_refused( 'candidate_descriptor_mismatch', $this->offer_release( $mismatch, 'release:2', 'v9.9.9' ) );
-			self::assertNull( $this->supplied( $mismatch ) );
-			list( $unavailable, $adapter )          = $this->subject();
-			$adapter->inspect_outcomes['release:7'] = new \RuntimeException( 'Missing release.' );
-			$this->assert_refused( 'release_unavailable', $this->offer_release( $unavailable, 'release:7', 'v7.0.0' ) );
-			self::assertNull( $this->supplied( $unavailable ) );
-			foreach ( array(
-				'disabled'   => 'policy_disabled',
-				'forced-off' => 'policy_forced_off',
-			) as $mode => $code ) {
-				list( $blocked, $adapter ) = $this->subject( $mode, installed_version: '2.0.0' );
-				$this->assert_refused( $code, $this->offer_release( $blocked ) );
-				self::assertSame( array( 0, 0, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-			}
-			list( $denied ) = $this->subject( installed_version: '2.0.0', descriptor_admission: static fn(): bool => false );
-			$this->assert_refused( 'candidate_admission_rejected', $this->offer_release( $denied ) );
-			self::assertNull( $this->supplied( $denied ) );
-			list( $ineligible, $adapter, , $descriptor ) = $this->subject( installed_version: '2.0.0' );
-			$facts                                       = $descriptor->to_array();
-			unset( $facts['fingerprint'] );
-			$facts['assurance_facts']['exact_reacquisition_supported'] = false;
-			$adapter->inspect_descriptor                               = IdentityDescriptor::create( $facts );
-			$this->assert_refused( 'candidate_not_eligible', $this->offer_release( $ineligible ) );
-			self::assertNull( $this->supplied( $ineligible ) );
-			// Without an authorisation an equal release stays refused at download admission.
-			list( $unauthorised, $adapter, , $descriptor, $binding ) = $this->subject( installed_version: '2.0.0' );
-			self::assertInstanceOf( \WP_Error::class, $unauthorised->filter_pre_download( false, $this->token( $descriptor, $binding ), null, $this->extra() ) );
-			self::assertSame( 0, $adapter->inspect_calls );
-		}
-		public function test_offer_release_authorises_an_older_release_only_when_the_host_intends_it(): void {
-			// Without the intent, or with anything but true, an older release is refused as before.
-			list( $updater, $adapter, , $descriptor, $binding ) = $this->subject( 'automatic', installed_version: '3.0.0' );
-			foreach ( array( false, 1, '1', 'true', null ) as $not_intended ) {
-				$report = $this->offer_release( $updater, older_intended: $not_intended );
-				$this->assert_refused( 'release_older', $report );
-				self::assertSame( array( '2.0.0', 'older' ), array( $report['version'], $report['relationship'] ) );
-				self::assertNull( $this->supplied( $updater ) );
-			}
-			// An unauthorised older token stays refused at download admission.
-			self::assertInstanceOf( \WP_Error::class, $updater->filter_pre_download( false, $this->token( $descriptor, $binding ), null, $this->extra() ) );
-			// With it, the older release is authorised even on an automatic package, and reported as older.
-			self::assertSame(
-				array(
-					'status'       => 'authorized',
-					'code'         => 'release_authorized',
-					'version'      => '2.0.0',
-					'relationship' => 'older',
-				),
-				$this->offer_release( $updater, older_intended: true )
-			);
-			$entry = $this->supplied( $updater );
-			self::assertIsArray( $entry );
-			self::assertSame( array( '2.0.0', false ), array( $entry['new_version'], $entry['autoupdate'] ) );
-			// The automatic path never installs it.
-			self::assertFalse( $updater->filter_auto_update( true, (object) $entry ) );
-			$calls = $adapter->acquire_calls;
-			$this->complete( $updater, $entry['package'] );
-			self::assertSame( $calls + 1, $adapter->acquire_calls );
-			$outcome = $this->retained_outcome( $updater );
-			self::assertSame( array( 'verified_success', 'release:2', '2.0.0' ), array( $outcome['outcome'], $outcome['release_identity'], $outcome['version'] ) );
-			self::assertSame( array(), $updater->filter_store_update( (object) array( 'response' => array( 'package/package.php' => (object) $entry ) ) )->response );
-			// The intent changes nothing for the same or a newer release.
-			foreach ( array(
-				'2.0.0' => 'same',
-				'1.0.0' => 'newer',
-			) as $installed => $relationship ) {
-				foreach ( array( false, true ) as $intended ) {
-					list( $other ) = $this->subject( installed_version: $installed );
-					self::assertSame( array( 'authorized', 'release_authorized', '2.0.0', $relationship ), array_values( $this->offer_release( $other, older_intended: $intended ) ) );
-				}
-			}
-			// Disabled and forced off still refuse, intent or not.
-			foreach ( array(
-				'disabled'   => 'policy_disabled',
-				'forced-off' => 'policy_forced_off',
-			) as $mode => $code ) {
-				list( $blocked ) = $this->subject( $mode, installed_version: '3.0.0' );
-				$this->assert_refused( $code, $this->offer_release( $blocked, older_intended: true ) );
-				self::assertNull( $this->supplied( $blocked ) );
-			}
-		}
-		public function test_offer_release_answers_only_for_this_live_target(): void {
-			$live            = true;
-			list( $updater ) = $this->subject(
-				installed_version: '2.0.0',
-				operation_guard: static function () use ( &$live ): bool {
-					return $live;
-				}
-			);
-			self::assertSame( 'keep', $updater->filter_offer_release( 'keep', 'theme', 'package/package.php', 'release:2', 'v2.0.0' ) );
-			self::assertSame( 'keep', $updater->filter_offer_release( 'keep', 'plugin', 'other/other.php', 'release:2', 'v2.0.0' ) );
-			$this->offer_release( $updater );
-			$live = false;
-			self::assertNull( $updater->filter_offer_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0' ) );
-			self::assertNull( $this->supplied( $updater ) );
-			// The unanswered call still replaced the earlier authorisation.
-			$live = true;
-			self::assertNull( $this->supplied( $updater ) );
-		}
-		public function test_offer_release_is_stripped_when_wordpress_saves_the_update_check(): void {
-			list( $updater, , , $descriptor, $binding ) = $this->subject( installed_version: '2.0.0' );
-			$this->offer_release( $updater );
-			$entry = $this->supplied( $updater );
-			self::assertIsArray( $entry );
-			$other  = (object) array( 'package' => 'https://example.test/other.zip' );
-			$stored = (object) array(
-				'last_checked' => 1,
-				'response'     => array(
-					'package/package.php' => (object) $entry,
-					'other/other.php'     => $other,
-				),
-			);
-			self::assertSame( array( 'other/other.php' => $other ), $updater->filter_store_update( $stored )->response );
-			// An ordinary offer for another release is kept.
-			$ordinary = (object) array( 'response' => array( 'package/package.php' => (object) array( 'package' => $this->token( $this->with_release_identity( $descriptor, 'release:3', 'v3.0.0' ), $binding ) ) ) );
-			self::assertArrayHasKey( 'package/package.php', $updater->filter_store_update( $ordinary )->response );
-			self::assertSame( 'not-an-object', $updater->filter_store_update( 'not-an-object' ) );
-			// The strip outlives the attempt that consumed the authorisation, until refresh().
-			$this->prepare_install( $updater, $entry['package'] );
-			$after = (object) array( 'response' => array( 'package/package.php' => (object) $entry ) );
-			self::assertSame( array(), $updater->filter_store_update( $after )->response );
-		}
 		private function stored_advisory( NativePackageUpdater $updater ): \stdClass {
 			$stored = $updater->filter_store_update(
 				(object) array(
@@ -4346,87 +4117,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertInstanceOf( \stdClass::class, $stored );
 			self::assertArrayHasKey( 'package/package.php', $stored->ran_wp_release_updater_metadata_offers );
 			return $stored;
-		}
-
-		public function test_authorized_offer_save_preserves_advisory_and_restores_ordinary_entry(): void {
-			list( $updater, $adapter, , $descriptor ) = $this->subject();
-			$stored                                   = $this->stored_advisory( $updater );
-			$original_advisory                        = $stored->ran_wp_release_updater_metadata_offers['package/package.php'];
-			$sibling                                  = array(
-				'offer'   => (object) array( 'package' => 'sibling' ),
-				'checked' => '3.0.0',
-			);
-			$stored->ran_wp_release_updater_metadata_offers['other/other.php'] = $sibling;
-			$stored->checked = array(
-				'package/package.php' => '1.0.0',
-				'other/other.php'     => '3.0.0',
-			);
-			$this->offer_release( $updater );
-
-			$filtered = $updater->filter_cached_update( $stored );
-			self::assertNotSame( $stored, $filtered );
-			self::assertArrayNotHasKey( 'package/package.php', $stored->response );
-
-			$written = $updater->filter_store_update( $filtered );
-			self::assertInstanceOf( \stdClass::class, $written );
-			self::assertSame(
-				array(
-					'package/package.php' => $original_advisory,
-					'other/other.php'     => $sibling,
-				),
-				$written->ran_wp_release_updater_metadata_offers
-			);
-			self::assertSame( array( 'other/other.php' => '3.0.0' ), $written->checked );
-			self::assertArrayNotHasKey( 'package/package.php', $written->response );
-
-			// Clearing the authorized offer lets the preserved ordinary advisory project again.
-			$this->assert_refused( 'candidate_descriptor_mismatch', $this->offer_release( $updater, 'release:2', 'v9.9.9' ) );
-			$reprojected = $updater->filter_cached_update( $written );
-			self::assertNotSame( $written, $reprojected );
-			self::assertArrayHasKey( 'package/package.php', $reprojected->response );
-			self::assertSame( 1, $adapter->list_calls );
-			self::assertSame( 1, $adapter->acquire_calls );
-
-			// A metadata advisory projected before offer_release_v1 and saved after authorizing the same release is preserved.
-			$this->offer_release( $updater );
-			$saved_pre_offer = $updater->filter_store_update( clone $reprojected );
-			self::assertArrayNotHasKey( 'package/package.php', $saved_pre_offer->response );
-			self::assertArrayHasKey( 'package/package.php', $saved_pre_offer->ran_wp_release_updater_metadata_offers );
-
-			// An ordinary non-metadata response entry + checked version is restored intact even after repeated reads.
-			$ordinary_token  = $this->token( $this->with_release_identity( $descriptor, 'release:3', 'v3.0.0' ), $this->binding( 'manual' ) );
-			$ordinary_entry  = (object) array(
-				'package'     => $ordinary_token,
-				'new_version' => '3.0.0',
-			);
-			$ordinary_stored = (object) array(
-				'checked'  => array(
-					'package/package.php' => '1.0.0',
-					'other/other.php'     => '3.0.0',
-				),
-				'response' => array(
-					'package/package.php' => $ordinary_entry,
-				),
-			);
-			$first_read      = $updater->filter_cached_update( $ordinary_stored );
-			$second_read     = $updater->filter_cached_update( $first_read );
-			$saved_ordinary  = $updater->filter_store_update( $second_read );
-			self::assertSame( '3.0.0', $saved_ordinary->response['package/package.php']->new_version );
-			self::assertSame( $ordinary_token, $saved_ordinary->response['package/package.php']->package );
-			self::assertSame( '1.0.0', $saved_ordinary->checked['package/package.php'] );
-			self::assertSame( '3.0.0', $saved_ordinary->checked['other/other.php'] );
-
-			// Reading a cleared/deleted transient clears displaced state so the old ordinary entry is not resurrected.
-			$after_clear = $updater->filter_cached_update( false );
-			$saved_clear = $updater->filter_store_update( $after_clear );
-			self::assertArrayNotHasKey( 'package/package.php', $saved_clear->response );
-			self::assertArrayNotHasKey( 'package/package.php', $saved_clear->checked ?? array() );
-
-			$re_read_ordinary = $updater->filter_cached_update( $ordinary_stored );
-			self::assertArrayHasKey( 'package/package.php', $re_read_ordinary->response );
-			$after_empty = $updater->filter_cached_update( (object) array( 'response' => array() ) );
-			$saved_empty = $updater->filter_store_update( $after_empty );
-			self::assertArrayNotHasKey( 'package/package.php', $saved_empty->response );
 		}
 
 		public function test_filter_pre_download_preserves_incoming_wp_error_when_mutation_lock_fails(): void {
@@ -4483,76 +4173,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertArrayNotHasKey( 'package/package.php', $stored->response );
 			self::assertArrayNotHasKey( 'package/package.php', $stored->checked );
 			self::assertSame( array( 1, 1, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-		}
-
-		public function test_offer_release_strip_covers_every_release_authorised_in_the_request(): void {
-			list( $updater, $adapter, , $descriptor ) = $this->subject( installed_version: '2.0.0' );
-			$adapter->inspect_outcomes['release:3']   = $this->with_release_identity( $descriptor, 'release:3', 'v3.0.0' );
-			$this->offer_release( $updater );
-			$first = $this->supplied( $updater );
-			self::assertIsArray( $first );
-			$earlier_read = (object) array( 'response' => array( 'package/package.php' => (object) $first ) );
-			// A refused second call keeps the first release stripped at save.
-			$this->assert_refused( 'candidate_descriptor_mismatch', $this->offer_release( $updater, 'release:2', 'v9.9.9' ) );
-			self::assertSame( array(), $updater->filter_store_update( clone $earlier_read )->response );
-			// So does a second successful authorisation of another release.
-			self::assertSame( 'release_authorized', $this->offer_release( $updater, 'release:3', 'v3.0.0' )['code'] );
-			$second = $this->supplied( $updater );
-			self::assertIsArray( $second );
-			self::assertNotSame( $first['package'], $second['package'] );
-			self::assertSame( array(), $updater->filter_store_update( clone $earlier_read )->response );
-			self::assertSame( array(), $updater->filter_store_update( (object) array( 'response' => array( 'package/package.php' => (object) $second ) ) )->response );
-			// A download is admitted only for the release held now.
-			$refused = $updater->filter_pre_download( false, $first['package'], null, $this->extra() );
-			self::assertInstanceOf( \WP_Error::class, $refused );
-			self::assertSame( 'ran_wp_release_updater_unverified_pre_download', $refused->get_error_code() );
-			$this->offer_release( $updater, 'release:3', 'v3.0.0' );
-			self::assertIsString( $updater->filter_pre_download( false, $second['package'], null, $this->extra() ) );
-			// refresh() ends the strip for both.
-			self::assertTrue( $updater->refresh() );
-			self::assertArrayHasKey( 'package/package.php', $updater->filter_store_update( clone $earlier_read )->response );
-		}
-		public function test_offer_release_lifetime_is_request_local(): void {
-			list( $updater, $adapter, $database ) = $this->subject( installed_version: '2.0.0' );
-			$this->offer_release( $updater );
-			$entry = $this->supplied( $updater );
-			self::assertIsArray( $entry );
-			// A new instance holds nothing.
-			$fresh = NativePackageUpdater::from_configuration( $this->config( 'manual', '2.0.0' ), $this->binding( 'manual' ), $adapter, $database, $this->policy() );
-			self::assertInstanceOf( NativePackageUpdater::class, $fresh );
-			self::assertNull( $this->supplied( $fresh ) );
-			self::assertInstanceOf( \WP_Error::class, $fresh->filter_pre_download( false, $entry['package'], null, $this->extra() ) );
-			// refresh() clears the authorisation and the save-time strip.
-			self::assertTrue( $updater->refresh() );
-			self::assertNull( $this->supplied( $updater ) );
-			$stored = (object) array( 'response' => array( 'package/package.php' => (object) $entry ) );
-			self::assertArrayHasKey( 'package/package.php', $updater->filter_store_update( $stored )->response );
-			// An attempt refused before any download still consumes the authorisation.
-			$this->offer_release( $updater );
-			self::assertInstanceOf( \WP_Error::class, $updater->filter_pre_download( 'not-false', $entry['package'], null, $this->extra() ) );
-			self::assertNull( $this->supplied( $updater ) );
-			// A refused call replaces an earlier authorisation.
-			$this->offer_release( $updater );
-			$this->assert_refused( 'candidate_descriptor_mismatch', $this->offer_release( $updater, 'release:2', 'v9.9.9' ) );
-			self::assertNull( $this->supplied( $updater ) );
-			// A pending install makes the target busy.
-			$this->offer_release( $updater );
-			self::assertIsString( $updater->filter_pre_download( false, $entry['package'], null, $this->extra() ) );
-			$this->assert_refused( 'runtime_busy', $this->offer_release( $updater ) );
-		}
-		public function test_offer_release_still_refuses_a_release_that_changed_before_download(): void {
-			list( $updater, $adapter, , $descriptor ) = $this->subject( installed_version: '2.0.0' );
-			$this->offer_release( $updater );
-			$entry = $this->supplied( $updater );
-			self::assertIsArray( $entry );
-			$facts = $descriptor->to_array();
-			unset( $facts['fingerprint'] );
-			$facts['commit_identity']    = 'changed';
-			$adapter->inspect_descriptor = IdentityDescriptor::create( $facts );
-			self::assertInstanceOf( \WP_Error::class, $updater->filter_pre_download( false, $entry['package'], null, $this->extra() ) );
-			self::assertContains( 'release_changed', $updater->diagnostics() );
-			self::assertSame( 2, $adapter->inspect_calls );
-			self::assertSame( 1, $adapter->acquire_calls );
 		}
 
 		public function test_exact_install_answers_only_once_for_the_matching_live_target(): void {
@@ -4638,26 +4258,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 0, $adapter->acquire_calls );
 		}
 
-		public function test_filter_cached_update_injects_authorized_offer_when_response_is_unset_or_null(): void {
-			list( $updater ) = $this->subject();
-			$report          = $this->offer_release( $updater );
-			self::assertSame( 'authorized', $report['status'] );
-
-			$empty_object = new \stdClass();
-			$injected     = $updater->filter_cached_update( $empty_object );
-			self::assertInstanceOf( \stdClass::class, $injected );
-			self::assertIsArray( $injected->response ?? null );
-			self::assertArrayHasKey( 'package/package.php', $injected->response );
-			self::assertSame( '2.0.0', $injected->response['package/package.php']->new_version );
-
-			$null_response = (object) array( 'response' => null );
-			$injected_null = $updater->filter_cached_update( $null_response );
-			self::assertInstanceOf( \stdClass::class, $injected_null );
-			self::assertIsArray( $injected_null->response ?? null );
-			self::assertArrayHasKey( 'package/package.php', $injected_null->response );
-			self::assertSame( '2.0.0', $injected_null->response['package/package.php']->new_version );
-		}
-
 		public function test_routine_offer_and_information_leave_candidate_archive_requirements_unknown(): void {
 			$archive_path = tempnam( $this->temporary_directory, 'ran-candidate-headers-' );
 			self::assertIsString( $archive_path );
@@ -4693,10 +4293,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( '', $offer['requires'] );
 			self::assertSame( '', $offer['requires_php'] );
 			self::assertSame( 0, $adapter->acquire_calls );
-			self::assertSame( 'authorized', $this->offer_release( $updater )['status'] );
-			$authorized = $this->supplied( $updater );
-			self::assertSame( '6.7', $authorized['requires'] ?? null );
-			self::assertSame( '8.1', $authorized['requires_php'] ?? null );
+			self::assertIsString( $updater->filter_pre_download( false, $offer['package'], null, $this->extra() ) );
 			self::assertSame( 1, $adapter->acquire_calls );
 
 			// Once the candidate archive has been verified, plugin information surfaces its validated requirements without another download.
@@ -4708,15 +4305,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( '8.1', $verified_info->requires_php ?? null );
 			self::assertSame( 'Candidate Description', $verified_info->sections['description'] ?? null );
 			self::assertSame( 1, $adapter->acquire_calls );
-		}
-
-		public function test_filter_offer_release_refusal_writes_no_lock(): void {
-			list( $updater, $adapter, $database, $descriptor )            = $this->subject();
-			$adapter->acquire_outcomes[ $descriptor->release_identity() ] = new ReleaseFailure( 'package_incompatible', null, 'complete', null, 'header_requires_php_unmet' );
-
-			$report = $this->offer_release( $updater );
-			self::assertSame( 'refused', $report['status'] );
-			self::assertSame( array(), $database->rows() );
 		}
 
 		public function test_verified_install_advances_installed_version_baseline_for_same_request_operations(): void {
@@ -4733,10 +4321,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( '2.0.0', $check['installed_version'] );
 			self::assertSame( 'same', $check['relationship'] );
 			self::assertSame( 'no_newer_candidate', $check['reason'] );
-
-			$offer_report = $this->offer_release( $updater );
-			self::assertSame( 'authorized', $offer_report['status'] );
-			self::assertSame( 'same', $offer_report['relationship'] );
 		}
 
 		public function test_mixed_case_update_uri_host_registers_both_canonical_and_raw_host_hooks(): void {
@@ -5797,11 +5381,6 @@ PHP;
 			self::assertIsArray( $refresh );
 			self::assertSame( 'failed', $refresh['status'] );
 			self::assertSame( 'installed_header_missing', $refresh['reason'] );
-
-			$offer = $updater->filter_offer_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0' );
-			self::assertIsArray( $offer );
-			self::assertSame( 'refused', $offer['status'] );
-			self::assertSame( 'installed_header_missing', $offer['code'] );
 
 			$exact = $updater->filter_install_exact_release(
 				null,
@@ -7396,18 +6975,6 @@ PHP;
 				self::assertNull( $cleanup_event['detail'] );
 				self::assert_value_excludes_string( $cleanup_event, $locked_dir );
 				self::assertSame( array(), $database->rows() );
-
-				// Case 1b (M2): verify_selected_archive() keeps a valid offer authorized while emitting cleanup_failed when temp discard() fails.
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit before next locked artifact allocation.
-				chmod( $locked_dir, 0700 );
-				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
-				$offered = $updater->filter_offer_release( null, 'plugin', 'package/package.php', $descriptor->release_identity(), 'v2.0.0' );
-				self::assertIsArray( $offered );
-				self::assertSame( 'authorized', $offered['status'] );
-				self::assertSame( 'release_authorized', $offered['code'] );
-				self::assertCount( 1, $GLOBALS['ran_wp_release_updater_test_operation_failures'] );
-				self::assertSame( 'cleanup', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['stage'] );
-				self::assertSame( 'cleanup_failed', $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1]['failure_code'] );
 
 				// Case 1c (M1): Exact installs preserve verified outcome when artifact cleanup succeeds on clear_pending().
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit before exact-install artifact allocation.

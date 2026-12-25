@@ -334,9 +334,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 			self::assertSame( 0, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
-			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 			$updater->register();
-			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 
 			$invalid           = $configuration;
 			$invalid['policy'] = 'unsupported';
@@ -346,7 +346,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertNull( $this->register_from_configuration( $configuration, $facts, null, new class() {}, array() ) );
 			self::assertSame( 0, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
-			self::assertCount( 18, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 		}
 
 		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]

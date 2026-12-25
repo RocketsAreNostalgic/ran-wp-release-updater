@@ -115,7 +115,7 @@ boundaries, and `test` for unit tests followed by the no-dev consumer proof.
 
 - Preserve the package coordinate, `RAN\WPReleaseUpdater\V1` namespace, and
   canonical `MAJOR.MINOR.PATCH-beta.N` prerelease line, with SemVer-core advancement permitted when reviewed release-driving metadata requires it.
-- Keep the built-in provider catalog sealed inside the selected runtime. Add
+- Keep the built-in providers sealed inside the selected runtime. Add
   no public adapter loader, compatibility facade, second broker, `replace`, or
   `provide` declaration.
 - Keep credentials request-local and out of source, fixtures, diagnostics,

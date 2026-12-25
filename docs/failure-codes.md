@@ -174,17 +174,16 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | `archive_file_identity_mismatch` | Downloaded file identity or digest changed during validation. | Retry the update. |
 | `archive_target_policy_invalid` | Target binding policy didn't match the release descriptor. | Check target registration settings. |
 
-## Exact-offer and exact-install codes
+## Exact-install codes
 
-Returned by `ran_wp_release_updater_offer_release_v1` and `ran_wp_release_updater_install_exact_release_v1`. They can also return the installed-package, check, install, and archive codes above.
+Returned by `ran_wp_release_updater_install_exact_release_v1`. It can also return the installed-package, check, install, and archive codes above.
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `release_authorized` | Exact release authorized for this request (`offer_release_v1`). | Run WordPress's upgrader in the same request. |
 | `update_completed` | Exact install succeeded and finalized (`status: 'installed'`). | Done. |
 | `release_older` | Release is older than installed and `$older_intended` wasn't literal `true`. | Confirm downgrade with the operator, then pass `true`. |
 | `invalid_release` | Invalid `release_identity`, `tag`, three-part `expected_version`, or uncomparable version. | Pass valid values from the same listing entry. |
-| `candidate_not_eligible` | Your admission callback refused the release during an exact install. Checks and offers report `candidate_admission_rejected` instead. | Check what your callback returned. |
+| `candidate_not_eligible` | Your admission callback refused the release during an exact install. Checks report `candidate_admission_rejected` instead. | Check what your callback returned. |
 | `release_unavailable` | Release couldn't be resolved or bound. | Refresh the release list and verify the release still exists. |
 | `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` was missing or didn't match. | Re-inspect and have the operator confirm again. |
 | `wordpress_unavailable` | Required WordPress upgrader/skin classes aren't loaded. | Require `wp-admin/includes/file.php` and `class-wp-upgrader.php` first. |

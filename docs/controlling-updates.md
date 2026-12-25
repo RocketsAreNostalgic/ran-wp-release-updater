@@ -59,7 +59,7 @@ $report = apply_filters(
 
 It returns the same 8 keys as `check_releases_v1` plus `offered_version` (`?string`), and sets `offered` to `true` only when an eligible metadata offer was written to the site transient. To verify it worked, confirm `is_array($report)` and check `$report['status']` and `$report['offered']`. If the host limited the request, `$report['reason']` is `rate_limited`. `fault['retry_after']` on [`check_completed_v1`](#observation-hooks) says how many seconds to wait, when the host gives a time.
 
-- **What it changes:** Only this target's cached offer, ETag, and last-check summary in `update_plugins` or `update_themes`, as the table below shows. It checks release metadata without downloading a ZIP, and emits the check hooks. It also cancels a release you authorized with `offer_release_v1` but haven't installed yet.
+- **What it changes:** Only this target's cached offer, ETag, and last-check summary in `update_plugins` or `update_themes`, as the table below shows. It checks release metadata without downloading a ZIP, and emits the check hooks.
 - **What it never changes:** Never calls `delete_site_transient()`. On `runtime_busy`, leaves the site transient untouched. On `policy_disabled`, `policy_forced_off`, rate limits, or transient provider errors, leaves this target's cached offer untouched while recording or clearing its bounded last-check summary when needed.
 
 | Result | What happens to this target's cached offer |
@@ -71,37 +71,9 @@ It returns the same 8 keys as `check_releases_v1` plus `offered_version` (`?stri
 
 WordPress's own update checks also keep a valid offer when the release host is temporarily unavailable: a rate limit, a timeout, a 5xx error, or a DNS failure. Other failures, such as a refused token, remove it.
 
-## Offer one exact release
-
-WordPress's native checks offer only the newest release that's newer than installed. To let `Plugin_Upgrader` or `Theme_Upgrader` install a chosen release—such as a same-version release, a specific newer release, or a downgrade—authorize it for the current request with `ran_wp_release_updater_offer_release_v1`:
-
-```php
-$report = apply_filters(
-    'ran_wp_release_updater_offer_release_v1',
-    null,
-    'plugin',
-    'package/package.php',
-    $release_identity,
-    $tag,
-    $older_intended
-);
-```
-
-`$older_intended` is optional and defaults to `false`. Same-version and newer releases are admitted either way; an older release requires literal `true` (anything else returns `release_older`).
-
-**Warn the operator before passing `$older_intended: true`:** database migrations made by the newer version aren't undone, WordPress's next update check will offer the newest release again, and older releases may still be refused if they lack required headers.
-
-`disabled` and `forced-off` targets always refuse; enforce any extra downgrade policy yourself.
-
-An answering target returns `status` (`'authorized'` or `'refused'`), `code` (`'release_authorized'` or a [refusal code](failure-codes.md#exact-offer-and-exact-install-codes)), `version`, and `relationship` (`'newer'`, `'same'`, `'older'`, `'invalid'`, or `null`). Confirm `$report['status'] === 'authorized'` before calling `Plugin_Upgrader` or `Theme_Upgrader` in the same request.
-
-- **What it changes:** Freshly inspects the release, downloads, validates, and discards the ZIP once, then injects the offer when the `update_plugins` or `update_themes` site transient is read in this request.
-- **What it never changes:** The offer lasts for this request and is never stored. It's never installed automatically. The call takes no database lock and leaves `$handle->status()['native']` and any stored ordinary offer unchanged. While it's active, WordPress sees it instead of this target's ordinary offer.
-- **Single use:** Every download attempt for the target consumes the authorization (even if refused), a new call replaces it, and `refresh()` clears it.
-
 ## Install one exact release synchronously
 
-When your plugin needs to run the upgrade and know whether it finished before returning, load WordPress's admin filesystem and upgrader files (`wp-admin/includes/file.php` and `wp-admin/includes/class-wp-upgrader.php`), authorize the operator, and call `ran_wp_release_updater_install_exact_release_v1`:
+When your plugin needs to install a chosen release—such as a same-version release, a specific newer release, or a downgrade—and know whether it finished before returning, load WordPress's admin filesystem and upgrader files (`wp-admin/includes/file.php` and `wp-admin/includes/class-wp-upgrader.php`), authorize the operator, and call `ran_wp_release_updater_install_exact_release_v1`:
 
 ```php
 $report = apply_filters(
@@ -121,7 +93,9 @@ $report = apply_filters(
 );
 ```
 
-For a theme, pass `'theme'` and its stylesheet directory slug. Pass `$release_identity`, `$tag`, and three-part `$listed_version` from the same listing entry; only literal `true` allows an older release.
+For a theme, pass `'theme'` and its stylesheet directory slug. Pass `$release_identity`, `$tag`, and three-part `$listed_version` from the same listing entry; only literal `true` allows an older release (anything else returns `release_older`).
+
+**Warn the operator before passing `$older_intended: true`:** database migrations made by the newer version aren't undone, WordPress's next update check will offer the newest release again, and older releases may still be refused if they lack required headers. `disabled` and `forced-off` targets always refuse; enforce any extra downgrade policy yourself.
 
 The last argument is required. It records what the operator confirmed:
 
@@ -135,7 +109,7 @@ Bind all three to your authorized request. If one is missing, or no longer match
 | Key | Values |
 | --- | --- |
 | `status` | `'installed'`, `'refused'`, `'failed'`, or `'pending'`. |
-| `code` | `'update_completed'` on verified success, or a [failure code](failure-codes.md#exact-offer-and-exact-install-codes). |
+| `code` | `'update_completed'` on verified success, or a [failure code](failure-codes.md#exact-install-codes). |
 | `version`, `relationship` | Inspected version and relationship to installed, or `null`. |
 | `finalization_pending` | `bool` (`true` when shutdown finalization is still pending). |
 | `finalization` | `null` before finalization, or `['commit', 'host_completion', 'lease', 'archive_cleanup']`. |

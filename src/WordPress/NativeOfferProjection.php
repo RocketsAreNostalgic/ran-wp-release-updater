@@ -13,7 +13,7 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
 /**
  * Owns update-transient metadata caching, opaque token encoding/parsing, conditional ETag sidecar,
- * request-scoped authorized offer state, and validated candidate headers.
+ * last-check diagnostics, and validated candidate headers.
  *
  * @internal
  * @phpstan-import-type TargetBinding from NativePackageUpdater
@@ -29,14 +29,6 @@ final class NativeOfferProjection {
 	private const PRESERVED_TRANSIENTS_GLOBAL_KEY = 'ran_wp_release_updater_preserved_transients_v1';
 	private const INTERNAL_WRITE_GLOBAL_KEY       = 'ran_wp_release_updater_internal_transient_write_v1';
 
-	/** @var array<string,mixed>|null Offer for the one release authorised for this request, held until an attempt consumes it. */
-	private ?array $authorized_offer = null;
-	/** That release's fingerprint, the only one a download may use. */
-	private ?string $authorized_fingerprint = null;
-	/** @var array<string,true> Every fingerprint authorised since refresh(); entries carrying one are stripped whenever WordPress saves the update check. */
-	private array $authorized_fingerprints = array();
-	/** @var array{entry:mixed,checked:?string}|null Ordinary cached entry displaced in memory by an authorised offer. */
-	private ?array $displaced_ordinary_offer = null;
 	/** @var array<string,array{Author:string,Description:string,Name:string,PluginURI:string,RequiresPHP:string,RequiresWP:string}> Validated candidate headers keyed by descriptor fingerprint. */
 	private array $candidate_headers = array();
 	/** @var array{etag:string,binding_hash:string,installed:string,offer_fingerprint:?string,runtime_version:string}|null Conditional ETag staged for persistence on the next transient write. */
@@ -188,41 +180,11 @@ final class NativeOfferProjection {
 		return is_object( $entry ) ? ( $entry->package ?? null ) : ( is_array( $entry ) ? ( $entry['package'] ?? null ) : null );
 	}
 
-	public function has_authorized_offer(): bool {
-		return null !== $this->authorized_offer;
-	}
-
-	/** @param array<string,mixed> $offer */
-	public function set_authorized_offer( array $offer, string $fingerprint ): void {
-		$this->authorized_offer                        = $offer;
-		$this->authorized_fingerprint                  = $fingerprint;
-		$this->authorized_fingerprints[ $fingerprint ] = true;
-	}
-
-	public function clear_authorized_offer(): void {
-		$this->authorized_offer = null;
-	}
-
-	/** Consumes the request-scoped authorised offer and returns its fingerprint if one was held. */
-	public function consume_authorized_fingerprint(): ?string {
-		$held                   = null === $this->authorized_offer ? null : $this->authorized_fingerprint;
-		$this->authorized_offer = null;
-		return $held;
-	}
-
-	public function clear_displaced_ordinary_offer(): void {
-		$this->displaced_ordinary_offer = null;
-	}
-
 	public function reset_for_refresh(): void {
-		$this->authorized_offer         = null;
-		$this->authorized_fingerprint   = null;
-		$this->authorized_fingerprints  = array();
-		$this->displaced_ordinary_offer = null;
-		$this->candidate_headers        = array();
-		$this->pending_etag             = null;
-		$this->evict_etag               = false;
-		$this->pending_last_check       = null;
+		$this->candidate_headers  = array();
+		$this->pending_etag       = null;
+		$this->evict_etag         = false;
+		$this->pending_last_check = null;
 	}
 
 	public function stage_etag( mixed $etag, string $binding_hash, string $normalized_installed, ?string $offer_fingerprint, string $runtime_version ): void {
@@ -456,46 +418,6 @@ final class NativeOfferProjection {
 	}
 
 	/**
-	 * Projects the request-scoped authorised offer onto a cloned transient view when possible.
-	 *
-	 * @param TargetBinding $target_binding
-	 */
-	public function project_authorized_offer( mixed $transient, string $target_type, string $binding_hash, array $target_binding ): ?object {
-		if ( null === $this->authorized_offer ) {
-			return null;
-		}
-		if ( ! is_object( $transient ) ) {
-			$this->displaced_ordinary_offer = null;
-			$view                           = (object) array( 'response' => array() );
-		} else {
-			$view = self::try_clone( $transient ) ?? $transient;
-			if ( ! isset( $view->response ) && ( $view instanceof \stdClass || property_exists( $view, 'response' ) ) ) {
-				$view->response = array();
-			}
-		}
-		if ( ! is_array( $view->response ?? null ) ) {
-			return null;
-		}
-		$existing         = $view->response[ $this->installed_identity ] ?? null;
-		$existing_package = self::entry_package( $existing );
-		if ( null === $existing ) {
-			$this->displaced_ordinary_offer = null;
-		} elseif (
-			! $this->is_authorized_package( $existing_package, $binding_hash, $target_binding )
-			&& ! ( is_string( $existing_package ) && str_starts_with( $existing_package, self::EXACT_TOKEN_PREFIX ) )
-		) {
-			$this->displaced_ordinary_offer = array(
-				'entry'   => is_object( $existing ) ? ( self::try_clone( $existing ) ?? $existing ) : $existing,
-				'checked' => is_array( $view->checked ?? null ) && is_string( $view->checked[ $this->installed_identity ] ?? null ) ? $view->checked[ $this->installed_identity ] : null,
-			);
-		}
-		$response_map                              = $view->response;
-		$response_map[ $this->installed_identity ] = 'plugin' === $target_type ? (object) $this->authorized_offer : $this->authorized_offer;
-		$view->response                            = $response_map;
-		return $view;
-	}
-
-	/**
 	 * Projects a validated metadata-cache entry onto a cloned transient view without mutating the cached object.
 	 *
 	 * @param array{offer:object|array<string,mixed>,checked:string} $cached
@@ -526,7 +448,7 @@ final class NativeOfferProjection {
 
 	/** Returns true when preparing this transient may persist metadata or conditional ETag state. */
 	public function needs_storage_permission( object $transient ): bool {
-		if ( null !== $this->pending_etag || null !== $this->displaced_ordinary_offer ) {
+		if ( null !== $this->pending_etag ) {
 			return true;
 		}
 		foreach ( array(
@@ -566,13 +488,11 @@ final class NativeOfferProjection {
 				unset( $no_update_map[ $this->installed_identity ] );
 				$transient->no_update = $no_update_map;
 				if ( null === $entry ) {
-					$this->displaced_ordinary_offer = null;
 					return $this->finish_metadata_storage( $transient, $no_update, $no_update_token, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
 				}
 			}
 		}
 		if ( ! is_array( $transient->response ?? null ) ) {
-			$this->displaced_ordinary_offer = null;
 			$this->apply_non_offer_etag( $transient, $can_store_metadata );
 			return true;
 		}
@@ -580,13 +500,10 @@ final class NativeOfferProjection {
 		if ( is_string( $package ) && str_starts_with( $package, self::METADATA_TOKEN_PREFIX ) ) {
 			$response_map = $transient->response;
 			unset( $response_map[ $this->installed_identity ] );
-			$transient->response            = $response_map;
-			$this->displaced_ordinary_offer = null;
+			$transient->response = $response_map;
 			return $this->finish_metadata_storage( $transient, $entry, $package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
 		}
-		$is_exact      = is_string( $package ) && str_starts_with( $package, self::EXACT_TOKEN_PREFIX );
-		$is_authorized = ! $is_exact && $this->is_authorized_package( $package, $binding_hash, $target_binding );
-		if ( $is_exact || $is_authorized ) {
+		if ( is_string( $package ) && str_starts_with( $package, self::EXACT_TOKEN_PREFIX ) ) {
 			$response_map = $transient->response;
 			unset( $response_map[ $this->installed_identity ] );
 			$transient->response = $response_map;
@@ -595,28 +512,7 @@ final class NativeOfferProjection {
 				unset( $checked_map[ $this->installed_identity ] );
 				$transient->checked = $checked_map;
 			}
-			if ( $is_authorized ) {
-				if ( null !== $this->displaced_ordinary_offer ) {
-					$restored_entry   = $this->displaced_ordinary_offer['entry'];
-					$restored_entry   = is_object( $restored_entry ) ? ( self::try_clone( $restored_entry ) ?? $restored_entry ) : $restored_entry;
-					$restored_checked = $this->displaced_ordinary_offer['checked'];
-					$restored_package = self::entry_package( $restored_entry );
-					if ( null !== $restored_checked ) {
-						$checked_map                              = is_array( $transient->checked ?? null ) ? $transient->checked : array();
-						$checked_map[ $this->installed_identity ] = $restored_checked;
-						self::set_prop( $transient, 'checked', $checked_map );
-					}
-					if ( is_string( $restored_package ) && str_starts_with( $restored_package, self::METADATA_TOKEN_PREFIX ) ) {
-						return $this->finish_metadata_storage( $transient, $restored_entry, $restored_package, $binding_hash, $target_binding, $installed_version, $can_store_metadata );
-					}
-					$response_map[ $this->installed_identity ] = $restored_entry;
-					self::set_prop( $transient, 'response', $response_map );
-				}
-				$this->apply_non_offer_etag( $transient, $can_store_metadata );
-				return true;
-			}
 		}
-		$this->displaced_ordinary_offer = null;
 		$this->apply_non_offer_etag( $transient, $can_store_metadata );
 		if ( null !== $entry ) {
 			$this->forget_metadata( $transient );
@@ -860,15 +756,6 @@ final class NativeOfferProjection {
 		}
 		$this->forget_etag( $transient );
 		$this->evict_etag = false;
-	}
-
-	/** @param TargetBinding $target_binding */
-	private function is_authorized_package( mixed $package, string $binding_hash, array $target_binding ): bool {
-		if ( ! is_string( $package ) || ! str_starts_with( $package, self::LEGACY_TOKEN_PREFIX ) || array() === $this->authorized_fingerprints ) {
-			return false;
-		}
-		$descriptor = self::parse_token( $package, $binding_hash, $target_binding );
-		return null !== $descriptor && isset( $this->authorized_fingerprints[ $descriptor->fingerprint_value() ] );
 	}
 
 	/** @param TargetBinding $target_binding */
