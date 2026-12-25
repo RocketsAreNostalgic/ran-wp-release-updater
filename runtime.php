@@ -79,20 +79,20 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 
 	$emit_runtime_failure = $failure_observer instanceof Closure
 		? static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $failure_observer ): void {
-			$screened = null !== $detail ? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 ) : null;
+			$screened = null === $detail ? null : (
+				class_exists( \RAN\WPReleaseUpdater\V1\Dependency\FailureText::class, false )
+					? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 )
+					: ( class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false ) ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_runtime_detail( $detail ) : null )
+			);
 			$failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
 		}
 		: null;
 	$resolve_file = static function ( string $file ) use ( $norm_runtime_root ): string {
-		if ( ! is_file( $file ) ) {
+		if ( ! is_file( $file ) || ! is_readable( $file ) || 0 >= (int) filesize( $file ) ) {
 			throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
 		}
 		$real = realpath( $file );
-		if (
-			! is_string( $real )
-			|| ! is_file( $real )
-			|| ! str_starts_with( str_replace( '\\', '/', $real ), $norm_runtime_root . '/' )
-		) {
+		if ( ! is_string( $real ) || ! is_file( $real ) || ! is_readable( $real ) || 0 >= (int) filesize( $real ) || ! str_starts_with( str_replace( '\\', '/', $real ), $norm_runtime_root . '/' ) ) {
 			throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
 		}
 		return $real;
@@ -122,46 +122,56 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 	}
 
 	if ( array() !== $classmap ) {
-		$load_symbol = static function ( string $symbol ) use ( $classmap, $resolve_file ): void {
+		$fail_lazy   = static function ( Throwable $error ) use ( $selected_state, $emit_runtime_failure ): void {
+			static $reported = false;
+			// @phpstan-ignore function.alreadyNarrowedType (Older protocol-16 SelectedRuntimeState copies may not define revoke().)
+			if ( $selected_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState && method_exists( $selected_state, 'revoke' ) ) {
+				$selected_state->revoke( 'runtime_load_failed' );
+			}
+			if ( $reported || null === $emit_runtime_failure ) {
+				return;
+			}
+			$reported = true;
+			$reason   = $error instanceof \RuntimeException && 102 === $error->getCode()
+				? 'candidate_unreadable'
+				: ( $error instanceof \ParseError ? 'runtime_parse_error' : ( $error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' ) );
+			try {
+				$detail = class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false )
+					? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error )
+					: null;
+				$emit_runtime_failure( 'runtime_load', 'runtime_load_failed', $reason, $detail );
+			} catch ( Throwable ) {
+				unset( $reason );
+			}
+		};
+		$load_symbol = static function ( string $symbol ) use ( $classmap, $resolve_file, $fail_lazy ): void {
 			$file = $classmap[ $symbol ] ?? null;
 			if ( null === $file || class_exists( $symbol, false ) || interface_exists( $symbol, false ) ) {
 				return;
 			}
-			require_once $resolve_file( $file );
-			if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
-				throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
+			clearstatcache( true, $file );
+			try {
+				require_once $resolve_file( $file );
+				if ( ! class_exists( $symbol, false ) && ! interface_exists( $symbol, false ) ) {
+					throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
+				}
+			} catch ( Throwable $error ) {
+				$fail_lazy( $error );
+				throw $error;
 			}
 		};
 		spl_autoload_register( $load_symbol, true, true );
-		$preload_all = static function () use ( $classmap, $load_symbol, $emit_runtime_failure ): void {
+		$preload_all = static function () use ( $classmap, $load_symbol ): void {
 			static $preloaded = false;
 			if ( $preloaded ) {
 				return;
 			}
-			$preloaded   = true;
-			$first_error = null;
+			$preloaded = true;
 			foreach ( array_keys( $classmap ) as $symbol ) {
 				try {
 					$load_symbol( $symbol );
-				} catch ( Throwable $error ) {
-					$first_error ??= $error;
-				}
-			}
-			if ( null !== $first_error && null !== $emit_runtime_failure ) {
-				$reason = $first_error instanceof \RuntimeException && 102 === $first_error->getCode()
-					? 'candidate_unreadable'
-					: ( $first_error instanceof \ParseError ? 'runtime_parse_error' : ( $first_error instanceof \Error ? 'runtime_fatal_error' : 'runtime_load_threw' ) );
-				$detail = null;
-				try {
-					if (
-						class_exists( \RAN\WPReleaseUpdater\V1\Dependency\FailureText::class, false )
-						&& class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false )
-					) {
-						$detail = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $first_error );
-					}
-					$emit_runtime_failure( 'runtime_load', 'runtime_load_failed', $reason, $detail );
 				} catch ( Throwable ) {
-					unset( $detail );
+					continue;
 				}
 			}
 		};
@@ -218,11 +228,13 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			);
 			return $this->admin_chrome;
 		}
+		/** @phpstan-impure */
 		private function live(): bool {
 			if (
 				! $this->broker instanceof \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker
 				|| ( $GLOBALS[ $this->broker_key ] ?? null ) !== $this->broker
 				|| \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::PROTOCOL_VERSION !== $this->broker->protocol_version()
+				|| ( $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState && ! $this->selected_runtime_state->broker_is_live() )
 			) {
 				return false;
 			}
@@ -240,6 +252,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			}
 			if (
 				array() !== $submissions
+				|| true === ( $GLOBALS['ran_wp_release_updater_conflict_health_registered'] ?? false )
 				|| (
 					$this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState
 					// @phpstan-ignore function.alreadyNarrowedType (Older protocol-16 SelectedRuntimeState copies may not define rejected_targets().)
@@ -431,20 +444,21 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				$this->emit( 'release_source', $readiness, $readiness, null, $target_type );
 				return $this->release_failure( $readiness );
 			}
-			$declaration = $this->materialize_source( $declaration );
-			if ( null === $declaration ) {
-				$this->emit( 'release_source', 'invalid_configuration', 'release_declaration_invalid', 'source', $target_type );
-				return $this->release_failure( 'invalid_configuration' );
-			}
-			$has_custom_source = isset( $declaration['source'] ) && is_array( $declaration['source'] );
-			if ( ! $has_custom_source && ! $this->supports_builtin_provider( $declaration['provider_code'] ?? '' ) ) {
-				$this->emit( 'release_source', 'unsupported_provider', 'unsupported_provider', null, $target_type );
-				return $this->release_failure( 'unsupported_provider' );
-			}
+			$has_custom_source = false;
+			$early             = null;
+			$source            = null;
 			try {
-				$source = $has_custom_source
-					? new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::from_release_declaration( $declaration, $state ), $state )
-					: $this->compose_builtin_release( $declaration, $state );
+				$declaration       = $this->materialize_source( $declaration );
+				$has_custom_source = null !== $declaration && isset( $declaration['source'] ) && is_array( $declaration['source'] );
+				if ( null === $declaration ) {
+					$early = array( 'invalid_configuration', 'release_declaration_invalid', 'source' );
+				} elseif ( ! $has_custom_source && ! $this->supports_builtin_provider( $declaration['provider_code'] ?? '' ) ) {
+					$early = array( 'unsupported_provider', 'unsupported_provider', null );
+				} else {
+					$source = $has_custom_source
+						? new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::from_release_declaration( $declaration, $state ), $state )
+						: $this->compose_builtin_release( $declaration, $state );
+				}
 			} catch ( \InvalidArgumentException ) {
 				$field = $has_custom_source
 					? \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::invalid_release_field( $declaration )
@@ -452,11 +466,15 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				$this->emit( 'release_source', 'invalid_configuration', 'release_declaration_invalid', is_string( $field ) ? $field : null, $target_type );
 				return $this->release_failure( 'invalid_configuration' );
 			} catch ( Throwable $error ) {
-				$version_reason = $this->runtime_version_error();
+				$version_reason = $this->live() ? $this->runtime_version_error() : null;
 				$reason         = $version_reason ?? 'release_source_composition_threw';
 				$detail         = null === $version_reason ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error ) : null;
 				$this->emit( 'release_source', 'runtime_unavailable', $reason, $detail, $target_type );
 				return $this->release_failure( 'runtime_unavailable' );
+			}
+			if ( null !== $early ) {
+				$this->emit( 'release_source', $early[0], $early[1], $early[2], $target_type );
+				return $this->release_failure( $early[0] );
 			}
 			if ( $source instanceof \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource ) {
 				return array(
