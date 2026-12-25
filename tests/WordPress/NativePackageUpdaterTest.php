@@ -4818,9 +4818,18 @@ class WP_Upgrader {
 	public mixed $result     = null;
 	public int $restore_calls = 0;
 	public int $delete_calls  = 0;
+	public int $maint_off     = 0;
 	public function __construct( public WP_Upgrader_Skin $skin ) {}
-	public function restore_temp_backup(): bool { ++$this->restore_calls; return true; }
+	public function restore_temp_backup(): bool {
+		++$this->restore_calls;
+		return 'post-move-restore-false' !== $GLOBALS['ran_scenario'];
+	}
 	public function delete_temp_backup(): bool { ++$this->delete_calls; return true; }
+	public function maintenance_mode( bool $enable = false ): void {
+		if ( ! $enable ) {
+			++$this->maint_off;
+		}
+	}
 }
 class Plugin_Upgrader extends WP_Upgrader {}
 class Theme_Upgrader extends WP_Upgrader {}
@@ -4932,9 +4941,18 @@ class WP_Upgrader {
 	public mixed $result     = null;
 	public int $restore_calls = 0;
 	public int $delete_calls  = 0;
+	public int $maint_off     = 0;
 	public function __construct( public WP_Upgrader_Skin $skin ) {}
-	public function restore_temp_backup(): bool { ++$this->restore_calls; return true; }
+	public function restore_temp_backup(): bool {
+		++$this->restore_calls;
+		return 'post-move-restore-false' !== $GLOBALS['ran_scenario'];
+	}
 	public function delete_temp_backup(): bool { ++$this->delete_calls; return true; }
+	public function maintenance_mode( bool $enable = false ): void {
+		if ( ! $enable ) {
+			++$this->maint_off;
+		}
+	}
 	/** @param array<string,string> $hook_extra */
 	protected function simulate_run( string $scenario, array $hook_extra ): mixed {
 		if ( 'source-rejected' === $scenario ) {
@@ -4989,10 +5007,15 @@ class Theme_Upgrader extends WP_Upgrader {
 	}
 }
 
+$tmp_root = sys_get_temp_dir() . '/ran-exact-dir-' . bin2hex( random_bytes( 6 ) );
+$real_dir = $tmp_root . '/real-pkg';
+$link_dir = $tmp_root . '/link-pkg';
+mkdir( $real_dir, 0700, true );
+symlink( $real_dir, $link_dir );
 $summary = array();
 foreach ( array( 'plugin', 'theme' ) as $type ) {
 	$identity = 'plugin' === $type ? 'package/package.php' : 'package';
-	foreach ( array( 'pre-install-refused', 'source-rejected', 'mkdir-failed', 'no-content-dir', 'move-failed', 'post-move-failure' ) as $scenario ) {
+	foreach ( array( 'pre-install-refused', 'source-rejected', 'mkdir-failed', 'no-content-dir', 'move-failed', 'post-move-failure', 'post-move-restore-false', 'post-move-dir-missing', 'post-move-dir-symlink' ) as $scenario ) {
 		$GLOBALS['ran_hooks']    = array();
 		$GLOBALS['ran_scenario'] = $scenario;
 		// Mirror NativePackageUpdater::capture_install_package_result() rewriting every WP_Error at PHP_INT_MAX.
@@ -5002,19 +5025,29 @@ foreach ( array( 'plugin', 'theme' ) as $type ) {
 			PHP_INT_MAX,
 			2
 		);
+		$target_dir = match ( $scenario ) {
+			'post-move-dir-missing' => $tmp_root . '/missing-pkg',
+			'post-move-dir-symlink' => $link_dir,
+			default                 => $real_dir,
+		};
 		$invocation = \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::create( $type, 'token', '1.0.0' );
-		$invocation->run( $identity );
+		$invocation->run( $identity, $target_dir );
 		$summary[ $type . ':' . $scenario ] = array(
 			'restore_pending'  => $invocation->restore_pending(),
 			'delete_pending'   => false !== has_action( 'shutdown', array( $invocation->upgrader, 'delete_temp_backup' ) ),
 			'restore_executed' => $invocation->restore_executed,
+			'restore_failed'   => $invocation->restore_failed,
 			'restore_calls'    => $invocation->upgrader->restore_calls,
 			'delete_calls'     => $invocation->upgrader->delete_calls,
+			'maint_off'        => $invocation->upgrader->maint_off,
 			'source_hook'      => has_action( 'upgrader_source_selection' ),
 			'result_min_hook'  => isset( $GLOBALS['ran_hooks']['upgrader_install_package_result'][ PHP_INT_MIN ] ),
 		);
 	}
 }
+unlink( $link_dir );
+rmdir( $real_dir );
+rmdir( $tmp_root );
 echo json_encode( $summary, JSON_THROW_ON_ERROR );
 PHP;
 			$file   = tempnam( $this->temporary_directory, 'ran-exact-backup-disarm-' );
@@ -5036,8 +5069,10 @@ PHP;
 							'restore_pending'  => false,
 							'delete_pending'   => false,
 							'restore_executed' => false,
+							'restore_failed'   => false,
 							'restore_calls'    => 0,
 							'delete_calls'     => 0,
+							'maint_off'        => 1,
 							'source_hook'      => false,
 							'result_min_hook'  => false,
 						),
@@ -5050,14 +5085,33 @@ PHP;
 						'restore_pending'  => false,
 						'delete_pending'   => false,
 						'restore_executed' => true,
+						'restore_failed'   => false,
 						'restore_calls'    => 1,
 						'delete_calls'     => 1,
+						'maint_off'        => 1,
 						'source_hook'      => false,
 						'result_min_hook'  => false,
 					),
 					$actual[ $type . ':post-move-failure' ] ?? null,
 					$type . ':post-move-failure'
 				);
+				foreach ( array( 'post-move-restore-false', 'post-move-dir-missing', 'post-move-dir-symlink' ) as $failed_restore ) {
+					self::assertSame(
+						array(
+							'restore_pending'  => false,
+							'delete_pending'   => false,
+							'restore_executed' => true,
+							'restore_failed'   => true,
+							'restore_calls'    => 1,
+							'delete_calls'     => 0,
+							'maint_off'        => 0,
+							'source_hook'      => false,
+							'result_min_hook'  => false,
+						),
+						$actual[ $type . ':' . $failed_restore ] ?? null,
+						$type . ':' . $failed_restore
+					);
+				}
 			}
 		}
 
@@ -7895,6 +7949,194 @@ PHP;
 				$last_payload = $events[ count( $events ) - 1 ][1] ?? array();
 				self::assertSame( 'binding_fence_lost', $last_payload['failure_code'] ?? null, $expected_reason );
 				self::assertSame( $expected_reason, $last_payload['reason'] ?? null, $expected_reason );
+			}
+		}
+
+		public function test_site_wide_wordpress_hook_callbacks_tolerate_malformed_types_and_missing_arguments(): void {
+			list( $updater ) = $this->subject();
+			$s               = new \stdClass();
+			foreach ( array(
+				$updater->filter_update( $s, null, null, null ),
+				$updater->filter_update( $s, 123, 123, 123 ),
+				$updater->filter_plugin_information( $s ),
+				$updater->filter_plugin_information( $s, null, false ),
+				$updater->filter_pre_download( $s, null, null, null ),
+				$updater->filter_pre_download( $s, 123, 123, 123 ),
+				$updater->filter_pre_download( $s, false, new \stdClass() ),
+				$updater->filter_pre_download( $s, array(), null, array( 'plugin' => 'other/other.php' ) ),
+				$updater->filter_pre_unzip_file( $s, null, null, null, null ),
+				$updater->filter_pre_unzip_file( $s, 123, 123, 123, 123 ),
+				$updater->filter_pre_unzip_file( $s ),
+				$updater->filter_source_selection( $s, null, null, null ),
+				$updater->filter_source_selection( $s ),
+				$updater->filter_pre_install( $s, null ),
+				$updater->filter_pre_install( $s ),
+				$updater->capture_install_package_result( $s, null ),
+				$updater->capture_install_package_result( $s ),
+			) as $res ) {
+				self::assertSame( $s, $res );
+			}
+			self::assertSame( array( 'keep-str', 'keep-str' ), array( $updater->filter_auto_update( 'keep-str', null ), $updater->filter_auto_update( 'keep-str' ) ) );
+			$updater->restore_theme_error_result( null, null );
+			$updater->observe_completion( null, null );
+			$updater->observe_completion();
+			$updater->observe_automatic_results( null );
+			$updater->observe_automatic_results();
+
+			$own_bad_pkg = $updater->filter_pre_download( false, null, null, $this->extra() );
+			self::assertInstanceOf( \WP_Error::class, $own_bad_pkg );
+			self::assertSame( 'ran_wp_release_updater_unverified_pre_download', $own_bad_pkg->code );
+			$updater->filter_update(
+				false,
+				array(
+					'Version'   => "1.0.0\x1b[31m",
+					'UpdateURI' => $this->uri(),
+				),
+				'package/package.php',
+				array()
+			);
+			self::assertNull( $updater->status()['installed_version'] );
+		}
+
+		public function test_over_eight_valid_historical_releases_distinguishes_complete_from_truncated_scans(): void {
+			$make_cand                 = static fn ( string $id, string $ver ): array => array(
+				'release_identity' => $id,
+				'tag'              => 'v' . $ver,
+				'version'          => $ver,
+			);
+			$make_list                 = static fn ( array $candidates, bool $exhausted, ?string $etag = null ): array => array(
+				'candidates'       => $candidates,
+				'conditional'      => null !== $etag ? array( 'etag' => $etag ) : array(),
+				'not_modified'     => false,
+				'search_exhausted' => $exhausted,
+			);
+			list( $updater, $adapter ) = $this->subject( 'manual', installed_version: '1.10.0' );
+			$eight                     = array_map( static fn ( int $i ): array => $make_cand( 'rel-' . $i, 10 === $i ? '1.10.0' : '1.0.' . $i ), range( 10, 3 ) );
+			$etag_prop                 = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::CONDITIONAL_PROPERTY;
+			$plugin_hdr                = array(
+				'Version'   => '1.10.0',
+				'UpdateURI' => $this->uri(),
+			);
+
+			// Complete 8-candidate window with no newer releases reports no_newer_candidate and persists its ETag through filter_store_update().
+			$adapter->list_response = $make_list( $eight, false, '"complete-8"' );
+			$complete               = $this->manual_check( $updater );
+			self::assertSame( array( 'succeeded', 'no_newer_candidate' ), array( $complete['status'], $complete['reason'] ) );
+			$updater->filter_update( false, $plugin_hdr, 'package/package.php', array() );
+			$stored_complete = $updater->filter_store_update( (object) array( 'response' => array() ) );
+			self::assertSame( '"complete-8"', is_object( $stored_complete ) ? ( $stored_complete->{$etag_prop}['package/package.php']['etag'] ?? null ) : null );
+
+			// Real truncation with 8 non-newer candidates still reports search_exhausted and never persists an ETag.
+			$adapter->list_response = $make_list( $eight, true, '"truncated-8"' );
+			$truncated              = $this->manual_check( $updater );
+			self::assertSame( array( 'failed', 'search_exhausted' ), array( $truncated['status'], $truncated['reason'] ) );
+			$updater->filter_update( false, $plugin_hdr, 'package/package.php', array() );
+			$stored_truncated = $updater->filter_store_update( (object) array( 'response' => array() ) );
+			self::assertArrayNotHasKey( 'package/package.php', is_object( $stored_truncated ) ? ( $stored_truncated->{$etag_prop} ?? array() ) : array() );
+
+			// Real truncation with 8 non-newer candidates re-checks and retains a valid cached 2.0.0 offer.
+			list( $cached_updater, $cached_adapter ) = $this->subject( 'manual', installed_version: '1.0.0' );
+			$seeded                                  = $this->offer( $cached_updater );
+			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array( 'response' => array( 'package/package.php' => (object) $seeded ) );
+			$cached_adapter->list_response = $make_list( array_map( static fn ( int $i ): array => $make_cand( 'old-' . $i, '0.9.' . $i ), range( 8, 1 ) ), true );
+			$cached_adapter->inspect_calls = 0;
+			$rechecked                     = $cached_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $rechecked );
+			self::assertSame( array( 'update_available', 1 ), array( $rechecked['reason'], $cached_adapter->inspect_calls ) );
+			self::assertArrayHasKey( 'package/package.php', $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->response );
+
+			// Complete 9+ release listing whose top 8 newer candidates all fail inspection still re-checks and preserves a valid cached 2.0.0 offer beyond the 8-candidate window.
+			$bad_eight = array_map( static fn ( int $i ): array => $make_cand( 'bad-' . $i, '2.' . $i . '.0' ), range( 9, 2 ) );
+			foreach ( range( 9, 2 ) as $i ) {
+				$cached_adapter->inspect_outcomes[ 'bad-' . $i ] = new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure( 'release_unavailable' );
+			}
+			$cached_adapter->list_response = $make_list( $bad_eight, false );
+			$cached_adapter->inspect_calls = 0;
+			$window_rechecked              = $cached_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $window_rechecked );
+			self::assertSame( array( 'update_available', 9 ), array( $window_rechecked['reason'], $cached_adapter->inspect_calls ) );
+			self::assertArrayHasKey( 'package/package.php', $GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins']->response );
+
+			// When a complete 8-candidate window already reaches an installed/older version, no newer cached offer can hide beyond it so no recheck occurs.
+			$cached_adapter->list_response = $make_list( array_merge( array_slice( $bad_eight, 0, 7 ), array( $make_cand( 'same-1', '1.0.0' ) ) ), false );
+			$cached_adapter->inspect_calls = 0;
+			$no_recheck                    = $cached_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $no_recheck );
+			self::assertSame( array( 'candidate_rejected', 7 ), array( $no_recheck['reason'], $cached_adapter->inspect_calls ) );
+		}
+
+		public function test_file_mod_disallowed_blocks_native_and_exact_mutations_fail_closed(): void {
+			$archive_path = $this->archive();
+			$facts        = $this->descriptor( $archive_path )->to_array();
+			unset( $facts['fingerprint'] );
+			$payload = array(
+				'root'    => dirname( __DIR__, 2 ),
+				'archive' => $archive_path,
+				'facts'   => $facts,
+				'config'  => $this->config( 'automatic' ),
+				'binding' => $this->binding( 'automatic' ),
+				'policy'  => $this->policy(),
+			);
+			$json    = tempnam( $this->temporary_directory, 'ran-fm-json-' );
+			self::assertIsString( $json );
+			$this->paths[] = $json;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write controlled fixture payload for isolated subprocess.
+			file_put_contents( $json, json_encode( $payload, JSON_THROW_ON_ERROR ) );
+			foreach ( array(
+				'constant' => 'define("DISALLOW_FILE_MODS", true); $GLOBALS["ran_fm_mode"] = "const";',
+				'helper'   => '$GLOBALS["ran_allow_fm"] = false; $GLOBALS["ran_fm_mode"] = "helper"; function wp_is_file_mod_allowed(string $ctx): bool { unset($ctx); return $GLOBALS["ran_allow_fm"]; }',
+			) as $mode => $prelude ) {
+				$script = <<<'PHP'
+<?php
+declare(strict_types=1);
+__PRELUDE__
+$in = json_decode( (string) file_get_contents( $argv[1] ), true, 64, JSON_THROW_ON_ERROR );
+require $in['root'] . '/tests/bootstrap.php'; require $in['root'] . '/tests/Support/FakeOptionDatabase.php'; require $in['root'] . '/tests/Support/ControllableReleaseAdapter.php';
+function doing_action( ?string $h = null ): bool { unset( $h ); return false; }
+function add_action( string $h, mixed $c, int $p = 10, int $a = 1 ): bool { unset( $h, $c, $p, $a ); return true; }
+function remove_action( string $h, mixed $c, int $p = 10 ): bool { unset( $h, $c, $p ); return true; }
+function get_filesystem_method(): string { return 'direct'; }
+function wp_normalize_path( string $p ): string { return str_replace( '\\', '/', $p ); }
+function is_wp_error( mixed $v ): bool { return $v instanceof WP_Error; }
+class WP_Error { public function __construct( public string $code, public string $message = '', public mixed $data = array() ) {} public function get_error_code(): string { return $this->code; } }
+class WP_Upgrader_Skin {} class Bulk_Plugin_Upgrader_Skin extends WP_Upgrader_Skin {} class WP_Upgrader { public function __construct( public mixed $skin = null ) {} } class Plugin_Upgrader extends WP_Upgrader {}
+$desc = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create( $in['facts'] ); $adapter = new \RAN\WPReleaseUpdater\V1\Tests\Support\ControllableReleaseAdapter( $desc, $in['archive'], dirname( $in['archive'] ) );
+$updater = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::from_configuration( $in['config'], $in['binding'], $adapter, new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase( 100 ), $in['policy'] );
+$offer = $updater->filter_update( false, array( 'Version' => '1.0.0', 'UpdateURI' => $in['config']['update_uri'] ), 'package/package.php', array() );
+$extra = array( 'plugin' => 'package/package.php', 'type' => 'plugin', 'action' => 'update' );
+$auto = $updater->filter_auto_update( true, (object) array( 'plugin' => 'package/package.php', 'package' => $offer['package'] ) );
+$dl = $updater->filter_pre_download( false, $offer['package'], null, $extra );
+$exact = $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', $in['facts']['release_identity'], $in['facts']['tag'], $in['facts']['version'], false, array( 'artifact_identity' => $in['facts']['artifact_identity'], 'artifact_sha256' => $in['facts']['artifact_sha256'], 'installed_version' => '1.0.0' ) );
+$out = array( 'auto' => $auto, 'dl' => $dl instanceof WP_Error ? array( $dl->code, $dl->data['reason'] ?? null ) : null, 'exact' => array( $exact['code'] ?? null, $exact['status'] ?? null ), 'acquires' => $adapter->acquire_calls );
+if ( 'helper' === $GLOBALS['ran_fm_mode'] ) {
+	$GLOBALS['ran_allow_fm'] = true; $owned = $updater->filter_pre_download( false, $offer['package'], null, $extra );
+	$GLOBALS['ran_allow_fm'] = false; $unzip_err = $updater->filter_pre_unzip_file( null, $owned, dirname( $in['archive'] ), array(), 0.0 );
+	$GLOBALS['ran_allow_fm'] = true; $owned2 = $updater->filter_pre_download( false, $offer['package'], null, $extra ); $updater->filter_pre_unzip_file( null, $owned2, dirname( $in['archive'] ), array(), 0.0 );
+	$GLOBALS['ran_allow_fm'] = false; $pre_err = $updater->filter_pre_install( true, $extra );
+	$exact_token = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::EXACT_TOKEN_PREFIX . str_repeat( 'a', 64 );
+	$inv = \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::create( 'plugin', $exact_token, '1.0.0' );
+	$inv->descriptor = $desc; $inv->archive = array( 'path' => $in['archive'] ); $inv->archive_identity = array( 'size' => 1 );
+	( new ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'attempt' ) )->getValue( $updater )->arm_exact( $inv );
+	$ex_dl = $updater->filter_pre_download( false, $exact_token, $inv->upgrader, $extra );
+	$out['mid'] = array( $unzip_err instanceof WP_Error ? array( $unzip_err->code, $unzip_err->data['reason'] ?? null ) : null, $pre_err instanceof WP_Error ? $pre_err->code : null, $ex_dl instanceof WP_Error ? array( $ex_dl->code, $ex_dl->data['reason'] ?? null ) : null );
+}
+echo json_encode( $out, JSON_THROW_ON_ERROR );
+PHP;
+				$file   = tempnam( $this->temporary_directory, 'ran-fm-' );
+				self::assertIsString( $file );
+				$this->paths[] = $file;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated file-mod policy proof script.
+				file_put_contents( $file, str_replace( '__PRELUDE__', $prelude, $script ) );
+				$output = array();
+				$status = 0;
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated file-mod policy subprocess proof.
+				exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $file ) . ' ' . escapeshellarg( $json ) . ' 2>&1', $output, $status );
+				self::assertSame( 0, $status, $mode . ': ' . implode( "\n", $output ) );
+				$res = json_decode( implode( "\n", $output ), true, 32, JSON_THROW_ON_ERROR );
+				self::assertSame( array( false, array( 'ran_wp_release_updater_policy_blocked', 'file_mods_disabled' ), array( 'policy_blocked', 'refused' ), 0 ), array( $res['auto'], $res['dl'], $res['exact'], $res['acquires'] ), $mode );
+				if ( 'helper' === $mode ) {
+					self::assertSame( array( array( 'ran_wp_release_updater_policy_blocked', 'file_mods_disabled' ), 'ran_wp_release_updater_unverified_pre_install', array( 'ran_wp_release_updater_policy_blocked', 'file_mods_disabled' ) ), $res['mid'] );
+				}
 			}
 		}
 

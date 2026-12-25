@@ -2201,6 +2201,39 @@ PHP;
 		);
 	}
 
+	public function test_wordpress_prerelease_runtime_satisfies_matching_requires_at_least(): void {
+		$validator  = new PackageIdentityValidator();
+		$met_zip    = $this->archive( array( 'example/plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\nRequires at least: 6.7\n*/\n" ) );
+		$unmet_zip  = $this->archive( array( 'example/plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\nRequires at least: 6.8\n*/\n" ) );
+		$patch_zip  = $this->archive( array( 'example/plugin.php' => "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\nRequires at least: 6.7.1\n*/\n" ) );
+		$met_desc   = $this->descriptor( $met_zip, 'plugin', 'example/plugin.php' );
+		$unmet_desc = $this->descriptor( $unmet_zip, 'plugin', 'example/plugin.php' );
+		$patch_desc = $this->descriptor( $patch_zip, 'plugin', 'example/plugin.php' );
+
+		foreach ( array( '6.7-RC1', '6.7.0-rc.1', '6.7-beta1-59000', '6.7.0-beta.1', '6.7-alpha-59000', '6.7-src' ) as $wp_runtime ) {
+			$prosp_met                              = $this->prospective_policy( $met_zip, 'plugin' );
+			$prosp_met['wordpress_runtime_version'] = $wp_runtime;
+			self::assertSame(
+				array(
+					'package_root' => 'example',
+					'main_file'    => 'plugin.php',
+				),
+				$validator->inspect_prospective( $prosp_met, $met_zip ),
+				$wp_runtime
+			);
+
+			$policy                              = $this->policy( 'plugin', 'example', 'plugin.php', 'Example Plugin' );
+			$policy['wordpress_runtime_version'] = $wp_runtime;
+			self::assertSame( 'archive_identity_verified', $validator->validate( $met_desc, $policy, $met_zip )->code(), $wp_runtime );
+			self::assertSame( 'archive_wordpress_requirement_incompatible', $validator->validate( $unmet_desc, $policy, $unmet_zip )->code(), $wp_runtime );
+			self::assertSame( 'archive_wordpress_requirement_incompatible', $validator->validate( $patch_desc, $policy, $patch_zip )->code(), $wp_runtime );
+
+			$prosp_unmet                              = $this->prospective_policy( $unmet_zip, 'plugin' );
+			$prosp_unmet['wordpress_runtime_version'] = $wp_runtime;
+			self::assertSame( 'header_requires_wp_unmet', $validator->inspect_prospective( $prosp_unmet, $unmet_zip )['rejections'][0]['reason'] ?? null, $wp_runtime );
+		}
+	}
+
 	/** @return array{package_root:string,main_file:string}|array{rejections:non-empty-list<array{reason:string,detail:?string}>}|null */
 	private function prospective_plugin( string $archive ): ?array {
 		return ( new PackageIdentityValidator() )->inspect_prospective(

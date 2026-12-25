@@ -429,6 +429,18 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
+	 * Fail-closed check matching WordPress `wp_is_file_mod_allowed()` and `DISALLOW_FILE_MODS`.
+	 *
+	 * @internal Shared across native mutation preflight and guarded WP_CONTENT_DIR temp allocation.
+	 */
+	public static function file_mod_allowed( string $context ): bool {
+		if ( function_exists( 'wp_is_file_mod_allowed' ) ) {
+			return true === wp_is_file_mod_allowed( $context );
+		}
+		return ! defined( 'DISALLOW_FILE_MODS' ) || ! (bool) constant( 'DISALLOW_FILE_MODS' );
+	}
+
+	/**
 	 * Shared private temporary-file allocation with random hex naming, guarded WP_CONTENT_DIR
 	 * fallback, `0600` tightening, identity verification, and shutdown cleanup registration.
 	 *
@@ -516,6 +528,9 @@ final class ReleaseDownloadTransport {
 		$cmp_content      = $is_windows ? strtolower( $norm_content ) : $norm_content;
 		if ( '' === $cmp_content || ( $cmp_temp !== $cmp_content && ! str_starts_with( $cmp_temp, $cmp_content . '/' ) ) ) {
 			return null;
+		}
+		if ( ! self::file_mod_allowed( 'ran_wp_release_updater_temp_dir' ) ) {
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 		}
 		$suffix         = '/' . self::GUARDED_TEMP_SUBDIR;
 		$account_suffix = self::GUARDED_TEMP_SUBDIR . '-' . self::temp_account_suffix();

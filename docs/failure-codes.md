@@ -127,7 +127,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `policy_blocked` | Target policy is `'disabled'` or `'forced-off'`. | Change policy before updating. |
+| `policy_blocked` | Target policy is `'disabled'` or `'forced-off'`, or file modifications are disabled (`DISALLOW_FILE_MODS` / `wp_is_file_mod_allowed()`, reason `file_mods_disabled` when a download or extraction is refused; an exact install refused earlier returns `policy_blocked` without a reason; automatic updates are skipped). | Change policy or allow file modifications before updating. |
 | `runtime_liveness_lost` | Runtime or `with_operation_guard()` became inactive, or mutation `begin()` failed. | Re-establish authority and retry in a fresh request. |
 | `binding_fence_lost` | Couldn't acquire, keep, or verify WordPress's `auto_updater.lock` (`reason`: `lock_held`, `lock_token_invalid`, `core_lock_held`, `core_lock_invalid`, `lock_stale_release_failed`, `lock_stale_reinsert_failed`, or `lock_storage`; also shown alongside `binding_fence_lost` in Site Health). An earlier `upgrader_pre_download` `WP_Error` comes back unchanged instead. | If another update is running (`lock_held`, `core_lock_held`), wait and retry. If a lock is malformed (`lock_token_invalid`, `core_lock_invalid`), waiting won't help: inspect the stored lock option and remove it if it's corrupt. For `lock_stale_release_failed` or `lock_stale_reinsert_failed`, retry after confirming no competing updater is writing `auto_updater.lock`. For `lock_storage`, check the database. |
 | `target_is_working_copy` | Target folder contains `.git`, `.svn`, `.hg`, or `.bzr`, or the package directory itself is a symlink (`reason: 'target_is_symlink'`). | Update via version control or install into a regular non-symlinked directory; release updates refuse working copies and symlinked target directories. |
@@ -137,7 +137,7 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | `unverified_pre_download` | Pre-download check failed (`reason`: `filesystem_unsupported`, `download_token_invalid`, `descriptor_admission_rejected`, `download_version_not_admitted`, `candidate_not_eligible`, `exact_token_unexpected`, `runtime_liveness_lost`). | Refresh updates and retry from a fresh offer. |
 | `unverified_pre_download_result` | Another `upgrader_pre_download` filter returned an unexpected value. | Check conflicting plugins hooking `upgrader_pre_download`. |
 | `unverified_pre_unzip_result` | Another `pre_unzip_file` filter returned an unexpected non-null value for an owned archive. | Check conflicting plugins hooking `pre_unzip_file`. |
-| `acquisition_failed` | Couldn't inspect, download, or stage the ZIP (`reason` may be a transport/HTTP fault or `temp_unwritable`). | Check host connectivity, credentials, and temp directory permissions. |
+| `acquisition_failed` | Couldn't inspect, download, or stage the ZIP (`reason` may be a transport/HTTP fault or `temp_unwritable`, including when `DISALLOW_FILE_MODS` blocks a `WP_CONTENT_DIR` temp fallback). | Check host connectivity, credentials, file-modification policy, and temp directory permissions. |
 | `release_changed` | Release metadata or asset changed after it was offered. | Refresh updates to inspect the updated release. |
 | `download_digest_mismatch` | Downloaded bytes didn't match the expected SHA-256 digest. | Retry; if persistent, check the published asset. |
 | `download_size_mismatch` | Downloaded byte count didn't match expected size. | Retry; if persistent, check the release host. |
@@ -186,7 +186,7 @@ Returned by `ran_wp_release_updater_install_exact_release_v1`. It can also retur
 | `release_unavailable` | Release couldn't be resolved or bound. | Refresh the release list and verify the release still exists. |
 | `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` was missing or didn't match. | Re-inspect and have the operator confirm again. |
 | `wordpress_unavailable` | Required WordPress upgrader/skin classes aren't loaded. | Require `wp-admin/includes/file.php` and `class-wp-upgrader.php` first. |
-| `backup_restore_pending` | Synchronous temporary backup restoration failed or remained pending (`status: 'pending'`). | Verify package state on the next request before retrying. |
+| `backup_restore_pending` | Synchronous temporary backup restoration failed or remained pending (`status: 'pending'`). When restoration failed, the old files remain in `wp-content/upgrade-temp-backup/`, `.maintenance` is turned on for up to 10 minutes, and `auto_updater.lock` is kept for up to an hour. | Inspect `wp-content/upgrade-temp-backup/` and verify package state before retrying. |
 | `cleanup_failed` | The updater couldn't remove its temporary ZIP. | Inspect `finalization['commit']` and clean temp storage. |
 | `host_completion_failed` | Your `complete()` mutation callback threw. | Inspect `finalization['commit']` and reconcile your host marker. |
 | `lease_release_failed` | Standalone `auto_updater.lock` couldn't be released. | Check database health and lock option state. |

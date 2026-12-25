@@ -381,7 +381,6 @@ final class InstalledPackageResolver {
 		}
 		$raw_wp = $GLOBALS['wp_version'] ?? null;
 		$wp     = is_string( $raw_wp ) ? RuntimeVersion::wordpress( $raw_wp ) : null;
-		$cmp    = is_string( $wp ) ? ReleaseVersion::compare( $wp, $headers['RequiresWP'] ) : null;
-		return null === $cmp || $cmp < 0;
+		return ! is_string( $wp ) || ! PackageIdentityValidator::meets_wordpress_requirement( $wp, $headers['RequiresWP'] );
 	}
 }
