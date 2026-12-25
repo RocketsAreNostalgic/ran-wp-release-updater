@@ -130,7 +130,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			return null;
 		}
 	};
-	$broker_health   = static function ( string $fallback_code, bool $fallback_crit, ?string $fallback_slug, ?string $fallback_ver ) use ( $broker_key, $protocol, $read_protocol, $safe_slug, $safe_version ): ?array {
+	$broker_health   = static function ( string $code, bool $crit, ?string $slug, ?string $ver ) use ( $broker_key, $protocol, $read_protocol, $safe_slug, $safe_version ): ?array {
 		$cur = $GLOBALS[ $broker_key ] ?? null;
 		if ( $cur instanceof RequestBroker && $protocol === $read_protocol( $cur ) ) {
 			try {
@@ -145,33 +145,27 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			if ( 'inactive' === $state || 'conflict' === $state ) {
 				$entries = is_array( $diag['diagnostics'] ?? null ) ? $diag['diagnostics'] : array();
 				$last    = array() !== $entries ? $entries[ count( $entries ) - 1 ] : null;
-				$code    = is_array( $last ) && is_string( $last['code'] ?? null ) && 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $last['code'] ) ? $last['code'] : $fallback_code;
-				return array(
-					'code'     => $code,
-					'critical' => 'conflict' === $state || 'protocol_conflict_inactive' === $code,
-					'slug'     => $safe_slug( is_string( $diag['failing_copy_slug'] ?? null ) ? $diag['failing_copy_slug'] : null ),
-					'ver'      => $safe_version( is_string( $diag['failing_copy_version'] ?? null ) ? $diag['failing_copy_version'] : null ),
-				);
+				$code    = is_array( $last ) && is_string( $last['code'] ?? null ) && 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $last['code'] ) ? $last['code'] : $code;
+				$crit    = 'conflict' === $state || 'protocol_conflict_inactive' === $code;
+				$slug    = $safe_slug( is_string( $diag['failing_copy_slug'] ?? null ) ? $diag['failing_copy_slug'] : null );
+				$ver     = $safe_version( is_string( $diag['failing_copy_version'] ?? null ) ? $diag['failing_copy_version'] : null );
 			}
 		}
 		return array(
-			'code'     => $fallback_code,
-			'critical' => $fallback_crit,
-			'slug'     => $fallback_slug,
-			'ver'      => $fallback_ver,
+			'code'     => $code,
+			'critical' => $crit,
+			'slug'     => $slug,
+			'ver'      => $ver,
 		);
 	};
 	$register_health = static function ( string $code, bool $critical, ?string $copy_slug = null, ?string $copy_ver = null ) use ( $broker_health, $safe_slug, $safe_version ): void {
 		$safe_code = 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $code ) ? $code : 'runtime_inactive';
-		$init_slug = $safe_slug( $copy_slug );
-		$init_ver  = $safe_version( $copy_ver );
-		$resolve   = static fn (): ?array => $broker_health( $safe_code, $critical, $init_slug, $init_ver );
-		$flag      = 'ran_wp_release_updater_conflict_health_registered';
-		if ( null === $resolve() || true === ( $GLOBALS[ $flag ] ?? false ) ) {
+		$resolve   = static fn (): ?array => $broker_health( $safe_code, $critical, $safe_slug( $copy_slug ), $safe_version( $copy_ver ) );
+		if ( null === $resolve() || true === ( $GLOBALS['ran_wp_release_updater_conflict_health_registered'] ?? false ) ) {
 			return;
 		}
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Key is prefixed ran_wp_release_updater_conflict_health_registered.
-		$GLOBALS[ $flag ] = true;
+		$GLOBALS['ran_wp_release_updater_conflict_health_registered'] = true;
 		if ( ( ( function_exists( 'is_admin' ) && is_admin() ) || ( defined( 'DOING_CRON' ) && true === constant( 'DOING_CRON' ) ) ) && function_exists( 'add_filter' ) ) {
 			add_filter(
 				'site_status_tests',
