@@ -173,10 +173,7 @@ final class PackageIdentityValidator {
 					}
 					return array( 'rejections' => $failures );
 				}
-				if ( null !== $candidate ) {
-					return self::rejected( 'header_plugin_ambiguous' );
-				}
-				$candidate = array(
+				$candidate ??= array(
 					'package_root' => $root,
 					'main_file'    => $header,
 				);
@@ -379,12 +376,12 @@ final class PackageIdentityValidator {
 		if ( ! is_string( $header ) ) {
 			return ValidatedPackage::blocked( 'archive_header_missing' );
 		}
-		if ( $sibling_plugin_detected ) {
-			return ValidatedPackage::blocked( 'archive_header_duplicate', 'header_plugin_ambiguous' );
-		}
 		$parsed = self::parse_header( $header, $policy['target_type'] );
 		if ( 'installed_header_verified' !== $parsed['code'] ) {
 			return ValidatedPackage::blocked( self::archive_header_failure_code( $parsed ), self::header_rejection( $parsed )[0] );
+		}
+		if ( $sibling_plugin_detected ) {
+			return ValidatedPackage::blocked( 'archive_header_duplicate', 'header_plugin_ambiguous' );
 		}
 		$headers             = $parsed['headers'] ?? array();
 		$name                = $headers['Name'] ?? null;
@@ -563,13 +560,13 @@ final class PackageIdentityValidator {
 			default => 'archive_metadata_identity_mismatch',
 		};
 	}
-	/** @internal Compares a runtime PHP version against `Requires PHP`, matching Core `is_php_version_compatible()`. */
+	/** @internal Compares a runtime PHP version against `Requires PHP` (accepts 1-part versions like WordPress and normalizes a trailing fourth `.0`). */
 	public static function meets_php_requirement( string $runtime_version, string $required_version ): bool {
 		$normalized = ReleaseVersion::normalize_php_version( $runtime_version );
 		return null !== $normalized && self::meets_requirement( $normalized, $required_version );
 	}
 
-	/** @internal Compares a runtime WordPress version against `Requires at least`, matching Core `is_wp_version_compatible()`. */
+	/** @internal Compares a runtime WordPress version against `Requires at least` (strips prerelease suffixes from the runtime version and accepts 1-part and 4-part `.0` requirements). */
 	public static function meets_wordpress_requirement( string $runtime_version, string $required_version ): bool {
 		$normalized = RuntimeVersion::wordpress( $runtime_version ) ?? ReleaseVersion::normalize_header( $runtime_version );
 		return null !== $normalized && self::meets_requirement( explode( '-', $normalized, 2 )[0], $required_version );

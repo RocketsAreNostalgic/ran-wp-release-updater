@@ -164,12 +164,12 @@ Found in `status()['native']['failure_code']`, `WP_Error` (`ran_wp_release_updat
 | `archive_path_unsafe` | Unsafe entry path, symlink/special file, root version-control folder/file (`.git`, `.svn`, `.hg`, or `.bzr` directly inside the package folder), or unnormalizable UTF-8 (`reason`: `path_*`, `component_*`, `entry_*`, `file_parent_collision`, `utf8_intl_unavailable`, `utf8_mbstring_unavailable`, `utf8_normalization_failed`). | Remove symlinks, traversal, root `.git`/`.svn`/`.hg`/`.bzr` entries, reserved names, or problematic filenames. |
 | `archive_path_duplicate` | Two entries collide after case/Unicode folding. | Remove duplicate case-colliding files from the ZIP. |
 | `archive_root_mismatch` | Top-level folder doesn't match (`reason`: `archive_empty`, `archive_root_unexpected`, `archive_root_multiple`, `archive_root_loose_file`). | Package exactly one top-level folder matching the installed folder. |
-| `archive_header_missing`, `archive_header_duplicate`, `archive_header_unreadable` | Expected main plugin file or `style.css` is missing, duplicated (including a second top-level plugin `.php` file with a `Plugin Name:` header), or unreadable. | Include one valid main header file at the expected path. |
+| `archive_header_missing`, `archive_header_duplicate`, `archive_header_unreadable` | Expected main plugin file or `style.css` is missing, duplicated (including a second top-level plugin `.php` file with a `Plugin Name:` header), or unreadable. | Include one valid main header file at the expected path, and remove any extra top-level `.php` file or its `Plugin Name:` header. |
 | `archive_metadata_identity_mismatch` | `Plugin Name`/`Theme Name` or child-theme `Template` changed. | Keep package name and `Template` consistent. |
 | `archive_update_uri_mismatch` | Archive `Update URI` doesn't match the target. | Set `Update URI` to the canonical repository URL. |
 | `archive_version_mismatch` | Archive `Version` header doesn't match the release tag. | Match the header `Version` to the tag before building. |
-| `archive_php_requirement_incompatible` | Archive `Requires PHP` exceeds the site's PHP version. | Upgrade PHP or fix the header. |
-| `archive_wordpress_requirement_incompatible` | Archive `Requires at least` exceeds the site's WordPress version. | Upgrade WordPress or fix the header. |
+| `archive_php_requirement_incompatible` | Archive `Requires PHP` is higher than the site's PHP version, or isn't a valid version number (`reason`: `header_invalid`). | Upgrade PHP or correct the header. |
+| `archive_wordpress_requirement_incompatible` | Archive `Requires at least` is higher than the site's WordPress version, or isn't a valid version number (`reason`: `header_invalid`). | Upgrade WordPress or correct the header. |
 | `archive_file_identity_mismatch` | Downloaded file identity or digest changed during validation. | Retry the update. |
 | `archive_target_policy_invalid` | Target binding policy didn't match the release descriptor. | Check target registration settings. |
 

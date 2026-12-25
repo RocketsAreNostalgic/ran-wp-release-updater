@@ -2266,11 +2266,12 @@ PHP;
 			}
 		}
 
-		// Non-plugin sibling PHP, empty Plugin Name, and nested subdirectory plugin headers remain allowed.
+		// Non-plugin sibling PHP, non-PHP top-level files, empty Plugin Name, and nested subdirectory plugin headers remain allowed.
 		$allowed_archive = $this->archive(
 			array(
 				'example-plugin/example-plugin.php'     => $valid,
 				'example-plugin/uninstall.php'          => "<?php\n// Helper file without plugin header.\n",
+				'example-plugin/readme.txt'             => "=== Example ===\nPlugin Name: Docs Example\n",
 				'example-plugin/empty-header.php'       => "<?php\n/*\nPlugin Name:\n*/\n",
 				'example-plugin/vendor/nested-stub.php' => "<?php\n/*\nPlugin Name: Nested Fixture\nVersion: 0.1.0\n*/\n",
 			)
@@ -2283,6 +2284,58 @@ PHP;
 			$validator->inspect_prospective( $this->prospective_policy( $allowed_archive, 'plugin' ), $allowed_archive )
 		);
 		self::assertTrue( $validator->validate( $this->descriptor( $allowed_archive, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $allowed_archive )->is_valid() );
+
+		// Designated main file failures take precedence over sibling-plugin ambiguity; missing main file keeps archive_header_missing.
+		$missing_name_main = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => "<?php\n// No Plugin Name header here.\n",
+				'example-plugin/renamed.php'        => $valid,
+			)
+		);
+		$missing_name_res  = $validator->validate( $this->descriptor( $missing_name_main, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $missing_name_main );
+		self::assertSame( 'archive_metadata_identity_mismatch', $missing_name_res->code() );
+		self::assertSame( 'header_name_missing', $missing_name_res->reason() );
+
+		$absent_main = $this->archive(
+			array(
+				'example-plugin/renamed.php' => $valid,
+			)
+		);
+		self::assertSame( 'archive_header_missing', $validator->validate( $this->descriptor( $absent_main, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $absent_main )->code() );
+
+		// Themes ignore top-level .php files containing Plugin Name: headers.
+		$theme_archive = $this->archive(
+			array(
+				'example-theme/style.css'     => "/*\nTheme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/",
+				'example-theme/functions.php' => "<?php\n/*\nPlugin Name: Bundled Snippet\n*/\n",
+			)
+		);
+		$theme_policy  = $this->policy( 'theme', 'example-theme', 'style.css', 'Example Theme' );
+		self::assertTrue( $validator->validate( $this->descriptor( $theme_archive, 'theme', 'example-theme' ), $theme_policy, $theme_archive )->is_valid() );
+
+		// Detecting a sibling plugin does not short-circuit remaining entry CRC/stream checks.
+		$corrupt_sibling = $this->archive(
+			array(
+				'example-plugin/a-rogue.php'        => $rogue_variants['no update uri'],
+				'example-plugin/example-plugin.php' => $valid,
+			)
+		);
+		$corrupt_zip     = new \ZipArchive();
+		self::assertTrue( true === $corrupt_zip->open( $corrupt_sibling ) );
+		$corrupt_zip->addFromString( 'example-plugin/z-later.txt', 'hello-valid-payload' );
+		$corrupt_zip->setCompressionName( 'example-plugin/z-later.txt', \ZipArchive::CM_STORE );
+		$corrupt_zip->close();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Flip one stored payload byte to break entry CRC without altering ZIP offsets.
+		$raw_bytes = file_get_contents( $corrupt_sibling );
+		self::assertIsString( $raw_bytes );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist CRC-corrupted stored entry fixture.
+		file_put_contents( $corrupt_sibling, str_replace( 'hello-valid-payload', 'hello-corrupt-bytes', $raw_bytes ) );
+		self::assertSame(
+			'archive_entry_unreadable',
+			$validator->validate( $this->descriptor( $corrupt_sibling, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $corrupt_sibling )->code()
+		);
+		$prosp_corrupt = $validator->inspect_prospective( $this->prospective_policy( $corrupt_sibling, 'plugin' ), $corrupt_sibling );
+		self::assertSame( 'archive_unreadable', $prosp_corrupt['rejections'][0]['reason'] ?? null );
 	}
 
 	public function test_one_part_and_four_part_zero_requirements_and_malformed_requirement_syntax(): void {
