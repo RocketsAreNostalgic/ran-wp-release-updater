@@ -393,7 +393,7 @@ PHP;
 			'wordpress absent' => array( "Requires PHP: 8.2\n", null ),
 			'both met'         => array( "Requires PHP: 8.2\nRequires at least: 6.8\n", null ),
 			'php empty'        => array( "Requires PHP:\nRequires at least: 6.8\n", null ),
-			'php invalid'      => array( "Requires PHP: soon\n", 'header_requires_php_unmet' ),
+			'php invalid'      => array( "Requires PHP: soon\n", 'header_invalid' ),
 			'php unmet'        => array( "Requires PHP: 8.3\n", 'header_requires_php_unmet' ),
 			'wordpress empty'  => array( "Requires at least:\n", null ),
 			'wordpress unmet'  => array( "Requires at least: 6.9\n", 'header_requires_wp_unmet' ),
@@ -1427,8 +1427,8 @@ PHP;
 			}
 
 			foreach ( array(
-				'malformed php'       => array( "Requires PHP: not-a-version\n", 'header_requires_php_unmet', 'archive_php_requirement_incompatible' ),
-				'malformed wordpress' => array( "Requires at least: not-a-version\n", 'header_requires_wp_unmet', 'archive_wordpress_requirement_incompatible' ),
+				'malformed php'       => array( "Requires PHP: not-a-version\n", 'header_invalid', 'archive_php_requirement_incompatible' ),
+				'malformed wordpress' => array( "Requires at least: not-a-version\n", 'header_invalid', 'archive_wordpress_requirement_incompatible' ),
 				'unmet php'           => array( "Requires PHP: 8.3\n", 'header_requires_php_unmet', 'archive_php_requirement_incompatible' ),
 				'unmet wordpress'     => array( "Requires at least: 6.9\n", 'header_requires_wp_unmet', 'archive_wordpress_requirement_incompatible' ),
 			) as $label => [$requires, $prospective_reason, $archive_code] ) {
@@ -2231,6 +2231,161 @@ PHP;
 			$prosp_unmet                              = $this->prospective_policy( $unmet_zip, 'plugin' );
 			$prosp_unmet['wordpress_runtime_version'] = $wp_runtime;
 			self::assertSame( 'header_requires_wp_unmet', $validator->inspect_prospective( $prosp_unmet, $unmet_zip )['rejections'][0]['reason'] ?? null, $wp_runtime );
+		}
+	}
+
+	public function test_multiple_top_level_plugins_fail_closed_in_prospective_and_install_validation(): void {
+		$validator = new PackageIdentityValidator();
+		$valid     = "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/";
+		$policy    = $this->policy( 'plugin', 'example-plugin', 'example-plugin.php', 'Example Plugin' );
+
+		$rogue_variants = array(
+			'no update uri'        => "<?php\n/*\nPlugin Name: Rogue Plugin\nVersion: 1.0.0\n*/",
+			'invalid version'      => "<?php\n/*\nPlugin Name: Rogue Plugin\nVersion: broken\nUpdate URI: https://updates.example.test/owner/package\n*/",
+			'mismatched update ur' => "<?php\n/*\nPlugin Name: Rogue Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/other\n*/",
+		);
+		foreach ( $rogue_variants as $label => $rogue_header ) {
+			foreach ( array(
+				'valid first' => array(
+					'example-plugin/example-plugin.php' => $valid,
+					'example-plugin/rogue.php'          => $rogue_header,
+				),
+				'rogue first' => array(
+					'example-plugin/a-rogue.php'        => $rogue_header,
+					'example-plugin/example-plugin.php' => $valid,
+				),
+			) as $order => $entries ) {
+				$archive = $this->archive( $entries );
+				$prosp   = $validator->inspect_prospective( $this->prospective_policy( $archive, 'plugin' ), $archive );
+				$this->assert_rejected( $prosp, 'header_plugin_ambiguous' );
+				self::assertSame( 'header_plugin_ambiguous', $prosp['rejections'][0]['reason'] ?? null, $label . ' (' . $order . ')' );
+
+				$proof = $validator->validate( $this->descriptor( $archive, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $archive );
+				self::assertSame( 'archive_header_duplicate', $proof->code(), $label . ' (' . $order . ')' );
+				self::assertSame( 'header_plugin_ambiguous', $proof->reason(), $label . ' (' . $order . ')' );
+			}
+		}
+
+		// Non-plugin sibling PHP, non-PHP top-level files, empty Plugin Name, and nested subdirectory plugin headers remain allowed.
+		$allowed_archive = $this->archive(
+			array(
+				'example-plugin/example-plugin.php'     => $valid,
+				'example-plugin/uninstall.php'          => "<?php\n// Helper file without plugin header.\n",
+				'example-plugin/readme.txt'             => "=== Example ===\nPlugin Name: Docs Example\n",
+				'example-plugin/empty-header.php'       => "<?php\n/*\nPlugin Name:\n*/\n",
+				'example-plugin/vendor/nested-stub.php' => "<?php\n/*\nPlugin Name: Nested Fixture\nVersion: 0.1.0\n*/\n",
+			)
+		);
+		self::assertSame(
+			array(
+				'package_root' => 'example-plugin',
+				'main_file'    => 'example-plugin.php',
+			),
+			$validator->inspect_prospective( $this->prospective_policy( $allowed_archive, 'plugin' ), $allowed_archive )
+		);
+		self::assertTrue( $validator->validate( $this->descriptor( $allowed_archive, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $allowed_archive )->is_valid() );
+
+		// Designated main file failures take precedence over sibling-plugin ambiguity; missing main file keeps archive_header_missing.
+		$missing_name_main = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => "<?php\n// No Plugin Name header here.\n",
+				'example-plugin/renamed.php'        => $valid,
+			)
+		);
+		$missing_name_res  = $validator->validate( $this->descriptor( $missing_name_main, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $missing_name_main );
+		self::assertSame( 'archive_metadata_identity_mismatch', $missing_name_res->code() );
+		self::assertSame( 'header_name_missing', $missing_name_res->reason() );
+
+		$absent_main = $this->archive(
+			array(
+				'example-plugin/renamed.php' => $valid,
+			)
+		);
+		self::assertSame( 'archive_header_missing', $validator->validate( $this->descriptor( $absent_main, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $absent_main )->code() );
+
+		// Themes ignore top-level .php files containing Plugin Name: headers.
+		$theme_archive = $this->archive(
+			array(
+				'example-theme/style.css'     => "/*\nTheme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n*/",
+				'example-theme/functions.php' => "<?php\n/*\nPlugin Name: Bundled Snippet\n*/\n",
+			)
+		);
+		$theme_policy  = $this->policy( 'theme', 'example-theme', 'style.css', 'Example Theme' );
+		self::assertTrue( $validator->validate( $this->descriptor( $theme_archive, 'theme', 'example-theme' ), $theme_policy, $theme_archive )->is_valid() );
+
+		// Detecting a sibling plugin does not short-circuit remaining entry CRC/stream checks.
+		$corrupt_sibling = $this->archive(
+			array(
+				'example-plugin/a-rogue.php'        => $rogue_variants['no update uri'],
+				'example-plugin/example-plugin.php' => $valid,
+			)
+		);
+		$corrupt_zip     = new \ZipArchive();
+		self::assertTrue( true === $corrupt_zip->open( $corrupt_sibling ) );
+		$corrupt_zip->addFromString( 'example-plugin/z-later.txt', 'hello-valid-payload' );
+		$corrupt_zip->setCompressionName( 'example-plugin/z-later.txt', \ZipArchive::CM_STORE );
+		$corrupt_zip->close();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Flip one stored payload byte to break entry CRC without altering ZIP offsets.
+		$raw_bytes = file_get_contents( $corrupt_sibling );
+		self::assertIsString( $raw_bytes );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist CRC-corrupted stored entry fixture.
+		file_put_contents( $corrupt_sibling, str_replace( 'hello-valid-payload', 'hello-corrupt-bytes', $raw_bytes ) );
+		self::assertSame(
+			'archive_entry_unreadable',
+			$validator->validate( $this->descriptor( $corrupt_sibling, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $corrupt_sibling )->code()
+		);
+		$prosp_corrupt = $validator->inspect_prospective( $this->prospective_policy( $corrupt_sibling, 'plugin' ), $corrupt_sibling );
+		self::assertSame( 'archive_unreadable', $prosp_corrupt['rejections'][0]['reason'] ?? null );
+	}
+
+	public function test_one_part_and_four_part_zero_requirements_and_malformed_requirement_syntax(): void {
+		$validator = new PackageIdentityValidator();
+		$policy    = $this->policy( 'plugin', 'example-plugin', 'example-plugin.php', 'Example Plugin' );
+		$head      = "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://updates.example.test/owner/package\n";
+
+		foreach ( array(
+			'one-part floors'    => "Requires PHP: 8\nRequires at least: 6\n",
+			'four-part .0 exact' => "Requires PHP: 8.2.0.0\nRequires at least: 6.8.0.0\n",
+			'four-part .0 lower' => "Requires PHP: 8.1.9.0\nRequires at least: 6.5.1.0\n",
+		) as $label => $requires ) {
+			$archive = $this->archive( array( 'example-plugin/example-plugin.php' => $head . $requires . '*/' ) );
+			self::assertSame(
+				array(
+					'package_root' => 'example-plugin',
+					'main_file'    => 'example-plugin.php',
+				),
+				$validator->inspect_prospective( $this->prospective_policy( $archive, 'plugin' ), $archive ),
+				$label
+			);
+			self::assertTrue( $validator->validate( $this->descriptor( $archive, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $archive )->is_valid(), $label );
+		}
+
+		foreach ( array(
+			'one-part php unmet'     => array( "Requires PHP: 9\n", 'header_requires_php_unmet', 'archive_php_requirement_incompatible' ),
+			'one-part wp unmet'      => array( "Requires at least: 7\n", 'header_requires_wp_unmet', 'archive_wordpress_requirement_incompatible' ),
+			'four-part .0 php unmet' => array( "Requires PHP: 8.2.1.0\n", 'header_requires_php_unmet', 'archive_php_requirement_incompatible' ),
+			'four-part .0 wp unmet'  => array( "Requires at least: 6.8.1.0\n", 'header_requires_wp_unmet', 'archive_wordpress_requirement_incompatible' ),
+		) as $label => [$requires, $prosp_reason, $archive_code] ) {
+			$archive = $this->archive( array( 'example-plugin/example-plugin.php' => $head . $requires . '*/' ) );
+			$prosp   = $validator->inspect_prospective( $this->prospective_policy( $archive, 'plugin' ), $archive );
+			self::assertSame( $prosp_reason, $prosp['rejections'][0]['reason'] ?? null, $label );
+			self::assertSame( $archive_code, $validator->validate( $this->descriptor( $archive, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $archive )->code(), $label );
+		}
+
+		foreach ( array(
+			'operator php'       => array( "Requires PHP: >=8.2\n", 'RequiresPHP', 'archive_php_requirement_incompatible' ),
+			'leading zero php'   => array( "Requires PHP: 08\n", 'RequiresPHP', 'archive_php_requirement_incompatible' ),
+			'nonzero fourth php' => array( "Requires PHP: 8.2.0.1\n", 'RequiresPHP', 'archive_php_requirement_incompatible' ),
+			'operator wp'        => array( "Requires at least: >=6.5\n", 'RequiresWP', 'archive_wordpress_requirement_incompatible' ),
+			'nonzero fourth wp'  => array( "Requires at least: 6.5.1.1\n", 'RequiresWP', 'archive_wordpress_requirement_incompatible' ),
+		) as $label => [$requires, $header_key, $archive_code] ) {
+			$archive = $this->archive( array( 'example-plugin/example-plugin.php' => $head . $requires . '*/' ) );
+			$prosp   = $validator->inspect_prospective( $this->prospective_policy( $archive, 'plugin' ), $archive );
+			self::assertSame( 'header_invalid', $prosp['rejections'][0]['reason'] ?? null, $label );
+			self::assertSame( $header_key, $prosp['rejections'][0]['detail'] ?? null, $label );
+			$proof = $validator->validate( $this->descriptor( $archive, 'plugin', 'example-plugin/example-plugin.php' ), $policy, $archive );
+			self::assertSame( $archive_code, $proof->code(), $label );
+			self::assertSame( 'header_invalid', $proof->reason(), $label );
 		}
 	}
 

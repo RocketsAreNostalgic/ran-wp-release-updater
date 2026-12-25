@@ -486,6 +486,27 @@ PHP;
 		}
 	}
 
+	public function test_one_part_four_part_zero_and_malformed_installed_requirements(): void {
+		$resolver = new InstalledPackageResolver( $this->root . '/plugins', array(), array( $this->root . '/themes' ), '8.2.28' );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed controlled WordPress version for requirement compatibility checks.
+		$GLOBALS['wp_version'] = '6.5.1';
+
+		$one_part  = $this->file( 'plugins/one-part/main.php', $this->plugin_header( "Requires PHP: 8\nRequires at least: 6" ) );
+		$four_part = $this->file( 'plugins/four-part/main.php', $this->plugin_header( "Requires PHP: 8.2.0.0\nRequires at least: 6.5.1.0" ) );
+		self::assertSame( 'installed_identity_verified', $this->resolve_target( $resolver, $this->declaration( 'plugin', $one_part ) )['code'] );
+		self::assertSame( 'installed_identity_verified', $this->resolve_target( $resolver, $this->declaration( 'plugin', $four_part ) )['code'] );
+
+		$unmet_php = $this->file( 'plugins/unmet-php/main.php', $this->plugin_header( 'Requires PHP: 9' ) );
+		$unmet_wp  = $this->file( 'plugins/unmet-wp/main.php', $this->plugin_header( 'Requires at least: 6.5.2.0' ) );
+		self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $resolver, $this->declaration( 'plugin', $unmet_php ) )['code'] );
+		self::assertSame( 'installed_requirement_incompatible', $this->resolve_target( $resolver, $this->declaration( 'plugin', $unmet_wp ) )['code'] );
+
+		$malformed_php = $this->file( 'plugins/malformed-php/main.php', $this->plugin_header( 'Requires PHP: >=8.2' ) );
+		$malformed_wp  = $this->file( 'plugins/malformed-wp/main.php', $this->plugin_header( 'Requires at least: 6.5.1.1' ) );
+		self::assertSame( 'installed_header_invalid', $this->resolve_target( $resolver, $this->declaration( 'plugin', $malformed_php ) )['code'] );
+		self::assertSame( 'installed_header_invalid', $this->resolve_target( $resolver, $this->declaration( 'plugin', $malformed_wp ) )['code'] );
+	}
+
 	/**
 	 * @param array<string,mixed> $declaration
 	 * @return array<string,mixed>

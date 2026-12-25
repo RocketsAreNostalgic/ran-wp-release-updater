@@ -369,12 +369,8 @@ final class InstalledPackageResolver {
 		if ( null === ReleaseVersion::normalize_header( $headers['Version'] ) ) {
 			return true;
 		}
-		if ( '' !== $headers['RequiresPHP'] ) {
-			$php = RuntimeVersion::php( $this->php_version ?? PHP_VERSION );
-			$cmp = is_string( $php ) ? ReleaseVersion::compare( $php, $headers['RequiresPHP'] ) : null;
-			if ( null === $cmp || $cmp < 0 ) {
-				return true;
-			}
+		if ( '' !== $headers['RequiresPHP'] && ! PackageIdentityValidator::meets_php_requirement( $this->php_version ?? PHP_VERSION, $headers['RequiresPHP'] ) ) {
+			return true;
 		}
 		if ( '' === $headers['RequiresWP'] ) {
 			return false;

@@ -116,7 +116,7 @@ Update URI: https://github.com/acme/example-plugin
 ```
 
 - `Plugin Name` (or `Theme Name`), `Version`, and `Update URI` are required.
-- `Requires PHP` and `Requires at least` are optional; if present, they must be valid and met by the site. WordPress pre-releases count as their final version, so `6.7-RC1` meets `Requires at least: 6.7`.
+- `Requires PHP` and `Requires at least` are optional; if present, they must be valid and met by the site. Write a plain version number, such as `8`, `8.2`, or `8.2.0` (a trailing fourth `.0`, such as `6.5.1.0`, is also accepted). Anything else, such as `>=8.2`, is refused. WordPress pre-releases count as their final version, so `6.7-RC1` meets `Requires at least: 6.7`.
 - For child themes, `Template` must stay identical across updates; a standalone theme can't become a child theme or vice versa.
 - `Update URI` must be the canonical `https://...` URL with no credentials, port, query string, fragment, release path, or trailing slash.
 - Header parsing and duplicate-header checks scan the full first 8 KiB of the main file or `style.css` (including later comment blocks, even after code), matching WordPress `get_file_data()`. Keep each header key once in the first 8 KiB and avoid `Version:`/`Author:`-style lines in later comments (`@version` and `@author` PHPDoc tags without a colon are fine); an installed package with a duplicate header in the first 8 KiB can't update itself out of it.
@@ -125,7 +125,7 @@ Update URI: https://github.com/acme/example-plugin
 
 Your plugin or theme folder name, archive root folder, and theme `Template` name must be 1–191 ASCII bytes, starting with a letter or digit followed by letters, digits, `.`, `_`, or `-`. Names are case-sensitive, can't end in `.`, and can't be Windows device names (`con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`, with or without an extension). For plugins, `folder/main-file.php` must fit within 255 bytes and the main `.php` filename within 104 bytes.
 
-A release ZIP must contain one top-level folder matching the installed folder, the matching main file or `style.css`, and the bundled library under `vendor/rocketsarenostalgic/wp-release-updater/`:
+A release ZIP must contain one top-level folder matching the installed folder, the matching main file or `style.css`, and the bundled library under `vendor/rocketsarenostalgic/wp-release-updater/`. A plugin ZIP can have only one top-level `.php` file with a `Plugin Name:` header:
 
 ```text
 example-plugin/
