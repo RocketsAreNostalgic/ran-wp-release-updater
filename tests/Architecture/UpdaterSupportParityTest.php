@@ -31,6 +31,7 @@ final class UpdaterSupportParityTest extends TestCase {
 		'RuntimeVersion',
 		'PluginFileIdentifier',
 		'WordPressDirectFilesystem',
+		'WordPressUpgraderSupport',
 		'WordPressUpdaterLockException',
 		'WordPressUpdaterLock',
 		'ZipArchiveInspector',
@@ -102,6 +103,8 @@ final class UpdaterSupportParityTest extends TestCase {
 			self::assertFileDoesNotExist( $root . '/src/WordPress/' . $retired . '.php' );
 			self::assertStringNotContainsString( $retired, $runtime );
 		}
+		self::assertFileDoesNotExist( $root . '/src/Archive/FileCustody.php' );
+		self::assertStringNotContainsString( 'FileCustody', $runtime );
 	}
 
 	public function test_extracted_wordpress_state_objects_hold_zero_callback_parameters(): void {

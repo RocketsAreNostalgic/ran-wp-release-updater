@@ -7020,7 +7020,7 @@ PHP;
 						$artifact->discard();
 						$this->locked_files[] = $target;
 						$sha256               = hash_file( 'sha256', $target );
-						$identity             = \RAN\WPReleaseUpdater\V1\Archive\FileCustody::identity( $target );
+						$identity             = \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::read_stat( $target );
 						assert( is_string( $sha256 ) && is_array( $identity ) );
 						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove write bit on parent dir so reading/copying succeeds while unlink() fails.
 						chmod( $this->locked_dir, 0500 );

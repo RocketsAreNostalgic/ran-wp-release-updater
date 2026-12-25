@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "497bd69dc2698b70f3249941329b7085",
+    "content-hash": "355199997d4cb3d3556bb0ff44ef4595",
     "packages": [],
     "packages-dev": [
         {
@@ -1372,16 +1372,16 @@
         },
         {
             "name": "rocketsarenostalgic/updater-support",
-            "version": "v1.0.0-beta.21",
+            "version": "v1.0.0-beta.22",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "d38cf8ff7d13c0ac882cff555250c3e2d06ee06d"
+                "reference": "cd29e287f366b2ab0d235e1a1d0f2b2cdd58e4d9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/d38cf8ff7d13c0ac882cff555250c3e2d06ee06d",
-                "reference": "d38cf8ff7d13c0ac882cff555250c3e2d06ee06d",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/cd29e287f366b2ab0d235e1a1d0f2b2cdd58e4d9",
+                "reference": "cd29e287f366b2ab0d235e1a1d0f2b2cdd58e4d9",
                 "shasum": ""
             },
             "require": {
@@ -1500,7 +1500,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-24T20:16:18+00:00"
+            "time": "2026-12-25T20:35:12+00:00"
         },
         {
             "name": "sebastian/cli-parser",

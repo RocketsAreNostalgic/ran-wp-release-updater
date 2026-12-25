@@ -16,8 +16,11 @@ use Throwable;
  * concurrent WordPress Core upgrade.
  *
  * On multisite, every site shares the main network's main site options table and
- * object-cache scope. An acquired token retains its table and cache scope until
- * release succeeds, even if the current site or main network changes mid-run.
+ * object-cache scope for auto_updater.lock. On multi-network installs, acquisition
+ * also inspects the current network's main site options table for active or malformed
+ * core_updater.lock and auto_updater.lock rows. An acquired token retains its table
+ * and cache scope until release succeeds, even if the current site or main network
+ * changes mid-run.
  */
 class WordPressUpdaterLock {
 
@@ -210,20 +213,39 @@ class WordPressUpdaterLock {
 	}
 
 	/**
-	 * Refuse acquisition when an unexpired or malformed core_updater.lock row exists.
-	 * Expired core_updater.lock rows are ignored and never deleted by this class.
+	 * Refuse acquisition when an unexpired or malformed core_updater.lock row exists in the
+	 * canonical scope, or when a multi-network secondary network's main site holds an unexpired
+	 * or malformed core_updater.lock or auto_updater.lock row. Expired rows are ignored and
+	 * never deleted here.
 	 *
 	 * @param array{table: string, site_id: ?int} $scope
 	 */
 	private function assert_core_updater_idle( array $scope, int $now ): void {
-		$row = $this->read_row( $scope, self::CORE_OPTION_NAME );
+		$this->assert_lock_absent_or_expired( $scope, self::CORE_OPTION_NAME, $now, self::CORE_TIMEOUT, 'core_lock_held', 'core_lock_invalid' );
+		$secondary = $this->current_network_scope( $scope );
+		if ( null !== $secondary ) {
+			$this->assert_lock_absent_or_expired( $secondary, self::CORE_OPTION_NAME, $now, self::CORE_TIMEOUT, 'core_lock_held', 'core_lock_invalid' );
+			$this->assert_lock_absent_or_expired( $secondary, self::OPTION_NAME, $now, self::TIMEOUT, 'lock_held', 'lock_token_invalid' );
+		}
+	}
+
+	/** @param array{table: string, site_id: ?int} $scope */
+	private function assert_lock_absent_or_expired(
+		array $scope,
+		string $option_name,
+		int $now,
+		int $timeout,
+		string $held_reason,
+		string $invalid_reason
+	): void {
+		$row = $this->read_row( $scope, $option_name );
 		if ( null !== $row ) {
 			self::assert_expired_token(
 				self::extract_option_value( $row ),
 				$now,
-				self::CORE_TIMEOUT,
-				'core_lock_held',
-				'core_lock_invalid'
+				$timeout,
+				$held_reason,
+				$invalid_reason
 			);
 		}
 	}
@@ -282,26 +304,65 @@ class WordPressUpdaterLock {
 					);
 				}
 
-				if ( ! function_exists( 'get_main_site_id' ) ) {
-					self::fail( 'lock_storage' );
-				}
 				$network_id = function_exists( 'get_main_network_id' ) ? (int) self::call_wp( 'get_main_network_id' ) : null;
-				// WordPress resolves network 0 to the current network, so refuse non-positive IDs here.
-				$site_id = ( null !== $network_id && $network_id < 1 ) ? 0 : (int) self::call_wp( 'get_main_site_id', $network_id );
-				$prefix  = null;
-				if ( method_exists( $wpdb, 'get_blog_prefix' ) ) {
-					$prefix = $wpdb->get_blog_prefix( $site_id );
-				} elseif ( property_exists( $wpdb, 'base_prefix' ) && is_string( $wpdb->base_prefix ) ) {
-					$prefix = $wpdb->base_prefix . ( 1 === $site_id ? '' : $site_id . '_' );
+				return self::network_main_scope( $wpdb, $network_id );
+			}
+		);
+	}
+
+	/**
+	 * Resolve the current network's main-site options table when running on a secondary network
+	 * in a multi-network multisite installation, or null on single-site / single-network installs.
+	 *
+	 * @param array{table: string, site_id: ?int} $canonical_scope
+	 * @return array{table: string, site_id: int}|null
+	 */
+	private function current_network_scope( array $canonical_scope ): ?array {
+		if ( null === $canonical_scope['site_id'] ) {
+			return null;
+		}
+		return $this->run_database_query(
+			static function ( object $wpdb ) use ( $canonical_scope ): ?array {
+				if (
+					! ( function_exists( 'is_multisite' ) && (bool) self::call_wp( 'is_multisite' ) )
+					|| ! function_exists( 'get_current_network_id' )
+					|| ! function_exists( 'get_main_network_id' )
+				) {
+					return null;
 				}
-				if ( $site_id < 1 || ! is_string( $prefix ) || 1 !== \preg_match( '/\A[A-Za-z0-9_]*\z/D', $prefix ) ) {
+				$current_network = (int) self::call_wp( 'get_current_network_id' );
+				$main_network    = (int) self::call_wp( 'get_main_network_id' );
+				if ( $current_network < 1 || $main_network < 1 ) {
 					self::fail( 'lock_storage' );
 				}
-				return array(
-					'table'   => $prefix . 'options',
-					'site_id' => $site_id,
-				);
+				if ( $current_network === $main_network ) {
+					return null;
+				}
+				$secondary = self::network_main_scope( $wpdb, $current_network );
+				return $secondary['table'] === $canonical_scope['table'] ? null : $secondary;
 			}
+		);
+	}
+
+	/** @return array{table: string, site_id: int} */
+	private static function network_main_scope( object $wpdb, ?int $network_id ): array {
+		if ( ! function_exists( 'get_main_site_id' ) ) {
+			self::fail( 'lock_storage' );
+		}
+		// WordPress resolves network 0 to the current network, so refuse non-positive IDs here.
+		$site_id = ( null !== $network_id && $network_id < 1 ) ? 0 : (int) self::call_wp( 'get_main_site_id', $network_id );
+		$prefix  = null;
+		if ( method_exists( $wpdb, 'get_blog_prefix' ) ) {
+			$prefix = $wpdb->get_blog_prefix( $site_id );
+		} elseif ( property_exists( $wpdb, 'base_prefix' ) && is_string( $wpdb->base_prefix ) ) {
+			$prefix = $wpdb->base_prefix . ( 1 === $site_id ? '' : $site_id . '_' );
+		}
+		if ( $site_id < 1 || ! is_string( $prefix ) || 1 !== \preg_match( '/\A[A-Za-z0-9_]*\z/D', $prefix ) ) {
+			self::fail( 'lock_storage' );
+		}
+		return array(
+			'table'   => $prefix . 'options',
+			'site_id' => $site_id,
 		);
 	}
 

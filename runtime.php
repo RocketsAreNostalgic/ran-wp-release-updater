@@ -26,6 +26,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\RuntimeVersion' => 'src/Dependency/RuntimeVersion.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\PluginFileIdentifier' => 'src/Dependency/PluginFileIdentifier.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\WordPressDirectFilesystem' => 'src/Dependency/WordPressDirectFilesystem.php',
+		'RAN\\WPReleaseUpdater\\V1\\Dependency\\WordPressUpgraderSupport' => 'src/Dependency/WordPressUpgraderSupport.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\WordPressUpdaterLockException' => 'src/Dependency/WordPressUpdaterLockException.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\WordPressUpdaterLock' => 'src/Dependency/WordPressUpdaterLock.php',
 		'RAN\\WPReleaseUpdater\\V1\\Dependency\\ZipArchiveInspector' => 'src/Dependency/ZipArchiveInspector.php',
@@ -36,7 +37,6 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		'RAN\\WPReleaseUpdater\\V1\\Contract\\ReleaseRejection' => 'src/Contract/ReleaseRejection.php',
 		'RAN\\WPReleaseUpdater\\V1\\Contract\\AutomaticEligibility' => 'src/Contract/AutomaticEligibility.php',
 		'RAN\\WPReleaseUpdater\\V1\\Archive\\ValidatedPackage' => 'src/Archive/ValidatedPackage.php',
-		'RAN\\WPReleaseUpdater\\V1\\Archive\\FileCustody' => 'src/Archive/FileCustody.php',
 		'RAN\\WPReleaseUpdater\\V1\\Archive\\TemporaryArtifact' => 'src/Archive/TemporaryArtifact.php',
 		'RAN\\WPReleaseUpdater\\V1\\Archive\\ArchiveScanResult' => 'src/Archive/ArchiveScanResult.php',
 		'RAN\\WPReleaseUpdater\\V1\\Archive\\ArchiveScanner' => 'src/Archive/ArchiveScanner.php',
@@ -487,8 +487,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			return $this->release_failure( 'runtime_unavailable' );
 		}
 		private function runtime_version_error(): ?string {
-			$raw_wp = $GLOBALS['wp_version'] ?? null;
-			if ( ! is_string( $raw_wp ) || null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::wordpress( $raw_wp ) ) {
+			if ( null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::current_wordpress() ) {
 				return 'wp_version_invalid';
 			}
 			return null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::php( PHP_VERSION ) ? 'php_version_invalid' : null;

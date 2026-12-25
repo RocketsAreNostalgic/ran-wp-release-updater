@@ -152,7 +152,7 @@ final class SelectedRuntimeState {
 				array(
 					'php_version'       => self::current_php_version(),
 					'runtime_protocol'  => RequestBroker::PROTOCOL_VERSION,
-					'wordpress_version' => self::normalize_word_press_version( $GLOBALS['wp_version'] ?? null ),
+					'wordpress_version' => self::current_wordpress_version(),
 				)
 			);
 		} catch ( \Throwable $error ) {
@@ -181,8 +181,14 @@ final class SelectedRuntimeState {
 	 */
 	public static function runtime_versions(): ?array {
 		$php = self::normalize_php_version( PHP_VERSION );
-		$wp  = self::normalize_word_press_version( $GLOBALS['wp_version'] ?? null );
+		$wp  = self::current_wordpress_version();
 		return null !== $php && null !== $wp ? array( $php, $wp ) : null;
+	}
+
+	/** @internal */
+	public static function current_wordpress_version(): ?string {
+		self::load_dependency( RuntimeVersion::class, 'RuntimeVersion.php' );
+		return RuntimeVersion::current_wordpress();
 	}
 
 	/** @internal */
@@ -199,17 +205,7 @@ final class SelectedRuntimeState {
 	/** @internal Shared WordPress direct-filesystem check failing closed when WordPress filesystem APIs are absent. */
 	public static function direct_filesystem_available(): bool {
 		self::load_dependency( WordPressDirectFilesystem::class, 'WordPressDirectFilesystem.php' );
-		if ( ! function_exists( 'get_filesystem_method' ) && defined( 'ABSPATH' ) ) {
-			$file_api = rtrim( (string) constant( 'ABSPATH' ), '/\\' ) . '/wp-admin/includes/file.php';
-			if ( is_file( $file_api ) && is_readable( $file_api ) ) {
-				require_once $file_api;
-			}
-		}
-		if ( function_exists( 'get_filesystem_method' ) ) {
-			return WordPressDirectFilesystem::is_available( true, true );
-		}
-		return ( defined( 'FS_METHOD' ) && 'direct' === constant( 'FS_METHOD' ) )
-			|| ( ! defined( 'FS_METHOD' ) && WordPressDirectFilesystem::is_direct_instance( $GLOBALS['wp_filesystem'] ?? null ) );
+		return WordPressDirectFilesystem::is_available( true, true, true );
 	}
 
 	/** @internal */

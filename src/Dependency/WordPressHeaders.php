@@ -65,7 +65,7 @@ final class WordPressHeaders {
 		$headers = array();
 		foreach ( $labels as $key => $label ) {
 			$pattern = '/^[ \t]*(?:<\?(?:php)?)?[ \t\/*#@]*'
-				. preg_quote( $label, '/' ) . ':(.*?)(?:\*\/|\?>|$)/mi';
+				. preg_quote( $label, '/' ) . ':(.*?)(?:[ \t\f]*(?:\*\/|\?>)|$)/mi';
 			$matched = preg_match_all( $pattern, $contents, $matches );
 			if ( false === $matched ) {
 				throw new RuntimeException( 'The WordPress header scan failed.' );
@@ -73,7 +73,7 @@ final class WordPressHeaders {
 			$values = $matches[1] ?? array();
 			if ( array() !== $values ) {
 				$headers[ $key ] = array_map(
-					static fn ( string $value ): string => trim( $value, " \t\v\f" ),
+					static fn ( string $value ): string => trim( $value, " \t\v" ),
 					$values
 				);
 			}

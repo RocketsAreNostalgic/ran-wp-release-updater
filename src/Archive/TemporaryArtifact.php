@@ -40,7 +40,7 @@ final class TemporaryArtifact {
 	) {
 		$this->liveness_guard       = null === $liveness_guard ? null : \Closure::fromCallable( $liveness_guard );
 		$this->on_discard_attempted = null === $on_discard_attempted ? null : \Closure::fromCallable( $on_discard_attempted );
-		$observed                   = FileCustody::identity( $this->path );
+		$observed                   = TemporaryArchive::read_stat( $this->path );
 		if (
 			1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $this->sha256 )
 			|| null === $observed
@@ -179,7 +179,7 @@ final class TemporaryArtifact {
 		}
 		$this->discarded = $this->is_unchanged()
 			? TemporaryArchive::delete_owned( $this->path, $this->identity, $this->sha256 )
-			: FileCustody::absent( $this->path );
+			: TemporaryArchive::is_absent( $this->path );
 		return $this->discarded;
 	}
 
@@ -211,7 +211,7 @@ final class TemporaryArtifact {
 	}
 
 	private function is_unchanged(): bool {
-		$identity = FileCustody::identity( $this->path );
+		$identity = TemporaryArchive::read_stat( $this->path );
 		return null !== $identity && $identity === $this->identity;
 	}
 }

@@ -42,6 +42,30 @@ final class RuntimeVersion {
 		return self::format( $matches[1], $matches[2], $matches[3] ?? $matches[5], $matches[4] );
 	}
 
+	/**
+	 * Read the observed WordPress version, preferring wp_get_wp_version() on WordPress 6.7+
+	 * before falling back to $GLOBALS['wp_version']. Returns an empty string when unavailable.
+	 */
+	public static function raw_wordpress(): string {
+		return self::read_wp_version( 'wp_get_wp_version' );
+	}
+
+	/**
+	 * Read and normalize the observed WordPress runtime version, or return null when
+	 * unavailable or unrecognized.
+	 */
+	public static function current_wordpress(): ?string {
+		return self::wordpress( self::raw_wordpress() );
+	}
+
+	private static function read_wp_version( string $getter ): string {
+		if ( function_exists( $getter ) ) {
+			$version = $getter();
+			return is_string( $version ) ? $version : '';
+		}
+		return is_string( $GLOBALS['wp_version'] ?? null ) ? $GLOBALS['wp_version'] : '';
+	}
+
 	private static function format( string $major_minor, ?string $patch, ?string $stage, ?string $serial ): ?string {
 		$core = $major_minor . '.' . ( $patch ?? '0' );
 		if ( null !== $stage ) {

@@ -14,6 +14,7 @@ use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 use RAN\WPReleaseUpdater\V1\Dependency\TargetWorkingCopy;
+use RAN\WPReleaseUpdater\V1\Dependency\WordPressUpgraderSupport;
 use RAN\WPReleaseUpdater\V1\Dependency\ZipArchiveInspector;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
@@ -964,9 +965,9 @@ final class NativePackageUpdater {
 		if ( null === $aborted ) {
 			return;
 		}
-		$restored = ExactInstallInvocation::restore_unscheduled_temp_backups( $aborted['upgrader'], $aborted['backup'], $this->installed_directory );
+		$restored = WordPressUpgraderSupport::restore_unscheduled_temp_backups( $aborted['upgrader'], $aborted['backup'], $this->installed_directory );
 		if ( false === $restored ) {
-			ExactInstallInvocation::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], false );
+			WordPressUpgraderSupport::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], false );
 			$this->attempt->crash_restore_failed = true;
 			$exact                               = $this->attempt->exact();
 			if ( null !== $exact ) {
@@ -975,7 +976,7 @@ final class NativePackageUpdater {
 			return;
 		}
 		if ( true === $restored ) {
-			ExactInstallInvocation::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], true );
+			WordPressUpgraderSupport::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], true );
 			$sibling_restore_pending = function_exists( 'has_action' )
 				&& false !== has_action( 'shutdown', array( $aborted['upgrader'], 'restore_temp_backup' ) );
 			if ( ! $sibling_restore_pending && defined( 'ABSPATH' ) && is_file( ABSPATH . '.maintenance' ) ) {

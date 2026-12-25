@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Provider;
 
 use Closure;
-use RAN\WPReleaseUpdater\V1\Archive\FileCustody;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
 use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
+use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RuntimeException;
 
@@ -182,7 +182,7 @@ final class ReleaseDownloadTransport {
 		?int $expected_size,
 		?string $expected_sha256
 	): array {
-		$identity = FileCustody::identity( $path );
+		$identity = TemporaryArchive::read_stat( $path );
 		if ( null === $identity || $identity['size'] < 1 ) {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
@@ -457,9 +457,9 @@ final class ReleaseDownloadTransport {
 		if ( ! is_string( $path ) || '' === $path ) {
 			throw new RuntimeException( 'A private temporary file could not be created.' );
 		}
-		$created = FileCustody::identity( $path );
+		$created = TemporaryArchive::read_stat( $path );
 		if ( null === $created ) {
-			$clean = FileCustody::absent( $path );
+			$clean = TemporaryArchive::is_absent( $path );
 			throw new ReleaseFailure( 'operation_failed', null, $clean ? 'complete' : 'failed' );
 		}
 		try {
@@ -468,7 +468,7 @@ final class ReleaseDownloadTransport {
 		} catch ( \Throwable ) {
 			clearstatcache( true, $path );
 		}
-		$identity = FileCustody::identity( $path );
+		$identity = TemporaryArchive::read_stat( $path );
 		if ( null === $identity ) {
 			$clean = self::remove_temp_file( $path, $created );
 			throw new ReleaseFailure( 'operation_failed', null, $clean ? 'complete' : 'failed' );
@@ -485,9 +485,9 @@ final class ReleaseDownloadTransport {
 	public static function remove_temp_file( string $path, array $identity, bool $exact = false ): bool {
 		unset( self::$active_temp_files[ $path ] );
 		for ( $attempt = 0; $attempt < 2; ++$attempt ) {
-			$current = FileCustody::identity( $path );
+			$current = TemporaryArchive::read_stat( $path );
 			if ( ! is_array( $current ) ) {
-				return FileCustody::absent( $path );
+				return TemporaryArchive::is_absent( $path );
 			}
 			$matches = $exact
 				? ( $current === $identity )
@@ -497,9 +497,22 @@ final class ReleaseDownloadTransport {
 					&& ( 0 !== $identity['ino'] || $current['ctime'] === $identity['ctime'] )
 				);
 			if ( ! $matches ) {
-				return FileCustody::absent( $path );
+				return TemporaryArchive::is_absent( $path );
 			}
-			if ( FileCustody::delete( $path ) ) {
+			$expected_sha256 = null;
+			if ( 0 === $current['ino'] && $current['size'] > 0 ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped warning handler keeps remove_temp_file() non-throwing on zero-inode filesystems.
+				set_error_handler( static fn (): bool => true );
+				try {
+					$hashed          = hash_file( 'sha256', $path );
+					$expected_sha256 = is_string( $hashed ) ? $hashed : null;
+				} catch ( \Throwable ) {
+					$expected_sha256 = null;
+				} finally {
+					restore_error_handler();
+				}
+			}
+			if ( TemporaryArchive::delete_owned( $path, $current, $expected_sha256 ) ) {
 				return true;
 			}
 		}

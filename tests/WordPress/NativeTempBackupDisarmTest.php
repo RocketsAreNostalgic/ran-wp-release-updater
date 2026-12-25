@@ -227,7 +227,7 @@ final class NativeTempBackupDisarmTest extends TestCase {
 			);
 			$identity   = \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::stat_identity( $zip_path, $descriptor, (int) filesize( $zip_path ) );
 			self::assertIsArray( $identity );
-			$custody_stat = \RAN\WPReleaseUpdater\V1\Archive\FileCustody::identity( $zip_path );
+			$custody_stat = \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::read_stat( $zip_path );
 			self::assertIsArray( $custody_stat );
 			$artifact    = new TemporaryArtifact( $zip_path, (string) hash_file( 'sha256', $zip_path ), $custody_stat );
 			$proof       = \RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage::ready(
@@ -273,7 +273,7 @@ final class NativeTempBackupDisarmTest extends TestCase {
 			clearstatcache( true, $zip_path );
 			$identity2 = \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::stat_identity( $zip_path, $descriptor, (int) filesize( $zip_path ) );
 			self::assertIsArray( $identity2 );
-			$custody_stat2 = \RAN\WPReleaseUpdater\V1\Archive\FileCustody::identity( $zip_path );
+			$custody_stat2 = \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::read_stat( $zip_path );
 			self::assertIsArray( $custody_stat2 );
 			$artifact2    = new TemporaryArtifact( $zip_path, (string) hash_file( 'sha256', $zip_path ), $custody_stat2 );
 			$valid_token2 = $db->acquire();

@@ -30,9 +30,11 @@ final class ArchiveSafety {
 	);
 
 	/**
-	 * Closed vocabulary returned by collision_failure().
+	 * Closed collision vocabulary returned by collision_failure().
 	 *
-	 * Fixed identifiers only; none carries archive text.
+	 * Fixed identifiers only; none carries archive text. When a non-ASCII entry
+	 * path cannot be safely folded, collision_failure() returns a code from
+	 * COLLISION_KEY_FAILURES instead.
 	 */
 	public const COLLISION_FAILURES = array(
 		'path_duplicate',
@@ -40,7 +42,8 @@ final class ArchiveSafety {
 	);
 
 	/**
-	 * Closed vocabulary assigned to $reason when collision_key() returns null.
+	 * Closed vocabulary assigned to $reason when collision_key() returns null,
+	 * and returned by collision_failure() when a non-ASCII path cannot be folded.
 	 *
 	 * Fixed identifiers only; none carries archive text.
 	 */
@@ -387,10 +390,11 @@ final class ArchiveSafety {
 				return null;
 			}
 		} else {
-			// Without ext-intl, fail closed on combining marks, Hangul Jamo, CJK Compatibility
-			// Ideographs, canonical singletons / composition exclusions, and Kirat Rai compositions
-			// whose NFC/NFD equivalence cannot be normalized safely without \Normalizer.
-			$needs_intl = preg_match( '/[\p{M}\x{0374}\x{037E}\x{0387}\x{0958}-\x{095F}\x{09DC}-\x{09DF}\x{0A33}\x{0A36}\x{0A59}-\x{0A5B}\x{0A5E}\x{0B5C}\x{0B5D}\x{0F43}\x{0F4D}\x{0F52}\x{0F57}\x{0F5C}\x{0F69}\x{1100}-\x{11FF}\x{1F71}\x{1F73}\x{1F75}\x{1F77}\x{1F79}\x{1F7B}\x{1F7D}\x{1FBB}\x{1FBE}\x{1FC9}\x{1FCB}\x{1FD3}\x{1FDB}\x{1FE3}\x{1FEB}\x{1FEE}\x{1FEF}\x{1FF9}\x{1FFB}\x{1FFD}\x{2000}\x{2001}\x{2126}\x{212A}\x{212B}\x{2329}\x{232A}\x{2ADC}\x{F900}-\x{FAFF}\x{FB1D}-\x{FB4E}\x{16D63}\x{16D67}-\x{16D6A}\x{1D15E}-\x{1D164}\x{1D1BB}-\x{1D1C0}\x{2F800}-\x{2FA1F}]/u', $path );
+			// Without ext-intl, fail closed on combining marks, unassigned codepoints in the
+			// host's PCRE Unicode table, Hangul Jamo, CJK Compatibility Ideographs, canonical
+			// singletons / composition exclusions, and Kirat Rai compositions whose NFC/NFD
+			// equivalence cannot be normalized safely without \Normalizer.
+			$needs_intl = preg_match( '/[\p{M}\p{Cn}\x{0374}\x{037E}\x{0387}\x{0958}-\x{095F}\x{09DC}-\x{09DF}\x{0A33}\x{0A36}\x{0A59}-\x{0A5B}\x{0A5E}\x{0B5C}\x{0B5D}\x{0F43}\x{0F4D}\x{0F52}\x{0F57}\x{0F5C}\x{0F69}\x{1100}-\x{11FF}\x{1F71}\x{1F73}\x{1F75}\x{1F77}\x{1F79}\x{1F7B}\x{1F7D}\x{1FBB}\x{1FBE}\x{1FC9}\x{1FCB}\x{1FD3}\x{1FDB}\x{1FE3}\x{1FEB}\x{1FEE}\x{1FEF}\x{1FF9}\x{1FFB}\x{1FFD}\x{2000}\x{2001}\x{2126}\x{212A}\x{212B}\x{2329}\x{232A}\x{2ADC}\x{F900}-\x{FAFF}\x{FB1D}-\x{FB4E}\x{16D63}\x{16D67}-\x{16D6A}\x{1D15E}-\x{1D164}\x{1D1BB}-\x{1D1C0}\x{2F800}-\x{2FA1F}]/u', $path );
 			if ( false === $needs_intl ) {
 				$reason = 'utf8_normalization_failed';
 				return null;
@@ -414,6 +418,15 @@ final class ArchiveSafety {
 				$reason = 'utf8_normalization_failed';
 				return null;
 			}
+		} else {
+			// Full case folding can decompose precomposed characters (such as U+0130) into
+			// combining sequences or unassigned codepoints that cannot be canonically
+			// normalized without \Normalizer.
+			$folded_needs_intl = preg_match( '/[\p{M}\p{Cn}]/u', $folded );
+			if ( 0 !== $folded_needs_intl ) {
+				$reason = false === $folded_needs_intl ? 'utf8_normalization_failed' : 'utf8_intl_unavailable';
+				return null;
+			}
 		}
 
 		if ( substr_count( $folded, '/' ) !== substr_count( $path, '/' ) ) {
@@ -424,11 +437,24 @@ final class ArchiveSafety {
 		return $folded;
 	}
 
-	/** @param list<array{path:string,directory:bool}> $entries */
+	/**
+	 * Detect duplicate paths or file-used-as-parent collisions across normalized entries.
+	 *
+	 * Folds each entry path with collision_key() so ASCII and UTF-8 case or canonical
+	 * normalization equivalents collide consistently. Returns a code from COLLISION_FAILURES,
+	 * or from COLLISION_KEY_FAILURES when a non-ASCII path cannot be safely folded.
+	 *
+	 * @param list<array{path:string,directory:bool}> $entries
+	 */
 	public static function collision_failure( array $entries ): ?string {
 		$entries_by_path = array();
 		foreach ( $entries as $entry ) {
-			$key = strtolower( $entry['path'] ) . '/';
+			$key_reason = null;
+			$folded     = self::collision_key( $entry['path'], $key_reason );
+			if ( null === $folded ) {
+				return $key_reason ?? 'utf8_normalization_failed';
+			}
+			$key = $folded . '/';
 			if ( isset( $entries_by_path[ $key ] ) ) {
 				return 'path_duplicate';
 			}
