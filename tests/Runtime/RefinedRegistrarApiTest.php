@@ -1656,45 +1656,23 @@ PHP
 	public function test_bootstrap_after_setup_theme_prefers_wp_get_wp_version_over_tampered_global(): void {
 		$copy = $this->copy_runtime_tree( 'bootstrap-wp-getter', '2.0.0' );
 		foreach ( array(
-			'getter_wins_over_tampered_global' => array(
-				'getter'   => '7.0.0',
-				'global'   => 'invalid',
-				'expected' => array( 'active', true ),
-			),
-			'invalid_getter_fails_closed'      => array(
-				'getter'   => 'invalid',
-				'global'   => '7.0.0',
-				'expected' => array( 'inactive', false ),
-			),
-			'fallback_without_getter'          => array(
-				'getter'   => null,
-				'global'   => '6.6.0',
-				'expected' => array( 'active', true ),
-			),
-		) as $label => $case ) {
-			$getter_code = null === $case['getter'] ? '' : 'function wp_get_wp_version(): string { return (string) $GLOBALS[\'ran_getter_ver\']; }';
-			$res         = $this->run_probe(
-				$getter_code . <<<'PHP'
-$GLOBALS['ran_getter_ver'] = $data['getter'];
-$GLOBALS['wp_version']     = $data['global'];
-$reg = require $data['copy'] . '/bootstrap.php';
-foreach ( $GLOBALS['ran_test_hooks']['after_setup_theme'] ?? array() as $cb ) {
-	$cb();
-}
-$diag = $reg->diagnostics();
-echo json_encode( array( 'state' => $diag['state'], 'active' => 'active' === $diag['state'], 'codes' => array_column( $diag['diagnostics'], 'code' ) ) );
-PHP
-				,
+			'getter_wins_over_tampered_global' => array( '7.0.0', 'invalid', 'active' ),
+			'invalid_getter_fails_closed'      => array( 'invalid', '7.0.0', 'inactive' ),
+			'fallback_without_getter'          => array( null, '6.6.0', 'active' ),
+		) as $label => list( $getter, $global, $expected ) ) {
+			$fn  = null === $getter ? '' : 'function wp_get_wp_version(): string { return (string) $GLOBALS[\'ran_getter_ver\']; }';
+			$res = $this->run_probe(
+				$fn . '$GLOBALS["ran_getter_ver"]=$data["g"];$GLOBALS["wp_version"]=$data["w"];$r=require $data["c"]."/bootstrap.php";foreach($GLOBALS["ran_test_hooks"]["after_setup_theme"]??[] as $cb){$cb();}$d=$r->diagnostics();echo json_encode(["s"=>$d["state"],"c"=>array_column($d["diagnostics"],"code")]);',
 				array(
-					'copy'   => $copy,
-					'getter' => $case['getter'] ?? '',
-					'global' => $case['global'],
+					'c' => $copy,
+					'g' => $getter ?? '',
+					'w' => $global,
 				),
 				false
 			);
-			self::assertSame( $case['expected'], array( $res['state'], $res['active'] ), $label );
+			self::assertSame( $expected, $res['s'], $label );
 			if ( 'invalid_getter_fails_closed' === $label ) {
-				self::assertContains( 'runtime_environment_invalid', $res['codes'] );
+				self::assertContains( 'runtime_environment_invalid', $res['c'] );
 			}
 		}
 	}

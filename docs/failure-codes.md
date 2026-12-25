@@ -53,7 +53,7 @@ Also appear in `status()['native']['failure_code']` and `WP_Error` during update
 | `installed_file_unreadable` | File can't be read or resolved. | Check filesystem permissions. |
 | `installed_file_not_regular` | Path isn't a regular file. | Point to the actual plugin `.php` file or theme `style.css`. |
 | `installed_file_symlink` | Registered file is a symbolic link. | Use a real file inside the plugin or theme directory. |
-| `installed_file_outside_root` | File lies outside WordPress's plugin/theme directory or crosses an internal symlink. | Install the package under the standard plugins or themes directory. |
+| `installed_file_outside_root` | File lies outside WordPress's plugin/theme directory, crosses an internal symlink, or is a theme copy shadowed by another theme folder that WordPress uses instead. | Install the package under the standard plugins or themes directory. For a duplicate theme copy, remove the extra copy or register the updater from the copy WordPress uses. |
 | `installed_file_root_ambiguous` | File matches more than one registered root. | Resolve duplicate entries in `$wp_plugin_paths` or theme directories. |
 | `installed_file_changed` | File changed on disk while headers were read. | Retry after deployment finishes. |
 | `plugin_root_level_unsupported` | Single-file plugin placed directly in `wp-content/plugins/` without a subfolder. | Move the plugin into its own folder. |
@@ -186,7 +186,7 @@ Returned by `ran_wp_release_updater_install_exact_release_v1`. It can also retur
 | `release_unavailable` | Release couldn't be resolved or bound. | Refresh the release list and verify the release still exists. |
 | `confirmation_changed` | Confirmed `artifact_identity`, `artifact_sha256`, or `installed_version` was missing or didn't match. | Re-inspect and have the operator confirm again. |
 | `wordpress_unavailable` | Required WordPress upgrader/skin classes aren't loaded. | Require `wp-admin/includes/file.php` and `class-wp-upgrader.php` first. |
-| `maintenance_active` | WordPress's `.maintenance` file is already active (less than 10 minutes old, symlinked, unreadable, or malformed). | Wait for the active update to finish, or inspect and clear `.maintenance` before retrying. |
+| `maintenance_active` | WordPress's `.maintenance` file is already active (less than 10 minutes old), or is symlinked, unreadable, or malformed (those don't expire automatically). | Wait up to 10 minutes if a normal update is running; if `.maintenance` is symlinked, unreadable, or malformed, inspect and remove it before retrying. |
 | `backup_restore_pending` | Synchronous temporary backup restoration failed or remained pending (`status: 'pending'`). When restoration failed, the old files remain in `wp-content/upgrade-temp-backup/`, `.maintenance` is turned on for up to 10 minutes, and `auto_updater.lock` is kept for up to an hour. | Inspect `wp-content/upgrade-temp-backup/` and verify package state before retrying. |
 | `cleanup_failed` | The updater couldn't remove its temporary ZIP. | Inspect `finalization['commit']` and clean temp storage. |
 | `host_completion_failed` | Your `complete()` mutation callback threw. | Inspect `finalization['commit']` and reconcile your host marker. |

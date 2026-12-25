@@ -981,6 +981,8 @@ final class NativePackageUpdater {
 		}
 		if ( true === $restored ) {
 			WordPressUpgraderSupport::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], true );
+		}
+		if ( true === $restored || true === $this->attempt->exact()?->entered_maintenance ) {
 			$sibling_restore_pending = function_exists( 'has_action' )
 				&& false !== has_action( 'shutdown', array( $aborted['upgrader'], 'restore_temp_backup' ) );
 			if ( ! $sibling_restore_pending && defined( 'ABSPATH' ) && is_file( ABSPATH . '.maintenance' ) ) {
@@ -2019,17 +2021,16 @@ final class NativePackageUpdater {
 			return $failure ?? 'acquisition_identity_invalid';
 		}
 		if ( null === $facts['artifact_sha256'] && ! hash_equals( $confirmation['artifact_sha256'], $exact->archive['sha256'] ) ) {
-			$cleanup_failed = ! InstallAttempt::discard_artifact( $exact->archive['artifact'] );
-			$exact->archive = null;
-			if ( $cleanup_failed ) {
-				$exact->artifact_cleanup_failed = true;
-				$this->report_cleanup_failure( 'cleanup_failed' );
-			}
+			$this->discard_exact_archive( $exact );
 			return 'confirmation_changed';
 		}
 		$exact->archive_identity = $exact->archive['identity'];
 		if ( ! $this->live() || ! $this->descriptor_admitted( $descriptor ) || ! $this->verify_mutation_lock() ) {
 			return $this->fail_exact_binding_fence();
+		}
+		if ( defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active() ) {
+			$this->discard_exact_archive( $exact );
+			return 'maintenance_active';
 		}
 
 		$offer  = $this->offer_projection()->offer_entry(
@@ -2064,6 +2065,19 @@ final class NativePackageUpdater {
 		$exact->ready_to_commit = true;
 		$this->finalize_pending_install();
 		return 'update_completed';
+	}
+
+	/** Discards a staged exact-install archive before Core execution, recording cleanup failure if unlink fails. */
+	private function discard_exact_archive( ExactInstallInvocation $exact ): void {
+		if ( null === $exact->archive ) {
+			return;
+		}
+		$cleanup_failed = ! InstallAttempt::discard_artifact( $exact->archive['artifact'] );
+		$exact->archive = null;
+		if ( $cleanup_failed ) {
+			$exact->artifact_cleanup_failed = true;
+			$this->report_cleanup_failure( 'cleanup_failed' );
+		}
 	}
 
 	/** Records the lock failure reason on exact-install pre-Core binding-fence refusals. */

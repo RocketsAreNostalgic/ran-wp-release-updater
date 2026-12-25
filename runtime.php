@@ -295,7 +295,19 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				if ( function_exists( 'get_theme_root' ) ) {
 					$default_theme_root = get_theme_root();
 					if ( is_string( $default_theme_root ) && '' !== $default_theme_root && ! in_array( $default_theme_root, $theme_directories, true ) ) {
-						$theme_directories[] = $default_theme_root;
+						// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Avoid appending a duplicate spelling of an already registered symlinked theme root.
+						$default_real = @realpath( $default_theme_root );
+						$known_real   = array_filter(
+							array_map(
+								// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Compare canonical roots without warning on unreadable entries.
+								static fn ( mixed $dir ): string|false => is_string( $dir ) && '' !== $dir ? @realpath( $dir ) : false,
+								$theme_directories
+							),
+							'is_string'
+						);
+						if ( false === $default_real || ! in_array( $default_real, $known_real, true ) ) {
+							$theme_directories[] = $default_theme_root;
+						}
 					}
 				}
 				$installed = new \RAN\WPReleaseUpdater\V1\WordPress\InstalledPackageResolver(

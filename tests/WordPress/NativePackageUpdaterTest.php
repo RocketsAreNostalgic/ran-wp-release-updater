@@ -8201,19 +8201,10 @@ function is_multisite(): bool { return $GLOBALS['ran_multisite']; }
 function doing_action( ?string $h = null ): bool { unset( $h ); return false; }
 function add_filter( string $h, mixed $c, int $p = 10, int $a = 1 ): bool { $GLOBALS['ran_hooks'][ $h ][ $p ][] = array( 'cb' => $c, 'args' => $a ); ksort( $GLOBALS['ran_hooks'][ $h ], SORT_NUMERIC ); return true; }
 function add_action( string $h, mixed $c, int $p = 10, int $a = 1 ): bool { return add_filter( $h, $c, $p, $a ); }
-function remove_filter( string $h, mixed $c, int $p = 10 ): bool {
-	foreach ( $GLOBALS['ran_hooks'][ $h ][ $p ] ?? array() as $i => $e ) { if ( $e['cb'] === $c ) { unset( $GLOBALS['ran_hooks'][ $h ][ $p ][ $i ] ); return true; } }
-	return false;
-}
+function remove_filter( string $h, mixed $c, int $p = 10 ): bool { foreach ( $GLOBALS['ran_hooks'][ $h ][ $p ] ?? array() as $i => $e ) { if ( $e['cb'] === $c ) { unset( $GLOBALS['ran_hooks'][ $h ][ $p ][ $i ] ); return true; } } return false; }
 function remove_action( string $h, mixed $c, int $p = 10 ): bool { return remove_filter( $h, $c, $p ); }
-function has_action( string $h, mixed $c = false ): bool {
-	foreach ( $GLOBALS['ran_hooks'][ $h ] ?? array() as $entries ) { foreach ( $entries as $e ) { if ( false === $c || $e['cb'] === $c ) { return true; } } }
-	return false;
-}
-function apply_filters( string $h, mixed $v, mixed ...$extra ): mixed {
-	foreach ( $GLOBALS['ran_hooks'][ $h ] ?? array() as $entries ) { foreach ( $entries as $e ) { $v = ( $e['cb'] )( ...array_slice( array_merge( array( $v ), $extra ), 0, $e['args'] ) ); } }
-	return $v;
-}
+function has_action( string $h, mixed $c = false ): bool { foreach ( $GLOBALS['ran_hooks'][ $h ] ?? array() as $entries ) { foreach ( $entries as $e ) { if ( false === $c || $e['cb'] === $c ) { return true; } } } return false; }
+function apply_filters( string $h, mixed $v, mixed ...$extra ): mixed { foreach ( $GLOBALS['ran_hooks'][ $h ] ?? array() as $entries ) { foreach ( $entries as $e ) { $v = ( $e['cb'] )( ...array_slice( array_merge( array( $v ), $extra ), 0, $e['args'] ) ); } } return $v; }
 function get_filesystem_method(): string { return 'direct'; }
 function wp_normalize_path( string $p ): string { return str_replace( '\\', '/', $p ); }
 function is_wp_error( mixed $v ): bool { return $v instanceof WP_Error; }
@@ -8230,14 +8221,23 @@ class WP_Upgrader {
 	}
 }
 class Plugin_Upgrader extends WP_Upgrader {
+	public bool $saw_maint_after_source = false;
 	public function bulk_upgrade( array $plugins ): array {
+		if ( 'ms_plugin_ok' === $GLOBALS['ran_mode'] ) {
+			apply_filters( 'upgrader_source_selection', '/staged/plugin', '/remote', $this );
+			$this->saw_maint_after_source = is_file( ABSPATH . '.maintenance' );
+			return array( $plugins[0] => array( 'destination' => ABSPATH . 'pkg' ) );
+		}
 		if ( 'nested_ob' === $GLOBALS['ran_mode'] ) { ob_start(); ob_start(); return array( $plugins[0] => array( 'destination' => ABSPATH . 'pkg' ) ); }
+		if ( 'non_rem_ob' === $GLOBALS['ran_mode'] ) { ob_start( null, 0, 0 ); ob_start(); return array( $plugins[0] => array( 'destination' => ABSPATH . 'pkg' ) ); }
+		$this->maintenance_mode( false ); // Match Core Plugin_Upgrader::bulk_upgrade() closing cleanup.
 		return array( $plugins[0] => new WP_Error( 'pre_download_refused' ) );
 	}
 }
 class Theme_Upgrader extends WP_Upgrader {
 	public bool $saw_maint_after_source = false;
 	public function upgrade( string $theme ): mixed {
+		if ( 'theme_refused' === $GLOBALS['ran_mode'] ) { return new WP_Error( 'pre_download_refused' ); }
 		apply_filters( 'upgrader_source_selection', '/staged/theme', '/remote', $this );
 		$this->saw_maint_after_source = is_file( ABSPATH . '.maintenance' );
 		if ( 'ms_theme_move_fail' === $GLOBALS['ran_mode'] ) {
@@ -8255,62 +8255,82 @@ $db      = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase( 100 );
 $updater = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::from_configuration( $in['config'], $in['binding'], $adapter, $db, $in['policy'] );
 $conf    = array( 'artifact_identity' => $in['facts']['artifact_identity'], 'artifact_sha256' => $in['facts']['artifact_sha256'], 'installed_version' => '1.0.0' );
 $call    = static fn ( array $override = array() ): mixed => $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', $in['facts']['release_identity'], $in['facts']['tag'], $in['facts']['version'], false, array_merge( $conf, $override ) );
+$write_m = static fn ( string $body ): int|false => file_put_contents( ABSPATH . '.maintenance', $body );
+$clear_m = static fn (): bool => ! is_file( ABSPATH . '.maintenance' ) || unlink( ABSPATH . '.maintenance' );
 
-// (a) Active & malformed .maintenance refused; expired .maintenance proceeds past preflight; under-lock race refused and lock released.
-file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . ';' );
+// (a) Pre-lock active/malformed refusal (0 DB writes), expired >=600s allowed, under-lock race, and post-acquisition pre-Core race (preserving operator .maintenance).
+$write_m( '<?php $upgrading = ' . time() . ';' );
 $active_refusal = $call();
-file_put_contents( ABSPATH . '.maintenance', 'corrupt' );
+$pre_lock_sql   = count( $db->prepared_sql() );
+$write_m( 'corrupt' );
 $malformed_refusal = $call();
-file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . ( time() - 700 ) . ';' );
+$write_m( '<?php $upgrading = ' . ( time() - 700 ) . ';' );
 $expired_check = $call( array( 'installed_version' => '9.9.9' ) );
-unlink( ABSPATH . '.maintenance' );
-$db->mutate_on_next_write( 'auto_updater.lock', static fn () => file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . ';' ) );
+$clear_m();
+$db->mutate_on_next_write( 'auto_updater.lock', static fn () => $write_m( '<?php $upgrading = ' . time() . ';' ) );
 $under_lock_refusal = $call();
 $under_lock_cleared = ! array_key_exists( 'auto_updater.lock', $db->rows() );
-unlink( ABSPATH . '.maintenance' );
+$clear_m();
+$db->mutate_on_read( 'auto_updater.lock', 1, static fn () => $write_m( '<?php $upgrading = ' . time() . ';' ) );
+$pre_core_refusal   = $call();
+$pre_core_preserved = is_file( ABSPATH . '.maintenance' ) && ! array_key_exists( 'auto_updater.lock', $db->rows() );
+$clear_m();
 
-// (b) Pre-existing operator .maintenance is NOT clobbered when ExactInstallInvocation::run() hits $backup_move_skipped === true.
-file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . ';' );
-$GLOBALS['ran_mode'] = 'refused';
-$GLOBALS['ran_maint_log'] = array();
-\RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::create( 'plugin', 'tok', '1.0.0' )->run( 'package/package.php', ABSPATH . 'pkg' );
-$operator_maint_preserved = is_file( ABSPATH . '.maintenance' );
-$refused_maint_log        = $GLOBALS['ran_maint_log'];
-unlink( ABSPATH . '.maintenance' );
-
-// (c) Multisite theme exact upgrade enters maintenance_mode(true) during swap and clears it on success AND on fs_temp_backup_move.
-$run_ms = static function ( string $mode ): array {
-	$GLOBALS['ran_multisite'] = true;
+// (b) Pre-existing operator .maintenance is NOT overwritten or deleted by Theme_Upgrader exact run (both refused and succeeded).
+$run_inv = static function ( string $type, bool $ms, string $mode ): array {
+	$GLOBALS['ran_multisite'] = $ms;
 	$GLOBALS['ran_mode']      = $mode;
 	$GLOBALS['ran_maint_log'] = array();
-	$inv                      = \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::create( 'theme', 'tok', '1.0.0' );
-	$inv->run( 'demo-theme', ABSPATH . 'pkg' );
+	$inv                      = \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::create( $type, 'tok', '1.0.0' );
+	$inv->run( 'plugin' === $type ? 'package/package.php' : 'demo-theme', ABSPATH . 'pkg' );
 	return array( 'saw_maint' => $inv->upgrader->saw_maint_after_source, 'file_after' => is_file( ABSPATH . '.maintenance' ), 'log' => $GLOBALS['ran_maint_log'] );
 };
-$ms_ok   = $run_ms( 'ms_theme_ok' );
-$ms_fail = $run_ms( 'ms_theme_move_fail' );
+$write_m( '<?php $upgrading = ' . time() . ';' );
+$op_refused = $run_inv( 'theme', true, 'theme_refused' );
+$op_success = $run_inv( 'theme', true, 'ms_theme_ok' );
+$clear_m();
 
-// (d) Nested removable output buffers are unwound back to the caller level.
-$GLOBALS['ran_multisite'] = false;
-$GLOBALS['ran_mode']      = 'nested_ob';
-$level_before             = ob_get_level();
-\RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::create( 'plugin', 'tok', '1.0.0' )->run( 'package/package.php', ABSPATH . 'pkg' );
-$level_after = ob_get_level();
+// (c) Multisite theme swap enables/clears maintenance (success, move-fail, and fatal shutdown); single-site theme & Multisite plugin do not enter it.
+$ms_ok     = $run_inv( 'theme', true, 'ms_theme_ok' );
+$ms_fail   = $run_inv( 'theme', true, 'ms_theme_move_fail' );
+$ss_theme  = $run_inv( 'theme', false, 'ms_theme_ok' );
+$ms_plugin = $run_inv( 'plugin', true, 'ms_plugin_ok' );
+$attempt   = ( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+$crash_inv = \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::create( 'theme', 'tok', '1.0.0' );
+$crash_inv->entered_maintenance = true;
+$write_m( '<?php $upgrading = ' . time() . ';' );
+$attempt->arm_exact( $crash_inv );
+$attempt->set_backup_context( $crash_inv->upgrader, array( 'slug' => 'demo-theme', 'dir' => 'themes' ) );
+( new \ReflectionProperty( $attempt, 'active' ) )->setValue( $attempt, true );
+( new \ReflectionProperty( $attempt, 'staging_verified' ) )->setValue( $attempt, true );
+$attempt->schedule_crash_guard();
+$updater->recover_aborted_temp_backup();
+$shutdown_cleared = ! is_file( ABSPATH . '.maintenance' );
+
+// (d) Nested removable output buffers unwind back to caller level; non-removable buffer stops cleanly without closing caller buffer.
+$level_before = ob_get_level();
+$run_inv( 'plugin', false, 'nested_ob' );
+$ob_restored = ob_get_level() === $level_before;
+$run_inv( 'plugin', false, 'non_rem_ob' );
+$ob_non_rem_kept = ob_get_level() === $level_before + 2;
 rmdir( $abspath . '/pkg' );
 rmdir( $abspath );
 
 echo json_encode(
 	array(
-		'active_refusal'           => array( $active_refusal['status'] ?? null, $active_refusal['code'] ?? null ),
-		'malformed_refusal'        => array( $malformed_refusal['status'] ?? null, $malformed_refusal['code'] ?? null ),
-		'expired_code'             => $expired_check['code'] ?? null,
-		'under_lock_refusal'       => array( $under_lock_refusal['status'] ?? null, $under_lock_refusal['code'] ?? null ),
-		'under_lock_cleared'       => $under_lock_cleared,
-		'operator_maint_preserved' => $operator_maint_preserved,
-		'refused_maint_log'        => $refused_maint_log,
-		'ms_ok'                    => $ms_ok,
-		'ms_fail'                  => $ms_fail,
-		'ob_restored'              => $level_after === $level_before,
+		'active_refusal'     => array( $active_refusal['status'] ?? null, $active_refusal['code'] ?? null, $pre_lock_sql ),
+		'malformed_refusal'  => array( $malformed_refusal['status'] ?? null, $malformed_refusal['code'] ?? null ),
+		'expired_code'       => $expired_check['code'] ?? null,
+		'under_lock_refusal' => array( $under_lock_refusal['status'] ?? null, $under_lock_refusal['code'] ?? null, $under_lock_cleared ),
+		'pre_core_refusal'   => array( $pre_core_refusal['status'] ?? null, $pre_core_refusal['code'] ?? null, $pre_core_preserved ),
+		'op_refused'         => array( $op_refused['file_after'], $op_refused['log'] ),
+		'op_success'         => array( $op_success['file_after'], $op_success['log'] ),
+		'ms_ok'              => $ms_ok,
+		'ms_fail'            => $ms_fail,
+		'ss_theme'           => array( $ss_theme['saw_maint'], $ss_theme['log'] ),
+		'ms_plugin'          => $ms_plugin['saw_maint'],
+		'shutdown_cleared'   => $shutdown_cleared,
+		'ob'                 => array( $ob_restored, $ob_non_rem_kept ),
 	),
 	JSON_THROW_ON_ERROR
 );
@@ -8328,13 +8348,13 @@ PHP;
 			self::assertSame( 0, $status, $raw );
 			self::assertJson( $raw, $raw );
 			$res = json_decode( $raw, true, 32, JSON_THROW_ON_ERROR );
-			self::assertSame( array( 'refused', 'maintenance_active' ), $res['active_refusal'] );
+			self::assertSame( array( 'refused', 'maintenance_active', 0 ), $res['active_refusal'] );
 			self::assertSame( array( 'refused', 'maintenance_active' ), $res['malformed_refusal'] );
 			self::assertSame( 'confirmation_changed', $res['expired_code'] );
-			self::assertSame( array( 'refused', 'maintenance_active' ), $res['under_lock_refusal'] );
-			self::assertTrue( $res['under_lock_cleared'] );
-			self::assertTrue( $res['operator_maint_preserved'] );
-			self::assertSame( array(), $res['refused_maint_log'] );
+			self::assertSame( array( 'refused', 'maintenance_active', true ), $res['under_lock_refusal'] );
+			self::assertSame( array( 'refused', 'maintenance_active', true ), $res['pre_core_refusal'] );
+			self::assertSame( array( true, array() ), $res['op_refused'] );
+			self::assertSame( array( true, array() ), $res['op_success'] );
 			self::assertSame(
 				array(
 					'saw_maint'  => true,
@@ -8351,7 +8371,10 @@ PHP;
 				),
 				$res['ms_fail']
 			);
-			self::assertTrue( $res['ob_restored'] );
+			self::assertSame( array( false, array( false ) ), $res['ss_theme'] );
+			self::assertFalse( $res['ms_plugin'] );
+			self::assertTrue( $res['shutdown_cleared'] );
+			self::assertSame( array( true, true ), $res['ob'] );
 		}
 
 		private function uri(): string {

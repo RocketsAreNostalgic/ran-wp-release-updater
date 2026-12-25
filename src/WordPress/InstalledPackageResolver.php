@@ -257,10 +257,14 @@ final class InstalledPackageResolver {
 			}
 			if ( is_string( $logical_file ) ) {
 				if ( 'theme' === $type ) {
-					foreach ( $matches as $existing ) {
-						if ( $this->inside( $existing['real'], $root['real'] ) ) {
+					foreach ( $matches as $existing_key => $existing ) {
+						if ( ! $this->inside( $existing['real'], $root['real'] ) ) {
+							continue;
+						}
+						if ( str_contains( ltrim( substr( $existing['file'], strlen( $existing['logical'] ) ), '/' ), '/' ) ) {
 							continue 2;
 						}
+						unset( $matches[ $existing_key ] );
 					}
 				}
 				$matches[ $logical_file ] = array(
