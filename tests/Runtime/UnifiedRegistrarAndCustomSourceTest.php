@@ -512,6 +512,7 @@ NEON;
 		$code   = "<?php\ndeclare(strict_types=1);\n"
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture paths as PHP literals.
 			. '$REPO = ' . var_export( $repo, true ) . ";\n"
+			. "require_once \$REPO . '/tests/Support/provider-dns-stub.php';\n"
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture paths as PHP literals.
 			. '$TMP = ' . var_export( $this->root . '/run-' . bin2hex( random_bytes( 4 ) ), true ) . ";\n"
 			. "mkdir(\$TMP, 0700, true);\n"

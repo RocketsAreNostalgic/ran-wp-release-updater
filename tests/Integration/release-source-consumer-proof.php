@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once dirname( __DIR__ ) . '/Support/provider-dns-stub.php';
+
 /* Executable public-consumer proof. run-prototype supplies a durable PHP temp directory. */
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This CLI/eval-file fixture variable is local scenario/process state, not a WordPress request global override.
 $type     = $argv[1] ?? 'plugin';

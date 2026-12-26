@@ -610,6 +610,7 @@ PHP,
 <?php
 define( 'WP_PLUGIN_DIR', __PLUGINS__ );
 require_once __FAKE_DATABASE__;
+require_once __DNS_STUB__;
 function add_filter( string $hook, mixed $callback, int $priority = 10, int $arguments = 1 ): void {
 	unset( $priority, $arguments );
 	$GLOBALS['ran_coex_hooks'][] = array( 'hook' => $hook, 'callback' => $callback );
@@ -633,6 +634,8 @@ PHP;
 		$prefix = str_replace( '__PLUGINS__', var_export( $this->root . '/plugins', true ), $prefix );
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
 		$prefix = str_replace( '__FAKE_DATABASE__', var_export( dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php', true ), $prefix );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
+		$prefix = str_replace( '__DNS_STUB__', var_export( dirname( __DIR__ ) . '/Support/provider-dns-stub.php', true ), $prefix );
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
 		$prefix = str_replace( '__DATA__', var_export( $data, true ), $prefix );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess probe script.

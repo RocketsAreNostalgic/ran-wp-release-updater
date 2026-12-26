@@ -1444,25 +1444,26 @@ $refuse_u = $make( new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase
 $refuse_u->filter_pre_download( false, \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::encode_token( $desc, (string) $bh_prop->getValue( $refuse_u ) ), new Plugin_Upgrader(), $extra );
 $refuse_disarmed = ! has_action( 'shutdown', array( $refuse_u, 'recover_aborted_temp_backup' ) );
 
-// 2. shutdown:11 in real WordPress Core order (capture at :948 BEFORE Core seeds $temp_restores at :955 and shutdown hooks at :967) with a succeeding sibling target in the same bulk run (owned-lock & borrowed auto-update lock).
-$run_s11 = static function ( bool $restore_ok, bool $lock_owned = true ) use ( $make, $extra, $tmp_root, $att_p, $set_p ): array {
+// 2. shutdown:11 in real WordPress Core order (capture at :948 BEFORE Core seeds $temp_restores at :955 and shutdown hooks at :967) with a succeeding sibling target in the same bulk run (owned-lock, borrowed auto-update lock, and runtime-lost fail_and_disarm).
+$run_s11 = static function ( bool $restore_ok, bool $lock_owned = true, bool $runtime_lost = false ) use ( $make, $extra, $tmp_root, $att_p, $set_p ): array {
 	$GLOBALS['ran_hooks'] = $GLOBALS['ran_deleted'] = array();
 	$demo_d = WP_CONTENT_DIR . '/upgrade-temp-backup/plugins/demo'; $sib_d = WP_CONTENT_DIR . '/upgrade-temp-backup/plugins/sibling';
 	foreach ( array( $demo_d, $sib_d ) as $d ) { if ( ! is_dir( $d ) ) { mkdir( $d, 0700, true ); } }
 	$db = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase(); $sib_u = $make( $db, null, 'sibling' ); $u = $make( $db );
+	if ( $runtime_lost ) { $set_p( $u, array( 'operation_guard' => static fn (): bool => false ) ); }
 	$t = '1000.' . str_repeat( '4', 27 ); $db->seed_option( 'auto_updater.lock', $t );
 	$up = new Plugin_Upgrader(); $up->restore_ok = $restore_ok;
 	$sib_b = array( 'slug' => 'sibling', 'src' => $tmp_root . '/plugins', 'dir' => 'plugins' ); $demo_b = array( 'slug' => 'demo', 'src' => $tmp_root . '/plugins', 'dir' => 'plugins' );
 	$up->seed_backup( $sib_b ); $sib_att = $att_p->getValue( $sib_u ); $sib_att->set_backup_context( $up, $sib_b ); $set_p( $sib_att, array( 'active' => true, 'extraction_admitted' => true, 'staging_verified' => true ) );
 	$sib_u->capture_install_package_result( array( 'destination' => $tmp_root . '/plugins/sibling' ), array( 'plugin' => 'sibling/sibling.php', 'type' => 'plugin', 'action' => 'update', 'temp_backup' => $sib_b ) );
 	$up->seed_backup( $demo_b ); $att = $att_p->getValue( $u ); $att->bind_lock( $t, $lock_owned, false ); $att->set_backup_context( $up, $demo_b ); $set_p( $att, array( 'active' => true, 'staging_verified' => true ) );
-	$u->capture_install_package_result( new WP_Error( 'copy_failed', 'Partial copy.' ), $extra );
+	$u->capture_install_package_result( $runtime_lost ? array( 'destination' => $tmp_root . '/plugins/demo' ) : new WP_Error( 'copy_failed', 'Partial copy.' ), $extra );
 	$up->seed_restore( $demo_b ); add_action( 'shutdown', array( $up, 'restore_temp_backup' ), 10, 0 ); add_action( 'shutdown', array( $up, 'delete_temp_backup' ), 100, 0 );
 	do_action( 'shutdown' );
 	return array( 'demo_exists' => is_dir( $demo_d ), 'sib_exists' => is_dir( $sib_d ), 'deleted' => $GLOBALS['ran_deleted'], 'locked' => array_key_exists( 'auto_updater.lock', $db->rows() ) );
 };
-$s11_fail = $run_s11( false ); $s11_auto = $run_s11( false, false ); $s11_ok = $run_s11( true );
-echo json_encode( compact( 'core_fatal', 'bulk_fatal', 'operator_fatal', 'sibling_fatal', 'refuse_disarmed', 's11_fail', 's11_auto', 's11_ok' ), JSON_THROW_ON_ERROR );
+$s11_fail = $run_s11( false ); $s11_auto = $run_s11( false, false ); $s11_lost = $run_s11( false, true, true ); $s11_ok = $run_s11( true );
+echo json_encode( compact( 'core_fatal', 'bulk_fatal', 'operator_fatal', 'sibling_fatal', 'refuse_disarmed', 's11_fail', 's11_auto', 's11_lost', 's11_ok' ), JSON_THROW_ON_ERROR );
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tmp_root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $e ) { $e->isDir() ? rmdir( $e->getPathname() ) : unlink( $e->getPathname() ); }
 rmdir( $tmp_root );
 PHP;
@@ -1492,6 +1493,10 @@ PHP;
 		self::assertTrue( $res['s11_auto']['demo_exists'] );
 		self::assertFalse( $res['s11_auto']['sib_exists'] );
 		self::assertSame( array( 'sibling' ), $res['s11_auto']['deleted'] );
+		self::assertTrue( $res['s11_lost']['demo_exists'] );
+		self::assertFalse( $res['s11_lost']['sib_exists'] );
+		self::assertSame( array( 'sibling' ), $res['s11_lost']['deleted'] );
+		self::assertTrue( $res['s11_lost']['locked'] );
 		self::assertFalse( $res['s11_ok']['demo_exists'] );
 		self::assertFalse( $res['s11_ok']['locked'] );
 	}

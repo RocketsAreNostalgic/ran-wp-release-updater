@@ -625,6 +625,7 @@ final class JsonManifestSourceTest extends TestCase {
 		$repo    = dirname( __DIR__, 2 );
 		$script  = $this->root . '/case-' . bin2hex( random_bytes( 4 ) ) . '.php';
 		$prelude = <<<'PHP'
+		require_once $REPO . '/tests/Support/provider-dns-stub.php';
 		$GLOBALS['wp_version'] = '6.8.0';
 		$GLOBALS['wpdb']       = new stdClass();
 		$GLOBALS['hooks']      = [];
