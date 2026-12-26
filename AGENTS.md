@@ -58,7 +58,7 @@ The generated `src/Dependency/ArchiveSafety.php`, `src/Dependency/RepositoryRela
 `src/Dependency/RuntimeVersion.php`, `src/Dependency/PluginFileIdentifier.php`,
 `src/Dependency/WordPressDirectFilesystem.php`, `src/Dependency/WordPressUpdaterLockException.php`,
 `src/Dependency/WordPressUpgraderSupport.php`, and `src/Dependency/ZipArchiveInspector.php` (plus the synced `src/Dependency/VERSION` marker) are parity checked
-against the locked upstream package. All 54 shipped PHP files (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and 51 files under `src/`, including those generated
+against the locked upstream package. All 55 shipped PHP files (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and 52 files under `src/`, including those generated
 copies) remain directly analysed at PHPStan level 8.
 Analysis defaults to the repository root, including new root/nested PHP and the
 generated helper. Root-relative tests/scripts, dependencies and disposable state

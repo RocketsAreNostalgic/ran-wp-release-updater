@@ -104,6 +104,7 @@ final class NeutralKernelBoundaryTest extends TestCase {
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeFailureCatalog',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeTargetValidator',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeOfferProjection',
+			'RAN\\WPReleaseUpdater\\V1\\WordPress\\ReleaseDiscoveryCoordinator',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater',
 			'RAN\\WPReleaseUpdater\\V1\\Runtime\\SelectedRuntimeKernel',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport',

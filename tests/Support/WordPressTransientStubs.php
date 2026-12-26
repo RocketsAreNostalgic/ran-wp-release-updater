@@ -38,6 +38,11 @@ if ( ! function_exists( 'set_site_transient' ) ) {
 }
 if ( ! function_exists( 'get_filesystem_method' ) ) {
 	function get_filesystem_method(): string {
+		$calls = is_int( $GLOBALS['ran_wp_release_updater_test_filesystem_method_calls'] ?? null )
+			? $GLOBALS['ran_wp_release_updater_test_filesystem_method_calls']
+			: 0;
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Test stub global is prefixed ran_wp_release_updater_test_*.
+		$GLOBALS['ran_wp_release_updater_test_filesystem_method_calls'] = $calls + 1;
 		return $GLOBALS['ran_wp_release_updater_test_filesystem_method'] ?? 'direct';
 	}
 }

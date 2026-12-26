@@ -7,10 +7,11 @@ namespace RAN\WPReleaseUpdater\V1\WordPress;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\WordPressUpgraderSupport;
 
 /**
- * Request-local custody and completion evidence for one exact native upgrade.
+ * Request-local custody, validation, overlay execution, and completion evidence for one exact native upgrade.
  *
  * @internal
  * @phpstan-type ArchiveIdentity array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int}
@@ -61,6 +62,107 @@ final class ExactInstallInvocation {
 			$upgrader = new \Theme_Upgrader( $skin );
 		}
 		return new self( $upgrader, $token, $installed_version, $skin );
+	}
+
+	/** @return array{artifact_identity:string,artifact_sha256:string,installed_version:string}|null */
+	public static function parse_confirmation( mixed $confirmation ): ?array {
+		if ( ! is_array( $confirmation ) ) {
+			return null;
+		}
+		$parsed = array();
+		foreach ( array( 'artifact_identity', 'artifact_sha256', 'installed_version' ) as $key ) {
+			if ( ! is_string( $confirmation[ $key ] ?? null ) || '' === $confirmation[ $key ] ) {
+				return null;
+			}
+			$parsed[ $key ] = $confirmation[ $key ];
+		}
+		return $parsed;
+	}
+
+	/**
+	 * Validates an inspected exact-install descriptor against requested release identity, host confirmation, and eligibility.
+	 *
+	 * @param array{artifact_identity:string,artifact_sha256:string,installed_version:string} $confirmation
+	 */
+	public function validate_descriptor( IdentityDescriptor $descriptor, string $release_identity, string $tag, string $expected_version, bool $older_intended, array $confirmation ): ?string {
+		$facts            = $descriptor->to_array();
+		$this->descriptor = $descriptor;
+		if ( $release_identity !== $facts['release_identity'] || $tag !== $facts['tag'] || 0 !== ReleaseVersion::compare( $expected_version, $facts['version'] ) ) {
+			return 'candidate_descriptor_mismatch';
+		}
+		if (
+			! hash_equals( $confirmation['artifact_identity'], $facts['artifact_identity'] )
+			|| ( null !== $facts['artifact_sha256'] && ! hash_equals( $confirmation['artifact_sha256'], $facts['artifact_sha256'] ) )
+		) {
+			return 'confirmation_changed';
+		}
+		if ( ! $older_intended && ReleaseVersion::RELATIONSHIP_OLDER === ReleaseVersion::relationship( $facts['version'], $this->installed_version ) ) {
+			return 'release_older';
+		}
+		return NativeTargetValidator::manual_eligible( $descriptor ) ? null : 'candidate_not_eligible';
+	}
+
+	/** Discards any held pre-acquired archive, recording cleanup failure on the invocation and returning false when discard fails. */
+	public function discard_archive(): bool {
+		if ( null === $this->archive ) {
+			return true;
+		}
+		$clean         = InstallAttempt::discard_artifact( $this->archive['artifact'] );
+		$this->archive = null;
+		if ( ! $clean ) {
+			$this->artifact_cleanup_failed = true;
+		}
+		return $clean;
+	}
+
+	/**
+	 * Overlays the exact offer onto Core's update transient for the duration of this upgrade and invokes run().
+	 *
+	 * @param array<string,mixed> $offer
+	 * @param \Closure():bool     $is_live
+	 */
+	public function run_with_overlay( string $target_type, string $installed_identity, string $installed_directory, array $offer, \Closure $is_live ): mixed {
+		$hook    = 'site_transient_' . ( 'plugin' === $target_type ? 'update_plugins' : 'update_themes' );
+		$overlay = function ( mixed $current ) use ( $offer, $target_type, $installed_identity, $is_live ): mixed {
+			if ( $this->download_consumed || doing_action( 'shutdown' ) || ! $is_live() ) {
+				return $current;
+			}
+			$copy                                    = is_object( $current ) ? get_object_vars( $current ) : array();
+			$copy['response']                        = is_array( $copy['response'] ?? null ) ? $copy['response'] : array();
+			$copy['response'][ $installed_identity ] = 'plugin' === $target_type ? (object) $offer : $offer;
+			return (object) $copy;
+		};
+		add_filter( $hook, $overlay, PHP_INT_MAX, 1 );
+		try {
+			return $this->run( $installed_identity, $installed_directory );
+		} finally {
+			remove_filter( $hook, $overlay, PHP_INT_MAX );
+		}
+	}
+
+	/**
+	 * Builds the closed exact-install report shape from the invocation's finalization evidence.
+	 *
+	 * @return array{status:string,code:string,version:?string,relationship:?string,finalization_pending:bool,finalization:?Finalization}
+	 */
+	public static function build_report( string $code, ?self $exact, bool $pending ): array {
+		$version      = $exact?->descriptor?->to_array()['version'] ?? null;
+		$finalization = $exact?->finalization;
+		$code         = match ( true ) {
+			'failed' === ( $finalization['archive_cleanup'] ?? null ) => 'cleanup_failed',
+			'failed' === ( $finalization['host_completion'] ?? null ) => 'host_completion_failed',
+			'failed' === ( $finalization['lease'] ?? null ) => 'lease_release_failed',
+			'update_completed' === $code && 'completed' !== ( $finalization['commit'] ?? null ) => 'install_commit_failed',
+			default => $code,
+		};
+		return array(
+			'status'               => 'update_completed' === $code ? 'installed' : ( $pending ? 'pending' : ( $exact?->wordpress_started ? 'failed' : 'refused' ) ),
+			'code'                 => $code,
+			'version'              => $version,
+			'relationship'         => null === $version || null === $exact ? null : ReleaseVersion::relationship( $version, $exact->installed_version ),
+			'finalization_pending' => $pending,
+			'finalization'         => $finalization,
+		);
 	}
 
 	public function run( string $identity, string $installed_directory ): mixed {
@@ -127,8 +229,7 @@ final class ExactInstallInvocation {
 			$delete_scheduled  = false !== has_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ) );
 			remove_action( 'shutdown', array( $upgrader, 'restore_temp_backup' ), 10 );
 			remove_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ), 100 );
-			$backup_move_skipped = ! $source_admitted
-				|| in_array( $install_package_error, array( 'fs_no_content_dir', 'fs_temp_backup_mkdir', 'fs_temp_backup_move' ), true );
+			$backup_move_skipped = ! $source_admitted || in_array( $install_package_error, array( 'fs_no_content_dir', 'fs_temp_backup_mkdir', 'fs_temp_backup_move' ), true );
 			if ( ! $backup_move_skipped ) {
 				// @phpstan-ignore instanceof.alwaysTrue (Guard against minimal upgrader stubs that do not extend WP_Upgrader.)
 				if ( $threw && ! $restore_scheduled && $upgrader instanceof \WP_Upgrader ) {
@@ -141,8 +242,7 @@ final class ExactInstallInvocation {
 				} elseif ( $restore_scheduled ) {
 					$this->restore_executed = true;
 					try {
-						$restored_result = $upgrader->restore_temp_backup();
-						if ( true !== $restored_result || ! WordPressUpgraderSupport::restored_directory_exists( $installed_directory ) ) {
+						if ( true !== $upgrader->restore_temp_backup() || ! WordPressUpgraderSupport::restored_directory_exists( $installed_directory ) ) {
 							$this->restore_failed = true;
 						}
 					} catch ( \Throwable ) {
