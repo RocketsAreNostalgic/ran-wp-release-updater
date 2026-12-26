@@ -42,7 +42,7 @@ final class ReleaseDownloadTransport {
 	 * Executes a bounded metadata GET request with conditional headers, validated redirect
 	 * following, byte-ceiling enforcement, and conditional response-header projection.
 	 *
-	 * @internal Shared by built-in GitHub and JSON manifest sources. Other copies' `json-manifest.php` also calls this; keep it compatible across `1.x`.
+	 * @internal Shared by built-in GitHub and JSON manifest sources.
 	 * @param array<string,string> $headers
 	 * @param array<string,mixed>  $conditional
 	 * @param list<string>         $redirect_origins
