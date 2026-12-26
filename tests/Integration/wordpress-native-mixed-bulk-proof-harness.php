@@ -4,6 +4,8 @@ use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
+
+require_once dirname( __DIR__ ) . '/Support/provider-dns-stub.php';
 $source_root          = getenv( 'RAN_WP_RELEASE_UPDATER_SOURCE_ROOT' );
 $marker_file          = getenv( 'RAN_WP_RELEASE_UPDATER_MARKER_FILE' );
 $marker_root          = is_string( $marker_file ) ? realpath( dirname( $marker_file ) ) : false;

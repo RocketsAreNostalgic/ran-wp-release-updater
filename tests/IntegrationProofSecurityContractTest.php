@@ -80,6 +80,26 @@ final class IntegrationProofSecurityContractTest extends TestCase {
 		}
 	}
 
+	public function test_offline_wordpress_integration_proofs_load_the_provider_dns_stub(): void {
+		$runner = $this->proof( 'wordpress-integration.php' );
+		self::assertStringContainsString( "dirname( __DIR__ ) . '/Support/provider-dns-stub.php'", $runner );
+		self::assertStringContainsString( 'var_export( $dns_stub, true )', $runner );
+
+		foreach ( array(
+			'wordpress-integration/metadata-cache.php',
+			'wordpress-integration/automatic-example.php',
+			'wordpress-integration/automatic-example-http.php',
+			'wordpress-integration/offer-release.php',
+			'wordpress-integration/exact-install.php',
+			'wordpress-integration/multi-consumer.php',
+			'wordpress-integration/temp-backup-disarm.php',
+			'wordpress-native-mixed-bulk-proof-harness.php',
+			'phase-2.4-wordpress-core-proof-harness.php',
+		) as $script ) {
+			self::assertStringContainsString( "/Support/provider-dns-stub.php'", $this->proof( $script ), $script );
+		}
+	}
+
 	private function proof( string $name ): string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for repository contract assertions without requiring WordPress filesystem initialization.
 		return (string) file_get_contents( __DIR__ . '/Integration/' . $name );

@@ -18,6 +18,7 @@ $ran_wp_release_updater_test_direction = (string) getenv( 'RAN_WP_RELEASE_UPDATE
 if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! str_starts_with( $mode, 'exact-' ) || ! in_array( $ran_wp_release_updater_test_direction, array( 'same', 'older', 'newer' ), true ) ) {
 	throw new RuntimeException( 'Invalid exact-install scenario.' );
 }
+require_once dirname( __DIR__, 2 ) . '/Support/provider-dns-stub.php';
 require_once $source_root . '/bootstrap.php';
 foreach ( array( 'file.php', 'misc.php', 'plugin.php', 'theme.php', 'template.php', 'class-wp-upgrader.php', 'class-plugin-upgrader.php', 'class-theme-upgrader.php', 'class-bulk-upgrader-skin.php', 'class-bulk-plugin-upgrader-skin.php' ) as $ran_wp_release_updater_test_file ) {
 	require_once ABSPATH . 'wp-admin/includes/' . $ran_wp_release_updater_test_file;

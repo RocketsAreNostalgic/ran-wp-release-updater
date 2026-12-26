@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname( __DIR__, 2 ) . '/Support/provider-dns-stub.php';
+
 // WordPress eval-file runs each phase in its own boot and shares the transient through the database.
 ( static function (): void {
 	$phase   = getenv( 'RAN_UPDATER_METADATA_CACHE_PHASE' );
