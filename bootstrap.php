@@ -437,42 +437,40 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				public function list( array $conditional = array() ): array {
 					foreach ( $conditional as $k => $v ) {
 						if ( ( 'etag' !== $k && 'last_modified' !== $k ) || ( null !== $v && ! is_string( $v ) ) ) {
-							return $this->invalid_before_ready( 'invalid_configuration' );
+							return $this->call( 'list', array(), 'invalid_configuration' );
 						}
 					}
 					return $this->call( 'list', array( $conditional, true ) );
 				}
 				/** @return array<string,mixed> */
 				public function inspect( string $release_id, string $expected_tag ): array {
-					return null !== $this->broker && self::opaque_token( $release_id ) && self::opaque_token( $expected_tag )
-						? $this->call( 'inspect', array( $release_id, $expected_tag ) )
-						: $this->invalid_before_ready( 'invalid_release' );
+					return $this->call_release( 'inspect', $release_id, $expected_tag );
 				}
 				/** @return array<string,mixed> */
 				public function acquire( string $release_id, string $expected_tag, ?string $expected_fingerprint = null ): array {
-					return null !== $this->broker && self::opaque_token( $release_id ) && self::opaque_token( $expected_tag ) && ( null === $expected_fingerprint || 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) )
-						? $this->call( 'acquire', array( $release_id, $expected_tag, $expected_fingerprint ) )
-						: $this->invalid_before_ready( 'invalid_release' );
+					return null === $expected_fingerprint || 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint )
+						? $this->call_release( 'acquire', $release_id, $expected_tag, array( $expected_fingerprint ) )
+						: $this->call( 'acquire', array(), 'invalid_release' );
 				}
-				private static function opaque_token( string $value ): bool {
-					return '' !== $value && 191 >= strlen( $value ) && 1 === preg_match( '//u', $value ) && 1 === preg_match( '/\A[^\p{C}\p{Z}\s]+\z/u', $value );
-				}
-				/** @return array<string,mixed> */
-				private function invalid_before_ready( string $code ): array {
-					if ( $this->terminal || null === $this->broker || in_array( $this->broker->diagnostics()['state'] ?? null, array( 'inactive', 'conflict' ), true ) ) {
-						$this->terminal = true;
-						return $this->failure( 'runtime_unavailable' );
-					}
-					return $this->failure( $code );
+				/**
+				 * @param list<mixed> $extra
+				 * @return array<string,mixed>
+				 */
+				private function call_release( string $method, string $release_id, string $expected_tag, array $extra = array() ): array {
+					$valid = static fn ( string $v ): bool => '' !== $v && 191 >= strlen( $v ) && 1 === preg_match( '//u', $v ) && 1 === preg_match( '/\A[^\p{C}\p{Z}\s]+\z/u', $v );
+					return $this->call( $method, array( $release_id, $expected_tag, ...$extra ), $valid( $release_id ) && $valid( $expected_tag ) ? null : 'invalid_release' );
 				}
 				/**
 				 * @param list<mixed> $arguments
 				 * @return array<string,mixed>
 				 */
-				private function call( string $method, array $arguments ): array {
-					if ( $this->terminal || null === $this->broker ) {
+				private function call( string $method, array $arguments, ?string $invalid_code = null ): array {
+					if ( $this->terminal || null === $this->broker || ( null !== $invalid_code && in_array( $this->broker->diagnostics()['state'] ?? null, array( 'inactive', 'conflict' ), true ) ) ) {
 						$this->terminal = true;
 						return $this->failure( 'runtime_unavailable' );
+					}
+					if ( null !== $invalid_code ) {
+						return $this->failure( $invalid_code );
 					}
 					if ( ! is_object( $this->selected ) ) {
 						$resolved = $this->broker->release_source( $this->declaration );

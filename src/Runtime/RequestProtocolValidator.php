@@ -17,7 +17,6 @@ final class RequestProtocolValidator {
 
 	private const CANDIDATE_VALIDATION_CODES = array( 'archive_encrypted', 'archive_entry_limit', 'archive_entry_unreadable', 'archive_file_identity_mismatch', 'archive_header_duplicate', 'archive_header_missing', 'archive_header_unreadable', 'archive_identity_verified', 'archive_metadata_identity_mismatch', 'archive_path_duplicate', 'archive_path_unsafe', 'archive_php_requirement_incompatible', 'archive_root_mismatch', 'archive_size_limit', 'archive_target_policy_invalid', 'archive_unreadable', 'archive_update_uri_mismatch', 'archive_version_mismatch', 'archive_wordpress_requirement_incompatible', 'archive_zip_extension_unavailable', 'candidate_admission_rejected', 'candidate_descriptor_mismatch', 'candidate_inspection_failed', 'candidate_invalid', 'candidate_list_invalid', 'candidate_not_newer', 'credential_unavailable', 'plan_feature_unavailable', 'rate_limited', 'release_list_failed', 'repository_access_unavailable', 'repository_identity_changed', 'search_exhausted' );
 	private const FAILURE_CODES              = array( 'acquisition_failed', 'acquisition_identity_invalid', 'archive_changed_before_extraction', 'archive_encrypted', 'archive_entry_limit', 'archive_entry_unreadable', 'archive_file_identity_mismatch', 'archive_header_duplicate', 'archive_header_missing', 'archive_header_unreadable', 'archive_metadata_identity_mismatch', 'archive_path_duplicate', 'archive_path_unsafe', 'archive_php_requirement_incompatible', 'archive_root_mismatch', 'archive_size_limit', 'archive_target_policy_invalid', 'archive_unreadable', 'archive_update_uri_mismatch', 'archive_version_mismatch', 'archive_wordpress_requirement_incompatible', 'archive_zip_extension_unavailable', 'binding_fence_lost', 'descriptor_admission_rejected', 'download_digest_mismatch', 'download_size_mismatch', 'installed_file_changed', 'installed_file_missing', 'installed_file_not_regular', 'installed_file_outside_root', 'installed_file_symlink', 'installed_file_unreadable', 'installed_header_ambiguous', 'installed_header_invalid', 'installed_header_missing', 'installed_requirement_incompatible', 'installed_update_uri_mismatch', 'outcome_uncertain', 'plan_feature_unavailable', 'policy_blocked', 'release_changed', 'runtime_liveness_lost', 'runtime_package_identity_invalid', 'staged_package_identity_invalid', 'target_is_working_copy', 'unverified_install_result', 'unverified_pre_download', 'unverified_pre_download_result', 'unverified_pre_install', 'unverified_pre_unzip_result' );
-	private const PRESELECTION_DETAILS       = array( 'anonymous', 'package_version', 'php_floor', 'wordpress_floor', 'declaration_keys', 'target_type', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'maximum_artifact_bytes', 'operation_guard', 'credential_resolver', 'canonical_update_uri', 'source', 'allow_mutable_automatic_updates' );
 
 	/** @var \WeakReference<\Throwable>|null */
 	private static ?\WeakReference $observer_error = null;
@@ -31,7 +30,7 @@ final class RequestProtocolValidator {
 	}
 
 	public static function screen_wordpress_code( string $code ): ?string {
-		return FailureText::identifier( $code ) === $code && FailureText::strict( $code, 64 ) === $code ? $code : null;
+		return self::load_failure_text() && FailureText::identifier( $code ) === $code && FailureText::strict( $code, 64 ) === $code ? $code : null;
 	}
 
 	public static function is_native_failure_code( string $code ): bool {
@@ -43,19 +42,16 @@ final class RequestProtocolValidator {
 	}
 
 	public static function screen_runtime_detail( ?string $detail ): ?string {
-		if ( null === $detail || '' === $detail || 4096 < strlen( $detail ) ) {
+		if ( null === $detail || '' === $detail || 4096 < strlen( $detail ) || ! self::load_failure_text() ) {
 			return null;
 		}
-		if ( class_exists( FailureText::class, false ) ) {
-			return FailureText::strict( $detail, 120 );
+		$screened = FailureText::strict( $detail, 120 );
+		if ( null !== $screened ) {
+			return $screened;
 		}
 		$trimmed = trim( $detail, ' ' );
-		$ver     = 'v?(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-[0-9A-Za-z-]{1,12}(?:\.[0-9A-Za-z-]{1,12}){0,3})?';
-		return '' !== $trimmed && 120 >= strlen( $trimmed ) && (
-			in_array( $trimmed, self::PRESELECTION_DETAILS, true )
-			|| 1 === preg_match( '/\A(?:protocol [0-9]{1,4}, expected 16|(?:php|wp) ' . $ver . ', required ' . $ver . '|version ' . $ver . ')\z/D', $trimmed )
-			|| ( 48 >= strlen( $trimmed ) && 1 === preg_match( '/\A(?:[A-Z][A-Za-z]*)?(?:Error|Exception)\z/D', $trimmed ) && ! self::has_secret_word( $trimmed ) )
-		) ? $trimmed : null;
+		return 48 >= strlen( $trimmed ) && 1 === preg_match( '/\A(?:[A-Z][A-Za-z]*)?(?:Error|Exception)\z/D', $trimmed ) && ! self::has_credential_prefix( $trimmed ) && 1 !== preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|privatekey/i', $trimmed )
+			? $trimmed : null;
 	}
 
 	public static function screen_exception_class( \Throwable $error ): ?string {
@@ -137,11 +133,29 @@ final class RequestProtocolValidator {
 	}
 
 	public static function screen_copy_version( ?string $version ): ?string {
-		return null !== $version && '' !== $version && 64 >= strlen( $version )
-			&& 1 === preg_match( '/\Av?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $version )
-			&& ! self::has_credential_prefix( $version ) && ! self::has_secret_word( $version )
-			&& ( ! class_exists( FailureText::class, false ) || FailureText::strict( $version, 64 ) === $version )
-			? $version : null;
+		if ( null === $version || '' === $version || 64 < strlen( $version ) || 1 !== preg_match( '/\Av?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $version ) ) {
+			return null;
+		}
+		// Short standard SemVer versions cannot match FailureText rules; avoid loading FailureText on front-end activation.
+		if ( 1 === preg_match( '/\Av?(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})(?:-(?:alpha|beta|rc)\.(?:0|[1-9]\d{0,3}))?\z/D', $version ) ) {
+			return $version;
+		}
+		return self::load_failure_text() && FailureText::strict( $version, 64 ) === $version ? $version : null;
+	}
+
+	/** Validates an absolute POSIX, Windows drive-qualified, or UNC local path with no empty or dot segments. */
+	public static function is_valid_local_path( mixed $path ): bool {
+		if ( ! is_string( $path ) || '' === $path || 4096 < strlen( $path ) || 1 === preg_match( '/[\x00-\x1f\x7f]/', $path ) ) {
+			return false;
+		}
+		$norm  = str_replace( '\\', '/', $path );
+		$drive = 1 === preg_match( '/\A[A-Za-z]:\//', $norm );
+		$unc   = str_starts_with( $norm, '//' );
+		if ( ! $drive && ! str_starts_with( $norm, '/' ) ) {
+			return false;
+		}
+		$parts = explode( '/', substr( $norm, $drive ? 3 : ( $unc ? 2 : 1 ) ) );
+		return ( ! $unc || 2 <= count( $parts ) ) && array() === array_intersect( array( '', '.', '..' ), $parts );
 	}
 
 	/** @param array<string,mixed> $value */
@@ -171,11 +185,7 @@ final class RequestProtocolValidator {
 		if ( null === $has_custom || array_keys( $value ) !== $keys || ! in_array( $value['target_type'], array( 'plugin', 'theme' ), true ) ) {
 			return 'declaration_invalid';
 		}
-		$file = $value['installed_file'];
-		$norm = is_string( $file ) ? str_replace( '\\', '/', $file ) : '';
-		$unc  = str_starts_with( $norm, '//' );
-		$up   = $unc ? explode( '/', substr( $norm, 2 ) ) : array();
-		if ( ! is_string( $file ) || '' === $file || 4096 < strlen( $file ) || ! ( str_starts_with( $norm, '/' ) || 1 === preg_match( '/\A[A-Za-z]:\//D', $norm ) ) || 1 === preg_match( '/[\x00-\x1f\x7f]/', $file ) || ( ! $unc && str_contains( $norm, '//' ) ) || ( $unc && ( 2 > count( $up ) || in_array( '', $up, true ) ) ) || 1 === preg_match( '#/(?:\.?\.?)(?:/|$)#', $unc ? substr( $norm, 1 ) : $norm ) ) {
+		if ( ! self::is_valid_local_path( $value['installed_file'] ) ) {
 			return 'installed_file_invalid';
 		}
 		$common = self::common_field_error( $value, $has_custom, true );
@@ -233,9 +243,10 @@ final class RequestProtocolValidator {
 			}
 			$keys[] = 'canonical_update_uri';
 		}
+		$has_meta = static fn ( array $s ): bool => self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false );
 		if ( array_key_exists( 'source', $value ) ) {
 			$s = $value['source'];
-			if ( array_key_exists( 'source_spec', $value ) || ! is_array( $s ) || array_keys( $s ) !== array( 'identity', 'web_origin', 'list_releases', 'resolve_release' ) || ! self::opaque( $s['identity'], 184 ) || ! self::valid_uri( $s['web_origin'], false ) || ! is_callable( $s['list_releases'] ) || ! is_callable( $s['resolve_release'] ) ) {
+			if ( array_key_exists( 'source_spec', $value ) || ! is_array( $s ) || array_keys( $s ) !== array( 'identity', 'web_origin', 'list_releases', 'resolve_release' ) || ! $has_meta( $s ) || ! is_callable( $s['list_releases'] ) || ! is_callable( $s['resolve_release'] ) ) {
 				return null;
 			}
 			$keys[] = 'source';
@@ -247,8 +258,8 @@ final class RequestProtocolValidator {
 		$s    = $value['source_spec'];
 		$mode = is_array( $s ) ? ( $s['mode'] ?? null ) : null;
 		$ok   = is_array( $s ) && match ( $mode ) {
-			'closures' => self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false ) && is_callable( $s['list_releases'] ?? null ) && is_callable( $s['resolve_release'] ?? null ),
-			'object'   => is_object( $s['object'] ?? null ) && self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false ),
+			'closures' => $has_meta( $s ) && is_callable( $s['list_releases'] ?? null ) && is_callable( $s['resolve_release'] ?? null ),
+			'object'   => is_object( $s['object'] ?? null ) && $has_meta( $s ),
 			'manifest' => self::valid_manifest_spec( $s ) && ( ! array_key_exists( 'package_root', $s ) || is_string( $s['package_root'] ) ),
 			default    => false,
 		};
@@ -337,36 +348,37 @@ final class RequestProtocolValidator {
 		return true;
 	}
 
+	/**
+	 * Self-contained HTTPS origin/URI check; intentionally avoids loading CanonicalUpdateUri here so front-end
+	 * lazy-load faults stay inside runtime.php's guarded release_source() boundary across protocol-16 copies.
+	 */
 	private static function valid_uri( mixed $value, bool $require_path ): bool {
 		$pattern = $require_path ? '#\Ahttps://(?<host>[A-Za-z0-9.-]+)/(?<path>[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?)\z#Di' : '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di';
 		if ( ! is_string( $value ) || '' === $value || ( $require_path ? 500 : 261 ) < strlen( $value ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $value ) || str_contains( $value, '\\' ) || 1 !== preg_match( $pattern, $value, $m ) ) {
 			return false;
 		}
-		if ( null === self::valid_host( $m['host'] ) ) {
+		$host = strtolower( $m['host'] );
+		if ( 253 < strlen( $host ) || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' ) || 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host ) ) {
 			return false;
+		}
+		foreach ( explode( '.', $host ) as $label ) {
+			if ( str_starts_with( $label, 'xn--' ) || 1 !== preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label ) ) {
+				return false;
+			}
 		}
 		return ! $require_path || array() === array_intersect( array( '.', '..' ), explode( '/', rtrim( $m['path'] ?? '', '/' ) ) );
 	}
 
-	private static function valid_host( string $raw ): ?string {
-		$host = strtolower( $raw );
-		if ( 253 < strlen( $host ) || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' ) || 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host ) ) {
-			return null;
+	private static function load_failure_text(): bool {
+		$file = dirname( __DIR__ ) . '/Dependency/FailureText.php';
+		if ( ! class_exists( FailureText::class, false ) && is_file( $file ) ) {
+			require_once $file;
 		}
-		foreach ( explode( '.', $host ) as $label ) {
-			if ( str_starts_with( $label, 'xn--' ) || 1 !== preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label ) ) {
-				return null;
-			}
-		}
-		return $host;
+		return class_exists( FailureText::class, false );
 	}
 
 	private static function has_credential_prefix( string $value ): bool {
 		return 1 === preg_match( '/gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|(?<![a-z0-9])sk-|shp(?:at|ca|pa|ss)_|dop_v1_/i', $value )
 			|| 1 === preg_match( '/AKIA|ASIA|AROA|AIDA|ABIA|ACCA|AGPA|ANPA|ANVA|APKA|eyJ|AT(?:BB|CTT3|ATT3)|AIza|ya29\./', $value );
-	}
-
-	private static function has_secret_word( string $value ): bool {
-		return 1 === preg_match( '/passw|passwd|pwd|secret|token|apikey|auth|signature|nonce|cookie|credential|jwt|privatekey/i', $value );
 	}
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Contract;
 
 use InvalidArgumentException;
+use RAN\WPReleaseUpdater\V1\Dependency\PluginFileIdentifier;
 
 final readonly class IdentityDescriptor {
 
@@ -105,6 +106,14 @@ final readonly class IdentityDescriptor {
 	}
 	public static function is_exact_tag( mixed $value ): bool {
 		return self::is_bounded_opaque_identity( $value );
+	}
+
+	/** @internal Validates a plugin or theme header filename against target-type bounds. */
+	public static function is_valid_main_file( string $type, string $main ): bool {
+		if ( 'theme' === $type ) {
+			return 'style.css' === $main;
+		}
+		return 'plugin' === $type && str_ends_with( $main, '.php' ) && strlen( $main ) <= 104 && ! str_contains( $main, '/' ) && PluginFileIdentifier::is_valid( $main );
 	}
 
 	private static function valid_facts( mixed $value ): bool {

@@ -526,14 +526,7 @@ PHP
 	public function test_incomplete_higher_version_candidate_is_skipped_when_loaded_second(): void {
 		$healthy = $this->copy( 'healthy-second-missing_src', '1.0.0', 'healthy' );
 		$broken  = $this->copy( 'broken-second-missing_src', '1.1.0', 'broken' );
-		foreach ( array( 'RequestBroker.php', 'RequestProtocolValidator.php', 'SelectedRuntimeState.php' ) as $file ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove src/Runtime files to simulate an incomplete higher-version copy.
-			unlink( $broken . '/src/Runtime/' . $file );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src/Runtime and src directories for incomplete-copy regression check.
-		rmdir( $broken . '/src/Runtime' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src directory for incomplete-copy regression check.
-		rmdir( $broken . '/src' );
+		$this->remove( $broken . '/src' );
 		$result = $this->probe(
 			'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=$payload; } require $data["healthy"]."/bootstrap.php"; require $data["broken"]."/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"selected"=>is_file($data["selected"]) ? trim((string) file_get_contents($data["selected"])) : null,"events"=>$events,"diag"=>$broker->diagnostics()));',
 			array(
@@ -711,9 +704,11 @@ PHP
 
 	private function copy( string $name, string $version, string $revision ): string {
 		$root = $this->parent . '/' . $name;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $root . '/src/Runtime', 0700, true );
-		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
+		foreach ( array( '/src/Dependency', '/src/Runtime' ) as $dir ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
+			mkdir( $root . $dir, 0700, true );
+		}
+		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Dependency/FailureText.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
 			copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.

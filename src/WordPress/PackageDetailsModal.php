@@ -71,59 +71,66 @@ final class PackageDetailsModal {
 		array $display = array(),
 		array $details_assets = array()
 	): \stdClass {
-		$facts       = $descriptor->to_array();
 		$slug        = NativeTargetValidator::information_slug( $target_type, $installed_identity );
-		$version     = $facts['version'];
+		$version     = $descriptor->to_array()['version'];
 		$release_url = self::valid_https_url( $display['release_url'] ?? null );
 		$notes_input = is_string( $display['notes'] ?? null ) ? $display['notes'] : '';
-		$raw_notes   = self::truncate_utf8( $notes_input, self::MAX_CHANGELOG_BYTES );
 		$manifest_h  = is_string( $display['changelog_html'] ?? null ) ? trim( $display['changelog_html'] ) : '';
+		$changelog   = '' !== $manifest_h
+			? self::sanitize_html( self::truncate_html_bytes( $manifest_h, self::MAX_CHANGELOG_BYTES, $release_url ), false )
+			: ( '' !== trim( $notes_input )
+				? self::sanitize_html( self::render_markdown_subset( $notes_input, $release_url ), false )
+				: ( null !== $release_url ? self::sanitize_html( self::release_notes_link( $release_url ), false ) : '' ) );
 
-		if ( '' !== $manifest_h ) {
-			$changelog = self::sanitize_html( self::truncate_html_bytes( $manifest_h, self::MAX_CHANGELOG_BYTES, $release_url ), false );
-		} elseif ( '' !== trim( $notes_input ) ) {
-			$changelog = self::sanitize_html( self::render_markdown_subset( $notes_input, $release_url ), false );
-		} else {
-			$changelog = null !== $release_url
-				? '<p><a href="' . self::esc_attr( $release_url ) . '" rel="noopener noreferrer">View full release notes</a></p>'
-				: '';
-		}
-
-		$homepage            = self::valid_https_url( $candidate_headers['PluginURI'] ?? $loaded_headers['PluginURI'] ?? '' ) ?? '';
-		$info                = new \stdClass();
-		$info->name          = $candidate_headers['Name'] ?? $loaded_headers['Name'] ?? '';
-		$info->slug          = $slug;
-		$info->version       = $version;
-		$info->author        = $candidate_headers['Author'] ?? $loaded_headers['Author'] ?? '';
-		$info->homepage      = $homepage;
-		$info->requires      = $candidate_headers['RequiresWP'] ?? '';
-		$info->requires_php  = $candidate_headers['RequiresPHP'] ?? '';
-		$info->download_link = $download_token;
-		$info->external      = true;
-		self::set_or_unset( $info, 'last_updated', self::valid_timestamp( $display['published_at'] ?? null ) );
-		$info->sections = array(
-			'description' => self::sanitize_html( (string) ( $candidate_headers['Description'] ?? $loaded_headers['Description'] ?? '' ), false ),
-			'changelog'   => $changelog,
+		$info = (object) array(
+			'name'         => $candidate_headers['Name'] ?? $loaded_headers['Name'] ?? '',
+			'author'       => $candidate_headers['Author'] ?? $loaded_headers['Author'] ?? '',
+			'homepage'     => $candidate_headers['PluginURI'] ?? $loaded_headers['PluginURI'] ?? '',
+			'requires'     => $candidate_headers['RequiresWP'] ?? '',
+			'requires_php' => $candidate_headers['RequiresPHP'] ?? '',
+			'last_updated' => $display['published_at'] ?? null,
+			'icons'        => $details_assets['icons'] ?? array(),
+			'banners'      => $details_assets['banners'] ?? array(),
+			'sections'     => array(
+				'description' => self::sanitize_html( (string) ( $candidate_headers['Description'] ?? $loaded_headers['Description'] ?? '' ), false ),
+				'changelog'   => $changelog,
+			),
 		);
-		self::set_or_unset( $info, 'icons', self::sanitize_image_map( $details_assets['icons'] ?? array() ) );
-		self::set_or_unset( $info, 'banners', self::sanitize_image_map( $details_assets['banners'] ?? array() ) );
-
-		if ( function_exists( 'apply_filters' ) ) {
-			$context  = array(
+		self::sanitize_base_fields( $info, $slug, $version, $download_token );
+		if ( ! function_exists( 'apply_filters' ) || ( function_exists( 'has_filter' ) && false === has_filter( 'ran_wp_release_updater_package_details_v1' ) ) ) {
+			return $info;
+		}
+		$filtered = apply_filters(
+			'ran_wp_release_updater_package_details_v1',
+			$info,
+			array(
 				'package_type' => $target_type,
 				'package_file' => $installed_identity,
 				'slug'         => $slug,
 				'version'      => $version,
 				'release_url'  => $release_url,
-				'raw_notes'    => $raw_notes,
-			);
-			$filtered = apply_filters( 'ran_wp_release_updater_package_details_v1', $info, $context );
-			if ( is_object( $filtered ) ) {
-				$info = $filtered instanceof \stdClass ? $filtered : (object) get_object_vars( $filtered );
+				'raw_notes'    => self::truncate_utf8( $notes_input, self::MAX_CHANGELOG_BYTES ),
+			)
+		);
+		if ( is_object( $filtered ) ) {
+			$info = $filtered instanceof \stdClass ? $filtered : (object) get_object_vars( $filtered );
+		}
+		// Re-enforce post-filter security boundaries and lock immutable identity/custody fields.
+		self::sanitize_base_fields( $info, $slug, $version, $download_token );
+		self::set_or_unset( $info, 'tested', self::sanitize_plain_text( $info->tested ?? null, 64 ) );
+		self::set_or_unset( $info, 'donate_link', self::valid_https_url( $info->donate_link ?? null ) );
+		unset( $info->contributors, $info->ratings );
+		$clean_sections = array();
+		foreach ( is_array( $info->sections ?? null ) ? $info->sections : array() as $key => $html ) {
+			if ( is_string( $key ) && 1 === preg_match( '/\A[a-z0-9_-]{1,64}\z/i', $key ) && is_string( $html ) ) {
+				$clean_sections[ $key ] = self::sanitize_html( $html, true );
 			}
 		}
+		$info->sections = $clean_sections;
+		return $info;
+	}
 
-		// Re-enforce post-filter security boundaries and lock immutable identity/custody fields.
+	private static function sanitize_base_fields( \stdClass $info, string $slug, string $version, string $download_token ): void {
 		$info->slug          = $slug;
 		$info->version       = $version;
 		$info->download_link = $download_token;
@@ -133,24 +140,14 @@ final class PackageDetailsModal {
 		$info->requires_php  = self::sanitize_plain_text( $info->requires_php ?? null, 64 );
 		$info->author        = self::sanitize_html( is_string( $info->author ?? null ) ? $info->author : '', false );
 		$info->homepage      = self::valid_https_url( is_string( $info->homepage ?? null ) ? $info->homepage : null ) ?? '';
-		self::set_or_unset( $info, 'tested', self::sanitize_plain_text( $info->tested ?? null, 64 ) );
 		self::set_or_unset( $info, 'last_updated', self::valid_timestamp( $info->last_updated ?? null ) );
-		self::set_or_unset( $info, 'donate_link', self::valid_https_url( $info->donate_link ?? null ) );
-		unset( $info->contributors, $info->ratings );
-
-		$clean_sections = array();
-		if ( is_array( $info->sections ?? null ) ) {
-			foreach ( $info->sections as $key => $html ) {
-				if ( is_string( $key ) && 1 === preg_match( '/\A[a-z0-9_-]{1,64}\z/i', $key ) && is_string( $html ) ) {
-					$clean_sections[ $key ] = self::sanitize_html( $html, true );
-				}
-			}
+		foreach ( array( 'icons', 'banners' ) as $asset ) {
+			self::set_or_unset( $info, $asset, self::sanitize_image_map( $info->$asset ?? null ) );
 		}
-		$info->sections = $clean_sections;
-		self::set_or_unset( $info, 'icons', self::sanitize_image_map( $info->icons ?? null ) );
-		self::set_or_unset( $info, 'banners', self::sanitize_image_map( $info->banners ?? null ) );
+	}
 
-		return $info;
+	private static function release_notes_link( string $release_url ): string {
+		return '<p><a href="' . self::esc_attr( $release_url ) . '" rel="noopener noreferrer">View full release notes</a></p>';
 	}
 
 	/**
@@ -197,7 +194,7 @@ final class PackageDetailsModal {
 			$out[] = '<p>&hellip;</p>';
 		}
 		if ( null !== $release_url && null !== self::valid_https_url( $release_url ) ) {
-			$out[] = '<p><a href="' . self::esc_attr( $release_url ) . '" rel="noopener noreferrer">View full release notes</a></p>';
+			$out[] = self::release_notes_link( $release_url );
 		}
 		return implode( "\n", $out );
 	}
@@ -430,7 +427,7 @@ final class PackageDetailsModal {
 		}
 		$out = $cut . '<p>&hellip;</p>';
 		if ( null !== $release_url ) {
-			$out .= '<p><a href="' . self::esc_attr( $release_url ) . '" rel="noopener noreferrer">View full release notes</a></p>';
+			$out .= self::release_notes_link( $release_url );
 		}
 		return $out;
 	}

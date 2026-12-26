@@ -218,9 +218,11 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 
 		$make_bundled = function ( string $base_dir, string $version, ?string $broken_runtime = null ): string {
 			$root = $base_dir . '/vendor/rocketsarenostalgic/wp-release-updater';
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create bundled runtime copy fixture.
-			mkdir( $root . '/src/Runtime', 0700, true );
-			foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
+			foreach ( array( '/src/Dependency', '/src/Runtime' ) as $dir ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create bundled runtime copy fixture.
+				mkdir( $root . $dir, 0700, true );
+			}
+			foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Dependency/FailureText.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
 				copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
 			}
 			$runtime_code = $broken_runtime ?? "<?php\nreturn new class { public function boot(array \$e, array \$s): array { unset(\$e,\$s); return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$s): array { return array('submission_id'=>\$s['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$d): array { unset(\$d); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n";
@@ -318,6 +320,18 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 			)
 		);
 		self::assertNull( $root_slash_res['slug'] );
+
+		// Standard SemVer screening avoids loading FailureText, while custom prerelease/build versions load winning-copy FailureText.
+		$lazy_ver = $this->probe(
+			'require_once $data["v"]; $plain = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_copy_version("2.0.0"); $beta = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_copy_version("1.0.0-beta.35"); $loaded_after_std = class_exists(\RAN\WPReleaseUpdater\V1\Dependency\FailureText::class, false); $custom = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_copy_version("1.0.0-dev.custom"); $loaded_after_custom = class_exists(\RAN\WPReleaseUpdater\V1\Dependency\FailureText::class, false); $bad = \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_copy_version("1.0.0+secret"); echo json_encode(array("plain" => $plain, "beta" => $beta, "loaded_after_std" => $loaded_after_std, "custom" => $custom, "loaded_after_custom" => $loaded_after_custom, "bad" => $bad));',
+			array( 'v' => dirname( __DIR__, 2 ) . '/src/Runtime/RequestProtocolValidator.php' )
+		);
+		self::assertSame( '2.0.0', $lazy_ver['plain'] );
+		self::assertSame( '1.0.0-beta.35', $lazy_ver['beta'] );
+		self::assertFalse( $lazy_ver['loaded_after_std'] );
+		self::assertSame( '1.0.0-dev.custom', $lazy_ver['custom'] );
+		self::assertTrue( $lazy_ver['loaded_after_custom'] );
+		self::assertNull( $lazy_ver['bad'] );
 	}
 
 	public function test_single_target_fault_is_contained_while_other_targets_stay_active(): void {
@@ -775,9 +789,11 @@ PHP;
 
 	private function copy( string $name, string $version = '0.1.0-beta.2' ): string {
 		$root = $this->parent . '/' . $name;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated minimal runtime copy directory.
-		mkdir( $root . '/src/Runtime', 0700, true );
-		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
+		foreach ( array( '/src/Dependency', '/src/Runtime' ) as $dir ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated minimal runtime copy directory.
+			mkdir( $root . $dir, 0700, true );
+		}
+		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Dependency/FailureText.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
 			copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write minimal runtime stub for selection tests.

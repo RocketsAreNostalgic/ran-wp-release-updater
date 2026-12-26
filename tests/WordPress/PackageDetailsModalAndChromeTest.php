@@ -426,6 +426,115 @@ PHP;
 		);
 	}
 
+	public function test_unfiltered_modal_skips_redundant_post_filter_resanitization_when_has_filter_is_false(): void {
+		$script = sys_get_temp_dir() . '/ran-modal-unfiltered-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+require $argv[1] . '/tests/bootstrap.php';
+
+$GLOBALS['kses_calls']   = 0;
+$GLOBALS['filter_calls'] = 0;
+$GLOBALS['has_cb']       = false;
+function wp_kses( string $string, array $allowed_html, array $allowed_protocols = array() ): string {
+	unset( $allowed_html, $allowed_protocols );
+	++$GLOBALS['kses_calls'];
+	return strip_tags( $string, '<p><a>' );
+}
+function has_filter( string $hook_name ): bool {
+	return 'ran_wp_release_updater_package_details_v1' === $hook_name && $GLOBALS['has_cb'];
+}
+function apply_filters( string $tag, mixed $value, mixed ...$args ): mixed {
+	unset( $args );
+	++$GLOBALS['filter_calls'];
+	if ( 'ran_wp_release_updater_package_details_v1' === $tag && is_object( $value ) ) {
+		$value->slug = 'tampered';
+	}
+	return $value;
+}
+
+$descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create( [
+	'artifact_filename'          => 'acme-2.0.0.zip',
+	'artifact_identity'          => 'asset-200',
+	'artifact_sha256'            => str_repeat( 'a', 64 ),
+	'artifact_size'              => 2048,
+	'assurance_facts'            => [
+		'exact_artifact_identity'       => true,
+		'exact_commit_identity'         => true,
+		'exact_reacquisition_supported' => true,
+		'exact_release_identity'        => true,
+		'provenance_verified'           => false,
+		'publication_immutable'         => true,
+		'repository_identity_stable'    => true,
+		'trusted_digest_source'         => true,
+	],
+	'canonical_update_uri'       => 'https://github.com/acme/example-plugin',
+	'channel'                    => 'stable',
+	'commit_identity'            => str_repeat( 'b', 40 ),
+	'installed_package_identity' => 'acme/acme.php',
+	'prerelease'                 => false,
+	'provider_code'              => 'github',
+	'release_identity'           => 'rel-200',
+	'repository_identity'        => '123456789',
+	'repository_locator'         => 'acme/example-plugin',
+	'tag'                        => 'v2.0.0',
+	'target_type'                => 'plugin',
+	'version'                    => '2.0.0',
+] );
+$headers = [
+	'Name'        => 'Acme <b>Plugin</b>',
+	'Author'      => 'Acme',
+	'Description' => '<p>Desc</p><img src="https://evil.example/a.png" />',
+	'PluginURI'   => 'https://acme.example',
+	'RequiresWP'  => '6.5',
+	'RequiresPHP' => '8.2',
+];
+$display = [
+	'changelog_html' => '<p>Changes</p><img src="https://evil.example/b.png" />',
+	'published_at'   => '2026-01-15T12:00:00Z',
+];
+
+$unfiltered = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::build( $descriptor, 'plugin', 'acme/acme.php', 'tok-1', $headers, null, $display );
+$unfiltered_counts = [ 'kses' => $GLOBALS['kses_calls'], 'filter' => $GLOBALS['filter_calls'] ];
+
+$GLOBALS['kses_calls']   = 0;
+$GLOBALS['filter_calls'] = 0;
+$GLOBALS['has_cb']       = true;
+$filtered = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::build( $descriptor, 'plugin', 'acme/acme.php', 'tok-2', $headers, null, $display );
+$filtered_counts = [ 'kses' => $GLOBALS['kses_calls'], 'filter' => $GLOBALS['filter_calls'] ];
+
+echo json_encode(
+	[
+		'unfiltered'        => $unfiltered,
+		'unfiltered_counts' => $unfiltered_counts,
+		'filtered'          => $filtered,
+		'filtered_counts'   => $filtered_counts,
+	],
+	JSON_THROW_ON_ERROR
+);
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated unfiltered modal fixture.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated unfiltered modal proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $out, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
+		self::assertSame( 0, $res['unfiltered_counts']['filter'] );
+		self::assertSame( 3, $res['unfiltered_counts']['kses'] );
+		self::assertSame( 'Acme Plugin', $res['unfiltered']['name'] );
+		self::assertStringNotContainsString( '<img', $res['unfiltered']['sections']['description'] );
+		self::assertStringNotContainsString( '<img', $res['unfiltered']['sections']['changelog'] );
+		self::assertSame( 1, $res['filtered_counts']['filter'] );
+		self::assertSame( 6, $res['filtered_counts']['kses'] );
+		self::assertSame( \RAN\WPReleaseUpdater\V1\WordPress\NativeTargetValidator::information_slug( 'plugin', 'acme/acme.php' ), $res['filtered']['slug'] );
+	}
+
 	public function test_malformed_and_oversized_release_notes_never_block_discovery(): void {
 		$service = new \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService(
 			array(
