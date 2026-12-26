@@ -11,7 +11,6 @@ use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\PackageDirectory;
-use RAN\WPReleaseUpdater\V1\Dependency\PluginFileIdentifier;
 use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use RAN\WPReleaseUpdater\V1\Dependency\TargetWorkingCopy;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
@@ -317,40 +316,20 @@ final class NativeTargetValidator {
 	}
 
 	public static function registered_plugin_symlink_target( string $path, string $target_type, string $installed_identity ): ?string {
-		if ( 'plugin' !== $target_type || ! is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ) {
+		$matches = self::matching_plugin_paths( $path, $target_type, $installed_identity, true );
+		if ( array() === $matches ) {
 			return null;
 		}
-		$trimmed  = rtrim( $path, '/\\' );
-		$resolved = realpath( $trimmed );
-		if ( false === $resolved || ! is_dir( $resolved ) ) {
-			return null;
+		$trimmed = rtrim( $path, '/\\' );
+		if ( ! is_link( $trimmed ) ) {
+			return reset( $matches );
 		}
 		$normalized_path = str_replace( '\\', '/', $trimmed );
 		$parent_resolved = realpath( dirname( $trimmed ) );
-		$is_link         = is_link( $trimmed );
-		$root            = self::package_root( $target_type, $installed_identity );
-		foreach ( $GLOBALS['wp_plugin_paths'] as $logical => $actual ) {
-			if ( ! is_string( $logical ) || ! is_string( $actual ) || '' === $logical || '' === $actual ) {
-				continue;
-			}
-			$logical_trimmed = rtrim( $logical, '/\\' );
-			$logical_norm    = str_replace( '\\', '/', $logical_trimmed );
-			if ( ! hash_equals( $root, basename( $logical_norm ) ) ) {
-				continue;
-			}
-			$actual_resolved = realpath( $actual );
-			if ( false === $actual_resolved || $actual_resolved !== $resolved ) {
-				continue;
-			}
-			if ( ! $is_link ) {
-				return $actual_resolved;
-			}
-			$logical_parent = realpath( dirname( $logical_trimmed ) );
-			if (
-				$normalized_path === $logical_norm
-				|| ( false !== $parent_resolved && $parent_resolved === $logical_parent && hash_equals( basename( $logical_norm ), basename( $normalized_path ) ) )
-			) {
-				return $actual_resolved;
+		foreach ( $matches as $logical => $actual ) {
+			$logical_norm = str_replace( '\\', '/', $logical );
+			if ( $normalized_path === $logical_norm || ( false !== $parent_resolved && realpath( dirname( $logical ) ) === $parent_resolved && hash_equals( basename( $logical_norm ), basename( $normalized_path ) ) ) ) {
+				return $actual;
 			}
 		}
 		return null;
@@ -434,25 +413,36 @@ final class NativeTargetValidator {
 		if ( TargetWorkingCopy::is_symlinked_target( $installed_directory ) ) {
 			return true;
 		}
-		$resolved = 'plugin' === $target_type && is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ? realpath( rtrim( $installed_directory, '/\\' ) ) : false;
-		if ( false === $resolved ) {
-			return false;
-		}
-		$root = self::package_root( $target_type, $installed_identity );
-		foreach ( $GLOBALS['wp_plugin_paths'] as $logical => $actual ) {
-			$logical_trimmed = is_string( $logical ) ? rtrim( $logical, '/\\' ) : '';
-			if (
-				'' !== $logical_trimmed
-				&& is_string( $actual )
-				&& '' !== $actual
-				&& hash_equals( $root, basename( str_replace( '\\', '/', $logical_trimmed ) ) )
-				&& realpath( rtrim( $actual, '/\\' ) ) === $resolved
-				&& TargetWorkingCopy::is_symlinked_target( $logical_trimmed )
-			) {
+		foreach ( array_keys( self::matching_plugin_paths( $installed_directory, $target_type, $installed_identity ) ) as $logical ) {
+			if ( TargetWorkingCopy::is_symlinked_target( $logical ) ) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/** @return array<string,string> */
+	private static function matching_plugin_paths( string $path, string $target_type, string $installed_identity, bool $require_dir = false ): array {
+		if ( 'plugin' !== $target_type || ! is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ) {
+			return array();
+		}
+		$resolved = realpath( rtrim( $path, '/\\' ) );
+		if ( false === $resolved || ( $require_dir && ! is_dir( $resolved ) ) ) {
+			return array();
+		}
+		$root    = self::package_root( $target_type, $installed_identity );
+		$matches = array();
+		foreach ( $GLOBALS['wp_plugin_paths'] as $logical => $actual ) {
+			$logical_trimmed = is_string( $logical ) ? rtrim( $logical, '/\\' ) : '';
+			if ( '' === $logical_trimmed || ! is_string( $actual ) || '' === $actual || ! hash_equals( $root, basename( str_replace( '\\', '/', $logical_trimmed ) ) ) ) {
+				continue;
+			}
+			$actual_resolved = realpath( rtrim( $actual, '/\\' ) );
+			if ( false !== $actual_resolved && $actual_resolved === $resolved ) {
+				$matches[ $logical_trimmed ] = $actual_resolved;
+			}
+		}
+		return $matches;
 	}
 
 	/** @phpstan-impure The filesystem destination may change between observations. */
@@ -479,7 +469,7 @@ final class NativeTargetValidator {
 		}
 		$parts = explode( '/', $identity );
 		return 'plugin' === $type && 2 === count( $parts ) && PackageDirectory::is_valid_name( $parts[0] )
-			&& str_ends_with( $parts[1], '.php' ) && strlen( $parts[1] ) <= 104 && PluginFileIdentifier::is_valid( $parts[1] );
+			&& IdentityDescriptor::is_valid_main_file( 'plugin', $parts[1] );
 	}
 
 	/**

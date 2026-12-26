@@ -318,6 +318,47 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 			)
 		);
 		self::assertNull( $root_slash_res['slug'] );
+
+		// Custom-version and released-version copies with syntax-damaged FailureText.php never escape activate().
+		$custom_broken = $this->full_copy( 'custom-broken-ft', '1.0.0-dev.custom' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Inject parse error into isolated FailureText fixture.
+		file_put_contents( $custom_broken . '/src/Dependency/FailureText.php', "<?php\nclass Broken { function ( }\n" );
+		$custom_admin = $this->probe(
+			'define("WP_PLUGIN_DIR", $data["plugins"]); $GLOBALS["ev"] = array(); function is_admin(): bool { return true; } function do_action(string $h, mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1" === $h) { $GLOBALS["ev"][] = $a[0]; } } require $data["copy"] . "/bootstrap.php"; $b = $GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act = $b->activate(array("php_version" => PHP_VERSION, "runtime_protocol" => 16, "wordpress_version" => "6.8.0")); echo json_encode(array("act" => $act, "events" => $GLOBALS["ev"]));',
+			array(
+				'plugins' => $plugins_dir,
+				'copy'    => $custom_broken,
+			)
+		);
+		self::assertSame( 'runtime_load_failed', $custom_admin['act']['code'] );
+		self::assertSame( 'runtime_parse_error', $custom_admin['events'][0]['reason'] ?? null );
+		self::assertSame( 'ParseError', $custom_admin['events'][0]['detail'] ?? null );
+		self::assertSame( '1.0.0-dev.custom', $custom_admin['events'][0]['copy_version'] ?? null );
+
+		$custom_front = $this->probe(
+			'define("WP_PLUGIN_DIR", $data["plugins"]); function is_admin(): bool { return false; } require $data["copy"] . "/bootstrap.php"; $b = $GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act = $b->activate(array("php_version" => PHP_VERSION, "runtime_protocol" => 16, "wordpress_version" => "6.8.0")); echo json_encode(array("act" => $act, "ft_loaded" => class_exists(\RAN\WPReleaseUpdater\V1\Dependency\FailureText::class, false)));',
+			array(
+				'plugins' => $plugins_dir,
+				'copy'    => $custom_broken,
+			)
+		);
+		self::assertSame( 'runtime_active', $custom_front['act']['code'] );
+		self::assertFalse( $custom_front['ft_loaded'] );
+
+		$partial_broken = $this->full_copy( 'partial-broken', '1.0.0-beta.35' );
+		foreach ( array( 'ArchiveSafety.php', 'FailureText.php' ) as $dep ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate partial deploy parse errors in isolated copy.
+			file_put_contents( $partial_broken . '/src/Dependency/' . $dep, "<?php\nclass Broken { function ( }\n" );
+		}
+		$partial_admin = $this->probe(
+			'define("WP_PLUGIN_DIR", $data["plugins"]); $GLOBALS["ev"] = array(); function is_admin(): bool { return true; } function do_action(string $h, mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1" === $h) { $GLOBALS["ev"][] = $a[0]; } } require $data["copy"] . "/bootstrap.php"; $b = $GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act = $b->activate(array("php_version" => PHP_VERSION, "runtime_protocol" => 16, "wordpress_version" => "6.8.0")); echo json_encode(array("act" => $act, "events" => $GLOBALS["ev"]));',
+			array(
+				'plugins' => $plugins_dir,
+				'copy'    => $partial_broken,
+			)
+		);
+		self::assertSame( 'runtime_load_failed', $partial_admin['act']['code'] );
+		self::assertSame( 'ParseError', $partial_admin['events'][0]['detail'] ?? null );
 	}
 
 	public function test_single_target_fault_is_contained_while_other_targets_stay_active(): void {
@@ -786,7 +827,7 @@ PHP;
 		return $root;
 	}
 
-	private function full_copy( string $name ): string {
+	private function full_copy( string $name, string $version = '1.0.0-beta.32' ): string {
 		$root = $this->parent . '/' . $name;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create full runtime copy fixture directory.
 		mkdir( $root, 0700, true );
@@ -794,7 +835,7 @@ PHP;
 			copy( dirname( __DIR__, 2 ) . '/' . $f, $root . '/' . $f );
 		}
 		$this->copy_directory( dirname( __DIR__, 2 ) . '/src', $root . '/src' );
-		$this->write_manifest( $root, '1.0.0-beta.32' );
+		$this->write_manifest( $root, $version );
 		return $root;
 	}
 

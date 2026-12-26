@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\WordPress;
 
 use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
+use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\PackageDirectory;
-use RAN\WPReleaseUpdater\V1\Dependency\PluginFileIdentifier;
 use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\WordPressHeaders;
+use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 
 /** @internal Resolves one WordPress-registered installed target and lazily reads its headers. */
 final class InstalledPackageResolver {
@@ -198,22 +199,7 @@ final class InstalledPackageResolver {
 	}
 
 	private function valid_path( string $path ): bool {
-		$path  = str_replace( '\\', '/', $path );
-		$drive = 1 === preg_match( '/\A[A-Za-z]:\//', $path );
-		$unc   = str_starts_with( $path, '//' );
-		if ( '' === $path || strlen( $path ) > 4096 || ( ! $drive && ! str_starts_with( $path, '/' ) ) || 1 === preg_match( '/[\x00-\x1f\x7f]/', $path ) ) {
-			return false;
-		}
-		$parts = explode( '/', substr( $path, $drive ? 3 : ( $unc ? 2 : 1 ) ) );
-		if ( $unc && count( $parts ) < 2 ) {
-			return false;
-		}
-		foreach ( $parts as $part ) {
-			if ( '' === $part || '.' === $part || '..' === $part ) {
-				return false;
-			}
-		}
-		return true;
+		return RequestProtocolValidator::is_valid_local_path( $path );
 	}
 
 	/** @return array{logical:string,real:string,file:string}|false|null */
@@ -342,7 +328,7 @@ final class InstalledPackageResolver {
 			if ( 2 !== count( $parts ) ) {
 				return 1 === count( $parts ) ? 'plugin_root_level_unsupported' : 'installed_file_outside_root';
 			}
-			if ( ! PackageDirectory::is_valid_name( $parts[0] ) || ! str_ends_with( $parts[1], '.php' ) || strlen( $parts[1] ) > 104 || ! PluginFileIdentifier::is_valid( $parts[1] ) ) {
+			if ( ! PackageDirectory::is_valid_name( $parts[0] ) || ! IdentityDescriptor::is_valid_main_file( 'plugin', $parts[1] ) ) {
 				return 'installed_file_invalid';
 			}
 			return array(
@@ -395,16 +381,12 @@ final class InstalledPackageResolver {
 
 	/** @param array<string,string> $headers */
 	private function requirements_incompatible( array $headers ): bool {
-		if ( null === ReleaseVersion::normalize_header( $headers['Version'] ) ) {
-			return true;
-		}
-		if ( '' !== $headers['RequiresPHP'] && ! PackageIdentityValidator::meets_php_requirement( $this->php_version ?? PHP_VERSION, $headers['RequiresPHP'] ) ) {
-			return true;
-		}
-		if ( '' === $headers['RequiresWP'] ) {
-			return false;
-		}
-		$wp = RuntimeVersion::current_wordpress();
-		return ! is_string( $wp ) || ! PackageIdentityValidator::meets_wordpress_requirement( $wp, $headers['RequiresWP'] );
+		$requires_wp = $headers['RequiresWP'] ?? '';
+		return null === ReleaseVersion::normalize_header( $headers['Version'] )
+			|| null !== PackageIdentityValidator::incompatible_requirement(
+				$headers,
+				$this->php_version ?? PHP_VERSION,
+				'' !== $requires_wp ? RuntimeVersion::current_wordpress() : null
+			);
 	}
 }
