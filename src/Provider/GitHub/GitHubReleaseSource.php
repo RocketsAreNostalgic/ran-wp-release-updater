@@ -114,44 +114,95 @@ final class GitHubReleaseSource {
 	}
 
 	/**
+	 * @internal Sealed runtime provider descriptor consumed by runtime.php and SelectedRuntimeKernel.
+	 * @return array{web_origin:string,case_insensitive_locator:bool,effective_uri:Closure,invalid_field:Closure,valid_locator:Closure,describe_source:Closure}
+	 */
+	public static function provider_spec(): array {
+		return array(
+			'web_origin'               => self::WEB_ORIGIN,
+			'case_insensitive_locator' => true,
+			'effective_uri'            => self::effective_declaration_uri( ... ),
+			'invalid_field'            => self::invalid_release_field( ... ),
+			'valid_locator'            => self::valid_locator( ... ),
+			'describe_source'          => self::describe_source( ... ),
+		);
+	}
+
+	/**
+	 * @internal Validates a GitHub target or prospective release declaration and returns the unified source descriptor.
+	 * @param array<string, mixed> $declaration
+	 * @return array{error:string}|array{uri:string,web_origin:string,provider_code:string,source_identity:string,list_releases:Closure,resolve_release:Closure,native_discovery_reuse:bool}
+	 */
+	public static function describe_source( array $declaration, ?Closure $liveness_guard, bool $for_target ): array {
+		if ( ! $for_target ) {
+			$keys = array( 'provider_code', 'target_type', 'repository_locator', 'repository_identity', 'channel', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard' );
+			if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
+				$keys[] = 'canonical_update_uri';
+			}
+			if ( ! IdentityDescriptor::exact_keys( $declaration, $keys ) || 'github' !== $declaration['provider_code'] ) {
+				return array( 'error' => 'declaration_invalid' );
+			}
+		}
+		$locator       = $declaration['repository_locator'] ?? null;
+		$repository_id = $declaration['repository_identity'] ?? null;
+		if ( null === self::derived_uri( $locator ) ) {
+			return array( 'error' => 'repository_locator_invalid' );
+		}
+		if ( ! is_string( $repository_id ) || self::canonical_decimal( $repository_id ) !== $repository_id ) {
+			return array( 'error' => 'repository_identity_invalid' );
+		}
+		$uri           = self::effective_declaration_uri( $declaration );
+		$credential_cb = $declaration['credential_resolver'] ?? null;
+		$operation_cb  = $declaration['operation_guard'] ?? null;
+		if (
+			null === $uri
+			|| ( null !== $credential_cb && ! is_callable( $credential_cb ) )
+			|| ( null !== $operation_cb && ! is_callable( $operation_cb ) )
+			|| ! is_string( $declaration['channel'] ?? null )
+			|| ! is_int( $declaration['maximum_artifact_bytes'] ?? null )
+			|| 0 >= $declaration['maximum_artifact_bytes']
+		) {
+			return array( 'error' => 'declaration_invalid' );
+		}
+		$commit_policy = ! $for_target ? 'none' : match ( true ) {
+			null !== ( $declaration['descriptor_admission'] ?? null ) => 'always',
+			'automatic' === ( $declaration['update_policy'] ?? null ) && true !== ( $declaration['allow_mutable_automatic_updates'] ?? false ) => 'immutable',
+			default => 'none',
+		};
+		$source = new self(
+			$locator,
+			$repository_id,
+			$uri,
+			$declaration['channel'],
+			$declaration['maximum_artifact_bytes'],
+			$credential_cb,
+			$liveness_guard,
+			$operation_cb,
+			defer_discovery_details: $for_target,
+			discovery_commit_policy: $commit_policy
+		);
+		return array(
+			'uri'                    => $uri,
+			'web_origin'             => self::WEB_ORIGIN,
+			'provider_code'          => 'github',
+			'source_identity'        => 'builtin:github',
+			'list_releases'          => $source->list_releases( ... ),
+			'resolve_release'        => $source->resolve_release( ... ),
+			'native_discovery_reuse' => null === $credential_cb,
+		);
+	}
+
+	/**
 	 * @internal Sealed-catalog composition for a prospective GitHub release source.
 	 * @param array<string, mixed> $declaration
 	 */
 	public static function from_release_declaration( array $declaration, SelectedRuntimeState $state ): ReleaseCustodyService {
-		$keys = array( 'provider_code', 'target_type', 'repository_locator', 'repository_identity', 'channel', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard' );
-		if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
-			$keys[] = 'canonical_update_uri';
-		}
-		if ( ! IdentityDescriptor::exact_keys( $declaration, $keys ) || 'github' !== $declaration['provider_code'] ) {
+		$liveness   = static fn (): ?string => $state->release_readiness_code();
+		$descriptor = self::describe_source( $declaration, $liveness, false );
+		if ( isset( $descriptor['error'] ) ) {
 			throw new InvalidArgumentException( 'The release declaration is invalid.' );
 		}
-		$uri = self::effective_declaration_uri( $declaration );
-		if ( null === $uri ) {
-			throw new InvalidArgumentException( 'The release declaration canonical Update URI is invalid.' );
-		}
-		$versions = SelectedRuntimeState::runtime_versions();
-		if ( null === $versions ) {
-			throw new RuntimeException( 'The release runtime is unavailable.' );
-		}
-		if ( null !== $declaration['credential_resolver'] && ! is_callable( $declaration['credential_resolver'] ) ) {
-			throw new InvalidArgumentException( 'The GitHub credential source is invalid.' );
-		}
-		list( $php, $wp ) = $versions;
-		return self::create_service(
-			array(
-				'canonical_repository_locator' => $declaration['repository_locator'],
-				'canonical_update_uri'         => $uri,
-				'maximum_artifact_bytes'       => $declaration['maximum_artifact_bytes'],
-				'php_runtime_version'          => $php,
-				'release_channel'              => $declaration['channel'],
-				'stable_repository_identity'   => $declaration['repository_identity'],
-				'target_type'                  => $declaration['target_type'],
-				'wordpress_runtime_version'    => $wp,
-			),
-			$declaration['credential_resolver'],
-			static fn (): ?string => $state->release_readiness_code(),
-			$declaration['operation_guard']
-		);
+		return ReleaseCustodyService::from_descriptor( $declaration, $descriptor, $liveness );
 	}
 
 	/**
@@ -170,61 +221,14 @@ final class GitHubReleaseSource {
 		mixed $selected_runtime_state,
 		?array $preloaded_headers = null
 	): array {
-		$fail          = static fn ( string $code ): array => array(
-			'native' => null,
-			'code'   => $code,
-		);
-		$locator       = $declaration['repository_locator'];
-		$repository_id = $declaration['repository_identity'];
-		$derived       = self::derived_uri( $locator );
-		if ( null === $derived ) {
-			return $fail( 'repository_locator_invalid' );
-		}
-		if ( ! is_string( $repository_id ) || self::canonical_decimal( $repository_id ) !== $repository_id ) {
-			return $fail( 'repository_identity_invalid' );
-		}
-		$uri = self::effective_declaration_uri( $declaration );
-		if ( null === $uri ) {
-			return $fail( 'declaration_invalid' );
-		}
-		$state         = $selected_runtime_state instanceof SelectedRuntimeState ? $selected_runtime_state : null;
-		$commit_policy = match ( true ) {
-			null !== ( $declaration['descriptor_admission'] ?? null ) => 'always',
-			'automatic' === $declaration['update_policy'] && true !== ( $declaration['allow_mutable_automatic_updates'] ?? false ) => 'immutable',
-			default => 'none',
-		};
-		$credential_cb = $declaration['credential_resolver'];
-		if ( null !== $credential_cb && ! is_callable( $credential_cb ) ) {
-			return $fail( 'declaration_invalid' );
-		}
-		$source = new self(
-			$locator,
-			$repository_id,
-			$uri,
-			$declaration['channel'],
-			$declaration['maximum_artifact_bytes'],
-			$credential_cb,
-			null === $state ? null : static fn (): ?string => $state->liveness_code(),
-			$declaration['operation_guard'],
-			defer_discovery_details: true,
-			discovery_commit_policy: $commit_policy
-		);
-		return ReleaseCustodyAdapter::compose_target(
-			$declaration,
-			$resolved,
-			$header_loader,
-			$identity,
-			$network_id,
-			$selected_runtime_state,
-			$uri,
-			self::WEB_ORIGIN,
-			'github',
-			'builtin:github',
-			$source->list_releases( ... ),
-			$source->resolve_release( ... ),
-			null === $credential_cb,
-			$preloaded_headers
-		);
+		$state      = $selected_runtime_state instanceof SelectedRuntimeState ? $selected_runtime_state : null;
+		$descriptor = self::describe_source( $declaration, null === $state ? null : static fn (): ?string => $state->liveness_code(), true );
+		return isset( $descriptor['error'] )
+			? array(
+				'native' => null,
+				'code'   => $descriptor['error'],
+			)
+			: ReleaseCustodyAdapter::compose_target( $declaration, $resolved, $header_loader, $identity, $network_id, $selected_runtime_state, $descriptor, $preloaded_headers );
 	}
 
 	/**
@@ -546,7 +550,6 @@ final class GitHubReleaseSource {
 				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
 			}
 		}
-		$immutable = $release['immutable'];
 		return array(
 			'ok'                  => true,
 			'repository_identity' => $repo_id,
@@ -564,7 +567,7 @@ final class GitHubReleaseSource {
 			'commit_identity'     => $commit,
 			'assurance_facts'     => array(
 				'provenance_verified'   => false,
-				'publication_immutable' => $immutable,
+				'publication_immutable' => $release['immutable'],
 			),
 			'download'            => $this->download_descriptor( $asset['identity'], $token ),
 		);

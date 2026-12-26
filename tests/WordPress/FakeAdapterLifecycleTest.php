@@ -153,8 +153,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$validator  = new PackageIdentityValidator();
 			$policy     = $this->policy( $target_type, $uri );
 
-			$redirect_candidate                     = $policy;
-			$redirect_candidate['offer_update_uri'] = 'https://updates.example.test/owner/fake-release-redirect';
+			$redirect_candidate                         = $policy;
+			$redirect_candidate['canonical_update_uri'] = 'https://updates.example.test/owner/fake-release-redirect';
 			self::assertSame( 'archive_target_policy_invalid', $validator->validate( $descriptor, $redirect_candidate, $archive )->code() );
 
 			$package = $validator->validate( $descriptor, $policy, $archive );
@@ -419,17 +419,15 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$header = 'plugin' === $target_type ? 'fake-release.php' : 'style.css';
 			return array(
 				'archive_root'               => 'fake-release',
-				'configuration_update_uri'   => $uri,
+				'canonical_update_uri'       => $uri,
 				'header_file'                => $header,
 				'installed_package_identity' => 'plugin' === $target_type ? 'fake-release/fake-release.php' : 'fake-release',
 				'maximum_artifact_bytes'     => 52428800,
 				'metadata_name'              => 'Fake Release',
-				'offer_update_uri'           => $uri,
 				'php_runtime_version'        => '8.2',
 				'provider_code'              => 'fake',
 				'repository_identity'        => 'fake:repository',
 				'repository_locator'         => 'owner/fake-release',
-				'staged_package_update_uri'  => $uri,
 				'target_type'                => $target_type,
 				'theme_template'             => '',
 				'wordpress_runtime_version'  => '6.8',

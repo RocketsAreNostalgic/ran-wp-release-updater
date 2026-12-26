@@ -466,17 +466,15 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		);
 		$policy     = array(
 			'archive_root'               => 'demo',
-			'configuration_update_uri'   => 'https://bitbucket.org/acme/demo',
+			'canonical_update_uri'       => 'https://bitbucket.org/acme/demo',
 			'header_file'                => 'demo.php',
 			'installed_package_identity' => 'demo/demo.php',
 			'maximum_artifact_bytes'     => 52428800,
 			'metadata_name'              => 'Demo',
-			'offer_update_uri'           => 'https://bitbucket.org/acme/demo',
 			'php_runtime_version'        => '8.2.0',
 			'provider_code'              => 'bitbucket',
 			'repository_identity'        => '{repo-uuid-1}',
 			'repository_locator'         => 'acme/demo',
-			'staged_package_update_uri'  => 'https://bitbucket.org/acme/demo',
 			'target_type'                => 'plugin',
 			'theme_template'             => '',
 			'wordpress_runtime_version'  => '6.8.0',

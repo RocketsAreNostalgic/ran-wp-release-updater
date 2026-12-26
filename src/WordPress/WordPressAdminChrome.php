@@ -377,6 +377,26 @@ final class WordPressAdminChrome {
 	}
 
 	/**
+	 * Builds a normalized inactive target summary row for Site Health and WP-CLI diagnostics.
+	 *
+	 * @internal Shared between SelectedRuntimeKernel and WordPressAdminChrome.
+	 * @return array{target_type:?string,slug:?string,state:string,code:string,installed_version:?string,offered_version:?string,failure_code:?string,failure_reason:?string,candidate_validation_code:?string}
+	 */
+	public static function inactive_target_summary( ?string $target_type, ?string $slug, string $code ): array {
+		return array(
+			'target_type'               => $target_type,
+			'slug'                      => $slug,
+			'state'                     => 'inactive',
+			'code'                      => $code,
+			'installed_version'         => null,
+			'offered_version'           => null,
+			'failure_code'              => null,
+			'failure_reason'            => null,
+			'candidate_validation_code' => null,
+		);
+	}
+
+	/**
 	 * @return list<array{target_type:?string,slug:?string,state:string,code:string,installed_version:?string,offered_version:?string,failure_code:?string,failure_reason?:?string,candidate_validation_code:?string}>
 	 */
 	private function collect_target_summaries(): array {
@@ -386,16 +406,7 @@ final class WordPressAdminChrome {
 			? $this->selected_state->rejected_targets()
 			: array();
 		foreach ( $rejected as $entry ) {
-			$summaries[] = array(
-				'target_type'               => $entry['target_type'],
-				'slug'                      => $entry['slug'],
-				'state'                     => 'inactive',
-				'code'                      => $entry['code'],
-				'installed_version'         => null,
-				'offered_version'           => null,
-				'failure_code'              => null,
-				'candidate_validation_code' => null,
-			);
+			$summaries[] = self::inactive_target_summary( $entry['target_type'], $entry['slug'], $entry['code'] );
 		}
 		if ( null !== $this->target_summaries ) {
 			foreach ( ( $this->target_summaries )() as $item ) {

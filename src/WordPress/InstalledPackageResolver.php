@@ -16,8 +16,6 @@ use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 /** @internal Resolves one WordPress-registered installed target and lazily reads its headers. */
 final class InstalledPackageResolver {
 
-	private const MAX_HEADER_BYTES = WordPressHeaders::MAX_BYTES;
-
 	/**
 	 * @param array<string,mixed> $plugin_paths Registered logical-to-physical plugin paths.
 	 * @param list<mixed>         $theme_directories Registered theme directories.
@@ -122,7 +120,7 @@ final class InstalledPackageResolver {
 		}
 
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded local prefix read for header parsing.
-		$contents = @file_get_contents( $file, false, null, 0, self::MAX_HEADER_BYTES );
+		$contents = @file_get_contents( $file, false, null, 0, WordPressHeaders::MAX_BYTES );
 		if ( ! is_string( $contents ) ) {
 			return array( 'code' => 'installed_file_unreadable' );
 		}

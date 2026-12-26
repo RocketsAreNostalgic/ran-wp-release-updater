@@ -1674,4 +1674,103 @@ PHP
 			}
 		}
 	}
+
+	public function test_damaged_lazy_kernel_is_contained_by_frontend_release_source_and_preserves_observer_propagation(): void {
+		foreach ( array(
+			'parse_error' => array( "<?php\nclass Broken { function ( }\n", 'runtime_parse_error' ),
+			'truncated'   => array( '', 'candidate_unreadable' ),
+		) as $label => list( $damage, $expected_load_reason ) ) {
+			$copy = $this->copy_runtime_tree( 'lazy-kernel-' . $label, '2.0.0' );
+			$res  = $this->run_probe(
+				<<<'PHP'
+$GLOBALS['ran_events'] = array();
+$GLOBALS['ran_throw']  = false;
+function do_action( string $hook, mixed ...$args ): void {
+	if ( 'ran_wp_release_updater_runtime_failed_v1' === $hook ) {
+		$GLOBALS['ran_events'][] = $args[0];
+		if ( $GLOBALS['ran_throw'] && 'release_source' === ( $args[0]['stage'] ?? null ) ) {
+			throw new \RuntimeException( 'observer-boom' );
+		}
+	}
+}
+$reg = require $data['copy'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+file_put_contents( $data['copy'] . '/src/Runtime/SelectedRuntimeKernel.php', $data['damage'] );
+$src   = $reg->releases( 'plugin', 'acme/acme', '123' );
+$first = $src->inspect( '1', 'v1.0.0' );
+$next  = $reg->releases( 'plugin', 'acme/acme', '123' )->list();
+$GLOBALS['ran_throw'] = true;
+$propagated           = null;
+try {
+	$reg->releases( 'plugin', 'acme/acme', '123' )->list();
+} catch ( \RuntimeException $error ) {
+	$propagated = $error->getMessage();
+}
+echo json_encode(
+	array(
+		'loaded'     => $act['loaded'],
+		'first'      => $first['code'],
+		'next'       => $next['code'],
+		'propagated' => $propagated,
+		'events'     => $GLOBALS['ran_events'],
+	)
+);
+PHP
+				,
+				array(
+					'copy'   => $copy,
+					'damage' => $damage,
+				),
+				false
+			);
+			self::assertTrue( $res['loaded'], $label );
+			self::assertSame( 'runtime_unavailable', $res['first'], $label );
+			self::assertSame( 'runtime_unavailable', $res['next'], $label );
+			self::assertSame( 'observer-boom', $res['propagated'], $label );
+			$load_events    = array_values( array_filter( $res['events'], static fn ( array $e ): bool => 'runtime_load_failed' === ( $e['code'] ?? null ) ) );
+			$release_events = array_values( array_filter( $res['events'], static fn ( array $e ): bool => 'release_source' === ( $e['stage'] ?? null ) ) );
+			self::assertCount( 1, $load_events, $label );
+			self::assertSame( $expected_load_reason, $load_events[0]['reason'] ?? null, $label );
+			self::assertSame( 'release_source_composition_threw', $release_events[0]['reason'] ?? null, $label );
+			self::assertSame( 'runtime_not_live', $release_events[1]['reason'] ?? null, $label );
+		}
+	}
+
+	public function test_zero_target_activation_captures_network_id_before_deferred_registration(): void {
+		$this->write_plugin( 'example-plugin', 'https://github.com/acme/net-demo' );
+		$copy = $this->copy_runtime_tree( 'net-capture', '2.0.0' );
+		$res  = $this->run_probe(
+			<<<'PHP'
+$GLOBALS['ran_net_id'] = 1;
+function get_current_network_id(): int { return (int) $GLOBALS['ran_net_id']; }
+$reg = require $data['copy'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+$GLOBALS['ran_net_id'] = 2;
+$handle                = $reg->plugin( $data['plugin'], 'acme/net-demo', '42' );
+$reg_ok                = $handle->register();
+$on_net_2              = $reg->has_registered_target( 'plugin', 'example-plugin/example-plugin.php' );
+$GLOBALS['ran_net_id'] = 1;
+$on_net_1              = $reg->has_registered_target( 'plugin', 'example-plugin/example-plugin.php' );
+echo json_encode(
+	array(
+		'loaded'   => $act['loaded'],
+		'reg_ok'   => $reg_ok,
+		'code'     => $handle->status()['code'],
+		'on_net_1' => $on_net_1,
+		'on_net_2' => $on_net_2,
+	)
+);
+PHP
+			,
+			array(
+				'copy' => $copy,
+			),
+			false
+		);
+		self::assertTrue( $res['loaded'] );
+		self::assertTrue( $res['reg_ok'] );
+		self::assertSame( 'target_active', $res['code'] );
+		self::assertTrue( $res['on_net_1'] );
+		self::assertFalse( $res['on_net_2'] );
+	}
 }
