@@ -50,6 +50,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeFailureCatalog' => 'src/WordPress/NativeFailureCatalog.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeTargetValidator' => 'src/WordPress/NativeTargetValidator.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeOfferProjection' => 'src/WordPress/NativeOfferProjection.php',
+		'RAN\\WPReleaseUpdater\\V1\\WordPress\\ReleaseDiscoveryCoordinator' => 'src/WordPress/ReleaseDiscoveryCoordinator.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\PackageDetailsModal' => 'src/WordPress/PackageDetailsModal.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\WordPressAdminChrome' => 'src/WordPress/WordPressAdminChrome.php',
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' => 'src/WordPress/NativePackageUpdater.php',
