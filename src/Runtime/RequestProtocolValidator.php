@@ -144,6 +144,21 @@ final class RequestProtocolValidator {
 			? $version : null;
 	}
 
+	/** Validates an absolute POSIX, Windows drive-qualified, or UNC local path with no empty or dot segments. */
+	public static function is_valid_local_path( mixed $path ): bool {
+		if ( ! is_string( $path ) || '' === $path || 4096 < strlen( $path ) || 1 === preg_match( '/[\x00-\x1f\x7f]/', $path ) ) {
+			return false;
+		}
+		$norm  = str_replace( '\\', '/', $path );
+		$drive = 1 === preg_match( '/\A[A-Za-z]:\//', $norm );
+		$unc   = str_starts_with( $norm, '//' );
+		if ( ! $drive && ! str_starts_with( $norm, '/' ) ) {
+			return false;
+		}
+		$parts = explode( '/', substr( $norm, $drive ? 3 : ( $unc ? 2 : 1 ) ) );
+		return ( ! $unc || 2 <= count( $parts ) ) && array() === array_intersect( array( '', '.', '..' ), $parts );
+	}
+
 	/** @param array<string,mixed> $value */
 	public static function declaration_code( array $value ): ?string {
 		$keys = array( 'target_type', 'installed_file', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'update_policy', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard', 'native_mutation_begin', 'native_mutation_complete', 'descriptor_admission' );
@@ -171,11 +186,7 @@ final class RequestProtocolValidator {
 		if ( null === $has_custom || array_keys( $value ) !== $keys || ! in_array( $value['target_type'], array( 'plugin', 'theme' ), true ) ) {
 			return 'declaration_invalid';
 		}
-		$file = $value['installed_file'];
-		$norm = is_string( $file ) ? str_replace( '\\', '/', $file ) : '';
-		$unc  = str_starts_with( $norm, '//' );
-		$up   = $unc ? explode( '/', substr( $norm, 2 ) ) : array();
-		if ( ! is_string( $file ) || '' === $file || 4096 < strlen( $file ) || ! ( str_starts_with( $norm, '/' ) || 1 === preg_match( '/\A[A-Za-z]:\//D', $norm ) ) || 1 === preg_match( '/[\x00-\x1f\x7f]/', $file ) || ( ! $unc && str_contains( $norm, '//' ) ) || ( $unc && ( 2 > count( $up ) || in_array( '', $up, true ) ) ) || 1 === preg_match( '#/(?:\.?\.?)(?:/|$)#', $unc ? substr( $norm, 1 ) : $norm ) ) {
+		if ( ! self::is_valid_local_path( $value['installed_file'] ) ) {
 			return 'installed_file_invalid';
 		}
 		$common = self::common_field_error( $value, $has_custom, true );
@@ -233,9 +244,10 @@ final class RequestProtocolValidator {
 			}
 			$keys[] = 'canonical_update_uri';
 		}
+		$has_meta = static fn ( array $s ): bool => self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false );
 		if ( array_key_exists( 'source', $value ) ) {
 			$s = $value['source'];
-			if ( array_key_exists( 'source_spec', $value ) || ! is_array( $s ) || array_keys( $s ) !== array( 'identity', 'web_origin', 'list_releases', 'resolve_release' ) || ! self::opaque( $s['identity'], 184 ) || ! self::valid_uri( $s['web_origin'], false ) || ! is_callable( $s['list_releases'] ) || ! is_callable( $s['resolve_release'] ) ) {
+			if ( array_key_exists( 'source_spec', $value ) || ! is_array( $s ) || array_keys( $s ) !== array( 'identity', 'web_origin', 'list_releases', 'resolve_release' ) || ! $has_meta( $s ) || ! is_callable( $s['list_releases'] ) || ! is_callable( $s['resolve_release'] ) ) {
 				return null;
 			}
 			$keys[] = 'source';
@@ -247,8 +259,8 @@ final class RequestProtocolValidator {
 		$s    = $value['source_spec'];
 		$mode = is_array( $s ) ? ( $s['mode'] ?? null ) : null;
 		$ok   = is_array( $s ) && match ( $mode ) {
-			'closures' => self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false ) && is_callable( $s['list_releases'] ?? null ) && is_callable( $s['resolve_release'] ?? null ),
-			'object'   => is_object( $s['object'] ?? null ) && self::opaque( $s['identity'] ?? null, 184 ) && self::valid_uri( $s['web_origin'] ?? null, false ),
+			'closures' => $has_meta( $s ) && is_callable( $s['list_releases'] ?? null ) && is_callable( $s['resolve_release'] ?? null ),
+			'object'   => is_object( $s['object'] ?? null ) && $has_meta( $s ),
 			'manifest' => self::valid_manifest_spec( $s ) && ( ! array_key_exists( 'package_root', $s ) || is_string( $s['package_root'] ) ),
 			default    => false,
 		};
@@ -337,28 +349,25 @@ final class RequestProtocolValidator {
 		return true;
 	}
 
+	/**
+	 * Self-contained HTTPS origin/URI check; intentionally avoids loading CanonicalUpdateUri here so front-end
+	 * lazy-load faults stay inside runtime.php's guarded release_source() boundary across protocol-16 copies.
+	 */
 	private static function valid_uri( mixed $value, bool $require_path ): bool {
 		$pattern = $require_path ? '#\Ahttps://(?<host>[A-Za-z0-9.-]+)/(?<path>[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?)\z#Di' : '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di';
 		if ( ! is_string( $value ) || '' === $value || ( $require_path ? 500 : 261 ) < strlen( $value ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $value ) || str_contains( $value, '\\' ) || 1 !== preg_match( $pattern, $value, $m ) ) {
 			return false;
 		}
-		if ( null === self::valid_host( $m['host'] ) ) {
-			return false;
-		}
-		return ! $require_path || array() === array_intersect( array( '.', '..' ), explode( '/', rtrim( $m['path'] ?? '', '/' ) ) );
-	}
-
-	private static function valid_host( string $raw ): ?string {
-		$host = strtolower( $raw );
+		$host = strtolower( $m['host'] );
 		if ( 253 < strlen( $host ) || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' ) || 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host ) ) {
-			return null;
+			return false;
 		}
 		foreach ( explode( '.', $host ) as $label ) {
 			if ( str_starts_with( $label, 'xn--' ) || 1 !== preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label ) ) {
-				return null;
+				return false;
 			}
 		}
-		return $host;
+		return ! $require_path || array() === array_intersect( array( '.', '..' ), explode( '/', rtrim( $m['path'] ?? '', '/' ) ) );
 	}
 
 	private static function has_credential_prefix( string $value ): bool {

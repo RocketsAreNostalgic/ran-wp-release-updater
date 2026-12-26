@@ -6,7 +6,6 @@ namespace RAN\WPReleaseUpdater\V1\Contract;
 
 use InvalidArgumentException;
 use RAN\WPReleaseUpdater\V1\Dependency\PackageDirectory;
-use RAN\WPReleaseUpdater\V1\Dependency\PluginFileIdentifier;
 
 /** Immutable, path-free proof of one prospective release package. */
 final readonly class ProspectiveReleaseInspection {
@@ -81,15 +80,7 @@ final readonly class ProspectiveReleaseInspection {
 			&& is_string( $value['php_runtime_version'] ) && null !== ReleaseVersion::normalize_php_version( $value['php_runtime_version'] )
 			&& is_string( $value['wordpress_runtime_version'] ) && null !== ReleaseVersion::normalize_header( $value['wordpress_runtime_version'] )
 			&& is_string( $root ) && PackageDirectory::is_valid_name( $root )
-			&& is_string( $main ) && self::valid_main_file( $type, $main );
-	}
-
-	/** Validates the untrusted ZIP-derived main file name against target-type bounds. */
-	private static function valid_main_file( string $type, string $main ): bool {
-		if ( 'theme' === $type ) {
-			return 'style.css' === $main;
-		}
-		return str_ends_with( $main, '.php' ) && strlen( $main ) <= 104 && ! str_contains( $main, '/' ) && PluginFileIdentifier::is_valid( $main );
+			&& is_string( $main ) && IdentityDescriptor::is_valid_main_file( $type, $main );
 	}
 
 	/**
