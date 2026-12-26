@@ -8,7 +8,6 @@ use Closure;
 use InvalidArgumentException;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
-use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
@@ -32,10 +31,11 @@ final class GitHubReleaseSource {
 	private const RELEASE_LIST_BYTES_LIMIT = 2097152;
 	private const RELEASE_RESPONSE_LIMIT   = 1048576;
 	private const COMMIT_RESPONSE_LIMIT    = 16384;
+	private const API_ORIGIN               = 'https://api.github.com';
 	public const WEB_ORIGIN                = 'https://github.com';
-	private const DOWNLOAD_ALLOWED_ORIGINS = array( 'https://api.github.com' );
+	private const DOWNLOAD_ALLOWED_ORIGINS = array( self::API_ORIGIN );
 	private const DOWNLOAD_REDIRECT_HOSTS  = array(
-		'https://api.github.com',
+		self::API_ORIGIN,
 		'https://github-releases.githubusercontent.com',
 		'https://objects.githubusercontent.com',
 		'https://release-assets.githubusercontent.com',
@@ -51,10 +51,8 @@ final class GitHubReleaseSource {
 		'wordpress_runtime_version',
 	);
 
-	private ?GitHubApiClient $client = null;
-	private ?GitHubCredentialResolver $credentials;
 	/** @var null|callable():mixed */
-	private $credential_source;
+	private $credentials;
 	/** @var null|callable():?string */
 	private $liveness_guard;
 	/** @var null|callable():bool */
@@ -62,33 +60,32 @@ final class GitHubReleaseSource {
 	/** @var array<string, array<string, mixed>> Request-local release payloads cached during passive discovery listing. */
 	private array $listed_releases = array();
 
-	/** @param null|callable():mixed $credential_source */
+	/** @param null|callable():mixed $credentials */
 	public function __construct(
 		private string $locator,
 		private string $stable_repository_identity,
 		private string $canonical_update_uri,
 		private string $release_channel,
 		private int $maximum_artifact_bytes,
-		?GitHubCredentialResolver $credentials = null,
+		#[\SensitiveParameter] ?callable $credentials = null,
 		?callable $liveness_guard = null,
 		?callable $operation_guard = null,
 		private bool $defer_discovery_details = false,
-		private string $discovery_commit_policy = 'none',
-		?callable $credential_source = null
+		private string $discovery_commit_policy = 'none'
 	) {
-		$this->credentials       = $credentials;
-		$this->credential_source = $credential_source;
-		$this->liveness_guard    = $liveness_guard;
-		$this->operation_guard   = $operation_guard;
+		$this->credentials     = $credentials;
+		$this->liveness_guard  = $liveness_guard;
+		$this->operation_guard = $operation_guard;
 	}
 
 	/**
 	 * @internal Builds a ReleaseCustodyService backed by this GitHub source for standalone or prospective use.
-	 * @param array<string, mixed> $configuration
+	 * @param array<string, mixed>  $configuration
+	 * @param null|callable():mixed $credentials
 	 */
 	public static function create_service(
 		array $configuration,
-		?GitHubCredentialResolver $credentials = null,
+		#[\SensitiveParameter] ?callable $credentials = null,
 		?callable $liveness_guard = null,
 		?callable $operation_guard = null
 	): ReleaseCustodyService {
@@ -136,6 +133,9 @@ final class GitHubReleaseSource {
 		if ( null === $versions ) {
 			throw new RuntimeException( 'The release runtime is unavailable.' );
 		}
+		if ( null !== $declaration['credential_resolver'] && ! is_callable( $declaration['credential_resolver'] ) ) {
+			throw new InvalidArgumentException( 'The GitHub credential source is invalid.' );
+		}
 		list( $php, $wp ) = $versions;
 		return self::create_service(
 			array(
@@ -148,7 +148,7 @@ final class GitHubReleaseSource {
 				'target_type'                  => $declaration['target_type'],
 				'wordpress_runtime_version'    => $wp,
 			),
-			new GitHubCredentialResolver( $declaration['credential_resolver'] ),
+			$declaration['credential_resolver'],
 			static fn (): ?string => $state->release_readiness_code(),
 			$declaration['operation_guard']
 		);
@@ -203,12 +203,11 @@ final class GitHubReleaseSource {
 			$uri,
 			$declaration['channel'],
 			$declaration['maximum_artifact_bytes'],
-			null,
+			$credential_cb,
 			null === $state ? null : static fn (): ?string => $state->liveness_code(),
 			$declaration['operation_guard'],
 			defer_discovery_details: true,
-			discovery_commit_policy: $commit_policy,
-			credential_source: $credential_cb
+			discovery_commit_policy: $commit_policy
 		);
 		return ReleaseCustodyAdapter::compose_target(
 			$declaration,
@@ -305,20 +304,21 @@ final class GitHubReleaseSource {
 				$page          = intdiv( $offset, $per_page ) + 1;
 				$page_start    = ( $page - 1 ) * $per_page;
 				$request_limit = min( self::RELEASE_RESPONSE_LIMIT, self::RELEASE_LIST_BYTES_LIMIT - $response_bytes );
-				$headers       = $first_request ? self::conditional_headers( $conditional ) : array();
+				$req_cond      = $first_request ? $conditional : array();
 				$is_first_page = 0 === $offset && self::PAGE_SIZE === $per_page && 1 === $page;
 				$first_request = false;
 				++$requests;
 
 				try {
-					$response = $this->client()->request(
+					$http = $this->request_api(
 						$this->repository_api_url() . '/releases?per_page=' . $per_page . '&page=' . $page,
 						$token,
-						$headers,
-						$request_limit
+						array(),
+						$request_limit,
+						$req_cond
 					);
-				} catch ( GitHubReleaseReadUnavailable $read_error ) {
-					if ( 'response_too_large' !== $read_error->fault_reason ) {
+				} catch ( ReleaseFailure $read_error ) {
+					if ( 'response_too_large' !== ( $read_error->fault['reason'] ?? null ) ) {
 						throw $read_error;
 					}
 					if ( $size_index + 1 < count( self::PAGE_SIZES ) ) {
@@ -342,11 +342,11 @@ final class GitHubReleaseSource {
 					continue;
 				}
 
-				$status = GitHubApiClient::response_code( $response );
+				$status = $http['status'];
 				if ( $is_first_page ) {
-					$next_conditional = self::response_conditional( $response );
+					$next_conditional = $http['conditional'];
 				}
-				$rate_limit = ReleaseDownloadTransport::classify_rate_limit( $response );
+				$rate_limit = ReleaseDownloadTransport::classify_rate_limit( $http['response'] );
 				if ( $is_first_page && 304 === $status ) {
 					return array(
 						'ok'               => true,
@@ -358,11 +358,12 @@ final class GitHubReleaseSource {
 					);
 				}
 				if ( $rate_limit['limited'] ) {
-					return self::failure_envelope( ReleaseDownloadTransport::rate_limit_failure( $status, $rate_limit, null !== $token ) );
+					$failure = ReleaseDownloadTransport::rate_limit_failure( $status, $rate_limit, null !== $token );
+					throw $failure;
 				}
 				ReleaseDownloadTransport::require_http_success( $status, true, null !== $token );
 
-				$body            = GitHubApiClient::response_body( $response, $request_limit );
+				$body            = $http['body'];
 				$response_bytes += strlen( $body );
 				if ( $response_bytes > self::RELEASE_LIST_BYTES_LIMIT ) {
 					throw new RuntimeException( 'The GitHub release listing is too large.' );
@@ -513,7 +514,7 @@ final class GitHubReleaseSource {
 	/** @return array<string, mixed> */
 	private function resolve_remote_facts( string $expected_release, ?string $expected_tag, #[\SensitiveParameter] ?string $token ): array {
 		$repo_id = $this->repository_identity( $token );
-		$release = $this->json_success( $this->client()->request( $this->repository_api_url() . '/releases/' . $expected_release, $token, array(), self::RELEASE_RESPONSE_LIMIT ), self::RELEASE_RESPONSE_LIMIT, 'release', null !== $token );
+		$release = $this->json_success( $this->request_api( $this->repository_api_url() . '/releases/' . $expected_release, $token, array(), self::RELEASE_RESPONSE_LIMIT ), 'release', null !== $token );
 		return $this->build_release_envelope( $release, $expected_release, $expected_tag, $repo_id, $token, true );
 	}
 
@@ -530,32 +531,17 @@ final class GitHubReleaseSource {
 			|| ! is_bool( $release['immutable'] ?? null ) || ! is_string( $release['tag_name'] ?? null ) ) {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
-		if ( $release['draft'] ) {
-			throw ReleaseFailure::rejected( 'release_draft' );
-		}
-		$tag     = $release['tag_name'];
-		$version = ReleaseCustodyService::version_from_tag( $tag );
-		if ( null === $version ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never rendered as HTML.
-			throw ReleaseFailure::rejected( 'tag_not_version', $tag );
-		}
-		if ( null !== $expected_tag && ! hash_equals( $expected_tag, $tag ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never rendered as HTML.
-			throw ReleaseFailure::rejected( 'tag_mismatch', 'found ' . $tag . ', expected ' . $expected_tag );
-		}
-		if ( 'stable' === $this->release_channel && ( $release['prerelease'] || ReleaseVersion::is_prerelease( $version ) ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never rendered as HTML.
-			throw ReleaseFailure::rejected( 'prerelease_not_allowed', $tag );
-		}
+		$tag = $release['tag_name'];
+		ReleaseCustodyService::validate_resolved_tag( $tag, $release['draft'], $release['prerelease'], $expected_tag, $this->release_channel );
 		if ( ! self::valid_release_page( $release['html_url'] ?? null, $this->locator ) ) {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
 		$asset  = $this->zip_asset( $release['assets'] ?? null );
 		$commit = null;
 		if ( $fetch_commit ) {
-			$response = $this->client()->request( $this->repository_api_url() . '/commits/' . rawurlencode( $tag ), $token, array( 'Accept' => 'application/vnd.github.sha' ), self::COMMIT_RESPONSE_LIMIT );
-			$this->require_release_success( $response, null !== $token );
-			$commit = strtolower( GitHubApiClient::response_body( $response, self::COMMIT_RESPONSE_LIMIT ) );
+			$http = $this->request_api( $this->repository_api_url() . '/commits/' . rawurlencode( $tag ), $token, array( 'Accept' => 'application/vnd.github.sha' ), self::COMMIT_RESPONSE_LIMIT );
+			$this->require_release_success( $http, null !== $token );
+			$commit = strtolower( $http['body'] );
 			if ( 1 !== preg_match( '/\A[a-f0-9]{40}\z/D', $commit ) ) {
 				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
 			}
@@ -605,69 +591,50 @@ final class GitHubReleaseSource {
 	/** @return array<string, mixed>|null */
 	private function project_listed_release( mixed $release, string &$reason, bool $include_binding ): ?array {
 		$reason = 'release_metadata_invalid';
-		if ( ! is_array( $release ) || ! is_bool( $release['draft'] ?? null ) || ! is_bool( $release['prerelease'] ?? null ) || ! is_string( $release['tag_name'] ?? null ) ) {
-			return null;
-		}
-		if ( ! is_bool( $release['immutable'] ?? null ) ) {
-			$reason = 'release_immutable_invalid';
-			return null;
-		}
-		if ( $release['draft'] ) {
-			$reason = 'release_draft';
-			return null;
-		}
-		$release_identity = self::provider_identity( $release['id'] ?? null );
-		if ( null === $release_identity || ! is_string( $release['published_at'] ?? null ) ) {
-			return null;
-		}
-		$version      = ReleaseCustodyService::version_from_tag( $release['tag_name'] );
-		$prerelease   = $release['prerelease'] || ( is_string( $version ) && ReleaseVersion::is_prerelease( $version ) );
-		$published_at = ReleaseCustodyService::normalize_utc_timestamp( $release['published_at'] );
-		$reason       = match ( true ) {
-			null === $version => 'tag_not_version',
-			'stable' === $this->release_channel && $prerelease => 'prerelease_not_allowed',
-			null === $published_at => 'release_publication_invalid',
-			! self::valid_release_page( $release['html_url'] ?? null, $this->locator ) => 'release_page_invalid',
-			default => '',
-		};
-		if ( '' !== $reason ) {
+		if ( ! is_array( $release ) ) {
 			return null;
 		}
 		$asset_names = array();
-		if ( is_array( $release['assets'] ?? null ) ) {
-			foreach ( $release['assets'] as $asset ) {
-				$name = is_array( $asset ) && is_string( $asset['name'] ?? null ) ? $asset['name'] : '';
-				if ( ReleaseCustodyService::valid_zip_name( $name ) ) {
-					$asset_names[] = $name;
-				}
+		foreach ( is_array( $release['assets'] ?? null ) ? $release['assets'] : array() as $asset ) {
+			if ( is_array( $asset ) && is_string( $asset['name'] ?? null ) ) {
+				$asset_names[] = $asset['name'];
 			}
 		}
-		$asset_binding = array();
-		if ( $include_binding && 1 === count( $asset_names ) ) {
-			try {
-				$asset         = $this->zip_asset( $release['assets'] ?? null );
-				$asset_binding = array(
-					'artifact_identity' => $asset['identity'],
-					'artifact_sha256'   => $asset['sha256'],
-				);
-			} catch ( ReleaseFailure ) {
-				$asset_binding = array();
-			}
-		}
-		return $asset_binding + array(
-			'details_url'           => $release['html_url'],
-			'expected_asset_names'  => array_slice( $asset_names, 0, 2 ),
-			'prerelease'            => $prerelease,
-			'publication_immutable' => $release['immutable'],
-			'published_at'          => $published_at,
-			'release_identity'      => $release_identity,
-			'tag'                   => $release['tag_name'],
-			'version'               => $version,
+		$candidate = ReleaseCustodyService::project_listed_candidate(
+			array(
+				'draft'                 => $release['draft'] ?? null,
+				'prerelease'            => $release['prerelease'] ?? null,
+				'publication_immutable' => $release['immutable'] ?? null,
+				'release_identity'      => self::provider_identity( $release['id'] ?? null ),
+				'tag'                   => $release['tag_name'] ?? null,
+				'published_at'          => $release['published_at'] ?? null,
+				'details_url'           => $release['html_url'] ?? null,
+				'expected_asset_names'  => $asset_names,
+			),
+			$this->release_channel,
+			fn ( mixed $url ): bool => self::valid_release_page( $url, $this->locator ),
+			$reason,
+			false,
+			null,
+			true
 		);
+		if ( null === $candidate ) {
+			return null;
+		}
+		if ( $include_binding && 1 === count( $candidate['expected_asset_names'] ) ) {
+			try {
+				$asset                          = $this->zip_asset( $release['assets'] );
+				$candidate['artifact_identity'] = $asset['identity'];
+				$candidate['artifact_sha256']   = $asset['sha256'];
+			} catch ( ReleaseFailure ) {
+				return $candidate;
+			}
+		}
+		return $candidate;
 	}
 
 	private function repository_identity( #[\SensitiveParameter] ?string $token ): string {
-		$repository = $this->json_success( $this->client()->request( $this->repository_api_url(), $token, array(), self::RELEASE_RESPONSE_LIMIT ), self::RELEASE_RESPONSE_LIMIT, 'repository', null !== $token );
+		$repository = $this->json_success( $this->request_api( $this->repository_api_url(), $token, array(), self::RELEASE_RESPONSE_LIMIT ), 'repository', null !== $token );
 		$actual     = self::provider_identity( $repository['id'] ?? null );
 		if ( null === $actual ) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
@@ -678,14 +645,55 @@ final class GitHubReleaseSource {
 		return $actual;
 	}
 
-	private function client(): GitHubApiClient {
-		return $this->client ??= new GitHubApiClient( fn () => $this->assert_live() );
+	/**
+	 * @param array<string, string>                       $headers
+	 * @param array{etag?:?string,last_modified?:?string} $conditional
+	 * @return array{response:array<string,mixed>,status:int,body:string,conditional:array{etag:?string,last_modified:?string}}
+	 */
+	private function request_api(
+		string $url,
+		#[\SensitiveParameter] ?string $token,
+		#[\SensitiveParameter] array $headers,
+		int $limit,
+		array $conditional = array()
+	): array {
+		$request_headers = array_merge(
+			array(
+				'Accept'               => 'application/vnd.github+json',
+				'User-Agent'           => 'ran-wp-release-updater',
+				'X-GitHub-Api-Version' => '2022-11-28',
+			),
+			$headers
+		);
+		if ( null !== $token ) {
+			$request_headers['Authorization'] = 'Bearer ' . $token;
+		}
+		return ReleaseDownloadTransport::request_bounded(
+			$url,
+			$request_headers,
+			$limit,
+			$conditional,
+			1,
+			self::DOWNLOAD_REDIRECT_HOSTS,
+			self::DOWNLOAD_ALLOWED_ORIGINS,
+			fn () => $this->assert_live()
+		);
 	}
 
 	private function resolve_credentials(): ?string {
 		$this->assert_live();
-		$this->credentials ??= new GitHubCredentialResolver( $this->credential_source );
-		$credential          = $this->credentials->resolve();
+		if ( null === $this->credentials ) {
+			return null;
+		}
+		try {
+			$credential = ( $this->credentials )();
+		} catch ( \Throwable $exception ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
+			throw new ReleaseFailure( 'credential_unavailable', null, 'not_applicable', $exception, fault: array( 'reason' => 'credential_resolver_failed' ) );
+		}
+		if ( null !== $credential && ( ! is_string( $credential ) || 1 > strlen( $credential ) || 512 < strlen( $credential ) || 1 !== preg_match( '/\A[\x21-\x7e]+\z/D', $credential ) ) ) {
+			throw new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_format_invalid' ) );
+		}
 		$this->assert_live();
 		return $credential;
 	}
@@ -695,33 +703,32 @@ final class GitHubReleaseSource {
 	}
 
 	/**
-	 * @param array<string, mixed> $response
+	 * @param array{response:array<string,mixed>,status:int,body:string,conditional:array{etag:?string,last_modified:?string}} $http
 	 * @return array<string, mixed>
 	 */
-	private function json_success( array $response, int $limit, string $context, ?bool $credential_present = null ): array {
-		$this->require_release_success( $response, $credential_present, 'repository' === $context );
+	private function json_success( array $http, string $context, ?bool $credential_present = null ): array {
+		$this->require_release_success( $http, $credential_present, 'repository' === $context );
 		try {
-			return self::decode_object( GitHubApiClient::response_body( $response, $limit ) );
+			return self::decode_object( $http['body'] );
 		} catch ( \Throwable $exception ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never rendered as HTML.
 			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception, fault: array( 'reason' => 'response_invalid' ) );
 		}
 	}
 
-	/** @param array<string, mixed> $response */
-	private function require_release_success( array $response, ?bool $credential_present = null, bool $is_repository = false ): void {
-		$status     = GitHubApiClient::response_code( $response );
-		$rate_limit = ReleaseDownloadTransport::classify_rate_limit( $response );
+	/** @param array{response:array<string,mixed>,status:int,body:string,conditional:array{etag:?string,last_modified:?string}} $http */
+	private function require_release_success( array $http, ?bool $credential_present = null, bool $is_repository = false ): void {
+		$rate_limit = ReleaseDownloadTransport::classify_rate_limit( $http['response'] );
 		if ( $rate_limit['limited'] ) {
-			$failure = ReleaseDownloadTransport::rate_limit_failure( $status, $rate_limit, $credential_present );
+			$failure = ReleaseDownloadTransport::rate_limit_failure( $http['status'], $rate_limit, $credential_present );
 			throw $failure;
 		}
-		ReleaseDownloadTransport::require_http_success( $status, $is_repository, $credential_present );
+		ReleaseDownloadTransport::require_http_success( $http['status'], $is_repository, $credential_present );
 	}
 
 	private function repository_api_url(): string {
 		list( $owner, $repository ) = explode( '/', $this->locator, 2 );
-		return $this->client()->api( '/repos/' . rawurlencode( $owner ) . '/' . rawurlencode( $repository ) );
+		return self::API_ORIGIN . '/repos/' . rawurlencode( $owner ) . '/' . rawurlencode( $repository );
 	}
 
 	/** @return array{identity:string,name:string,sha256:string,size:int} */
@@ -771,55 +778,34 @@ final class GitHubReleaseSource {
 	}
 
 	/** @return array<string, mixed> */
-	private static function failure_envelope( ReleaseFailure $failure ): array {
-		return array(
-			'ok'          => false,
-			'code'        => $failure->release_code,
-			'retry_after' => $failure->retry_after,
-			'rejections'  => $failure->rejections,
-			'fault'       => $failure->fault,
-		);
-	}
-
-	/** @return array<string, mixed> */
 	private static function exception_envelope( \Throwable $exception ): array {
-		if ( $exception instanceof ReleaseFailure ) {
-			return self::failure_envelope( $exception );
-		}
-		if ( $exception instanceof GitHubReleaseReadUnavailable && ( 1001 === $exception->getCode() || null !== $exception->fault_reason ) ) {
-			return array(
-				'ok'    => false,
-				'code'  => 1001 === $exception->getCode() ? 'credential_unavailable' : 'operation_failed',
-				'fault' => array( 'reason' => $exception->fault_reason ?? 'credential_resolver_failed' ),
+		return $exception instanceof ReleaseFailure
+			? array(
+				'ok'          => false,
+				'code'        => $exception->release_code,
+				'retry_after' => $exception->retry_after,
+				'rejections'  => $exception->rejections,
+				'fault'       => $exception->fault,
+			)
+			: array(
+				'ok'   => false,
+				'code' => 'operation_failed',
 			);
-		}
-		return array(
-			'ok'   => false,
-			'code' => 'operation_failed',
-		);
 	}
 
 	/** @return list<array<string, mixed>> */
 	private static function decode_list( string $body ): array {
 		$decoded = self::decode_json_array( $body, '[' );
-		if ( null === $decoded || ! array_is_list( $decoded ) ) {
-			throw new GitHubReleaseReadUnavailable( 'The GitHub response is invalid.', 0, null, 'response_invalid' );
+		if ( null === $decoded || ! array_is_list( $decoded ) || array() !== array_filter( $decoded, static fn ( mixed $i ): bool => ! is_array( $i ) || array_is_list( $i ) ) ) {
+			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'response_invalid' ) );
 		}
-		foreach ( $decoded as $item ) {
-			if ( ! is_array( $item ) || array_is_list( $item ) ) {
-				throw new GitHubReleaseReadUnavailable( 'The GitHub response is invalid.', 0, null, 'response_invalid' );
-			}
-		}
+		/** @var list<array<string, mixed>> $decoded */
 		return $decoded;
 	}
 
 	/** @return array<string, mixed> */
 	private static function decode_object( string $body ): array {
-		$decoded = self::decode_json_array( $body, '{' );
-		if ( null === $decoded ) {
-			throw new RuntimeException( 'The GitHub response is invalid.' );
-		}
-		return $decoded;
+		return self::decode_json_array( $body, '{' ) ?? throw new RuntimeException( 'The GitHub response is invalid.' );
 	}
 
 	/** @return array<array-key, mixed>|null */
@@ -834,34 +820,6 @@ final class GitHubReleaseSource {
 			return null;
 		}
 		return is_array( $decoded ) ? $decoded : null;
-	}
-
-	/**
-	 * @param array{etag:?string,last_modified:?string} $conditional
-	 * @return array<string, string>
-	 */
-	private static function conditional_headers( array $conditional ): array {
-		$headers = array();
-		if ( null !== $conditional['etag'] ) {
-			$headers['If-None-Match'] = $conditional['etag'];
-		}
-		if ( null !== $conditional['last_modified'] ) {
-			$headers['If-Modified-Since'] = $conditional['last_modified'];
-		}
-		return $headers;
-	}
-
-	/**
-	 * @param array<string, mixed> $response
-	 * @return array{etag:?string,last_modified:?string}
-	 */
-	private static function response_conditional( array $response ): array {
-		$etag = GitHubApiClient::response_header( $response, 'etag' );
-		$lm   = GitHubApiClient::response_header( $response, 'last-modified' );
-		return array(
-			'etag'          => is_string( $etag ) && ReleaseCustodyService::valid_etag( $etag ) ? $etag : null,
-			'last_modified' => is_string( $lm ) && ReleaseCustodyService::valid_last_modified( $lm ) ? $lm : null,
-		);
 	}
 
 	/** @internal Validates a canonical two-segment GitHub owner/repository locator. */

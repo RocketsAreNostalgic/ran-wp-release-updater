@@ -161,7 +161,7 @@ $explicitSource   = new \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSo
 	$binding['canonical_update_uri'],
 	$binding['release_channel'],
 	$binding['maximum_artifact_bytes'],
-	new \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver($resolver)
+	$resolver
 );
 $explicitAdapterObj = new \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter(
 	$binding,

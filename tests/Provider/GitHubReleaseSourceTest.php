@@ -209,8 +209,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 	use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 	use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
 	use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive;
-	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
-	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseReadUnavailable;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
 	use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
 	use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
@@ -250,12 +248,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_dormant_load_and_construction_perform_no_work(): void {
 			$calls    = 0;
-			$resolver = new GitHubCredentialResolver(
-				static function () use ( &$calls ): string {
-					++$calls;
-					return 'private-token';
-				}
-			);
+			$resolver = static function () use ( &$calls ): string {
+				++$calls;
+				return 'private-token';
+			};
 
 			$adapter = $this->create_adapter( target_binding: $this->binding(), credentials: $resolver );
 
@@ -309,11 +305,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$updater       = $this->register_from_configuration(
 				$configuration,
 				$binding,
-				new GitHubCredentialResolver(
-					static function () use ( &$calls ): string {
-						++$calls;
-						return 'private-token'; }
-				),
+				static function () use ( &$calls ): string {
+					++$calls;
+					return 'private-token'; },
 				new class() {},
 				archive_policy: array(
 					'archive_root'   => 'repository',
@@ -324,7 +318,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 
 			self::assertNotNull( $updater );
-			foreach ( array( WordPressUpdaterLock::class, GitHubCredentialResolver::class, GitHubReleaseSource::class, ReleaseCustodyAdapter::class, '\\RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' ) as $class ) {
+			foreach ( array( WordPressUpdaterLock::class, GitHubReleaseSource::class, ReleaseCustodyAdapter::class, '\\RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' ) as $class ) {
 				$class_file = ( new \ReflectionClass( $class ) )->getFileName();
 				self::assertIsString( $class_file );
 				self::assertSame( $root, dirname( $class_file, str_contains( $class, 'Provider\\GitHub' ) ? 4 : 3 ), $class );
@@ -589,12 +583,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$calls   = 0;
 				$service = GitHubReleaseSource::create_service(
 					$this->service_configuration( $this->binding() ),
-					new GitHubCredentialResolver(
-						static function () use ( &$calls ): string {
-							++$calls;
-							return 'fixture-token';
-						}
-					),
+					static function () use ( &$calls ): string {
+						++$calls;
+						return 'fixture-token';
+					},
 					operation_guard: $guard
 				);
 				try {
@@ -671,10 +663,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$calls   = 0;
 			$service = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
-				new GitHubCredentialResolver(
-					static function (): string {
-						return 'private-token'; }
-				),
+				static function (): string {
+					return 'private-token'; },
 				static function () use ( &$calls ): ?string {
 					return ++$calls >= 3 ? 'runtime_unavailable' : null; }
 			);
@@ -689,19 +679,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_origin_guard_refuses_context_change_during_credential_resolution_before_transport(): void {
 			$origin  = 17;
-			$current = $origin;
+			$state   = (object) array( 'current' => $origin );
 			$calls   = 0;
 			$service = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
-				new GitHubCredentialResolver(
-					static function () use ( &$current, &$calls ): string {
-						++$calls;
-						$current = 23;
-						return 'fixture-token';
-					}
-				),
-				operation_guard: static function () use ( $origin, &$current ): bool {
-					return $origin === $current;
+				static function () use ( $state, &$calls ): string {
+					++$calls;
+					$state->current = 23;
+					return 'fixture-token';
+				},
+				operation_guard: static function () use ( $origin, $state ): bool {
+					return $origin === $state->current;
 				}
 			);
 			try {
@@ -826,20 +814,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$second_calls                    = 0;
 			$first                           = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
-				new GitHubCredentialResolver(
-					static function () use ( &$first_calls ): string {
-						++$first_calls;
-						return 'first-token'; }
-				),
+				static function () use ( &$first_calls ): string {
+					++$first_calls;
+					return 'first-token'; },
 				static fn (): ?string => null
 			);
 			$second                          = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
-				new GitHubCredentialResolver(
-					static function () use ( &$second_calls ): string {
-						++$second_calls;
-						return 'second-token'; }
-				),
+				static function () use ( &$second_calls ): string {
+					++$second_calls;
+					return 'second-token'; },
 				static fn (): ?string => null
 			);
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ), $this->response( 200, array() ) );
@@ -873,12 +857,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_credentials_resolve_once_per_top_level_chain_and_fail_before_http(): void {
 			$calls                           = 0;
-			$resolver                        = new GitHubCredentialResolver(
-				static function () use ( &$calls ): string {
-					++$calls;
-					return 'private-token';
-				}
-			);
+			$resolver                        = static function () use ( &$calls ): string {
+				++$calls;
+				return 'private-token';
+			};
 			$adapter                         = $this->create_adapter( $this->binding(), $resolver );
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $this->release( 1, 'v1.0.0' ) ) ),
@@ -894,7 +876,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 			$invalid = $this->create_adapter(
 				$this->binding(),
-				new GitHubCredentialResolver( static fn (): string => 'bad token' )
+				static fn (): string => 'bad token'
 			);
 			$this->expectException( ReleaseFailure::class );
 			try {
@@ -908,12 +890,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$calls                           = 0;
 			$adapter                         = $this->create_adapter(
 				$this->binding(),
-				new GitHubCredentialResolver(
-					static function () use ( &$calls ): ?string {
-						++$calls;
-						return null;
-					}
-				)
+				static function () use ( &$calls ): ?string {
+					++$calls;
+					return null;
+				}
 			);
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $this->release( 1, 'v1.0.0' ) ) ),
@@ -948,21 +928,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$calls                          = 0;
 			$service                        = $this->service(
 				$this->binding(),
-				new GitHubCredentialResolver(
-					static function () use ( &$calls ): string {
-						++$calls;
-						return 'private-token';
-					}
-				)
+				static function () use ( &$calls ): string {
+					++$calls;
+					return 'private-token';
+				}
 			);
 			$adapter                        = $this->create_adapter(
 				$this->binding(),
-				new GitHubCredentialResolver(
-					static function () use ( &$calls ): string {
-						++$calls;
-						return 'private-token';
-					}
-				)
+				static function () use ( &$calls ): string {
+					++$calls;
+					return 'private-token';
+				}
 			);
 			$GLOBALS['ran_github_requests'] = array();
 
@@ -993,12 +969,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_prospective_configuration_and_zero_identity_fail_before_credentials_or_http(): void {
 			$calls         = 0;
-			$resolver      = new GitHubCredentialResolver(
-				static function () use ( &$calls ): string {
-					++$calls;
-					return 'private-token';
-				}
-			);
+			$resolver      = static function () use ( &$calls ): string {
+				++$calls;
+				return 'private-token';
+			};
 			$configuration = $this->service_configuration( $this->binding() );
 			$invalid       = array(
 				array_replace( $configuration, array( 'stable_repository_identity' => '0' ) ),
@@ -2072,12 +2046,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$credential_calls = 0;
 			$service          = $this->service(
 				$this->binding(),
-				new GitHubCredentialResolver(
-					static function () use ( &$credential_calls ): string {
-						++$credential_calls;
-						return 'private-token';
-					}
-				)
+				static function () use ( &$credential_calls ): string {
+					++$credential_calls;
+					return 'private-token';
+				}
 			);
 			$drafts           = array();
 			for ( $index = 1; $index <= 20; ++$index ) {
@@ -2279,7 +2251,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_invalid_credential_signals_unavailable_read_before_http(): void {
 			$adapter = $this->create_adapter(
 				$this->binding(),
-				new GitHubCredentialResolver( static fn (): string => 'bad token' )
+				static fn (): string => 'bad token'
 			);
 
 			$this->expectException( ReleaseFailure::class );
@@ -2293,7 +2265,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_non_string_credential_result_signals_unavailable_read_before_http(): void {
 			$adapter = $this->create_adapter(
 				$this->binding(),
-				new GitHubCredentialResolver( static fn (): int => 42 )
+				static fn (): int => 42
 			);
 
 			$this->expectException( ReleaseFailure::class );
@@ -2307,10 +2279,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_unavailable_credential_signals_unavailable_read_before_http(): void {
 			$adapter = $this->create_adapter(
 				$this->binding(),
-				new GitHubCredentialResolver(
-					static function (): string {
-						throw new RuntimeException( 'credential source failed' ); }
-				)
+				static function (): string {
+					throw new RuntimeException( 'credential source failed' ); }
 			);
 
 			$this->expectException( ReleaseFailure::class );
@@ -3147,12 +3117,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$calls                           = 0;
 			$adapter                         = $this->create_adapter(
 				$this->binding(),
-				new GitHubCredentialResolver(
-					static function () use ( &$calls ): string {
-						++$calls;
-						return 'private-token';
-					}
-				)
+				static function () use ( &$calls ): string {
+					++$calls;
+					return 'private-token';
+				}
 			);
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
 			$descriptor                      = $adapter->inspect( '7' );
@@ -3202,12 +3170,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 			$service                         = $this->service(
 				$this->binding(),
-				new GitHubCredentialResolver(
-					static function () use ( &$calls ): string {
-						++$calls;
-						return 'private-token';
-					}
-				)
+				static function () use ( &$calls ): string {
+					++$calls;
+					return 'private-token';
+				}
 			);
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses(
 				7,
@@ -3232,12 +3198,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$calls                           = 0;
 			$service                         = $this->service(
 				$this->binding( 'stable', 'theme' ),
-				new GitHubCredentialResolver(
-					static function () use ( &$calls ): string {
-						++$calls;
-						return 'private-token';
-					}
-				)
+				static function () use ( &$calls ): string {
+					++$calls;
+					return 'private-token';
+				}
 			);
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $this->release( 7, 'v1.2.3' ) ) ),
@@ -4392,7 +4356,7 @@ PHP;
 		/** @param array<string,mixed> $binding */
 		private function service(
 			array $binding,
-			?GitHubCredentialResolver $credentials = null
+			?callable $credentials = null
 		): ReleaseCustodyService {
 			return GitHubReleaseSource::create_service( $this->service_configuration( $binding ), $credentials, liveness_guard: null );
 		}
@@ -4628,7 +4592,7 @@ PHP;
 		/** @param array<string, mixed> $target_binding */
 		private function create_adapter(
 			array $target_binding,
-			?GitHubCredentialResolver $credentials = null,
+			?callable $credentials = null,
 			?callable $operation_guard = null,
 			?callable $liveness_guard = null,
 			bool $defer_discovery_details = false,
@@ -4667,7 +4631,7 @@ PHP;
 		private function register_from_configuration(
 			array $configuration,
 			array $target_binding,
-			?GitHubCredentialResolver $credentials,
+			?callable $credentials,
 			object $wpdb,
 			array $archive_policy,
 			?\RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator $validator = null,
@@ -4713,7 +4677,7 @@ PHP;
 				'https://github.com/owner/repository',
 				'stable',
 				1048576,
-				new GitHubCredentialResolver(),
+				null,
 				defer_discovery_details: true,
 				discovery_commit_policy: 'none'
 			);
@@ -4743,7 +4707,7 @@ PHP;
 				'https://github.com/owner/repository',
 				'stable',
 				1048576,
-				new GitHubCredentialResolver(),
+				null,
 				defer_discovery_details: true,
 				discovery_commit_policy: 'immutable'
 			);
@@ -4774,7 +4738,7 @@ PHP;
 				'https://github.com/owner/repository',
 				'stable',
 				1048576,
-				new GitHubCredentialResolver(),
+				null,
 				defer_discovery_details: true,
 				discovery_commit_policy: 'always'
 			);
@@ -4807,7 +4771,7 @@ PHP;
 				'https://github.com/owner/repository',
 				'stable',
 				1048576,
-				new GitHubCredentialResolver(),
+				null,
 				defer_discovery_details: true,
 				discovery_commit_policy: 'none'
 			);
@@ -4847,7 +4811,7 @@ PHP;
 				'https://github.com/owner/repository',
 				'stable',
 				1048576,
-				new GitHubCredentialResolver(),
+				null,
 				defer_discovery_details: true,
 				discovery_commit_policy: 'none'
 			);

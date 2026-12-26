@@ -12,6 +12,7 @@ declare(strict_types=1);
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
+use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 
 return static function (
 	#[SensitiveParameter] string $manifest_url,
@@ -140,57 +141,38 @@ return static function (
 				$headers['Authorization'] = 'Bearer ' . $token;
 			}
 		}
-		$req_etag = $conditional['etag'] ?? null;
-		$req_lm   = $conditional['last_modified'] ?? null;
-		if ( ReleaseCustodyService::valid_etag( $req_etag ) ) {
-			$headers['If-None-Match'] = $req_etag;
+		$req_etag = is_string( $conditional['etag'] ?? null ) && ReleaseCustodyService::valid_etag( $conditional['etag'] ) ? $conditional['etag'] : null;
+		$req_lm   = is_string( $conditional['last_modified'] ?? null ) && ReleaseCustodyService::valid_last_modified( $conditional['last_modified'] ) ? $conditional['last_modified'] : null;
+		try {
+			$http = ReleaseDownloadTransport::request_bounded( $manifest_url, $headers, 1048576, $conditional );
+		} catch ( ReleaseFailure $failure ) {
+			return array(
+				'ok'    => false,
+				'code'  => $failure->release_code,
+				'fault' => $failure->fault ?? array( 'reason' => 'transport_other' ),
+			);
 		}
-		if ( ReleaseCustodyService::valid_last_modified( $req_lm ) ) {
-			$headers['If-Modified-Since'] = $req_lm;
-		}
-		$response = wp_safe_remote_get(
-			$manifest_url,
-			array(
-				'headers'             => $headers,
-				'timeout'             => 10,
-				'redirection'         => 0,
-				'limit_response_size' => 1048577,
-			)
-		);
-		if ( is_wp_error( $response ) ) {
-			return $err( 'operation_failed', ReleaseDownloadTransport::classify_transport_error( $response, $manifest_url ) );
-		}
-		$status  = (int) wp_remote_retrieve_response_code( $response );
-		$raw_et  = wp_remote_retrieve_header( $response, 'etag' );
-		$raw_lm  = wp_remote_retrieve_header( $response, 'last-modified' );
-		$resp_et = ReleaseCustodyService::valid_etag( $raw_et ) ? $raw_et : null;
-		$resp_lm = ReleaseCustodyService::valid_last_modified( $raw_lm ) ? $raw_lm : null;
-		if ( 304 === $status && ( isset( $headers['If-None-Match'] ) || isset( $headers['If-Modified-Since'] ) ) ) {
+		$status = $http['status'];
+		if ( 304 === $status && ( null !== $req_etag || null !== $req_lm ) ) {
 			return array(
 				'ok'           => true,
 				'not_modified' => true,
 				'conditional'  => array(
-					'etag'          => $resp_et ?? ( ReleaseCustodyService::valid_etag( $req_etag ) ? $req_etag : null ),
-					'last_modified' => $resp_lm ?? ( ReleaseCustodyService::valid_last_modified( $req_lm ) ? $req_lm : null ),
+					'etag'          => $http['conditional']['etag'] ?? $req_etag,
+					'last_modified' => $http['conditional']['last_modified'] ?? $req_lm,
 				),
 			);
 		}
 		if ( 200 !== $status ) {
 			return match ( true ) {
-				in_array( $status, array( 301, 302, 303, 307, 308 ), true ) => $err( 'operation_failed', 'redirect_blocked', $status ),
 				in_array( $status, array( 401, 403, 404 ), true ) => $err( 'repository_access_unavailable', 'http_' . $status, $status, null, null !== $token ),
-				429 === $status => $err( 'rate_limited', 'rate_limited', 429, ReleaseDownloadTransport::classify_rate_limit( $response )['retry_after'] ),
+				429 === $status => $err( 'rate_limited', 'rate_limited', 429, ReleaseDownloadTransport::classify_rate_limit( $http['response'] )['retry_after'] ),
 				500 <= $status && 599 >= $status => $err( 'operation_failed', 'http_5xx', $status ),
 				default => $err( 'operation_failed', 'response_invalid', $status ),
 			};
 		}
-		$cl   = wp_remote_retrieve_header( $response, 'content-length' );
-		$body = (string) wp_remote_retrieve_body( $response );
-		if ( ( is_string( $cl ) && 1 === preg_match( '/\A[0-9]+\z/D', trim( $cl ) ) && 1048576 < (int) trim( $cl ) ) || 1048576 < strlen( $body ) ) {
-			return $err( 'operation_failed', 'response_too_large', 200 );
-		}
 		try {
-			$data = json_decode( $body, true, 64, JSON_THROW_ON_ERROR );
+			$data = json_decode( $http['body'], true, 64, JSON_THROW_ON_ERROR );
 		} catch ( JsonException ) {
 			$data = null;
 		}
@@ -200,19 +182,12 @@ return static function (
 		if ( ! hash_equals( $repository_id, $data['package_id'] ) ) {
 			return $err( 'repository_identity_changed', 'repository_identity_changed' );
 		}
-		$cache = array(
-			'etag'          => $resp_et,
-			'last_modified' => $resp_lm,
-			'data'          => $data,
-		);
+		$cache = $http['conditional'] + array( 'data' => $data );
 		return array(
 			'ok'           => true,
 			'not_modified' => false,
 			'data'         => $data,
-			'conditional'  => array(
-				'etag'          => $resp_et,
-				'last_modified' => $resp_lm,
-			),
+			'conditional'  => $http['conditional'],
 		);
 	};
 
