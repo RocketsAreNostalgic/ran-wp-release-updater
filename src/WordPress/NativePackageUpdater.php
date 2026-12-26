@@ -164,7 +164,7 @@ final class NativePackageUpdater {
 			$validated['binding_hash'],
 			$adapter,
 			$wpdb,
-			$archive_policy,
+			$validated['archive_policy'],
 			$validator,
 			$selected_runtime_state,
 			$native_discovery_reuse,

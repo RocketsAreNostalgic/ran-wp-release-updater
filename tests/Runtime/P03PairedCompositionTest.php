@@ -123,7 +123,8 @@ $handle->register();
 $broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
 $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0'));
 $handoff = (new ReflectionProperty($broker, 'handoff'))->getValue($broker);
-$targets = (new ReflectionProperty($handoff, 'targets'))->getValue($handoff);
+$kernel = (new ReflectionProperty($handoff, 'kernel'))->getValue($handoff);
+$targets = (new ReflectionProperty($kernel, 'targets'))->getValue($kernel);
 $conciseHandle = array_values($targets)[0]['handle'];
 $concise = (new ReflectionProperty($conciseHandle, 'native'))->getValue($conciseHandle);
 $identity = 'plugin' === $data['type'] ? 'plugin/main.php' : 'theme';
@@ -147,11 +148,10 @@ $configuration = array(
 	'update_uri' => 'https://github.com/acme/example',
 );
 $policy = array(
-	'archive_root' => $data['type'], 'configuration_update_uri' => 'https://github.com/acme/example',
+	'archive_root' => $data['type'], 'canonical_update_uri' => 'https://github.com/acme/example',
 	'header_file' => $headerFile, 'installed_package_identity' => $identity, 'maximum_artifact_bytes' => 52428800, 'metadata_name' => 'Example',
-	'offer_update_uri' => 'https://github.com/acme/example', 'php_runtime_version' => PHP_VERSION,
-	'provider_code' => 'github', 'repository_identity' => '123456789', 'repository_locator' => 'acme/example',
-	'staged_package_update_uri' => 'https://github.com/acme/example', 'target_type' => $data['type'], 'theme_template' => '',
+	'php_runtime_version' => PHP_VERSION, 'provider_code' => 'github', 'repository_identity' => '123456789',
+	'repository_locator' => 'acme/example', 'target_type' => $data['type'], 'theme_template' => '',
 	'wordpress_runtime_version' => '6.8.0',
 );
 $explicitDatabase = clone $GLOBALS['wpdb'];

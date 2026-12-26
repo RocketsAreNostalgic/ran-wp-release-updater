@@ -55,6 +55,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' => 'src/WordPress/NativePackageUpdater.php',
 		'RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure' => 'src/Runtime/ReleaseFailure.php',
 		'RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseSource' => 'src/Runtime/ReleaseSource.php',
+		'RAN\\WPReleaseUpdater\\V1\\Runtime\\SelectedRuntimeKernel' => 'src/Runtime/SelectedRuntimeKernel.php',
 		'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport' => 'src/Provider/ReleaseDownloadTransport.php',
 		'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyService' => 'src/Provider/ReleaseCustodyService.php',
 		'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter' => 'src/Provider/ReleaseCustodyAdapter.php',
@@ -197,34 +198,16 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		$broker_key,
 		$runtime_root,
 	) {
-		/** @var array<string,array{declaration:array<string,mixed>,handle:object,identity:string}> */
-		private array $targets = array();
-		/** @var list<array{target_type:?string,slug:?string,code:string}> */
-		private array $failed_targets = array();
-		private ?int $network_id;
-		private ?\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome $admin_chrome = null;
+		private ?\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeKernel $kernel = null;
 
-		public function __construct( private mixed $broker, private mixed $selected_runtime_state, private ?Closure $emit_failure, private string $broker_key, private string $runtime_root ) {
-			$this->network_id = $this->network_id();
-		}
-		private function admin_chrome(): ?\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome {
-			if ( null !== $this->admin_chrome ) {
-				return $this->admin_chrome;
-			}
-			$is_admin = function_exists( 'is_admin' ) && is_admin();
-			$is_cron  = defined( 'DOING_CRON' ) && true === constant( 'DOING_CRON' );
-			$is_cli   = defined( 'WP_CLI' ) && true === constant( 'WP_CLI' );
-			if ( ( ! $is_admin && ! $is_cron && ! $is_cli ) || ! $this->broker instanceof \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker ) {
-				return null;
-			}
-			$state              = $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ? $this->selected_runtime_state : null;
-			$this->admin_chrome = new \RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome(
-				$this->broker,
-				$state,
-				fn (): array => $this->target_summaries()
-			);
-			return $this->admin_chrome;
-		}
+		public function __construct(
+			private mixed $broker,
+			private mixed $selected_runtime_state,
+			private ?Closure $emit_failure,
+			private string $broker_key,
+			private string $runtime_root
+		) {}
+
 		/** @phpstan-impure */
 		private function live(): bool {
 			if (
@@ -238,8 +221,20 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			$diagnostics = $this->broker->diagnostics();
 			return in_array( $diagnostics['state'] ?? null, array( 'activating', 'active' ), true );
 		}
+
+		private function kernel(): \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeKernel {
+			return $this->kernel ??= new \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeKernel(
+				$this->broker,
+				$this->selected_runtime_state,
+				$this->emit_failure,
+				$this->runtime_root,
+				fn (): bool => $this->live(),
+				fn ( mixed $provider_code ): ?array => $this->builtin_provider( $provider_code )
+			);
+		}
+
 		/**
-		 * @param array<string,mixed> $environment
+		 * @param array<string,mixed>       $environment
 		 * @param list<array<string,mixed>> $submissions
 		 * @return array<string,mixed>
 		 */
@@ -247,661 +242,43 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			if ( ! $this->live() ) {
 				throw new RuntimeException( 'Inactive runtime handoff.', 201 );
 			}
-			if (
-				array() !== $submissions
-				|| true === ( $GLOBALS['ran_wp_release_updater_conflict_health_registered'] ?? false )
-				|| (
-					$this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState
-					// @phpstan-ignore function.alreadyNarrowedType (Older protocol-16 SelectedRuntimeState copies may not define rejected_targets().)
-					&& method_exists( $this->selected_runtime_state, 'rejected_targets' )
-					&& array() !== $this->selected_runtime_state->rejected_targets()
-				)
-			) {
-				$this->admin_chrome()?->register();
+			$has_rejected = $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState
+				// @phpstan-ignore function.alreadyNarrowedType (Older protocol-16 SelectedRuntimeState copies may not define rejected_targets().)
+				&& method_exists( $this->selected_runtime_state, 'rejected_targets' )
+				&& array() !== $this->selected_runtime_state->rejected_targets();
+			if ( array() === $submissions && true !== ( $GLOBALS['ran_wp_release_updater_conflict_health_registered'] ?? false ) && ! $has_rejected ) {
+				return array(
+					'accepted' => true,
+					'code'     => 'runtime_active',
+					'results'  => array(),
+				);
 			}
-			$results = array();
-			foreach ( $submissions as $submission ) {
-				$results[] = $this->register_target( $submission );
-			}
-			return array(
-				'accepted' => true,
-				'code'     => 'runtime_active',
-				'results'  => $results,
-			);
+			return $this->kernel()->boot( $environment, $submissions );
 		}
+
 		/**
 		 * @param array<string,mixed> $submission
 		 * @return array<string,mixed>
 		 */
 		public function register_target( array $submission ): array {
-			if ( ! $this->live() ) {
-				throw new RuntimeException( 'Inactive runtime handoff.', 201 );
-			}
-			$id = $submission['submission_id'] ?? 0;
-			$d  = $submission['declaration'] ?? null;
-			if ( ! is_int( $id ) || 0 >= $id || ! is_array( $d ) ) {
-				throw new RuntimeException( 'Invalid target submission.', 202 );
-			}
-			$target_type = $this->target_type( $d );
-			if ( null === $this->network_id ) {
-				$this->emit( 'target_composition', 'runtime_environment_invalid', 'network_id_invalid', null, $target_type, $id );
-				return $this->failure( $id, 'runtime_environment_invalid', $d );
-			}
-			try {
-				$theme_directories = is_array( $GLOBALS['wp_theme_directories'] ?? null ) ? array_values( $GLOBALS['wp_theme_directories'] ) : array();
-				if ( function_exists( 'get_theme_root' ) ) {
-					$default_theme_root = get_theme_root();
-					if ( is_string( $default_theme_root ) && '' !== $default_theme_root && ! in_array( $default_theme_root, $theme_directories, true ) ) {
-						// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Avoid appending a duplicate spelling of an already registered symlinked theme root.
-						$default_real = @realpath( $default_theme_root );
-						$known_real   = array_filter(
-							array_map(
-								// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Compare canonical roots without warning on unreadable entries.
-								static fn ( mixed $dir ): string|false => is_string( $dir ) && '' !== $dir ? @realpath( $dir ) : false,
-								$theme_directories
-							),
-							'is_string'
-						);
-						if ( false === $default_real || ! in_array( $default_real, $known_real, true ) ) {
-							$theme_directories[] = $default_theme_root;
-						}
-					}
-				}
-				$installed = new \RAN\WPReleaseUpdater\V1\WordPress\InstalledPackageResolver(
-					defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '',
-					is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ? $GLOBALS['wp_plugin_paths'] : array(),
-					$theme_directories,
-				);
-				$resolved  = $installed->resolve_location( $d );
-				if ( 'installed_location_verified' !== ( $resolved['code'] ?? null ) ) {
-					return $this->failure( $id, is_string( $resolved['code'] ?? null ) ? $resolved['code'] : 'installed_file_invalid', $d );
-				}
-				$type              = $d['target_type'];
-				$resolved_file     = $resolved['file'];
-				$canonical_file    = $resolved['canonical_file'];
-				$containment_root  = $resolved['containment_root'];
-				$header_loader     = static fn (): array => $installed->read_headers( $resolved_file, $type, $canonical_file, $containment_root );
-				$identity          = $resolved['installed_package_identity'];
-				$preloaded_headers = null;
-				$normalized_error  = $this->normalize_target_defaults( $d, $resolved, $header_loader, $preloaded_headers );
-				if ( null !== $normalized_error ) {
-					return $this->failure( $id, $normalized_error, $d );
-				}
-				$key = hash(
-					'sha256',
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
-					json_encode(
-						array(
-							'network_id'                 => $this->network_id,
-							'target_type'                => $type,
-							'installed_package_identity' => $identity,
-						),
-						JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
-					)
-				);
-				if ( isset( $this->targets[ $key ] ) ) {
-					$target = $this->targets[ $key ];
-					if ( $this->same_declaration( $target['declaration'], $d ) ) {
-						return $this->accepted( $id, 'target_duplicate', $key, $target['handle'] );
-					}
-					return $this->failure( $id, 'target_declaration_conflict', $d );
-				}
-				$raw_d = $d;
-				$d     = $this->materialize_source( $d );
-				if ( null === $d ) {
-					return $this->failure( $id, 'declaration_invalid', $raw_d );
-				}
-				$has_custom_source = isset( $d['source'] ) && is_array( $d['source'] );
-				if ( ! $has_custom_source && ! $this->supports_builtin_provider( $d['provider_code'] ?? '' ) ) {
-					return $this->failure( $id, 'unsupported_provider', $raw_d );
-				}
-				if (
-					is_object( $this->selected_runtime_state )
-					&& is_callable( array( $this->selected_runtime_state, 'operation_started' ) )
-					&& true === $this->selected_runtime_state->operation_started( $type )
-				) {
-					$handle                = $this->deferred_handle();
-					$this->targets[ $key ] = array(
-						'declaration' => $raw_d,
-						'handle'      => $handle,
-						'identity'    => $identity,
-					);
-					return $this->accepted( $id, 'declaration_deferred_operation_started', $key, $handle );
-				}
-				$target_state = is_object( $this->selected_runtime_state ) && is_callable( array( $this->selected_runtime_state, 'for_target' ) )
-					? $this->selected_runtime_state->for_target( $key )
-					: $this->selected_runtime_state;
-				$composition  = $has_custom_source
-					? \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter::compose_from_declaration( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state, $preloaded_headers )
-					: $this->compose_builtin_target( $d, $resolved, $header_loader, $identity, $this->network_id, $target_state, $preloaded_headers );
-			} catch ( Throwable $error ) {
-				$this->emit( 'target_composition', 'target_composition_failed', 'target_composition_threw', \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error ), $target_type, $id );
-				return $this->failure( $id, 'target_composition_failed', $d );
-			}
-			$native = is_array( $composition ) ? ( $composition['native'] ?? null ) : null;
-			if ( ! $native instanceof \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater ) {
-				$code = is_string( $composition['code'] ?? null ) ? $composition['code'] : 'target_composition_failed';
-				if ( 'target_composition_failed' === $code ) {
-					$this->emit( 'target_composition', $code, $this->composition_failure_reason( $d ), null, $target_type, $id );
-				}
-				return $this->failure( $id, $code, $raw_d );
-			}
-			$broker_live           = fn (): bool => $this->live();
-			$handle                = new class( $native, $broker_live, $target_state ) {
-				/** @param \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater $native */
-				public function __construct( private object $native, private Closure $broker_live, private mixed $selected_runtime_state ) {}
-				private function live(): bool {
-					return ( $this->broker_live )()
-						&& ( ! is_object( $this->selected_runtime_state )
-							|| ! is_callable( array( $this->selected_runtime_state, 'broker_is_live' ) )
-							|| true === $this->selected_runtime_state->broker_is_live() );
-				}
-				/** @return array<string,mixed> */
-				public function status(): array {
-					$live = $this->live();
-					return array(
-						'state'                => $live ? 'active' : 'inactive',
-						'declaration_accepted' => true,
-						'hooks_registered'     => true,
-						'code'                 => $live ? 'target_active' : $this->liveness_code(),
-						'native'               => $this->native->status(),
-					);
-				}
-				/** @return array{state:string,diagnostics:array<array{code:string}>} */
-				public function diagnostics(): array {
-					if ( ! $this->live() ) {
-						return array(
-							'state'       => 'inactive',
-							'diagnostics' => array( array( 'code' => $this->liveness_code() ) ),
-						);
-					}
-					return array(
-						'state'       => 'active',
-						'diagnostics' => array_map( static fn ( string $code ): array => array( 'code' => $code ), $this->native->diagnostics() ),
-					);
-				}
-				public function refresh(): bool {
-					return $this->live() && $this->native->refresh();
-				}
-				private function liveness_code(): string {
-					if ( is_object( $this->selected_runtime_state ) && is_callable( array( $this->selected_runtime_state, 'liveness_code' ) ) ) {
-						$code = $this->selected_runtime_state->liveness_code();
-						if ( is_string( $code ) ) {
-							return $code;
-						}
-					}
-					return 'runtime_handoff_invalid';
-				}
-			};
-			$this->targets[ $key ] = array(
-				'declaration' => $raw_d,
-				'handle'      => $handle,
-				'identity'    => $identity,
-			);
-			$this->admin_chrome()?->register();
-			if ( 'plugin' === $type ) {
-				$this->admin_chrome()?->register_plugin_target( $identity, ! isset( $raw_d['show_check_link'] ) || true === $raw_d['show_check_link'] );
-			}
-			return $this->accepted( $id, 'target_active', $key, $handle );
+			return $this->kernel()->register_target( $submission );
 		}
+
 		/**
 		 * @param array<string,mixed> $declaration
 		 * @return array{accepted:bool,code:string,source_handle:object|null}
 		 */
 		public function release_source( array $declaration ): array {
-			$target_type = $this->target_type( $declaration );
-			$state       = $this->selected_runtime_state;
-			if ( ! $this->live() || ! $state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ) {
-				$this->emit( 'release_source', 'runtime_unavailable', 'runtime_not_live', null, $target_type );
-				return $this->release_failure( 'runtime_unavailable' );
-			}
-			$readiness = $state->release_readiness_code();
-			if ( null !== $readiness ) {
-				$this->emit( 'release_source', $readiness, $readiness, null, $target_type );
-				return $this->release_failure( $readiness );
-			}
-			$has_custom_source = false;
-			$early             = null;
-			$source            = null;
-			try {
-				$declaration       = $this->materialize_source( $declaration );
-				$has_custom_source = null !== $declaration && isset( $declaration['source'] ) && is_array( $declaration['source'] );
-				if ( null === $declaration ) {
-					$early = array( 'invalid_configuration', 'release_declaration_invalid', 'source' );
-				} elseif ( ! $has_custom_source && ! $this->supports_builtin_provider( $declaration['provider_code'] ?? '' ) ) {
-					$early = array( 'unsupported_provider', 'unsupported_provider', null );
-				} else {
-					$source = $has_custom_source
-						? new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::from_release_declaration( $declaration, $state ), $state )
-						: $this->compose_builtin_release( $declaration, $state );
-				}
-			} catch ( \InvalidArgumentException ) {
-				$field = $has_custom_source
-					? \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::invalid_release_field( $declaration )
-					: ( 'github' === ( $declaration['provider_code'] ?? '' ) ? \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::invalid_release_field( $declaration ) : null );
-				$this->emit( 'release_source', 'invalid_configuration', 'release_declaration_invalid', is_string( $field ) ? $field : null, $target_type );
-				return $this->release_failure( 'invalid_configuration' );
-			} catch ( Throwable $error ) {
-				$version_reason = $this->live() ? $this->runtime_version_error() : null;
-				$reason         = $version_reason ?? 'release_source_composition_threw';
-				$detail         = null === $version_reason ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error ) : null;
-				$this->emit( 'release_source', 'runtime_unavailable', $reason, $detail, $target_type );
-				return $this->release_failure( 'runtime_unavailable' );
-			}
-			if ( null !== $early ) {
-				$this->emit( 'release_source', $early[0], $early[1], $early[2], $target_type );
-				return $this->release_failure( $early[0] );
-			}
-			if ( $source instanceof \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource ) {
-				return array(
-					'accepted'      => true,
-					'code'          => 'release_source_ready',
-					'source_handle' => $source,
-				);
-			}
-			$this->emit( 'release_source', 'runtime_unavailable', 'release_source_composition_failed', null, $target_type );
-			return $this->release_failure( 'runtime_unavailable' );
+			return $this->kernel()->release_source( $declaration );
 		}
-		private function runtime_version_error(): ?string {
-			if ( null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::current_wordpress() ) {
-				return 'wp_version_invalid';
-			}
-			return null === \RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion::php( PHP_VERSION ) ? 'php_version_invalid' : null;
-		}
-		/** @param array<string,mixed> $declaration */
-		private function composition_failure_reason( array $declaration ): string {
-			if ( ! is_object( $GLOBALS['wpdb'] ?? null ) ) {
-				return 'wpdb_unavailable';
-			}
-			if ( ! function_exists( 'add_filter' ) ) {
-				return 'wordpress_hooks_unavailable';
-			}
-			$version_error = $this->runtime_version_error();
-			if ( null !== $version_error ) {
-				return $version_error;
-			}
-			if ( ( null === ( $declaration['native_mutation_begin'] ?? null ) ) !== ( null === ( $declaration['native_mutation_complete'] ?? null ) )
-				|| ( null === ( $declaration['operation_guard'] ?? null ) && null !== ( $declaration['native_mutation_begin'] ?? null ) ) ) {
-				return 'mutation_callbacks_invalid';
-			}
-			return 'target_composition_failed';
-		}
-		private function emit( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ): void {
-			if ( null !== $this->emit_failure ) {
-				( $this->emit_failure )( $stage, $code, $reason, $detail, $target_type, $submission_id );
-			}
-		}
-		/** @return array{accepted:false,code:string,source_handle:null} */
-		private function release_failure( string $code ): array {
-			return array(
-				'accepted'      => false,
-				'code'          => $code,
-				'source_handle' => null,
-			); }
-		private function network_id(): ?int {
-			try {
-				$network_id = function_exists( 'get_current_network_id' ) ? get_current_network_id() : 1;
-			} catch ( Throwable ) {
-				return null;
-			}
-			return is_int( $network_id ) && 0 < $network_id ? $network_id : null;
-		}
-		/**
-		 * @param array<string,mixed> $first
-		 * @param array<string,mixed> $next
-		 */
-		private function same_declaration( array $first, array $next ): bool {
-			foreach ( array( 'target_type', 'provider_code', 'repository_identity', 'channel', 'update_policy', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard', 'native_mutation_begin', 'native_mutation_complete', 'descriptor_admission' ) as $fact ) {
-				if ( $first[ $fact ] !== $next[ $fact ] ) {
-					return false;
-				}
-			}
-			$is_github_builtin = ! isset( $first['source'] ) && ! isset( $first['source_spec'] ) && ! isset( $next['source'] ) && ! isset( $next['source_spec'] ) && 'github' === ( $first['provider_code'] ?? '' );
-			$first_locator     = is_string( $first['repository_locator'] ?? null ) ? ( $is_github_builtin ? strtolower( $first['repository_locator'] ) : $first['repository_locator'] ) : $first['repository_locator'];
-			$next_locator      = is_string( $next['repository_locator'] ?? null ) ? ( $is_github_builtin ? strtolower( $next['repository_locator'] ) : $next['repository_locator'] ) : $next['repository_locator'];
-			if ( $first_locator !== $next_locator ) {
-				return false;
-			}
-			if ( ( true === ( $first['allow_mutable_automatic_updates'] ?? false ) ) !== ( true === ( $next['allow_mutable_automatic_updates'] ?? false ) ) ) {
-				return false;
-			}
-			if ( ( false !== ( $first['show_check_link'] ?? true ) ) !== ( false !== ( $next['show_check_link'] ?? true ) ) ) {
-				return false;
-			}
-			if ( ( $first['icons'] ?? array() ) !== ( $next['icons'] ?? array() ) || ( $first['banners'] ?? array() ) !== ( $next['banners'] ?? array() ) ) {
-				return false;
-			}
-			$first_uri = $this->effective_declaration_uri( $first );
-			$next_uri  = $this->effective_declaration_uri( $next );
-			if ( null === $first_uri || null === $next_uri ) {
-				return false;
-			}
-			$cmp_first = $is_github_builtin ? strtolower( $first_uri ) : $first_uri;
-			$cmp_next  = $is_github_builtin ? strtolower( $next_uri ) : $next_uri;
-			if ( ! hash_equals( $cmp_first, $cmp_next ) ) {
-				return false;
-			}
-			return ( $first['source'] ?? null ) === ( $next['source'] ?? null )
-				&& $this->canonical_source_spec( $first['source_spec'] ?? null ) === $this->canonical_source_spec( $next['source_spec'] ?? null );
-		}
-		/**
-		 * Canonicalizes manifest `source_spec` for duplicate detection across copies and origin ordering/case variants.
-		 *
-		 * @return mixed
-		 */
-		private function canonical_source_spec( mixed $spec ): mixed {
-			if ( ! is_array( $spec ) || 'manifest' !== ( $spec['mode'] ?? null ) ) {
-				return $spec;
-			}
-			unset( $spec['package_root'] );
-			$web_origin = is_string( $spec['web_origin'] ?? null ) ? strtolower( $spec['web_origin'] ) : '';
-			$origins    = '' !== $web_origin ? array( $web_origin => true ) : array();
-			if ( is_array( $spec['allowed_download_origins'] ?? null ) ) {
-				foreach ( $spec['allowed_download_origins'] as $origin ) {
-					if ( ! is_string( $origin ) || '' === $origin ) {
-						return $spec;
-					}
-					$origins[ strtolower( $origin ) ] = true;
-				}
-			}
-			$list = array_keys( $origins );
-			sort( $list, SORT_STRING );
-			$spec['web_origin']               = $web_origin;
-			$spec['allowed_download_origins'] = $list;
-			return $spec;
-		}
-		/**
-		 * Resolves omitted `repository` (from installed `Update URI`) and `json_manifest()`-only
-		 * `repository_id` (from installed package folder slug) prior to duplicate comparison.
-		 *
-		 * @param array<string,mixed>                                                            $declaration
-		 * @param array<string,mixed>                                                            $resolved
-		 * @param Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
-		 * @param array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null   $preloaded_headers
-		 */
-		private function normalize_target_defaults( array &$declaration, array $resolved, Closure $header_loader, ?array &$preloaded_headers = null ): ?string {
-			$is_manifest = is_array( $declaration['source_spec'] ?? null ) && 'manifest' === ( $declaration['source_spec']['mode'] ?? null );
-			if ( null === ( $declaration['repository_identity'] ?? null ) ) {
-				if ( ! $is_manifest ) {
-					return 'repository_identity_invalid';
-				}
-				$slug = 'plugin' === ( $declaration['target_type'] ?? null )
-					? dirname( (string) ( $resolved['installed_package_identity'] ?? '' ) )
-					: (string) ( $resolved['installed_package_identity'] ?? '' );
-				if ( ! \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::opaque( $slug, 191 ) ) {
-					return 'repository_identity_invalid';
-				}
-				$declaration['repository_identity'] = $slug;
-			}
-			if ( null === ( $declaration['repository_locator'] ?? null ) ) {
-				if ( array_key_exists( 'canonical_update_uri', $declaration ) ) {
-					return 'repository_locator_invalid';
-				}
-				$has_custom    = isset( $declaration['source'] ) || isset( $declaration['source_spec'] );
-				$provider_code = is_string( $declaration['provider_code'] ?? null ) ? $declaration['provider_code'] : '';
-				$raw_origin    = $has_custom
-					? ( ( $declaration['source'] ?? $declaration['source_spec'] )['web_origin'] ?? null )
-					: ( 'github' === $provider_code ? \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::WEB_ORIGIN : null );
-				if ( ! is_string( $raw_origin ) ) {
-					return $has_custom ? 'declaration_invalid' : 'unsupported_provider';
-				}
-				$web_origin = \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize_origin( $raw_origin );
-				if ( null === $web_origin ) {
-					return 'declaration_invalid';
-				}
-				$header_result = $header_loader();
-				if ( 'installed_header_verified' !== ( $header_result['code'] ?? null ) || ! is_array( $header_result['headers'] ?? null ) ) {
-					return is_string( $header_result['code'] ?? null ) ? $header_result['code'] : 'installed_header_invalid';
-				}
-				$preloaded_headers = $header_result;
-				$raw_uri           = $header_result['headers']['UpdateURI'] ?? '';
-				$header_uri        = is_string( $raw_uri ) ? \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $raw_uri ) : null;
-				if ( null === $header_uri ) {
-					return 'installed_header_invalid';
-				}
-				$prefix = $web_origin . '/';
-				if ( ! str_starts_with( $header_uri, $prefix ) ) {
-					return 'installed_update_uri_mismatch';
-				}
-				$inferred = substr( $header_uri, strlen( $prefix ) );
-				if ( '' === $inferred || str_ends_with( strtolower( $inferred ), '.git' ) || ! \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::opaque( $inferred, 512 ) ) {
-					return 'installed_update_uri_mismatch';
-				}
-				if ( ! $has_custom && 'github' === $provider_code && ! \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::valid_locator( $inferred ) ) {
-					return 'installed_update_uri_mismatch';
-				}
-				$declaration['repository_locator'] = $inferred;
-			}
-			return null;
-		}
-		/**
-		 * Materializes a deferred `source_spec` from bootstrap.php into the internal `source` contract.
-		 *
-		 * @param array<string,mixed> $declaration
-		 * @return array<string,mixed>|null
-		 */
-		private function materialize_source( array $declaration ): ?array {
-			if ( ! array_key_exists( 'source_spec', $declaration ) ) {
-				return $declaration;
-			}
-			$spec = $declaration['source_spec'];
-			if ( ! is_array( $spec ) || ! is_string( $spec['mode'] ?? null ) ) {
-				return null;
-			}
-			unset( $declaration['source_spec'] );
-			$web_origin  = is_string( $spec['web_origin'] ?? null ) ? $spec['web_origin'] : '';
-			$repository  = is_string( $declaration['repository_locator'] ?? null ) ? $declaration['repository_locator'] : '';
-			$raw_uri     = is_string( $declaration['canonical_update_uri'] ?? null ) ? $declaration['canonical_update_uri'] : ( $web_origin . '/' . $repository );
-			$details_url = \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $raw_uri );
-			if ( 'manifest' === $spec['mode'] ) {
-				$file = $this->runtime_root . DIRECTORY_SEPARATOR . 'json-manifest.php';
-				if ( ! is_file( $file ) ) {
-					return null;
-				}
-				/** @var array<string,Closure> $factories */
-				static $factories = array();
-				if ( ! isset( $factories[ $file ] ) ) {
-					$loaded = require $file;
-					if ( ! $loaded instanceof Closure ) {
-						return null;
-					}
-					$factories[ $file ] = $loaded;
-				}
-				$creds  = is_callable( $spec['credentials'] ?? null )
-					? ( $spec['credentials'] instanceof Closure ? $spec['credentials'] : Closure::fromCallable( $spec['credentials'] ) )
-					: null;
-				$source = $factories[ $file ]( (string) ( $spec['manifest_url'] ?? '' ), is_array( $spec['allowed_download_origins'] ?? null ) ? $spec['allowed_download_origins'] : array(), $creds, (string) ( $declaration['repository_identity'] ?? '' ), $details_url );
-				if ( ! is_array( $source ) ) {
-					return null;
-				}
-				$declaration['source'] = $source;
-				return $declaration;
-			}
-			$list_cb               = 'object' === $spec['mode']
-				? static fn ( mixed ...$args ): mixed => $spec['object']->list_releases( ...$args )
-				: $spec['list_releases'];
-			$resolve_cb            = 'object' === $spec['mode']
-				? static fn ( mixed ...$args ): mixed => $spec['object']->resolve_release( ...$args )
-				: $spec['resolve_release'];
-			$declaration['source'] = array(
-				'identity'        => (string) ( $spec['identity'] ?? '' ),
-				'web_origin'      => $web_origin,
-				'list_releases'   => static function ( mixed ...$args ) use ( $list_cb, $details_url ): mixed {
-					$result = $list_cb( ...$args );
-					if ( is_array( $result ) && true === ( $result['ok'] ?? null ) && is_array( $result['candidates'] ?? null ) ) {
-						foreach ( $result['candidates'] as $i => $c ) {
-							if ( ! is_array( $c ) ) {
-								continue;
-							}
-							$c['publication_immutable'] = array_key_exists( 'publication_immutable', $c ) ? $c['publication_immutable'] : false;
-							$c['prerelease']            = array_key_exists( 'prerelease', $c ) ? $c['prerelease'] : false;
-							if ( null !== $details_url && ! array_key_exists( 'details_url', $c ) ) {
-								$c['details_url'] = $details_url;
-							}
-							$result['candidates'][ $i ] = $c;
-						}
-					}
-					return $result;
-				},
-				'resolve_release' => static function ( mixed ...$args ) use ( $resolve_cb, $details_url ): mixed {
-					$result = $resolve_cb( ...$args );
-					if ( is_array( $result ) && true === ( $result['ok'] ?? null ) ) {
-						$result['prerelease'] = array_key_exists( 'prerelease', $result ) ? $result['prerelease'] : false;
-						if ( null !== $details_url && ! array_key_exists( 'details_url', $result ) ) {
-							$result['details_url'] = $details_url;
-						}
-					}
-					return $result;
-				},
-			);
-			return $declaration;
-		}
-		/** @param array<string,mixed> $declaration */
-		private function effective_declaration_uri( array $declaration ): ?string {
-			if ( array_key_exists( 'source', $declaration ) || array_key_exists( 'source_spec', $declaration ) ) {
-				$src  = $declaration['source'] ?? $declaration['source_spec'] ?? array();
-				$uris = \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::resolve_declaration_uris( $declaration + array( 'source' => $src ) );
-				return null === $uris['invalid_field'] ? $uris['uri'] : null;
-			}
-			return 'github' === ( $declaration['provider_code'] ?? '' )
-				? \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::effective_declaration_uri( $declaration )
-				: null;
-		}
+
 		/* Built-in provider dispatch is sealed to this selected runtime. */
-		private function supports_builtin_provider( mixed $provider_code ): bool {
-			return 'github' === $provider_code;
-		}
-		/**
-		 * @param array<string,mixed>                                                            $d
-		 * @param array<string,mixed>                                                            $resolved
-		 * @param Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
-		 * @param array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null   $preloaded_headers
-		 * @return array{native:?\RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater,code:string}|null
-		 */
-		private function compose_builtin_target( array $d, array $resolved, Closure $header_loader, string $identity, int $network_id, mixed $selected_runtime_state, ?array $preloaded_headers ): ?array {
-			return match ( $d['provider_code'] ?? '' ) {
-				'github' => \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::compose_from_declaration( $d, $resolved, $header_loader, $identity, network_id: $network_id, selected_runtime_state: $selected_runtime_state, preloaded_headers: $preloaded_headers ),
+		/** @return array{web_origin:string,case_insensitive_locator:bool,effective_uri:Closure,invalid_field:Closure,valid_locator:Closure,describe_source:Closure}|null */
+		private function builtin_provider( mixed $provider_code ): ?array {
+			return match ( $provider_code ) {
+				'github' => \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::provider_spec(),
 				default  => null,
 			};
-		}
-		/** @param array<string,mixed> $d */
-		private function compose_builtin_release( array $d, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): ?object {
-			return match ( $d['provider_code'] ?? '' ) {
-				'github' => new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource( \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::from_release_declaration( $d, $state ), $state ),
-				default  => null,
-			};
-		}
-		private function deferred_handle(): object {
-			return new class() {
-				/** @return array<string,mixed> */
-				public function status(): array {
-					return array(
-						'state'                => 'deferred',
-						'declaration_accepted' => true,
-						'hooks_registered'     => false,
-						'code'                 => 'declaration_deferred_operation_started',
-						'native'               => null,
-					);
-				}
-
-				/** @return array{state:string,diagnostics:list<array{code:string}>} */
-				public function diagnostics(): array {
-					return array(
-						'state'       => 'deferred',
-						'diagnostics' => array( array( 'code' => 'declaration_deferred_operation_started' ) ),
-					);
-				}
-
-				public function refresh(): bool {
-					return false;
-				}
-			};
-		}
-		/** @return array<string,mixed> */
-		private function accepted( int $id, string $code, string $key, object $handle ): array {
-			return array(
-				'submission_id' => $id,
-				'accepted'      => true,
-				'code'          => $code,
-				'target_key'    => $key,
-				'target_handle' => $handle,
-			);
-		}
-		/**
-		 * @return list<array{target_type:?string,slug:?string,state:string,code:string,installed_version:?string,offered_version:?string,failure_code:?string,failure_reason:?string,candidate_validation_code:?string}>
-		 */
-		private function target_summaries(): array {
-			$summaries = array();
-			foreach ( $this->failed_targets as $failed ) {
-				$summaries[] = array(
-					'target_type'               => $failed['target_type'],
-					'slug'                      => $failed['slug'],
-					'state'                     => 'inactive',
-					'code'                      => $failed['code'],
-					'installed_version'         => null,
-					'offered_version'           => null,
-					'failure_code'              => null,
-					'failure_reason'            => null,
-					'candidate_validation_code' => null,
-				);
-			}
-			foreach ( $this->targets as $entry ) {
-				$declaration    = $entry['declaration'];
-				$handle         = $entry['handle'];
-				$status         = is_callable( array( $handle, 'status' ) ) ? $handle->status() : array();
-				$status         = is_array( $status ) ? $status : array();
-				$native         = is_array( $status['native'] ?? null ) ? $status['native'] : array();
-				$target_type    = $this->target_type( $declaration );
-				$persisted      = null !== $target_type
-					? \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( $target_type, $entry['identity'] )
-					: null;
-				$failure_code   = is_string( $native['failure_code'] ?? null ) ? $native['failure_code'] : ( $persisted['failure_code'] ?? null );
-				$failure_reason = null !== $failure_code && ( $persisted['failure_code'] ?? null ) === $failure_code
-					? ( $persisted['failure_reason'] ?? null )
-					: null;
-				$summaries[]    = array(
-					'target_type'               => $target_type,
-					'slug'                      => $this->copy_slug( $declaration ),
-					'state'                     => is_string( $status['state'] ?? null ) ? $status['state'] : 'inactive',
-					'code'                      => is_string( $status['code'] ?? null ) ? $status['code'] : 'declaration_invalid',
-					'installed_version'         => is_string( $native['installed_version'] ?? null ) ? $native['installed_version'] : ( $persisted['installed_version'] ?? null ),
-					'offered_version'           => is_string( $native['offered_version'] ?? null ) ? $native['offered_version'] : ( $persisted['offered_version'] ?? null ),
-					'failure_code'              => $failure_code,
-					'failure_reason'            => $failure_reason,
-					'candidate_validation_code' => is_string( $native['candidate_validation_code'] ?? null ) ? $native['candidate_validation_code'] : ( $persisted['candidate_validation_code'] ?? null ),
-				);
-			}
-			return $summaries;
-		}
-		/**
-		 * @param array<string,mixed>|null $declaration
-		 * @return array<string,mixed>
-		 */
-		private function failure( int $id, string $code, ?array $declaration = null ): array {
-			$this->admin_chrome()?->register();
-			if ( null !== $declaration && 32 > count( $this->failed_targets ) ) {
-				$this->failed_targets[] = array(
-					'target_type' => $this->target_type( $declaration ),
-					'slug'        => $this->copy_slug( $declaration ),
-					'code'        => $code,
-				);
-			}
-			return array(
-				'submission_id' => $id,
-				'accepted'      => false,
-				'code'          => $code,
-				'target_key'    => null,
-				'target_handle' => null,
-			);
-		}
-		/** @param array<string,mixed> $declaration */
-		private function target_type( array $declaration ): ?string {
-			return in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
-		}
-		/** @param array<string,mixed> $declaration */
-		private function copy_slug( array $declaration ): ?string {
-			$raw_file = is_string( $declaration['installed_file'] ?? null ) ? $declaration['installed_file'] : null;
-			return null !== $raw_file ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::copy_slug_from_path( dirname( $raw_file ) ) : null;
 		}
 	};
 } )( $ran_wp_release_updater_selected_state ?? null, $ran_wp_release_updater_emit_failure ?? null, $ran_wp_release_updater_selected_root ?? null );

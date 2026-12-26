@@ -90,50 +90,59 @@ final class ReleaseCustodyService {
 	}
 
 	/**
-	 * @internal Selected-runtime composition for a custom per-target prospective source.
+	 * @internal Validates a custom-source declaration and returns the unified source descriptor.
 	 * @param array<string, mixed> $declaration
+	 * @return array{error:string}|array{uri:string,web_origin:string,provider_code:string,source_identity:string,list_releases:Closure,resolve_release:Closure,native_discovery_reuse:bool}
 	 */
-	public static function from_release_declaration( array $declaration, SelectedRuntimeState $state ): self {
+	public static function describe_custom_source( array $declaration ): array {
 		$source = $declaration['source'] ?? null;
 		if ( ! is_array( $source ) || null !== ( $declaration['credential_resolver'] ?? null ) ) {
-			throw new InvalidArgumentException( 'The custom release declaration is invalid.' );
+			return array( 'error' => 'declaration_invalid' );
 		}
-		$resolved = self::resolve_declaration_uris( $declaration );
-		if ( null !== $resolved['invalid_field'] || null === $resolved['web_origin'] || null === $resolved['uri'] ) {
-			throw new InvalidArgumentException( 'The custom release origin or canonical Update URI is invalid.' );
+		$uris = self::resolve_declaration_uris( $declaration );
+		if ( null !== $uris['invalid_field'] || null === $uris['web_origin'] || null === $uris['uri'] ) {
+			return array( 'error' => 'repository_locator' === $uris['invalid_field'] ? 'repository_locator_invalid' : 'declaration_invalid' );
 		}
-		$versions = SelectedRuntimeState::runtime_versions();
-		if ( null === $versions ) {
-			throw new RuntimeException( 'The release runtime is unavailable.' );
-		}
-		list( $php, $wordpress ) = $versions;
-		return new self(
-			array(
-				'canonical_repository_locator' => $declaration['repository_locator'],
-				'canonical_update_uri'         => $resolved['uri'],
-				'maximum_artifact_bytes'       => $declaration['maximum_artifact_bytes'],
-				'php_runtime_version'          => $php,
-				'provider_code'                => $declaration['provider_code'],
-				'release_channel'              => $declaration['channel'],
-				'source_identity'              => 'custom:' . $source['identity'],
-				'stable_repository_identity'   => $declaration['repository_identity'],
-				'target_type'                  => $declaration['target_type'],
-				'web_origin'                   => $resolved['web_origin'],
-				'wordpress_runtime_version'    => $wordpress,
-			),
-			$source['list_releases'],
-			$source['resolve_release'],
-			static fn (): ?string => $state->release_readiness_code(),
-			$declaration['operation_guard']
+		return array(
+			'uri'                    => $uris['uri'],
+			'web_origin'             => $uris['web_origin'],
+			'provider_code'          => $declaration['provider_code'],
+			'source_identity'        => 'custom:' . $source['identity'],
+			'list_releases'          => Closure::fromCallable( $source['list_releases'] ),
+			'resolve_release'        => Closure::fromCallable( $source['resolve_release'] ),
+			'native_discovery_reuse' => false,
 		);
 	}
 
 	/**
-	 * @internal Returns the first invalid field for a custom release declaration, or null when valid.
+	 * @internal Builds a prospective ReleaseCustodyService from a unified built-in or custom source descriptor.
 	 * @param array<string, mixed> $declaration
+	 * @param array{uri:string,web_origin:string,provider_code:string,source_identity:string,list_releases:Closure,resolve_release:Closure,native_discovery_reuse:bool} $descriptor
 	 */
-	public static function invalid_release_field( array $declaration ): ?string {
-		return self::resolve_declaration_uris( $declaration )['invalid_field'];
+	public static function from_descriptor( array $declaration, array $descriptor, Closure $liveness_guard ): self {
+		$versions = SelectedRuntimeState::runtime_versions();
+		if ( null === $versions ) {
+			throw new RuntimeException( 'The release runtime is unavailable.' );
+		}
+		return new self(
+			array(
+				'canonical_repository_locator' => $declaration['repository_locator'],
+				'canonical_update_uri'         => $descriptor['uri'],
+				'maximum_artifact_bytes'       => $declaration['maximum_artifact_bytes'],
+				'php_runtime_version'          => $versions[0],
+				'provider_code'                => $descriptor['provider_code'],
+				'release_channel'              => $declaration['channel'],
+				'source_identity'              => $descriptor['source_identity'],
+				'stable_repository_identity'   => $declaration['repository_identity'],
+				'target_type'                  => $declaration['target_type'],
+				'web_origin'                   => $descriptor['web_origin'],
+				'wordpress_runtime_version'    => $versions[1],
+			),
+			$descriptor['list_releases'],
+			$descriptor['resolve_release'],
+			$liveness_guard,
+			$declaration['operation_guard'] ?? null
+		);
 	}
 
 	/**
@@ -160,14 +169,13 @@ final class ReleaseCustodyService {
 		$uri          = $has_declared
 			? ( is_string( $declaration['canonical_update_uri'] ) ? CanonicalUpdateUri::canonicalize( $declaration['canonical_update_uri'] ) : null )
 			: CanonicalUpdateUri::canonicalize( $web_origin . '/' . $locator );
-		if ( null === $uri || ! str_starts_with( $uri, $web_origin . '/' ) || strlen( $uri ) <= strlen( $web_origin ) + 1 ) {
-			return $fail( $has_declared ? 'canonical_update_uri' : 'repository_locator', $web_origin );
-		}
-		return array(
-			'web_origin'    => $web_origin,
-			'uri'           => $uri,
-			'invalid_field' => null,
-		);
+		return null === $uri || ! str_starts_with( $uri, $web_origin . '/' ) || strlen( $uri ) <= strlen( $web_origin ) + 1
+			? $fail( $has_declared ? 'canonical_update_uri' : 'repository_locator', $web_origin )
+			: array(
+				'web_origin'    => $web_origin,
+				'uri'           => $uri,
+				'invalid_field' => null,
+			);
 	}
 
 	/**
@@ -191,16 +199,7 @@ final class ReleaseCustodyService {
 	 * @return array<string, mixed>
 	 */
 	public function inspect( string $release_identity, string $expected_tag ): array {
-		return $this->run_release_op(
-			'invalid_release',
-			function () use ( $release_identity, $expected_tag ): array {
-				list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
-				list( $result, $artifact )               = $this->prospective_proof( $release_identity, $expected_tag, false );
-				unset( $artifact );
-				$this->assert_live();
-				return $result->to_array();
-			}
-		);
+		return $this->run_prospective( $release_identity, $expected_tag, false );
 	}
 
 	/**
@@ -211,12 +210,74 @@ final class ReleaseCustodyService {
 		if ( null !== $expected_fingerprint && 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) ) {
 			throw new ReleaseFailure( 'invalid_release' );
 		}
+		/** @var array{inspection:array<string,mixed>,artifact:TemporaryArtifact} $result */
+		$result = $this->run_prospective( $release_identity, $expected_tag, true, $expected_fingerprint );
+		return $result;
+	}
+
+	/** @return array<string, mixed> */
+	private function run_prospective( string $release_identity, string $expected_tag, bool $retain_artifact, ?string $expected_fingerprint = null ): array {
 		return $this->run_release_op(
 			'invalid_release',
-			function () use ( $release_identity, $expected_tag, $expected_fingerprint ): array {
+			function () use ( $release_identity, $expected_tag, $retain_artifact, $expected_fingerprint ): array {
 				list( $release_identity, $expected_tag ) = $this->inspect_input( $release_identity, $expected_tag );
-				list( $fresh, $artifact )                = $this->prospective_proof( $release_identity, $expected_tag, true );
-				return self::finalize_acquire( $fresh, $artifact, $expected_fingerprint, fn () => $this->assert_live() );
+				list( $release, $download )              = $this->resolve_facts( $release_identity, $expected_tag );
+				$artifact                                = $this->download_archive( $release, $download );
+				$observed_sha256                         = $artifact->sha256();
+				$observed_size                           = $artifact->size();
+				try {
+					$validator = new PackageIdentityValidator();
+					$package   = $artifact->inspect(
+						fn ( string $path ): ?array => $validator->inspect_prospective(
+							array_intersect_key( $release, array_flip( array( 'canonical_update_uri', 'target_type', 'version' ) ) )
+							+ array_intersect_key( $this->binding, array_flip( array( 'maximum_artifact_bytes', 'php_runtime_version', 'wordpress_runtime_version' ) ) )
+							+ array(
+								'artifact_sha256' => $observed_sha256,
+								'artifact_size'   => $observed_size,
+							),
+							$path,
+							true
+						)
+					);
+					if ( ! is_array( $package ) ) {
+						throw new ReleaseFailure( 'operation_failed' );
+					}
+					if ( isset( $package['rejections'] ) ) {
+						throw ReleaseFailure::rejected_all( $package['rejections'] );
+					}
+					$inspection = ProspectiveReleaseInspection::create(
+						array_diff_key( $release, array_flip( array( 'artifact_sha256', 'artifact_size', 'prerelease' ) ) )
+						+ array_intersect_key( $this->binding, array_flip( array( 'maximum_artifact_bytes', 'php_runtime_version', 'provider_code', 'wordpress_runtime_version' ) ) )
+						+ $package
+						+ array(
+							'artifact_sha256' => $observed_sha256,
+							'artifact_size'   => $observed_size,
+						)
+					);
+				} catch ( \Throwable $exception ) {
+					$failure = ReleaseDownloadTransport::post_allocation_failure( $exception, self::safe_discard( $artifact ) );
+					throw $failure;
+				}
+				if ( ! $retain_artifact ) {
+					if ( ! self::safe_discard( $artifact ) ) {
+						throw new ReleaseFailure( 'cleanup_failed', null, 'failed' );
+					}
+					$this->assert_live();
+					return $inspection->to_array();
+				}
+				if ( null !== $expected_fingerprint && ! hash_equals( $expected_fingerprint, $inspection->fingerprint_value() ) ) {
+					throw new ReleaseFailure( 'release_changed', null, self::safe_discard( $artifact ) ? 'complete' : 'failed' );
+				}
+				try {
+					$this->assert_live();
+				} catch ( ReleaseFailure $failure ) {
+					$rethrow = new ReleaseFailure( $failure->release_code, $failure->retry_after, self::safe_discard( $artifact ) ? 'complete' : 'failed', $failure, rejections: $failure->rejections, fault: $failure->fault );
+					throw $rethrow;
+				}
+				return array(
+					'inspection' => $inspection->to_array(),
+					'artifact'   => $artifact,
+				);
 			}
 		);
 	}
@@ -239,34 +300,6 @@ final class ReleaseCustodyService {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw new ReleaseFailure( 'operation_failed', null, 'not_applicable', $exception );
 		}
-	}
-
-	/**
-	 * @internal Shared acquire() fingerprint verification, post-acquire liveness check, and synchronous discard.
-	 * @param callable():void $assert_live
-	 * @return array{inspection:array<string,mixed>,artifact:TemporaryArtifact}
-	 */
-	public static function finalize_acquire(
-		ProspectiveReleaseInspection $fresh,
-		?TemporaryArtifact $artifact,
-		?string $expected_fingerprint,
-		callable $assert_live
-	): array {
-		if ( ! $artifact instanceof TemporaryArtifact || ( null !== $expected_fingerprint && ! hash_equals( $expected_fingerprint, $fresh->fingerprint_value() ) ) ) {
-			$clean = ! $artifact instanceof TemporaryArtifact || self::safe_discard( $artifact );
-			throw new ReleaseFailure( 'release_changed', null, $clean ? 'complete' : 'failed' );
-		}
-		try {
-			$assert_live();
-		} catch ( ReleaseFailure $failure ) {
-			$clean   = self::safe_discard( $artifact );
-			$rethrow = new ReleaseFailure( $failure->release_code, $failure->retry_after, $clean ? 'complete' : 'failed', $failure, null, null, $failure->rejections, $failure->fault );
-			throw $rethrow;
-		}
-		return array(
-			'inspection' => $fresh->to_array(),
-			'artifact'   => $artifact,
-		);
 	}
 
 	/**
@@ -296,12 +329,7 @@ final class ReleaseCustodyService {
 			$failure = new ReleaseFailure(
 				'rate_limited',
 				$rate_limit['retry_after'],
-				'not_applicable',
-				null,
-				null,
-				null,
-				array(),
-				array(
+				fault: array(
 					'reason'      => 'rate_limited',
 					'retry_after' => $rate_limit['retry_after'],
 					'reset_at'    => $rate_limit['reset_at'],
@@ -435,123 +463,17 @@ final class ReleaseCustodyService {
 		if ( ! hash_equals( $descriptor->fingerprint_value(), $fresh_descriptor->fingerprint_value() ) ) {
 			throw new ReleaseFailure( 'release_changed' );
 		}
-		return $this->download_archive(
-			$fresh['artifact_filename'],
-			$fresh['artifact_size'],
-			$fresh['artifact_sha256'],
-			$download
-		);
+		return $this->download_archive( $fresh, $download );
 	}
 
 	/** @param array<string, mixed> $facts */
 	private function build_descriptor( array $facts, string $installed_package_identity ): IdentityDescriptor {
 		return IdentityDescriptor::create(
-			array_merge(
-				$facts,
-				array(
-					'installed_package_identity' => $installed_package_identity,
-					'provider_code'              => $this->binding['provider_code'],
-				)
+			$facts + array(
+				'installed_package_identity' => $installed_package_identity,
+				'provider_code'              => $this->binding['provider_code'],
 			)
 		);
-	}
-
-	/** @return array{ProspectiveReleaseInspection,?TemporaryArtifact} */
-	private function prospective_proof(
-		string $release_identity,
-		?string $expected_tag,
-		bool $retain_artifact
-	): array {
-		list( $release, $download ) = $this->resolve_facts( $release_identity, $expected_tag );
-		$artifact                   = $this->download_archive(
-			$release['artifact_filename'],
-			$release['artifact_size'],
-			$release['artifact_sha256'],
-			$download
-		);
-		return self::complete_prospective_proof(
-			$artifact,
-			$release,
-			$this->binding,
-			$this->binding['provider_code'],
-			$retain_artifact
-		);
-	}
-
-	/**
-	 * @internal Shared prospective archive validation, v2 inspection construction, and synchronous discard.
-	 * @param array<string, mixed> $release
-	 * @param array<string, mixed> $binding
-	 * @return array{ProspectiveReleaseInspection,?TemporaryArtifact}
-	 */
-	public static function complete_prospective_proof(
-		TemporaryArtifact $artifact,
-		array $release,
-		array $binding,
-		string $provider_code,
-		bool $retain_artifact
-	): array {
-		$observed_sha256 = $artifact->sha256();
-		$observed_size   = $artifact->size();
-		try {
-			$validator = new PackageIdentityValidator();
-			$package   = $artifact->inspect(
-				fn ( string $path ): ?array => $validator->inspect_prospective(
-					array(
-						'artifact_sha256'           => $observed_sha256,
-						'artifact_size'             => $observed_size,
-						'canonical_update_uri'      => $release['canonical_update_uri'],
-						'maximum_artifact_bytes'    => $binding['maximum_artifact_bytes'],
-						'php_runtime_version'       => $binding['php_runtime_version'],
-						'target_type'               => $release['target_type'],
-						'version'                   => $release['version'],
-						'wordpress_runtime_version' => $binding['wordpress_runtime_version'],
-					),
-					$path,
-					true
-				)
-			);
-			if ( ! is_array( $package ) ) {
-				throw new ReleaseFailure( 'operation_failed' );
-			}
-			if ( isset( $package['rejections'] ) ) {
-				throw ReleaseFailure::rejected_all( $package['rejections'] );
-			}
-			$inspection = ProspectiveReleaseInspection::create(
-				array(
-					'artifact_filename'         => $release['artifact_filename'],
-					'artifact_identity'         => $release['artifact_identity'],
-					'artifact_sha256'           => $observed_sha256,
-					'artifact_size'             => $observed_size,
-					'assurance_facts'           => $release['assurance_facts'],
-					'canonical_update_uri'      => $release['canonical_update_uri'],
-					'channel'                   => $release['channel'],
-					'commit_identity'           => $release['commit_identity'],
-					'main_file'                 => $package['main_file'],
-					'maximum_artifact_bytes'    => $binding['maximum_artifact_bytes'],
-					'package_root'              => $package['package_root'],
-					'php_runtime_version'       => $binding['php_runtime_version'],
-					'provider_code'             => $provider_code,
-					'release_identity'          => $release['release_identity'],
-					'repository_identity'       => $release['repository_identity'],
-					'repository_locator'        => $release['repository_locator'],
-					'tag'                       => $release['tag'],
-					'target_type'               => $release['target_type'],
-					'version'                   => $release['version'],
-					'wordpress_runtime_version' => $binding['wordpress_runtime_version'],
-				)
-			);
-		} catch ( \Throwable $exception ) {
-			$failure = ReleaseDownloadTransport::post_allocation_failure( $exception, self::safe_discard( $artifact ) );
-			throw $failure;
-		}
-		if ( ! $retain_artifact ) {
-			if ( ! self::safe_discard( $artifact ) ) {
-				throw new ReleaseFailure( 'cleanup_failed', null, 'failed' );
-			}
-			return array( $inspection, null );
-		}
-		return array( $inspection, $artifact );
 	}
 
 	private static function safe_discard( TemporaryArtifact $artifact ): bool {
@@ -688,22 +610,18 @@ final class ReleaseCustodyService {
 		);
 	}
 
-	/** @param DownloadDescriptor $download */
-	private function download_archive(
-		string $filename,
-		?int $expected_size,
-		?string $expected_sha256,
-		#[\SensitiveParameter] array $download
-	): TemporaryArtifact {
+	/**
+	 * @param array<string, mixed> $facts
+	 * @param DownloadDescriptor   $download
+	 */
+	private function download_archive( array $facts, #[\SensitiveParameter] array $download ): TemporaryArtifact {
 		return ReleaseDownloadTransport::download_archive(
-			$filename,
-			$expected_size,
-			$expected_sha256,
+			$facts['artifact_filename'],
+			$facts['artifact_size'],
+			$facts['artifact_sha256'],
 			$download,
 			$this->binding['maximum_artifact_bytes'],
-			function (): void {
-				$this->assert_live();
-			},
+			fn () => $this->assert_live(),
 			$this->liveness_guard
 		);
 	}
@@ -749,14 +667,14 @@ final class ReleaseCustodyService {
 		if ( true === $value['ok'] ) {
 			return $value;
 		}
-		$allowed     = 'resolve' === $stage ? self::RESOLVE_FAILURE_CODES : self::LIST_FAILURE_CODES;
-		$code        = is_string( $value['code'] ?? null ) && in_array( $value['code'], $allowed, true )
-			? $value['code']
-			: 'operation_failed';
-		$retry_after = is_int( $value['retry_after'] ?? null ) ? $value['retry_after'] : null;
-		$rejections  = is_array( $value['rejections'] ?? null ) ? $value['rejections'] : array();
-		$fault       = is_array( $value['fault'] ?? null ) ? $value['fault'] : null;
-		$failure     = new ReleaseFailure( $code, $retry_after, 'not_applicable', null, null, null, $rejections, $fault );
+		$allowed = 'resolve' === $stage ? self::RESOLVE_FAILURE_CODES : self::LIST_FAILURE_CODES;
+		$code    = is_string( $value['code'] ?? null ) && in_array( $value['code'], $allowed, true ) ? $value['code'] : 'operation_failed';
+		$failure = new ReleaseFailure(
+			$code,
+			is_int( $value['retry_after'] ?? null ) ? $value['retry_after'] : null,
+			rejections: is_array( $value['rejections'] ?? null ) ? $value['rejections'] : array(),
+			fault: is_array( $value['fault'] ?? null ) ? $value['fault'] : null
+		);
 		throw $failure;
 	}
 

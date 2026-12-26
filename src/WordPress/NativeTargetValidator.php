@@ -126,14 +126,7 @@ final class NativeTargetValidator {
 	}
 
 	public static function valid_theme_template( string $target_type, mixed $value ): bool {
-		return is_string( $value )
-			&& (
-				( 'plugin' === $target_type && '' === $value )
-				|| (
-					'theme' === $target_type
-					&& ( '' === $value || PackageDirectory::is_valid_name( $value ) )
-				)
-			);
+		return is_string( $value ) && ( '' === $value ? 'plugin' === $target_type || 'theme' === $target_type : 'theme' === $target_type && PackageDirectory::is_valid_name( $value ) );
 	}
 
 	/**
@@ -173,16 +166,9 @@ final class NativeTargetValidator {
 		if ( '' === $normalized_headers['PluginURI'] && is_string( $headers['PackageURI'] ?? null ) ) {
 			$normalized_headers['PluginURI'] = $headers['PackageURI'];
 		}
-		foreach ( $normalized_headers as $value ) {
-			if ( strlen( $value ) > 8192 ) {
-				return $fail( 'installed_header_invalid', $raw_uri );
-			}
-		}
-		if ( null === ReleaseVersion::normalize_header( $normalized_headers['Version'] ) ) {
-			return $fail( 'installed_header_invalid', $raw_uri );
-		}
-		if ( CanonicalUpdateUri::canonicalize( $normalized_headers['UpdateURI'] ) !== $update_uri ) {
-			return $fail( 'installed_update_uri_mismatch', $raw_uri );
+		$header_error = self::header_error_for_uri( $normalized_headers, $update_uri );
+		if ( null !== $header_error ) {
+			return $fail( $header_error, $raw_uri );
 		}
 		$binding                   = $target_binding;
 		$binding['theme_template'] = $template;
@@ -491,12 +477,12 @@ final class NativeTargetValidator {
 	}
 
 	/**
-	 * Validates from_configuration inputs and returns the normalized binding, canonical URI, and binding hash.
+	 * Validates from_configuration inputs and returns the normalized binding, canonical URI, binding hash, and hydrated archive policy.
 	 *
 	 * @param array<string,mixed> $configuration
 	 * @param array<string,mixed> $target_binding
 	 * @param array<string,mixed> $archive_policy
-	 * @return array{binding_facts:TargetBinding,uri:string,binding_hash:string}|null
+	 * @return array{binding_facts:TargetBinding,uri:string,binding_hash:string,archive_policy:array<string,mixed>}|null
 	 */
 	public static function validate_configuration_inputs( array $configuration, array $target_binding, array $archive_policy, bool $lazy_headers ): ?array {
 		$facts = self::normalize_target_binding( $target_binding );
@@ -524,25 +510,41 @@ final class NativeTargetValidator {
 			return null;
 		}
 		$headers = $configuration['headers'] ?? null;
-		if ( ! ( $lazy_headers && null === $headers ) ) {
-			if ( ! is_array( $headers ) || ! IdentityDescriptor::exact_keys( $headers, self::HEADER_KEYS ) ) {
-				return null;
-			}
-			foreach ( $headers as $header ) {
-				if ( ! is_string( $header ) || strlen( $header ) > 8192 ) {
-					return null;
-				}
-			}
-			if ( null === ReleaseVersion::normalize_header( $headers['Version'] ) || CanonicalUpdateUri::canonicalize( $headers['UpdateURI'] ) !== $uri ) {
-				return null;
-			}
+		if ( ! ( $lazy_headers && null === $headers ) && null !== self::header_error_for_uri( $headers, $uri ) ) {
+			return null;
 		}
 		$binding_hash = self::compute_binding_hash( $facts );
-		return null === $binding_hash ? null : array(
-			'binding_facts' => $facts,
-			'uri'           => $uri,
-			'binding_hash'  => $binding_hash,
+		if ( null === $binding_hash ) {
+			return null;
+		}
+		$hydrated = $archive_policy
+			+ array_intersect_key( $facts, array_flip( array( 'canonical_update_uri', 'installed_package_identity', 'maximum_artifact_bytes', 'php_runtime_version', 'provider_code', 'target_type', 'theme_template', 'wordpress_runtime_version' ) ) )
+			+ array(
+				'repository_identity' => $facts['stable_repository_identity'],
+				'repository_locator'  => $facts['canonical_repository_locator'],
+			);
+		ksort( $hydrated, SORT_STRING );
+		return array(
+			'binding_facts'  => $facts,
+			'uri'            => $uri,
+			'binding_hash'   => $binding_hash,
+			'archive_policy' => $hydrated,
 		);
+	}
+
+	private static function header_error_for_uri( mixed $headers, string $uri ): ?string {
+		if ( ! is_array( $headers ) || ! IdentityDescriptor::exact_keys( $headers, self::HEADER_KEYS ) ) {
+			return 'installed_header_invalid';
+		}
+		foreach ( $headers as $value ) {
+			if ( ! is_string( $value ) || strlen( $value ) > 8192 ) {
+				return 'installed_header_invalid';
+			}
+		}
+		if ( null === ReleaseVersion::normalize_header( $headers['Version'] ) ) {
+			return 'installed_header_invalid';
+		}
+		return CanonicalUpdateUri::canonicalize( $headers['UpdateURI'] ) === $uri ? null : 'installed_update_uri_mismatch';
 	}
 
 	public static function is_owned_wp_error( \WP_Error $error ): bool {

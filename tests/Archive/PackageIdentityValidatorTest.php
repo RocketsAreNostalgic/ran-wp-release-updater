@@ -2440,17 +2440,15 @@ PHP;
 	private function policy( string $type, string $root, string $header, string $name, string $template = '' ): array {
 		return array(
 			'archive_root'               => $root,
-			'configuration_update_uri'   => 'https://updates.example.test/owner/package',
+			'canonical_update_uri'       => 'https://updates.example.test/owner/package',
 			'header_file'                => $header,
 			'installed_package_identity' => 'theme' === $type ? $root : $root . '/' . $header,
 			'maximum_artifact_bytes'     => 52_428_800,
 			'metadata_name'              => $name,
-			'offer_update_uri'           => 'https://updates.example.test/owner/package',
 			'php_runtime_version'        => '8.2',
 			'provider_code'              => 'neutral',
 			'repository_identity'        => 'repo:1',
 			'repository_locator'         => 'owner/package',
-			'staged_package_update_uri'  => 'https://updates.example.test/owner/package',
 			'target_type'                => $type,
 			'theme_template'             => $template,
 			'wordpress_runtime_version'  => '6.8',

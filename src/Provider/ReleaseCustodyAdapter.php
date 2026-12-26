@@ -10,15 +10,16 @@ use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
-use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
+use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
 use RAN\WPReleaseUpdater\V1\WordPress\NativeTargetValidator;
 
 /**
- * Selected-runtime installed-package ReleaseAdapter backed by ReleaseCustodyService.
+ * Lazy installed-package ReleaseAdapter backed by ReleaseCustodyService so front-end target
+ * registration avoids eagerly loading custody, download, and archive verification classes.
  *
- * @internal Built exclusively inside runtime.php around caller-supplied array/scalar/closure sources.
+ * @internal Built inside the selected runtime around built-in or custom release sources.
  */
 final class ReleaseCustodyAdapter implements ReleaseAdapter {
 
@@ -34,191 +35,99 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 	private ?Closure $operation_guard;
 
 	/**
-	 * @internal Selected-runtime custom-source target composition.
+	 * @internal Shared installed-target composition for built-in and custom release source descriptors.
 	 * @param array<string,mixed>                                                                $declaration
 	 * @param array<string,mixed>                                                                $resolved
-	 * @param \Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
-	 * @param array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null       $preloaded_headers
-	 * @return array{native:?NativePackageUpdater,code:string}
-	 */
-	public static function compose_from_declaration(
-		array $declaration,
-		array $resolved,
-		\Closure $header_loader,
-		string $identity,
-		int $network_id,
-		mixed $selected_runtime_state,
-		?array $preloaded_headers = null
-	): array {
-		$source = $declaration['source'] ?? null;
-		if ( ! is_array( $source ) || null !== ( $declaration['credential_resolver'] ?? null ) ) {
-			return array(
-				'native' => null,
-				'code'   => 'declaration_invalid',
-			);
-		}
-		$uris = ReleaseCustodyService::resolve_declaration_uris( $declaration );
-		if ( null !== $uris['invalid_field'] || null === $uris['web_origin'] || null === $uris['uri'] ) {
-			return array(
-				'native' => null,
-				'code'   => 'repository_locator' === $uris['invalid_field'] ? 'repository_locator_invalid' : 'declaration_invalid',
-			);
-		}
-		$web_origin = $uris['web_origin'];
-		$uri        = $uris['uri'];
-		return self::compose_target(
-			$declaration,
-			$resolved,
-			$header_loader,
-			$identity,
-			$network_id,
-			$selected_runtime_state,
-			$uri,
-			$web_origin,
-			$declaration['provider_code'],
-			'custom:' . $source['identity'],
-			$source['list_releases'],
-			$source['resolve_release'],
-			false,
-			$preloaded_headers
-		);
-	}
-
-	/**
-	 * @internal Shared installed-target composition for built-in and custom ReleaseCustodyAdapter sources.
-	 * @param array<string,mixed>                                                                $declaration
-	 * @param array<string,mixed>                                                                $resolved
-	 * @param \Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string} $header_loader
+	 * @param Closure():array{code:string,headers?:array<string,string>,raw_update_uri?:string}  $header_loader
+	 * @param array{uri:string,web_origin:string,provider_code:string,source_identity:string,list_releases:Closure,resolve_release:Closure,native_discovery_reuse:bool} $descriptor
 	 * @param array{code:string,headers?:array<string,string>,raw_update_uri?:string}|null       $preloaded_headers
 	 * @return array{native:?NativePackageUpdater,code:string}
 	 */
 	public static function compose_target(
 		array $declaration,
 		array $resolved,
-		\Closure $header_loader,
+		Closure $header_loader,
 		string $identity,
 		int $network_id,
 		mixed $selected_runtime_state,
-		string $uri,
-		string $web_origin,
-		string $provider_code,
-		string $source_identity,
-		callable $list_releases,
-		callable $resolve_release,
-		bool $native_discovery_reuse,
+		array $descriptor,
 		?array $preloaded_headers = null
 	): array {
-		$locator       = $declaration['repository_locator'];
-		$repository_id = $declaration['repository_identity'];
-		$versions      = SelectedRuntimeState::runtime_versions();
+		$fail     = array(
+			'native' => null,
+			'code'   => 'target_composition_failed',
+		);
+		$versions = SelectedRuntimeState::runtime_versions();
 		if ( ! is_object( $GLOBALS['wpdb'] ?? null ) || ! function_exists( 'add_filter' ) || null === $versions ) {
-			return array(
-				'native' => null,
-				'code'   => 'target_composition_failed',
-			);
+			return $fail;
 		}
-		list( $php_version, $wordpress_version ) = $versions;
-		$target_binding                          = array(
+		$uri            = $descriptor['uri'];
+		$target_binding = array(
 			'allow_mutable_automatic_updates' => true === ( $declaration['allow_mutable_automatic_updates'] ?? false ),
-			'canonical_repository_locator'    => $locator,
+			'canonical_repository_locator'    => $declaration['repository_locator'],
 			'canonical_update_uri'            => $uri,
 			'installed_package_identity'      => $identity,
 			'maximum_artifact_bytes'          => $declaration['maximum_artifact_bytes'],
 			'network_id'                      => $network_id,
-			'php_runtime_version'             => $php_version,
-			'provider_code'                   => $provider_code,
+			'php_runtime_version'             => $versions[0],
+			'provider_code'                   => $descriptor['provider_code'],
 			'release_channel'                 => $declaration['channel'],
-			'source_identity'                 => $source_identity,
-			'stable_repository_identity'      => $repository_id,
+			'source_identity'                 => $descriptor['source_identity'],
+			'stable_repository_identity'      => $declaration['repository_identity'],
 			'target_type'                     => $declaration['target_type'],
 			'theme_template'                  => '',
 			'update_policy'                   => $declaration['update_policy'],
-			'wordpress_runtime_version'       => $wordpress_version,
+			'wordpress_runtime_version'       => $versions[1],
 		);
-		$headers                                 = null;
-		$metadata_name                           = '';
-		$theme_template                          = '';
-		if ( null !== $preloaded_headers ) {
-			$loaded = NativeTargetValidator::load_headers(
-				static fn (): array => $preloaded_headers,
-				$declaration['target_type'],
-				$uri,
-				$target_binding
-			);
-			if ( $loaded['ok'] ) {
-				$headers        = $loaded['headers'];
-				$target_binding = $loaded['target_binding'];
-				$metadata_name  = $loaded['headers']['Name'];
-				$theme_template = $loaded['template'];
-			}
+		$loaded         = null !== $preloaded_headers
+			? NativeTargetValidator::load_headers( static fn (): array => $preloaded_headers, $declaration['target_type'], $uri, $target_binding )
+			: null;
+		if ( null !== $loaded && $loaded['ok'] ) {
+			$target_binding = $loaded['target_binding'];
 		}
-		$configuration  = array(
-			'installed_directory'        => dirname( $declaration['installed_file'] ),
-			'headers'                    => $headers,
-			'installed_package_identity' => $identity,
-			'policy'                     => $declaration['update_policy'],
-			'target_type'                => $declaration['target_type'],
-			'update_uri'                 => $uri,
-		);
-		$archive_policy = array(
-			'archive_root'               => $resolved['archive_root'],
-			'configuration_update_uri'   => $uri,
-			'header_file'                => $resolved['header_file'],
-			'installed_package_identity' => $identity,
-			'maximum_artifact_bytes'     => $declaration['maximum_artifact_bytes'],
-			'metadata_name'              => $metadata_name,
-			'offer_update_uri'           => $uri,
-			'php_runtime_version'        => $php_version,
-			'provider_code'              => $provider_code,
-			'repository_identity'        => $repository_id,
-			'repository_locator'         => $locator,
-			'staged_package_update_uri'  => $uri,
-			'target_type'                => $declaration['target_type'],
-			'theme_template'             => $theme_template,
-			'wordpress_runtime_version'  => $wordpress_version,
-		);
-		$state          = $selected_runtime_state instanceof SelectedRuntimeState ? $selected_runtime_state : null;
+		$ok_headers      = null !== $loaded && $loaded['ok'] ? $loaded : null;
+		$state           = $selected_runtime_state instanceof SelectedRuntimeState ? $selected_runtime_state : null;
+		$operation_guard = $declaration['operation_guard'] ?? null;
 		try {
 			$adapter = new self(
 				$target_binding,
-				$web_origin,
-				$list_releases,
-				$resolve_release,
-				$declaration['operation_guard'],
+				$descriptor['web_origin'],
+				$descriptor['list_releases'],
+				$descriptor['resolve_release'],
+				$operation_guard,
 				null === $state ? null : static fn (): ?string => $state->liveness_code()
 			);
 		} catch ( InvalidArgumentException ) {
-			return array(
-				'native' => null,
-				'code'   => 'target_composition_failed',
-			);
-		}
-		$details_assets = array();
-		if ( is_array( $declaration['icons'] ?? null ) ) {
-			$details_assets['icons'] = $declaration['icons'];
-		}
-		if ( is_array( $declaration['banners'] ?? null ) ) {
-			$details_assets['banners'] = $declaration['banners'];
+			return $fail;
 		}
 		$updater = NativePackageUpdater::from_configuration(
-			$configuration,
+			array(
+				'installed_directory'        => dirname( $declaration['installed_file'] ),
+				'headers'                    => $ok_headers['headers'] ?? null,
+				'installed_package_identity' => $identity,
+				'policy'                     => $declaration['update_policy'],
+				'target_type'                => $declaration['target_type'],
+				'update_uri'                 => $uri,
+			),
 			$target_binding,
 			$adapter,
 			$GLOBALS['wpdb'],
-			archive_policy: $archive_policy,
-			validator: null,
+			archive_policy: array(
+				'archive_root'   => $resolved['archive_root'],
+				'header_file'    => $resolved['header_file'],
+				'metadata_name'  => $ok_headers['headers']['Name'] ?? '',
+				'theme_template' => $ok_headers['template'] ?? '',
+			),
 			selected_runtime_state: $state,
-			native_discovery_reuse: $native_discovery_reuse,
-			operation_guard: $declaration['operation_guard'],
-			native_mutation_begin: $declaration['native_mutation_begin'],
-			native_mutation_complete: $declaration['native_mutation_complete'],
-			descriptor_admission: $declaration['descriptor_admission'],
+			native_discovery_reuse: $descriptor['native_discovery_reuse'],
+			operation_guard: $operation_guard,
+			native_mutation_begin: $declaration['native_mutation_begin'] ?? null,
+			native_mutation_complete: $declaration['native_mutation_complete'] ?? null,
+			descriptor_admission: $declaration['descriptor_admission'] ?? null,
 			header_loader: $header_loader,
-			details_assets: $details_assets
+			details_assets: array_filter( array_intersect_key( $declaration, array_flip( array( 'icons', 'banners' ) ) ), 'is_array' )
 		);
-		if ( $updater instanceof NativePackageUpdater ) {
-			$updater->register();
-		}
+		$updater?->register();
 		return array(
 			'native' => $updater,
 			'code'   => 'target_composition_failed',
@@ -234,15 +143,15 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 		?callable $operation_guard = null,
 		?callable $liveness_guard = null
 	) {
-		$facts            = NativePackageUpdater::normalize_target_binding( $target_binding );
+		$facts            = NativeTargetValidator::normalize_target_binding( $target_binding );
 		$canonical_origin = CanonicalUpdateUri::canonicalize_origin( $web_origin );
 		if (
 			null === $facts
 			|| null === $canonical_origin
 			|| ! str_starts_with( $facts['canonical_update_uri'], $canonical_origin . '/' )
 			|| strlen( $facts['canonical_update_uri'] ) <= strlen( $canonical_origin ) + 1
-			|| null === ReleaseVersion::normalize_php_version( $facts['php_runtime_version'] )
-			|| null === ReleaseVersion::normalize_header( $facts['wordpress_runtime_version'] )
+			|| null === RuntimeVersion::php( $facts['php_runtime_version'] )
+			|| null === RuntimeVersion::wordpress( $facts['wordpress_runtime_version'] )
 		) {
 			throw new InvalidArgumentException( 'The target binding is invalid.' );
 		}
@@ -260,12 +169,7 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 	}
 
 	public function inspect( string $release_identity, ?string $expected_tag = null, bool $allow_listed_cache = false ): IdentityDescriptor {
-		return $this->service()->inspect_installed(
-			$this->target_binding['installed_package_identity'],
-			$release_identity,
-			$expected_tag,
-			$allow_listed_cache
-		);
+		return $this->service()->inspect_installed( $this->target_binding['installed_package_identity'], $release_identity, $expected_tag, $allow_listed_cache );
 	}
 
 	public function acquire( IdentityDescriptor $descriptor ): TemporaryArtifact {
@@ -282,24 +186,19 @@ final class ReleaseCustodyAdapter implements ReleaseAdapter {
 	}
 
 	private function service(): ReleaseCustodyService {
-		return $this->service ??= new ReleaseCustodyService(
-			array(
-				'canonical_repository_locator' => $this->target_binding['canonical_repository_locator'],
-				'canonical_update_uri'         => $this->target_binding['canonical_update_uri'],
-				'maximum_artifact_bytes'       => $this->target_binding['maximum_artifact_bytes'],
-				'php_runtime_version'          => $this->target_binding['php_runtime_version'],
-				'provider_code'                => $this->target_binding['provider_code'],
-				'release_channel'              => $this->target_binding['release_channel'],
-				'source_identity'              => $this->target_binding['source_identity'] ?? 'builtin:' . $this->target_binding['provider_code'],
-				'stable_repository_identity'   => $this->target_binding['stable_repository_identity'],
-				'target_type'                  => $this->target_binding['target_type'],
-				'web_origin'                   => $this->web_origin,
-				'wordpress_runtime_version'    => $this->target_binding['wordpress_runtime_version'],
-			),
-			$this->list_releases_callback,
-			$this->resolve_release_callback,
-			liveness_guard: $this->liveness_guard,
-			operation_guard: $this->operation_guard
-		);
+		$keys = array_flip( array( 'canonical_repository_locator', 'canonical_update_uri', 'maximum_artifact_bytes', 'php_runtime_version', 'provider_code', 'release_channel', 'stable_repository_identity', 'target_type', 'wordpress_runtime_version' ) );
+		if ( null === $this->service ) {
+			$this->service = new ReleaseCustodyService(
+				array_intersect_key( $this->target_binding, $keys ) + array(
+					'source_identity' => $this->target_binding['source_identity'] ?? 'builtin:' . $this->target_binding['provider_code'],
+					'web_origin'      => $this->web_origin,
+				),
+				$this->list_releases_callback,
+				$this->resolve_release_callback,
+				liveness_guard: $this->liveness_guard,
+				operation_guard: $this->operation_guard
+			);
+		}
+		return $this->service;
 	}
 }

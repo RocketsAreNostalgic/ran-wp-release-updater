@@ -6,7 +6,7 @@ namespace RAN\WPReleaseUpdater\V1\Runtime;
 
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 
-/** @internal Selected-runtime release-source wrapper. */
+/** @internal Selected-runtime release-source wrapper enforcing readiness, filesystem, redaction, and artifact-cleanup invariants. */
 final class ReleaseSource {
 
 	private bool $terminal_unavailable = false;
@@ -20,7 +20,7 @@ final class ReleaseSource {
 	public function list( array $conditional = array(), bool $asset_binding = false ): array {
 		foreach ( $conditional as $key => $value ) {
 			if ( ( 'etag' !== $key && 'last_modified' !== $key ) || ( null !== $value && ! is_string( $value ) ) ) {
-				return $this->invalid( 'invalid_configuration' );
+				return $this->fail_code( 'invalid_configuration', true );
 			}
 		}
 		return $this->operate( 'list', array( $conditional, $asset_binding ) );
@@ -30,14 +30,14 @@ final class ReleaseSource {
 	public function inspect( string $release_id, string $expected_tag ): array {
 		return RequestProtocolValidator::opaque( $release_id, 191 ) && RequestProtocolValidator::opaque( $expected_tag, 191 )
 			? $this->operate( 'inspect', array( $release_id, $expected_tag ) )
-			: $this->invalid( 'invalid_release' );
+			: $this->fail_code( 'invalid_release', true );
 	}
 
 	/** @return array<string,mixed> */
 	public function acquire( string $release_id, string $expected_tag, ?string $expected_fingerprint = null ): array {
 		return RequestProtocolValidator::opaque( $release_id, 191 ) && RequestProtocolValidator::opaque( $expected_tag, 191 ) && ( null === $expected_fingerprint || 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) )
 			? $this->operate( 'acquire', array( $release_id, $expected_tag, $expected_fingerprint ) )
-			: $this->invalid( 'invalid_release' );
+			: $this->fail_code( 'invalid_release', true );
 	}
 
 	/**
@@ -45,12 +45,12 @@ final class ReleaseSource {
 	 * @return array<string,mixed>
 	 */
 	private function operate( string $method, array $arguments ): array {
-		$failure = $this->readiness();
-		if ( null !== $failure ) {
-			return $failure;
+		$readiness = $this->readiness_code();
+		if ( null !== $readiness ) {
+			return $this->fail_code( $readiness );
 		}
 		if ( 'list' !== $method && ! SelectedRuntimeState::direct_filesystem_available() ) {
-			return $this->failure( new ReleaseFailure( 'filesystem_unsupported' ) );
+			return $this->fail_code( 'filesystem_unsupported' );
 		}
 		$artifact = null;
 		$cleanup  = 'not_applicable';
@@ -58,9 +58,8 @@ final class ReleaseSource {
 			$value   = $this->service->{$method}( ...$arguments );
 			$cleanup = 'inspect' === $method ? 'complete' : 'not_applicable';
 			if ( 'acquire' === $method ) {
-				$candidate = is_array( $value ) ? ( $value['artifact'] ?? null ) : null;
-				$artifact  = $candidate instanceof TemporaryArtifact ? $candidate : null;
-				$cleanup   = 'failed';
+				$artifact = is_array( $value ) && ( $value['artifact'] ?? null ) instanceof TemporaryArtifact ? $value['artifact'] : null;
+				$cleanup  = 'failed';
 				if ( ! is_array( $value ) || array_keys( $value ) !== array( 'inspection', 'artifact' ) || ! is_array( $value['inspection'] ) || null === $artifact ) {
 					throw new ReleaseFailure( 'operation_failed', null, $cleanup );
 				}
@@ -69,7 +68,7 @@ final class ReleaseSource {
 			if ( ! is_array( $value ) ) {
 				throw new ReleaseFailure( 'operation_failed', null, $cleanup );
 			}
-			if ( null !== $this->readiness() ) {
+			if ( null !== $this->readiness_code() ) {
 				throw new ReleaseFailure( 'runtime_unavailable', null, $cleanup );
 			}
 			$code = match ( $method ) {
@@ -80,38 +79,44 @@ final class ReleaseSource {
 			return self::envelope( true, $code, $cleanup, $value );
 		} catch ( \Throwable $error ) {
 			if ( null !== $artifact ) {
-				$cleanup = $this->discard( $artifact );
+				try {
+					$cleanup = $artifact->discard() || $artifact->discard() ? 'complete' : 'failed';
+				} catch ( \Throwable ) {
+					$cleanup = 'failed';
+				}
 			}
-			if ( $error instanceof ReleaseFailure ) {
-				return $this->failure( new ReleaseFailure( $error->release_code, $error->retry_after, null !== $artifact ? $cleanup : $error->cleanup_status, null, null, null, $error->rejections, $error->fault ) );
-			}
-			return $this->failure( new ReleaseFailure( 'operation_failed', null, $cleanup ) );
+			return $error instanceof ReleaseFailure
+				? $this->failure( $error->release_code, null !== $artifact ? $cleanup : $error->cleanup_status, $error->retry_after, $error->rejections, $error->fault )
+				: $this->failure( 'operation_failed', $cleanup );
 		}
 	}
 
-	/** @return array<string,mixed>|null */
-	private function readiness(): ?array {
-		if ( $this->terminal_unavailable ) {
-			return $this->failure( new ReleaseFailure( 'runtime_unavailable' ) );
-		}
-		$code = $this->state->release_readiness_code();
-		return null === $code ? null : $this->failure( new ReleaseFailure( $code ) );
+	private function readiness_code(): ?string {
+		return $this->terminal_unavailable ? 'runtime_unavailable' : $this->state->release_readiness_code();
 	}
 
 	/** @return array<string,mixed> */
-	private function failure( ReleaseFailure $failure ): array {
-		if ( 'runtime_unavailable' === $failure->release_code ) {
+	private function fail_code( string $code, bool $prefer_unavailable = false ): array {
+		return $this->failure( $prefer_unavailable && 'runtime_unavailable' === $this->readiness_code() ? 'runtime_unavailable' : $code, 'not_applicable' );
+	}
+
+	/**
+	 * @param list<array{reason:string,detail:?string}> $rejections
+	 * @param array<string,mixed>|null                  $fault
+	 * @return array<string,mixed>
+	 */
+	private function failure( string $code, string $cleanup, ?int $retry = null, array $rejections = array(), ?array $fault = null ): array {
+		if ( 'runtime_unavailable' === $code ) {
 			$this->terminal_unavailable = true;
 		}
-		$code    = $failure->release_code;
-		$cleanup = $failure->cleanup_status;
-		$retry   = $failure->retry_after;
-		if ( ! ReleaseFailure::valid_code( $code ) || ! in_array( $cleanup, array( 'not_applicable', 'complete', 'failed' ), true ) || ( 'rate_limited' === $code ? null !== $retry && ( $retry < 1 || $retry > 86400 ) : null !== $retry ) ) {
+		$valid_cleanup = in_array( $cleanup, array( 'not_applicable', 'complete', 'failed' ), true );
+		$original_code = $code;
+		if ( ! ReleaseFailure::valid_code( $code ) || ! $valid_cleanup || ( 'rate_limited' === $code ? null !== $retry && ( $retry < 1 || $retry > 86400 ) : null !== $retry ) ) {
 			$code    = 'operation_failed';
 			$retry   = null;
-			$cleanup = in_array( $cleanup, array( 'not_applicable', 'complete', 'failed' ), true ) ? $cleanup : 'failed';
+			$cleanup = $valid_cleanup ? $cleanup : 'failed';
 		}
-		return self::envelope( false, $code, $cleanup, null, $retry, $code === $failure->release_code && array() !== $failure->rejections ? $failure->rejections : null, $failure->fault );
+		return self::envelope( false, $code, $cleanup, null, $retry, $code === $original_code && array() !== $rejections ? $rejections : null, $fault );
 	}
 
 	/**
@@ -130,18 +135,5 @@ final class ReleaseSource {
 			'rejections'     => $rejections,
 			'fault'          => $fault,
 		);
-	}
-
-	/** @return array<string,mixed> */
-	private function invalid( string $code ): array {
-		return $this->failure( new ReleaseFailure( $this->terminal_unavailable || 'runtime_unavailable' === $this->state->release_readiness_code() ? 'runtime_unavailable' : $code ) );
-	}
-
-	private function discard( TemporaryArtifact $artifact ): string {
-		try {
-			return $artifact->discard() || $artifact->discard() ? 'complete' : 'failed';
-		} catch ( \Throwable ) {
-			return 'failed';
-		}
 	}
 }

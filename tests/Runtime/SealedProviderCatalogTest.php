@@ -23,8 +23,7 @@ final class SealedProviderCatalogTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
 		$runtime = (string) file_get_contents( dirname( __DIR__, 2 ) . '/runtime.php' );
 
-		self::assertStringContainsString( "'github' => \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource::compose_from_declaration", $runtime );
-		self::assertStringContainsString( "'github' => new \\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseSource( \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource::from_release_declaration", $runtime );
+		self::assertStringContainsString( "'github' => \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource::provider_spec()", $runtime );
 		self::assertStringNotContainsString( 'private array $provider_catalog', $runtime );
 		self::assertStringNotContainsString( "'synthetic'", $runtime );
 		$seams = array(
@@ -255,29 +254,14 @@ PHP;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
 		$runtime = (string) file_get_contents( $source . '/runtime.php' );
 		if ( $synthetic ) {
+			$needle  = "'github' => \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource::provider_spec(),\n\t\t\t\tdefault  => null,";
 			$runtime = str_replace(
-				"return 'github' === \$provider_code;",
-				"return 'github' === \$provider_code || 'synthetic' === \$provider_code;",
+				$needle,
+				"'github' => \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource::provider_spec(),\n" . $this->synthetic_provider_arm() . "\n\t\t\t\tdefault  => null,",
 				$runtime,
-				$supports_count
+				$count
 			);
-			self::assertSame( 1, $supports_count, 'The synthetic fixture must extend supports_builtin_provider().' );
-			$target_needle = "compose_from_declaration( \$d, \$resolved, \$header_loader, \$identity, network_id: \$network_id, selected_runtime_state: \$selected_runtime_state, preloaded_headers: \$preloaded_headers ),\n\t\t\t\tdefault  => null,";
-			$runtime       = str_replace(
-				$target_needle,
-				"compose_from_declaration( \$d, \$resolved, \$header_loader, \$identity, network_id: \$network_id, selected_runtime_state: \$selected_runtime_state, preloaded_headers: \$preloaded_headers ),\n" . $this->synthetic_target_arm() . "\n\t\t\t\tdefault  => null,",
-				$runtime,
-				$target_count
-			);
-			self::assertSame( 1, $target_count, 'The synthetic fixture must extend compose_builtin_target().' );
-			$release_needle = "from_release_declaration( \$d, \$state ), \$state ),\n\t\t\t\tdefault  => null,";
-			$runtime        = str_replace(
-				$release_needle,
-				"from_release_declaration( \$d, \$state ), \$state ),\n" . $this->synthetic_release_arm() . "\n\t\t\t\tdefault  => null,",
-				$runtime,
-				$release_count
-			);
-			self::assertSame( 1, $release_count, 'The synthetic fixture must extend compose_builtin_release().' );
+			self::assertSame( 1, $count, 'The synthetic fixture must extend builtin_provider().' );
 		}
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
@@ -294,110 +278,44 @@ PHP;
 		return $root;
 	}
 
-	private function synthetic_target_arm(): string {
+	private function synthetic_provider_arm(): string {
 		return <<<'PHP'
-				'synthetic' => ( static function( array $d, array $resolved, \Closure $header_loader, string $identity, int $networkId, mixed $selectedRuntimeState ): array {
-		$loaded = $header_loader();
-		if ( 'installed_header_verified' !== ( $loaded['code'] ?? null ) || ! is_array( $loaded['headers'] ?? null ) ) {
-			return array( 'native' => null, 'code' => is_string( $loaded['code'] ?? null ) ? $loaded['code'] : 'installed_header_invalid' );
-		}
-		$headers = $loaded['headers'];
-		$uri = \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( 'https://synthetic.invalid/' . $d['repository_locator'] );
-		if ( $uri !== \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( $headers['UpdateURI'] ) ) {
-			return array( 'native' => null, 'code' => 'installed_update_uri_mismatch' );
-		}
-		$binding = array(
-			'canonical_repository_locator' => $d['repository_locator'],
-			'canonical_update_uri' => $uri,
-			'installed_package_identity' => $identity,
-			'maximum_artifact_bytes' => $d['maximum_artifact_bytes'],
-			'network_id' => $networkId,
-			'php_runtime_version' => PHP_VERSION,
-			'provider_code' => 'synthetic',
-			'release_channel' => $d['channel'],
-			'stable_repository_identity' => $d['repository_identity'],
-			'target_type' => $d['target_type'],
-			'theme_template' => '',
-			'update_policy' => $d['update_policy'],
-			'wordpress_runtime_version' => $GLOBALS['wp_version'],
-		);
-		$config = array(
-			'installed_directory' => dirname( $d['installed_file'] ),
-			'headers' => array(
-				'Author' => '',
-				'Description' => '',
-				'Name' => $headers['Name'],
-				'PluginURI' => '',
-				'RequiresPHP' => '',
-				'RequiresWP' => '',
-				'UpdateURI' => $uri,
-				'Version' => $headers['Version'],
-			),
-			'installed_package_identity' => $identity,
-			'policy' => $d['update_policy'],
-			'target_type' => 'plugin',
-			'update_uri' => $uri,
-		);
-		$policy = array(
-			'archive_root' => $resolved['archive_root'],
-			'configuration_update_uri' => $uri,
-			'header_file' => $resolved['header_file'],
-			'installed_package_identity' => $identity,
-			'metadata_name' => $headers['Name'],
-			'offer_update_uri' => $uri,
-			'php_runtime_version' => PHP_VERSION,
-			'provider_code' => 'synthetic',
-			'repository_identity' => $d['repository_identity'],
-			'repository_locator' => $d['repository_locator'],
-			'staged_package_update_uri' => $uri,
-			'target_type' => 'plugin',
-			'theme_template' => '',
-			'wordpress_runtime_version' => $GLOBALS['wp_version'],
-		);
-		$adapter = new class( $d['credential_resolver'] ) implements \RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter {
-			public function __construct( private mixed $resolver ) {}
-			public function list_releases( array $conditional = array() ): array {
-				unset( $conditional );
-				if ( is_callable( $this->resolver ) ) {
-					( $this->resolver )();
-				}
-				return array( 'candidates' => array() );
-			}
-			public function inspect( string $release_identity, ?string $expected_tag = null ): \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor {
-				throw new \RuntimeException( 'Synthetic inspection must not run.' );
-			}
-			public function acquire( \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor $descriptor ): \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact {
-				throw new \RuntimeException( 'Synthetic acquisition must not run.' );
-			}
-		};
-		$native = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::from_configuration(
-			$config,
-			$binding,
-			$adapter,
-			$GLOBALS['wpdb'],
-			$policy,
-			null,
-			$selectedRuntimeState
-		);
-		if ( $native instanceof \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater ) {
-			$native->register();
-		}
-		return array( 'native' => $native, 'code' => 'target_composition_failed' );
-	} )( $d, $resolved, $header_loader, $identity, $network_id, $selected_runtime_state ),
-PHP;
-	}
-
-	private function synthetic_release_arm(): string {
-		return <<<'PHP'
-				'synthetic' => ( static function( array $declaration, \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState $state ): object {
-			if ('synthetic' !== ($declaration['provider_code'] ?? null) || 'opaque_repository_id' !== ($declaration['repository_identity'] ?? null)) throw new \InvalidArgumentException('Synthetic declaration mismatch.');
-			$service = new class {
-				public function list(array $conditional=array()): array { unset($conditional); ++$GLOBALS['p0_2_synthetic_release_calls']; return array('candidates'=>array(),'conditional'=>array('etag'=>null,'last_modified'=>null),'diagnostics'=>null,'not_modified'=>false,'rate_limit'=>array('limited'=>false,'remaining'=>null,'reset_at'=>null,'retry_after'=>0),'search_exhausted'=>false); }
-				public function inspect(string $releaseId,string $tag): array { ++$GLOBALS['p0_2_synthetic_release_calls']; return array('release'=>$releaseId,'tag'=>$tag); }
-				public function acquire(string $releaseId,string $tag,string $fingerprint): array { unset($releaseId,$tag,$fingerprint); throw new \RuntimeException('Synthetic acquisition must not run.'); }
-			};
-			return new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource($service, $state);
-		} )( $d, $state ),
+				'synthetic' => array(
+					'web_origin'               => 'https://synthetic.invalid',
+					'case_insensitive_locator' => false,
+					'effective_uri'            => static fn ( array $d ): ?string => is_string( $d['repository_locator'] ?? null ) ? \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( 'https://synthetic.invalid/' . $d['repository_locator'] ) : null,
+					'invalid_field'            => static fn (): ?string => null,
+					'valid_locator'            => static fn ( mixed $v ): bool => is_string( $v ) && '' !== $v,
+					'describe_source'          => static function ( array $d, ?\Closure $liveness, bool $for_target ): array {
+						unset( $liveness );
+						$uri = is_string( $d['repository_locator'] ?? null ) ? \RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri::canonicalize( 'https://synthetic.invalid/' . $d['repository_locator'] ) : null;
+						if ( null === $uri || ( ! $for_target && 'opaque_repository_id' !== ( $d['repository_identity'] ?? null ) ) ) {
+							return array( 'error' => 'declaration_invalid' );
+						}
+						$resolver = $d['credential_resolver'] ?? null;
+						return array(
+							'uri'                    => $uri,
+							'web_origin'             => 'https://synthetic.invalid',
+							'provider_code'          => 'synthetic',
+							'source_identity'        => 'builtin:synthetic',
+							'list_releases'          => static function () use ( $resolver, $for_target ): array {
+								if ( $for_target && is_callable( $resolver ) ) {
+									$resolver();
+								} else {
+									++$GLOBALS['p0_2_synthetic_release_calls'];
+								}
+								return array(
+									'ok'         => true,
+									'candidates' => array(),
+								);
+							},
+							'resolve_release'        => static function (): array {
+								throw new \RuntimeException( 'Synthetic resolution must not run.' );
+							},
+							'native_discovery_reuse' => false,
+						);
+					},
+				),
 PHP;
 	}
 

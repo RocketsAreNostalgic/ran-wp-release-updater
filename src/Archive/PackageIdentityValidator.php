@@ -21,7 +21,7 @@ final class PackageIdentityValidator {
 	public const MAX_ARCHIVE_PATH_BYTES     = ArchiveSafety::MAX_PATH_BYTES;
 	private const MAX_HEADER_BYTES          = WordPressHeaders::MAX_BYTES;
 	private const PROSPECTIVE_POLICY_KEYS   = array( 'artifact_sha256', 'artifact_size', 'canonical_update_uri', 'maximum_artifact_bytes', 'php_runtime_version', 'target_type', 'version', 'wordpress_runtime_version' );
-	private const POLICY_KEYS               = array( 'archive_root', 'configuration_update_uri', 'header_file', 'installed_package_identity', 'maximum_artifact_bytes', 'metadata_name', 'offer_update_uri', 'php_runtime_version', 'provider_code', 'repository_identity', 'repository_locator', 'staged_package_update_uri', 'target_type', 'theme_template', 'wordpress_runtime_version' );
+	private const POLICY_KEYS               = array( 'archive_root', 'canonical_update_uri', 'header_file', 'installed_package_identity', 'maximum_artifact_bytes', 'metadata_name', 'php_runtime_version', 'provider_code', 'repository_identity', 'repository_locator', 'target_type', 'theme_template', 'wordpress_runtime_version' );
 	private ?\Closure $after_open;
 
 	/** @internal The optional callback is a deterministic TOCTOU test seam. */
@@ -276,14 +276,7 @@ final class PackageIdentityValidator {
 		if ( null === $name || ! hash_equals( $policy['metadata_name'], $name ) || null === $template || ! hash_equals( $policy['theme_template'], $template ) ) {
 			return ValidatedPackage::blocked( 'archive_metadata_identity_mismatch' );
 		}
-		if ( null === $uri || null === CanonicalUpdateUri::canonicalize_boundaries(
-			array(
-				'archive_preflight' => $uri,
-				'configuration'     => $policy['configuration_update_uri'],
-				'offer'             => $policy['offer_update_uri'],
-				'staged_package'    => $policy['staged_package_update_uri'],
-			)
-		) ) {
+		if ( null === $uri || CanonicalUpdateUri::canonicalize( $uri ) !== $policy['canonical_update_uri'] ) {
 			return ValidatedPackage::blocked( 'archive_update_uri_mismatch' );
 		}
 		if ( null === $version || 0 !== ReleaseVersion::compare( $version, $effective_facts['version'] ) ) {
@@ -438,34 +431,21 @@ final class PackageIdentityValidator {
 		) {
 			return false;
 		}
-		foreach ( array( 'installed_package_identity', 'provider_code', 'repository_identity', 'repository_locator', 'target_type' ) as $key ) {
+		foreach ( array( 'canonical_update_uri', 'installed_package_identity', 'provider_code', 'repository_identity', 'repository_locator', 'target_type' ) as $key ) {
 			if ( ! is_string( $policy[ $key ] ) || ! hash_equals( $facts[ $key ], $policy[ $key ] ) ) {
 				return false;
 			}
 		}
 		$is_plugin = 'plugin' === $policy['target_type'];
-		if (
-			! is_string( $policy['theme_template'] )
-			|| ( $is_plugin ? '' !== $policy['theme_template'] : ( '' !== $policy['theme_template'] && ! PackageDirectory::is_valid_name( $policy['theme_template'] ) ) )
-			|| ! is_string( $policy['archive_root'] ) || ! PackageDirectory::is_valid_name( $policy['archive_root'] )
-			|| ! is_string( $policy['header_file'] )
-			|| ! IdentityDescriptor::is_valid_main_file( $policy['target_type'], $policy['header_file'] )
-			|| ( $is_plugin
-				? $policy['installed_package_identity'] !== $policy['archive_root'] . '/' . $policy['header_file']
-				: $policy['installed_package_identity'] !== $policy['archive_root'] )
-			|| ! is_string( $policy['metadata_name'] ) || '' === $policy['metadata_name']
-			|| ! is_string( $policy['configuration_update_uri'] ) || ! is_string( $policy['offer_update_uri'] ) || ! is_string( $policy['staged_package_update_uri'] )
-		) {
-			return false;
-		}
-		return CanonicalUpdateUri::canonicalize_boundaries(
-			array(
-				'archive_preflight' => $facts['canonical_update_uri'],
-				'configuration'     => $policy['configuration_update_uri'],
-				'offer'             => $policy['offer_update_uri'],
-				'staged_package'    => $policy['staged_package_update_uri'],
-			)
-		) === $facts['canonical_update_uri'];
+		return is_string( $policy['theme_template'] )
+			&& ( $is_plugin ? '' === $policy['theme_template'] : ( '' === $policy['theme_template'] || PackageDirectory::is_valid_name( $policy['theme_template'] ) ) )
+			&& is_string( $policy['archive_root'] ) && PackageDirectory::is_valid_name( $policy['archive_root'] )
+			&& is_string( $policy['header_file'] )
+			&& IdentityDescriptor::is_valid_main_file( $policy['target_type'], $policy['header_file'] )
+			&& ( $is_plugin
+				? $policy['installed_package_identity'] === $policy['archive_root'] . '/' . $policy['header_file']
+				: $policy['installed_package_identity'] === $policy['archive_root'] )
+			&& is_string( $policy['metadata_name'] ) && '' !== $policy['metadata_name'];
 	}
 
 	/**

@@ -5299,17 +5299,15 @@ foreach ( array( 'working_copy_before_verify', 'liveness_before_verify', 'begin_
 		$database,
 		array(
 			'archive_root'               => 'package',
-			'configuration_update_uri'   => 'https://updates.example.test/owner/package',
+			'canonical_update_uri'       => 'https://updates.example.test/owner/package',
 			'header_file'                => 'package.php',
 			'installed_package_identity' => 'package/package.php',
 			'maximum_artifact_bytes'     => 52428800,
 			'metadata_name'              => 'Package',
-			'offer_update_uri'           => 'https://updates.example.test/owner/package',
 			'php_runtime_version'        => '8.2',
 			'provider_code'              => 'neutral',
 			'repository_identity'        => 'repo:1',
 			'repository_locator'         => 'owner/package',
-			'staged_package_update_uri'  => 'https://updates.example.test/owner/package',
 			'target_type'                => 'plugin',
 			'theme_template'             => '',
 			'wordpress_runtime_version'  => '6.8',
@@ -7530,14 +7528,12 @@ PHP;
 				$this->policy(),
 				array(
 					'archive_root'               => $slug,
-					'configuration_update_uri'   => $uri,
+					'canonical_update_uri'       => $uri,
 					'header_file'                => $slug . '.php',
 					'installed_package_identity' => $identity,
 					'metadata_name'              => 'Package ' . $slug,
-					'offer_update_uri'           => $uri,
 					'repository_identity'        => 'repo:' . $slug,
 					'repository_locator'         => 'owner/' . $slug,
-					'staged_package_update_uri'  => $uri,
 				)
 			);
 			$adapter                              = new ControllableReleaseAdapter( $descriptor, $archive_path, $this->temporary_directory );
@@ -7742,17 +7738,15 @@ PHP;
 		private function policy(): array {
 			return array(
 				'archive_root'               => 'package',
-				'configuration_update_uri'   => $this->uri(),
+				'canonical_update_uri'       => $this->uri(),
 				'header_file'                => 'package.php',
 				'installed_package_identity' => 'package/package.php',
 				'maximum_artifact_bytes'     => 52428800,
 				'metadata_name'              => 'Package',
-				'offer_update_uri'           => $this->uri(),
 				'php_runtime_version'        => '8.2',
 				'provider_code'              => 'neutral',
 				'repository_identity'        => 'repo:1',
 				'repository_locator'         => 'owner/package',
-				'staged_package_update_uri'  => $this->uri(),
 				'target_type'                => 'plugin',
 				'theme_template'             => '',
 				'wordpress_runtime_version'  => '6.8',
