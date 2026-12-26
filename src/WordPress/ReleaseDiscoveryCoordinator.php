@@ -77,7 +77,7 @@ final class ReleaseDiscoveryCoordinator {
 		$installed   = is_string( $package_data['Version'] ?? null ) ? $package_data['Version'] : '';
 		$runtime_uri = is_string( $package_data['UpdateURI'] ?? null ) ? $package_data['UpdateURI'] : '';
 		$epoch       = ( $this->state_reader )()['refresh_epoch'];
-		$outcome     = $this->discover_offer( $installed, $runtime_uri, null, false, true, $prior_transient, $status, $descriptor, $discovery_snapshot );
+		$outcome     = $this->discover_offer( $installed, $runtime_uri, null, true, true, $prior_transient, $status, $descriptor, $discovery_snapshot );
 		$snapshot    = ( $this->state_reader )()['refresh_epoch'] === $epoch ? $prior_transient : null;
 		if ( null === $outcome->descriptor && 'not_modified' === $outcome->reason ) {
 			$cached = $this->resolve_not_modified( $installed, $runtime_uri, false, $snapshot, $outcome, $status, $descriptor, $discovery_snapshot );
@@ -87,7 +87,7 @@ final class ReleaseDiscoveryCoordinator {
 					return array( $this->build_offer( $cached, $token, $status ), $outcome );
 				}
 				$this->projection->evict_stored_etag( ( $this->state_reader )()['target_type'] );
-				$outcome = $this->discover_offer( $installed, $runtime_uri, $outcome->check_id, false, false, false, $status, $descriptor, $discovery_snapshot );
+				$outcome = $this->discover_offer( $installed, $runtime_uri, $outcome->check_id, true, false, false, $status, $descriptor, $discovery_snapshot );
 			}
 		} elseif ( null === $outcome->descriptor && self::is_transient_discovery_failure( $outcome->check_fault ) ) {
 			$preserved = ( $this->state_reader )()['refresh_epoch'] === $epoch
@@ -508,7 +508,7 @@ final class ReleaseDiscoveryCoordinator {
 		$valid_cached      = null !== $cached_descriptor && ( $this->is_admitted )( $cached_descriptor ) && ( null === $sent_fp || hash_equals( $sent_fp, $cached_descriptor->fingerprint_value() ) );
 		if ( ( null !== $sent_fp && ! $valid_cached ) || ( null === $sent_fp && null !== $cached_descriptor && ! ( $this->is_admitted )( $cached_descriptor ) ) ) {
 			$this->projection->evict_stored_etag( $state['target_type'] );
-			$outcome = $this->discover_offer( $is_refresh ? null : $installed, $runtime_uri, $outcome->check_id, $is_refresh, false, false, $status, $descriptor, $discovery_snapshot );
+			$outcome = $this->discover_offer( $is_refresh ? null : $installed, $runtime_uri, $outcome->check_id, true, false, false, $status, $descriptor, $discovery_snapshot );
 			return null;
 		}
 		if ( $is_refresh ) {

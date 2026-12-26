@@ -10,6 +10,7 @@ declare(strict_types = 1);
  */
 // phpcs:ignore Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden, Universal.Namespaces.DisallowDeclarationWithoutName.Forbidden -- Keep global WordPress stubs and namespaced test code in the same isolated fixture. WordPress stubs must be declared in the global namespace used by production calls.
 namespace {
+	require_once dirname( __DIR__ ) . '/Support/provider-dns-stub.php';
 	// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
 	final class WP_Error {
 		public function __construct( public string $code, public string $message ) {

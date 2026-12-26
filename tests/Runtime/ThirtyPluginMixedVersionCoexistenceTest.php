@@ -656,7 +656,8 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 	 */
 	private function run_subprocess( array $vars, string $body ): array {
 		$script = $this->root . '/case-' . bin2hex( random_bytes( 4 ) ) . '.php';
-		$assign = '';
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture paths as PHP literals.
+		$assign = 'require_once ' . var_export( dirname( __DIR__ ) . '/Support/provider-dns-stub.php', true ) . ";\n";
 		foreach ( $vars as $name => $value ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture paths as PHP literals.
 			$assign .= '$' . $name . ' = ' . var_export( $value, true ) . ";\n";

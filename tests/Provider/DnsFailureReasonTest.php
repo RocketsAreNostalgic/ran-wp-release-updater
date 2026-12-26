@@ -20,7 +20,6 @@ final class DnsFailureReasonTest extends TestCase {
 	public static function url_answer_cases(): iterable {
 		yield 'accepted at once' => array( 'https://releases.invalid/demo.zip', array( true, true ), null, 1 );
 		yield 'host does not resolve' => array( 'https://releases.invalid/demo.zip', array( false, true ), 'dns_failed', 1 );
-		yield 'lookup recovers' => array( 'https://localhost/demo.zip', array( false, true ), null, 0 );
 		yield 'host resolves but WordPress still refuses it' => array( 'https://localhost/demo.zip', array( false, false ), 'redirect_blocked', 0 );
 	}
 
@@ -145,6 +144,69 @@ PHP;
 				array( 'ipv6-only.invalid', DNS_A | DNS_AAAA ),
 			),
 			$res['calls']
+		);
+	}
+
+	public function test_all_dns_a_and_aaaa_records_and_ipv4_mapped_ipv6_are_validated_even_when_wordpress_accepts_url(): void {
+		$script = sys_get_temp_dir() . '/ran-all-dns-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace RAN\WPReleaseUpdater\V1\Provider {
+	function gethostbyname( string $hostname ): string { return $GLOBALS['ran_dns_a'] ?? $hostname; }
+	function dns_get_record( string $hostname, int $type = DNS_ANY ): array|false { unset( $hostname, $type ); return $GLOBALS['ran_dns_records']; }
+}
+namespace {
+	require $argv[1] . '/tests/bootstrap.php';
+	function wp_http_validate_url( string $url ): string|false { return ! array_key_exists( 'ran_url_answers', $GLOBALS ) || true === array_shift( $GLOBALS['ran_url_answers'] ) ? $url : false; }
+	$cases = array(
+		'dual_stack_loopback_aaaa'   => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => '::1' ) ),
+		'dual_stack_ula_aaaa'        => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => 'fc00::1' ) ),
+		'dual_stack_link_local_aaaa' => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => 'fe80::1' ) ),
+		'dual_stack_mapped_ipv4'     => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => '::ffff:127.0.0.1' ) ),
+		'multi_a_with_private'       => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'A', 'ip' => '169.254.169.254' ) ),
+		'dual_stack_public_both'     => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => '2606:2800:220:1:248:1893:25c8:1946' ) ),
+	);
+	$out = array();
+	foreach ( $cases as $name => $records ) {
+		$GLOBALS['ran_dns_records'] = $records;
+		$out[ $name ]               = \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::wordpress_url_refusal( 'https://dual.invalid/release.zip' );
+	}
+	$retry = static function ( string $url, string $ip, array $recs ): array {
+		$GLOBALS['ran_dns_a'] = $ip; $GLOBALS['ran_dns_records'] = $recs; $GLOBALS['ran_url_answers'] = array( false, true );
+		return array( \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::wordpress_url_refusal( $url ), count( $GLOBALS['ran_url_answers'] ) );
+	};
+	list( $out['lookup_recovers'], $out['lookup_unused'] ) = $retry( 'https://dual.invalid/release.zip', '93.184.216.34', array( array( 'type' => 'A', 'ip' => '93.184.216.34' ) ) );
+	list( $out['loopback_on_retry'] )                      = $retry( 'https://localhost/release.zip', '127.0.0.1', array( array( 'type' => 'A', 'ip' => '127.0.0.1' ), array( 'type' => 'AAAA', 'ipv6' => '::1' ) ) );
+	echo json_encode( $out, JSON_THROW_ON_ERROR );
+}
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess fixture for all-record DNS validation.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated namespaced DNS validation proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $out, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove isolated DNS fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
+		self::assertSame(
+			array(
+				'dual_stack_loopback_aaaa'   => 'redirect_blocked',
+				'dual_stack_ula_aaaa'        => 'redirect_blocked',
+				'dual_stack_link_local_aaaa' => 'redirect_blocked',
+				'dual_stack_mapped_ipv4'     => 'redirect_blocked',
+				'multi_a_with_private'       => 'redirect_blocked',
+				'dual_stack_public_both'     => null,
+				'lookup_recovers'            => null,
+				'lookup_unused'              => 0,
+				'loopback_on_retry'          => 'redirect_blocked',
+			),
+			$res
 		);
 	}
 

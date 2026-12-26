@@ -1109,4 +1109,116 @@ PHP;
 		self::assertSame( "plugin\tunknown\tactive\ttarget_active\t-\t-\t-", $logs[3] );
 		self::assertSame( "plugin\tunknown\tactive\ttarget_active\t1.0.0\t-\t-", $logs[4] );
 	}
+
+	public function test_prose_slugs_semver_prereleases_short_row_meta_and_lazy_header_summaries(): void {
+		// 1. Common prose-keyword slugs & SemVer prereleases survive screening, and short 1-arg filter_plugin_row_meta() is safe.
+		$state = new SelectedRuntimeState();
+		$state->set_runtime_version( '1.0.0-alpha.token.1' );
+		$broker = new RequestBroker( false, $state );
+		$chrome = new WordPressAdminChrome(
+			$broker,
+			$state,
+			static fn (): array => array(
+				array(
+					'target_type'               => 'plugin',
+					'slug'                      => 'basic-auth',
+					'state'                     => 'active',
+					'code'                      => 'target_active',
+					'installed_version'         => '1.2.3-alpha.token.1',
+					'offered_version'           => '2.0.0-auth.1',
+					'failure_code'              => 'rate_limited',
+					'candidate_validation_code' => null,
+				),
+				array(
+					'target_type'               => 'plugin',
+					'slug'                      => 'design-tokens',
+					'state'                     => 'active',
+					'code'                      => 'target_active',
+					'installed_version'         => '1.0.0',
+					'offered_version'           => null,
+					'failure_code'              => null,
+					'candidate_validation_code' => 'candidate_not_newer',
+				),
+			)
+		);
+		$health = $chrome->site_health_test();
+		self::assertStringContainsString( 'basic-auth: last update error (rate_limited)', $health['description'] );
+		self::assertSame( array( 'existing' ), $chrome->filter_plugin_row_meta( array( 'existing' ) ) );
+		self::assertSame( '1.2.3-alpha.token.1', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( '1.2.3-alpha.token.1' ) );
+		self::assertSame( 'v1.2.3', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( 'v1.2.3' ) );
+		self::assertSame( '1.2.3+build.5', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( '1.2.3+build.5' ) );
+		self::assertSame( '1.0', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( '1.0' ) );
+		self::assertNull( \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( '1.2.3-glpat-abcdefghijklmnopqrst' ) );
+		self::assertNull( \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( "1.0.0\nEVIL" ) );
+
+		// 2. Elected runtime Site Health & WP-CLI trigger lazy header validation and show installed_version without warming handle->status().
+		$script = sys_get_temp_dir() . '/ran-lazy-summary-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+declare(strict_types=1);
+$repo = $argv[1];
+$tmp  = rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-ls-' . bin2hex( random_bytes( 6 ) );
+mkdir( $tmp . '/plugins/basic-auth', 0700, true );
+mkdir( $tmp . '/plugins/broken-hdr', 0700, true );
+file_put_contents( $tmp . '/plugins/basic-auth/basic-auth.php', "<?php\n/*\nPlugin Name: Basic Auth\nVersion: 1.2.3-alpha.token.1\nUpdate URI: https://github.com/acme/basic-auth\n*/\n" );
+file_put_contents( $tmp . '/plugins/broken-hdr/broken-hdr.php', "<?php\n/*\nPlugin Name: Broken\nVersion: 1.0.0\nUpdate URI: https://github.com/other/wrong\n*/\n" );
+define( 'WP_PLUGIN_DIR', $tmp . '/plugins' );
+define( 'WP_CLI', true );
+class WP_CLI {
+	public static array $logs = array();
+	public static array $cmds = array();
+	public static function add_command( string $n, mixed $cb ): void { self::$cmds[ $n ] = $cb; }
+	public static function log( string $msg ): void { self::$logs[] = $msg; }
+}
+$GLOBALS['wp_version'] = '6.8.0';
+$GLOBALS['wpdb']       = new stdClass();
+$GLOBALS['ran_hooks']  = array();
+function is_admin(): bool { return true; }
+function is_multisite(): bool { return false; }
+function get_current_network_id(): int { return 1; }
+function add_filter( string $h, mixed $cb, int $p = 10, int $a = 1 ): bool { $GLOBALS['ran_hooks'][ $h ][ $p ][] = $cb; return true; }
+function add_action( string $h, mixed $cb, int $p = 10, int $a = 1 ): bool { return add_filter( $h, $cb, $p, $a ); }
+function apply_filters( string $h, mixed $v ): mixed { foreach ( $GLOBALS['ran_hooks'][ $h ] ?? array() as $list ) { foreach ( $list as $cb ) { $v = $cb( $v ); } } return $v; }
+function wp_normalize_path( string $p ): string { return str_replace( '\\', '/', $p ); }
+function get_site_transient( string $n ): mixed { unset( $n ); return false; }
+$reg = require $repo . '/bootstrap.php';
+$h1  = $reg->plugin( $tmp . '/plugins/basic-auth/basic-auth.php', repository: 'acme/basic-auth', repository_id: '101' );
+$h2  = $reg->plugin( $tmp . '/plugins/broken-hdr/broken-hdr.php', repository: 'acme/broken-hdr', repository_id: '102' );
+$h1->register();
+$h2->register();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+$before_h1 = $h1->status()['native']['installed_version'] ?? null;
+$tests     = apply_filters( 'site_status_tests', array( 'direct' => array() ) );
+$health    = ( $tests['direct']['ran_wp_release_updater_status']['test'] )();
+( WP_CLI::$cmds['ran-release-updater status'] )();
+$after_h1  = $h1->status()['native']['installed_version'] ?? null;
+echo json_encode( array( 'before_h1' => $before_h1, 'after_h1' => $after_h1, 'status' => $health['status'], 'description' => $health['description'], 'cli' => WP_CLI::$logs ), JSON_THROW_ON_ERROR );
+unlink( $tmp . '/plugins/basic-auth/basic-auth.php' );
+unlink( $tmp . '/plugins/broken-hdr/broken-hdr.php' );
+rmdir( $tmp . '/plugins/basic-auth' );
+rmdir( $tmp . '/plugins/broken-hdr' );
+rmdir( $tmp . '/plugins' );
+rmdir( $tmp );
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated lazy Site Health summary fixture.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated lazy Site Health summary proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $out, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove isolated fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
+		self::assertNull( $res['before_h1'] );
+		self::assertNull( $res['after_h1'] );
+		self::assertSame( 'recommended', $res['status'] );
+		self::assertStringContainsString( 'broken-hdr: last update error (installed_update_uri_mismatch)', $res['description'] );
+		self::assertStringNotContainsString( 'basic-auth', $res['description'] );
+		self::assertContains( "plugin\tbasic-auth\tactive\ttarget_active\t1.2.3-alpha.token.1\t-\t-", $res['cli'] );
+		self::assertContains( "plugin\tbroken-hdr\tactive\ttarget_active\t-\t-\tinstalled_update_uri_mismatch", $res['cli'] );
+	}
 }

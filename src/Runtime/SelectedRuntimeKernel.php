@@ -24,7 +24,7 @@ use Throwable;
  */
 final class SelectedRuntimeKernel {
 
-	/** @var array<string,array{declaration:array<string,mixed>,handle:object,identity:string}> */
+	/** @var array<string,array{declaration:array<string,mixed>,handle:object,identity:string,native?:NativePackageUpdater}> */
 	private array $targets = array();
 	/** @var list<array{target_type:?string,slug:?string,code:string}> */
 	private array $failed_targets               = array();
@@ -162,6 +162,7 @@ final class SelectedRuntimeKernel {
 			'declaration' => $raw_d,
 			'handle'      => $handle,
 			'identity'    => $identity,
+			'native'      => $native,
 		);
 		$this->admin_chrome()?->register();
 		if ( 'plugin' === $type ) {
@@ -459,18 +460,22 @@ final class SelectedRuntimeKernel {
 		$raw_uri     = is_string( $declaration['canonical_update_uri'] ?? null ) ? $declaration['canonical_update_uri'] : ( $web_origin . '/' . ( is_string( $declaration['repository_locator'] ?? null ) ? $declaration['repository_locator'] : '' ) );
 		$details_url = CanonicalUpdateUri::canonicalize( $raw_uri );
 		if ( 'manifest' === $spec['mode'] ) {
-			$file = $this->runtime_root . DIRECTORY_SEPARATOR . 'json-manifest.php';
+			$real_root = realpath( $this->runtime_root );
+			$real_file = realpath( $this->runtime_root . DIRECTORY_SEPARATOR . 'json-manifest.php' );
+			if ( ! is_string( $real_root ) || ! is_string( $real_file ) || ! is_file( $real_file ) || ! str_starts_with( str_replace( '\\', '/', $real_file ), rtrim( str_replace( '\\', '/', $real_root ), '/' ) . '/' ) ) {
+				return null;
+			}
 			/** @var array<string,Closure> $factories */
 			static $factories = array();
-			if ( ! isset( $factories[ $file ] ) ) {
-				$loaded = is_file( $file ) ? require $file : null;
+			if ( ! isset( $factories[ $real_file ] ) ) {
+				$loaded = require $real_file;
 				if ( ! $loaded instanceof Closure ) {
 					return null;
 				}
-				$factories[ $file ] = $loaded;
+				$factories[ $real_file ] = $loaded;
 			}
 			$creds  = is_callable( $spec['credentials'] ?? null ) ? Closure::fromCallable( $spec['credentials'] ) : null;
-			$source = $factories[ $file ]( (string) ( $spec['manifest_url'] ?? '' ), is_array( $spec['allowed_download_origins'] ?? null ) ? $spec['allowed_download_origins'] : array(), $creds, (string) ( $declaration['repository_identity'] ?? '' ), $details_url );
+			$source = $factories[ $real_file ]( (string) ( $spec['manifest_url'] ?? '' ), is_array( $spec['allowed_download_origins'] ?? null ) ? $spec['allowed_download_origins'] : array(), $creds, (string) ( $declaration['repository_identity'] ?? '' ), $details_url );
 			if ( ! is_array( $source ) ) {
 				return null;
 			}
@@ -590,7 +595,8 @@ final class SelectedRuntimeKernel {
 			$handle       = $entry['handle'];
 			$status       = is_callable( array( $handle, 'status' ) ) ? $handle->status() : array();
 			$status       = is_array( $status ) ? $status : array();
-			$native       = is_array( $status['native'] ?? null ) ? $status['native'] : array();
+			$state        = is_string( $status['state'] ?? null ) ? $status['state'] : 'inactive';
+			$native       = 'active' === $state && isset( $entry['native'] ) ? $entry['native']->status( true ) : ( is_array( $status['native'] ?? null ) ? $status['native'] : array() );
 			$target_type  = self::target_type( $declaration );
 			$persisted    = null !== $target_type ? NativeOfferProjection::read_check_outcome( $target_type, $entry['identity'] ) : null;
 			$pick         = static fn ( string $field ): ?string => is_string( $native[ $field ] ?? null ) ? $native[ $field ] : ( $persisted[ $field ] ?? null );
@@ -598,7 +604,7 @@ final class SelectedRuntimeKernel {
 			$summaries[]  = array(
 				'target_type'               => $target_type,
 				'slug'                      => self::copy_slug( $declaration ),
-				'state'                     => is_string( $status['state'] ?? null ) ? $status['state'] : 'inactive',
+				'state'                     => $state,
 				'code'                      => is_string( $status['code'] ?? null ) ? $status['code'] : 'declaration_invalid',
 				'installed_version'         => $pick( 'installed_version' ),
 				'offered_version'           => $pick( 'offered_version' ),

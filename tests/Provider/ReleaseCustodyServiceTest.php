@@ -1647,6 +1647,8 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			mkdir( $custody_dir, 0700, true );
 			$custody_code = "<?php\n"
 				. "declare(strict_types=1);\n"
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				. 'require_once ' . var_export( dirname( __DIR__ ) . '/Support/provider-dns-stub.php', true ) . ";\n"
 				. "function wp_http_validate_url(string \$url): string { return \$url; }\n"
 				. "function wp_remote_retrieve_response_code(array \$response): int { return (int) (\$response['response']['code'] ?? 0); }\n"
 				. "function wp_remote_retrieve_headers(array \$response): array { return \$response['headers'] ?? []; }\n"

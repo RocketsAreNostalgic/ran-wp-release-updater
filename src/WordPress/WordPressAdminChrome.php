@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\WordPress;
 
-use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
@@ -114,7 +113,7 @@ final class WordPressAdminChrome {
 		}
 
 		foreach ( $summaries as $target ) {
-			$label = FailureText::strict( $target['slug'] ?? ( $target['target_type'] ?? 'package' ), 64 ) ?? 'package';
+			$label = RequestProtocolValidator::screen_copy_slug( $target['slug'] ?? ( $target['target_type'] ?? 'package' ) ) ?? 'package';
 			$code  = self::safe_code( $target['code'] ) ?? 'inactive';
 			if ( 'active' !== $target['state'] ) {
 				$issues[] = $label . ': ' . $target['state'] . ' (' . $code . ')';
@@ -138,7 +137,7 @@ final class WordPressAdminChrome {
 		}
 
 		if ( array() === $issues ) {
-			$version = FailureText::strict( $this->selected_runtime_version(), 64 ) ?? 'unknown';
+			$version = NativeOfferProjection::safe_version( $this->selected_runtime_version() ) ?? 'unknown';
 			return self::site_health_payload(
 				'Release updater targets are healthy',
 				'good',
@@ -184,7 +183,7 @@ final class WordPressAdminChrome {
 	 * @param mixed $plugin_file
 	 * @return mixed
 	 */
-	public function filter_plugin_row_meta( mixed $links, mixed $plugin_file ): mixed {
+	public function filter_plugin_row_meta( mixed $links = array(), mixed $plugin_file = null ): mixed {
 		if (
 			! is_array( $links )
 			|| ! is_string( $plugin_file )
@@ -259,7 +258,7 @@ final class WordPressAdminChrome {
 			default => 'failed',
 		};
 		$safe_reason = self::safe_code( $reason ) ?? 'unexpected_failure';
-		$safe_target = FailureText::strict( dirname( $target ), 64 ) ?? 'plugin';
+		$safe_target = RequestProtocolValidator::screen_copy_slug( dirname( $target ) ) ?? 'plugin';
 		$nonce       = function_exists( 'wp_create_nonce' ) ? (string) wp_create_nonce( self::NOTICE_NONCE_KEY ) : '';
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Nonce already verified via check_admin_referer() above; strictly matched to '1'.
 		$from_net = isset( $_GET['network'] ) && '1' === $_GET['network'] && function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' );
@@ -304,7 +303,7 @@ final class WordPressAdminChrome {
 		if ( '' === $result ) {
 			return;
 		}
-		$target = FailureText::strict( self::query_param( self::NOTICE_TARGET, 'plugin' ), 64 ) ?? 'plugin';
+		$target = RequestProtocolValidator::screen_copy_slug( self::query_param( self::NOTICE_TARGET, 'plugin' ) ) ?? 'plugin';
 		$reason = self::safe_code( self::query_param( self::NOTICE_REASON, 'unexpected_failure' ) ) ?? 'unexpected_failure';
 
 		$class   = 'failed' === $result ? 'notice-warning' : 'notice-info';
@@ -338,11 +337,8 @@ final class WordPressAdminChrome {
 			return;
 		}
 		$diag    = $this->broker->diagnostics();
-		$cell    = static fn ( ?string $value, string $fallback ): string => null !== $value
-			? ( FailureText::strict( $value, 64 ) ?? $fallback )
-			: $fallback;
-		$version = $cell( $this->selected_runtime_version(), 'unknown' );
-		$state   = $cell( is_string( $diag['state'] ?? null ) ? $diag['state'] : null, 'unknown' );
+		$version = NativeOfferProjection::safe_version( $this->selected_runtime_version() ) ?? 'unknown';
+		$state   = self::safe_code( is_string( $diag['state'] ?? null ) ? $diag['state'] : null ) ?? 'unknown';
 		\WP_CLI::log( sprintf( 'Runtime: %s (protocol %d, state: %s)', $version, RequestBroker::PROTOCOL_VERSION, $state ) );
 		$rows = array();
 		foreach ( $this->collect_target_summaries() as $t ) {
@@ -350,13 +346,13 @@ final class WordPressAdminChrome {
 			$failure    = $t['failure_code']
 				?? ( null !== $validation && ! in_array( $validation, array( 'candidate_not_newer', 'archive_identity_verified' ), true ) ? $validation : null );
 			$rows[]     = array(
-				'type'      => $cell( $t['target_type'], 'unknown' ),
+				'type'      => self::safe_code( $t['target_type'] ) ?? 'unknown',
 				'target'    => RequestProtocolValidator::screen_copy_slug( $t['slug'] ) ?? 'unknown',
-				'state'     => $cell( $t['state'], 'unknown' ),
-				'code'      => self::safe_code( $t['code'] ) ?? $cell( $t['code'], 'unknown' ),
-				'installed' => $cell( $t['installed_version'], '-' ),
-				'offered'   => $cell( $t['offered_version'], '-' ),
-				'failure'   => null !== $failure ? ( self::safe_code( $failure ) ?? $cell( $failure, '-' ) ) : '-',
+				'state'     => self::safe_code( $t['state'] ) ?? 'unknown',
+				'code'      => self::safe_code( $t['code'] ) ?? 'unknown',
+				'installed' => NativeOfferProjection::safe_version( $t['installed_version'] ) ?? '-',
+				'offered'   => NativeOfferProjection::safe_version( $t['offered_version'] ) ?? '-',
+				'failure'   => null !== $failure ? ( self::safe_code( $failure ) ?? '-' ) : '-',
 			);
 		}
 		if ( array() === $rows ) {

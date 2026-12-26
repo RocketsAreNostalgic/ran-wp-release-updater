@@ -487,7 +487,7 @@ final class RequestBroker {
 				return $fail( is_link( $path ) ? 'candidate_unreadable' : 'candidate_files_missing' );
 			}
 			$real_path = realpath( $path );
-			if ( ! is_string( $real_path ) || ( str_starts_with( $rel_file, 'src/' ) && ! str_starts_with( str_replace( '\\', '/', $real_path ), $norm_root . '/' ) ) || ! is_readable( $real_path ) || 0 >= (int) filesize( $real_path ) ) {
+			if ( ! is_string( $real_path ) || ! str_starts_with( str_replace( '\\', '/', $real_path ), $norm_root . '/' ) || ! is_readable( $real_path ) || 0 >= (int) filesize( $real_path ) ) {
 				return $fail( 'candidate_unreadable' );
 			}
 		}
