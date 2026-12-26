@@ -6,7 +6,7 @@ namespace RAN\WPReleaseUpdater\V1\WordPress;
 
 use RAN\WPReleaseUpdater\V1\Archive\ValidatedPackage;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
-use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
+use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
@@ -724,7 +724,7 @@ final class NativeOfferProjection {
 
 	/** @internal Clears any stale failure/offer summary after a verified install so Site Health reflects the updated version. */
 	public static function record_install_success( string $target_type, string $installed_identity, string $installed_version ): void {
-		self::persist_last_check_on_transient( $target_type, $installed_identity, self::check_entry( FailureText::strict( $installed_version, 64 ) ), false );
+		self::persist_last_check_on_transient( $target_type, $installed_identity, self::check_entry( self::safe_version( $installed_version ) ), false );
 	}
 
 	/** @internal Records a non-sensitive operation failure code and optional reason on the update transient sidecar for cross-request Site Health and WP-CLI diagnostics. */
@@ -763,8 +763,8 @@ final class NativeOfferProjection {
 				return null;
 			}
 			return array(
-				'installed_version'         => is_string( $entry['installed_version'] ?? null ) ? FailureText::strict( $entry['installed_version'], 64 ) : null,
-				'offered_version'           => is_string( $entry['offered_version'] ?? null ) ? FailureText::strict( $entry['offered_version'], 64 ) : null,
+				'installed_version'         => is_string( $entry['installed_version'] ?? null ) ? self::safe_version( $entry['installed_version'] ) : null,
+				'offered_version'           => is_string( $entry['offered_version'] ?? null ) ? self::safe_version( $entry['offered_version'] ) : null,
 				'failure_code'              => is_string( $entry['failure_code'] ?? null ) ? self::safe_diagnostic_code( $entry['failure_code'] ) : null,
 				'failure_reason'            => is_string( $entry['failure_reason'] ?? null ) ? self::safe_diagnostic_code( $entry['failure_reason'] ) : null,
 				'candidate_validation_code' => is_string( $entry['candidate_validation_code'] ?? null ) ? self::safe_diagnostic_code( $entry['candidate_validation_code'] ) : null,
@@ -772,6 +772,11 @@ final class NativeOfferProjection {
 		} catch ( \Throwable ) {
 			return null;
 		}
+	}
+
+	/** @internal Screens a local package or runtime SemVer version without prose keyword filtering. */
+	public static function safe_version( ?string $value ): ?string {
+		return null !== $value && 64 >= strlen( $value ) && null !== ReleaseVersion::normalize_header( $value ) ? $value : null;
 	}
 
 	/** @internal Validates closed snake_case diagnostic codes without stripping documented codes such as credential_unavailable. */
@@ -798,12 +803,12 @@ final class NativeOfferProjection {
 	 */
 	private static function build_check_outcome_entry( array $old, array $facts, string $effective_reason ): array {
 		$installed = is_string( $facts['installed_version'] )
-			? FailureText::strict( $facts['installed_version'], 64 )
-			: ( is_string( $old['installed_version'] ?? null ) ? $old['installed_version'] : null );
+			? self::safe_version( $facts['installed_version'] )
+			: ( is_string( $old['installed_version'] ?? null ) ? self::safe_version( $old['installed_version'] ) : null );
 		if ( 'not_modified' === $effective_reason ) {
 			$offered = is_string( $facts['offered_version'] )
-				? FailureText::strict( $facts['offered_version'], 64 )
-				: ( is_string( $old['offered_version'] ?? null ) ? $old['offered_version'] : null );
+				? self::safe_version( $facts['offered_version'] )
+				: ( is_string( $old['offered_version'] ?? null ) ? self::safe_version( $old['offered_version'] ) : null );
 			return self::check_entry( $installed, $offered );
 		}
 		$val_code = is_string( $facts['candidate_validation_code'] )
@@ -811,7 +816,7 @@ final class NativeOfferProjection {
 			: ( 'rejected' === $facts['status'] ? self::safe_diagnostic_code( $effective_reason ) : null );
 		return self::check_entry(
 			$installed,
-			is_string( $facts['offered_version'] ) ? FailureText::strict( $facts['offered_version'], 64 ) : null,
+			is_string( $facts['offered_version'] ) ? self::safe_version( $facts['offered_version'] ) : null,
 			'failed' === $facts['status'] ? self::safe_diagnostic_code( $effective_reason ) : null,
 			null,
 			$val_code

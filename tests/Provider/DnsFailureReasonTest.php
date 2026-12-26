@@ -148,6 +148,62 @@ PHP;
 		);
 	}
 
+	public function test_all_dns_a_and_aaaa_records_and_ipv4_mapped_ipv6_are_validated_even_when_wordpress_accepts_url(): void {
+		$script = sys_get_temp_dir() . '/ran-all-dns-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace RAN\WPReleaseUpdater\V1\Provider {
+	function dns_get_record( string $hostname, int $type = DNS_ANY ): array|false {
+		unset( $hostname, $type );
+		return $GLOBALS['ran_dns_records'];
+	}
+}
+namespace {
+	require $argv[1] . '/tests/bootstrap.php';
+	function wp_http_validate_url( string $url ): string { return $url; }
+	$cases = array(
+		'dual_stack_loopback_aaaa'   => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => '::1' ) ),
+		'dual_stack_ula_aaaa'        => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => 'fc00::1' ) ),
+		'dual_stack_link_local_aaaa' => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => 'fe80::1' ) ),
+		'dual_stack_mapped_ipv4'     => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => '::ffff:127.0.0.1' ) ),
+		'multi_a_with_private'       => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'A', 'ip' => '169.254.169.254' ) ),
+		'dual_stack_public_both'     => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => '2606:2800:220:1:248:1893:25c8:1946' ) ),
+	);
+	$out = array();
+	foreach ( $cases as $name => $records ) {
+		$GLOBALS['ran_dns_records'] = $records;
+		$out[ $name ]               = \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::wordpress_url_refusal( 'https://dual.invalid/release.zip' );
+	}
+	echo json_encode( $out, JSON_THROW_ON_ERROR );
+}
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess fixture for all-record DNS validation.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated namespaced DNS validation proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $out, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove isolated DNS fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
+		self::assertSame(
+			array(
+				'dual_stack_loopback_aaaa'   => 'redirect_blocked',
+				'dual_stack_ula_aaaa'        => 'redirect_blocked',
+				'dual_stack_link_local_aaaa' => 'redirect_blocked',
+				'dual_stack_mapped_ipv4'     => 'redirect_blocked',
+				'multi_a_with_private'       => 'redirect_blocked',
+				'dual_stack_public_both'     => null,
+			),
+			$res
+		);
+	}
+
 	/** @param list<bool> $answers */
 	private function answer_url_checks( array $answers ): void {
 		require_once dirname( __DIR__ ) . '/Support/wordpress-url-check-stubs.php';

@@ -1366,6 +1366,174 @@ PHP;
 		return is_array( $value ) ? array_values( $value ) : array();
 	}
 
+	public function test_pre_move_fatal_maintenance_cleanup_and_shutdown_11_post_restore_verification(): void {
+		$script = sys_get_temp_dir() . '/ran-premove-s11-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code   = <<<'PHP'
+<?php
+declare(strict_types=1);
+require $argv[1] . '/tests/bootstrap.php';
+require $argv[1] . '/tests/Support/FakeOptionDatabase.php';
+
+$tmp_root = rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-pms11-' . bin2hex( random_bytes( 6 ) );
+mkdir( $tmp_root . '/wp-content/upgrade-temp-backup/plugins', 0700, true );
+mkdir( $tmp_root . '/plugins/demo', 0700, true );
+define( 'ABSPATH', $tmp_root . '/' );
+define( 'WP_CONTENT_DIR', $tmp_root . '/wp-content' );
+
+$GLOBALS['ran_hooks']   = array();
+$GLOBALS['ran_deleted'] = array();
+function add_action( string $h, mixed $cb, int $p = 10, int $a = 1 ): bool { $GLOBALS['ran_hooks'][ $h ][ $p ][] = array( 'cb' => $cb, 'a' => $a ); return true; }
+function remove_action( string $h, mixed $cb, int $p = 10 ): bool {
+	foreach ( $GLOBALS['ran_hooks'][ $h ][ $p ] ?? array() as $i => $e ) { if ( $e['cb'] === $cb ) { unset( $GLOBALS['ran_hooks'][ $h ][ $p ][ $i ] ); } }
+	return true;
+}
+function has_action( string $h, mixed $cb = false ): bool {
+	foreach ( $GLOBALS['ran_hooks'][ $h ] ?? array() as $list ) { foreach ( $list as $e ) { if ( false === $cb || $e['cb'] === $cb ) { return true; } } }
+	return false;
+}
+function do_action( string $h, mixed ...$args ): void {
+	$by_p = $GLOBALS['ran_hooks'][ $h ] ?? array();
+	ksort( $by_p );
+	foreach ( $by_p as $list ) { foreach ( $list as $e ) { ( $e['cb'] )( ...array_slice( $args, 0, $e['a'] ) ); } }
+}
+function doing_action( ?string $h = null ): bool { unset( $h ); return false; }
+function is_wp_error( mixed $v ): bool { return $v instanceof WP_Error; }
+function get_filesystem_method(): string { return 'direct'; }
+class WP_Error {
+	public function __construct( private string $code, private string $msg = '', private mixed $data = null ) {}
+	public function get_error_code(): string { return $this->code; }
+}
+class WP_Upgrader {
+	protected array $temp_backups = array();
+	protected array $temp_restores = array();
+	public bool $restore_ok = false;
+	public function seed( array $b, bool $restore = false ): void { $this->temp_backups[] = $b; if ( $restore ) { $this->temp_restores[] = $b; } }
+	public function restore_temp_backup(): bool {
+		if ( $this->restore_ok ) { foreach ( $this->temp_restores as $b ) { $p = WP_CONTENT_DIR . '/upgrade-temp-backup/' . $b['dir'] . '/' . $b['slug']; if ( is_dir( $p ) ) { rmdir( $p ); } } }
+		return $this->restore_ok;
+	}
+	public function delete_temp_backup(): bool {
+		foreach ( $this->temp_backups as $b ) { $GLOBALS['ran_deleted'][] = $b['slug']; $p = WP_CONTENT_DIR . '/upgrade-temp-backup/' . $b['dir'] . '/' . $b['slug']; if ( is_dir( $p ) ) { rmdir( $p ); } }
+		return true;
+	}
+	public function maintenance_mode( bool $enable = false ): void {
+		if ( $enable ) { file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . ';' ); } elseif ( is_file( ABSPATH . '.maintenance' ) ) { unlink( ABSPATH . '.maintenance' ); }
+	}
+}
+class Plugin_Upgrader extends WP_Upgrader {}
+
+$uri  = 'https://updates.example.test/acme/demo';
+$desc = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create( array(
+	'artifact_filename' => 'demo-2.0.0.zip', 'artifact_identity' => 'asset-2', 'artifact_sha256' => str_repeat( 'a', 64 ), 'artifact_size' => 100,
+	'assurance_facts' => array( 'exact_artifact_identity' => true, 'exact_commit_identity' => true, 'exact_reacquisition_supported' => true, 'exact_release_identity' => true, 'provenance_verified' => false, 'publication_immutable' => true, 'repository_identity_stable' => true, 'trusted_digest_source' => true ),
+	'canonical_update_uri' => $uri, 'channel' => 'stable', 'commit_identity' => str_repeat( 'b', 40 ), 'installed_package_identity' => 'demo/demo.php',
+	'prerelease' => false, 'provider_code' => 'neutral', 'release_identity' => 'rel-2', 'repository_identity' => '101', 'repository_locator' => 'acme/demo', 'tag' => 'v2.0.0', 'target_type' => 'plugin', 'version' => '2.0.0',
+) );
+$make = static function ( \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase $db, ?\Closure $on_inspect = null ) use ( $uri, $tmp_root ): \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater {
+	$h = array( 'Author' => 'A', 'Description' => 'D', 'Name' => 'Demo', 'PluginURI' => $uri, 'RequiresPHP' => '8.2', 'RequiresWP' => '6.5', 'UpdateURI' => $uri, 'Version' => '1.0.0' );
+	$b = array( 'canonical_repository_locator' => 'acme/demo', 'canonical_update_uri' => $uri, 'installed_package_identity' => 'demo/demo.php', 'maximum_artifact_bytes' => 52_428_800, 'network_id' => 1, 'php_runtime_version' => '8.2.0', 'provider_code' => 'neutral', 'release_channel' => 'stable', 'stable_repository_identity' => '101', 'target_type' => 'plugin', 'theme_template' => '', 'update_policy' => 'manual', 'wordpress_runtime_version' => '6.5.0' );
+	$a = new class( $on_inspect ) implements \RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter {
+		public function __construct( private ?\Closure $on_inspect ) {}
+		public function list_releases( array $c = array() ): array { unset( $c ); return array( 'candidates' => array() ); }
+		public function inspect( string $id, ?string $tag = null ): \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor { if ( null !== $this->on_inspect ) { ( $this->on_inspect )(); } throw new \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure( 'operation_failed' ); }
+		public function acquire( \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor $d ): \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact { throw new \RuntimeException( 'unused' ); }
+	};
+	return \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::from_configuration(
+		array( 'headers' => $h, 'installed_directory' => $tmp_root . '/plugins/demo', 'installed_package_identity' => 'demo/demo.php', 'policy' => 'manual', 'target_type' => 'plugin', 'update_uri' => $uri ),
+		$b, $a, $db, array( 'archive_root' => 'demo', 'header_file' => 'demo.php', 'theme_template' => '' ), new \RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator()
+	);
+};
+$bh_prop = new ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'binding_hash' );
+$extra   = array( 'plugin' => 'demo/demo.php', 'type' => 'plugin', 'action' => 'update', 'temp_backup' => array( 'slug' => 'demo', 'src' => $tmp_root . '/plugins', 'dir' => 'plugins' ) );
+
+// 1. Pre-move fatal (shutdown:9 fires while download/inspect is on stack) clears Core .maintenance, preserves operator/sibling .maintenance; normal refusal disarms shutdown:9.
+$run_premove = static function ( bool $pre_existing, bool $sibling_restore ) use ( $make, $desc, $bh_prop, $extra ): array {
+	$GLOBALS['ran_hooks'] = array();
+	if ( is_file( ABSPATH . '.maintenance' ) ) { unlink( ABSPATH . '.maintenance' ); }
+	if ( $pre_existing ) { file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . ';' ); }
+	$armed   = false;
+	$maint   = true;
+	$updater = null;
+	$updater = $make( new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase(), static function () use ( &$armed, &$maint, &$updater ): void {
+		$armed = has_action( 'shutdown', array( $updater, 'recover_aborted_temp_backup' ) );
+		$updater->recover_aborted_temp_backup();
+		$maint = is_file( ABSPATH . '.maintenance' );
+	} );
+	$token = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::encode_token( $desc, (string) $bh_prop->getValue( $updater ) );
+	$updater->filter_cached_update( (object) array( 'response' => array( 'demo/demo.php' => (object) array( 'package' => $token ) ) ) );
+	$up = new Plugin_Upgrader();
+	$up->maintenance_mode( true );
+	if ( $sibling_restore ) { add_action( 'shutdown', array( $up, 'restore_temp_backup' ), 10, 0 ); }
+	$updater->filter_pre_download( false, $token, $up, $extra );
+	return array( 'armed' => $armed, 'maint' => $maint );
+};
+$core_fatal     = $run_premove( false, false );
+$operator_fatal = $run_premove( true, false );
+$sibling_fatal  = $run_premove( false, true );
+$GLOBALS['ran_hooks'] = array();
+$refuse_u = $make( new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase() );
+$refuse_u->filter_pre_download( false, \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::encode_token( $desc, (string) $bh_prop->getValue( $refuse_u ) ), new Plugin_Upgrader(), $extra );
+$refuse_disarmed = ! has_action( 'shutdown', array( $refuse_u, 'recover_aborted_temp_backup' ) );
+
+// 2. shutdown:11 post-restore verification: failed restore detaches backup before shutdown:100 & retains lock; sibling still deleted; happy control releases lock.
+$run_s11 = static function ( bool $restore_ok ) use ( $make, $extra, $tmp_root ): array {
+	$GLOBALS['ran_hooks'] = $GLOBALS['ran_deleted'] = array();
+	$demo_d = WP_CONTENT_DIR . '/upgrade-temp-backup/plugins/demo';
+	$sib_d  = WP_CONTENT_DIR . '/upgrade-temp-backup/plugins/sibling';
+	if ( ! is_dir( $demo_d ) ) { mkdir( $demo_d, 0700, true ); }
+	if ( ! is_dir( $sib_d ) ) { mkdir( $sib_d, 0700, true ); }
+	$db = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase();
+	$u  = $make( $db );
+	$t  = '1000.' . str_repeat( '4', 27 );
+	$db->seed_option( 'auto_updater.lock', $t );
+	$up = new Plugin_Upgrader();
+	$up->restore_ok = $restore_ok;
+	$demo_b = array( 'slug' => 'demo', 'src' => $tmp_root . '/plugins', 'dir' => 'plugins' );
+	$up->seed( array( 'slug' => 'sibling', 'src' => $tmp_root . '/plugins', 'dir' => 'plugins' ) );
+	$up->seed( $demo_b, true );
+	add_action( 'shutdown', array( $up, 'restore_temp_backup' ), 10, 0 );
+	add_action( 'shutdown', array( $up, 'delete_temp_backup' ), 100, 0 );
+	$att = ( new ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'attempt' ) )->getValue( $u );
+	$att->bind_lock( $t, true, false );
+	$att->set_backup_context( $up, $demo_b );
+	( new ReflectionProperty( $att, 'active' ) )->setValue( $att, true );
+	( new ReflectionProperty( $att, 'staging_verified' ) )->setValue( $att, true );
+	$u->capture_install_package_result( new WP_Error( 'copy_failed', 'Partial copy.' ), $extra );
+	do_action( 'shutdown' );
+	return array( 'demo_exists' => is_dir( $demo_d ), 'sib_exists' => is_dir( $sib_d ), 'deleted' => $GLOBALS['ran_deleted'], 'locked' => array_key_exists( 'auto_updater.lock', $db->rows() ) );
+};
+$s11_fail = $run_s11( false );
+$s11_ok   = $run_s11( true );
+echo json_encode( compact( 'core_fatal', 'operator_fatal', 'sibling_fatal', 'refuse_disarmed', 's11_fail', 's11_ok' ), JSON_THROW_ON_ERROR );
+foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tmp_root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $e ) { $e->isDir() ? rmdir( $e->getPathname() ) : unlink( $e->getPathname() ); }
+rmdir( $tmp_root );
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated pre-move maintenance & shutdown:11 fixture.
+		file_put_contents( $script, $code );
+		$out    = array();
+		$status = 0;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run isolated pre-move maintenance & shutdown:11 proof.
+			exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( dirname( __DIR__, 2 ) ) . ' 2>&1', $out, $status );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove isolated fixture script.
+			unlink( $script );
+		}
+		self::assertSame( 0, $status, implode( "\n", $out ) );
+		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
+		self::assertTrue( $res['core_fatal']['armed'] );
+		self::assertFalse( $res['core_fatal']['maint'] );
+		self::assertTrue( $res['operator_fatal']['maint'] );
+		self::assertTrue( $res['sibling_fatal']['maint'] );
+		self::assertTrue( $res['refuse_disarmed'] );
+		self::assertTrue( $res['s11_fail']['demo_exists'] );
+		self::assertFalse( $res['s11_fail']['sib_exists'] );
+		self::assertSame( array( 'sibling' ), $res['s11_fail']['deleted'] );
+		self::assertTrue( $res['s11_fail']['locked'] );
+		self::assertFalse( $res['s11_ok']['demo_exists'] );
+		self::assertFalse( $res['s11_ok']['locked'] );
+	}
+
 	/** @return array{0:array{slug:string,src:string,dir:string},1:array<string,mixed>,2:array{is_multi:bool,hook_extra:array<string,mixed>}} */
 	private function scenario_context( string $type, bool $is_multi ): array {
 		$backup = array(

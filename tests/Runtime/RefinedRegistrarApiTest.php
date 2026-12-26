@@ -838,16 +838,15 @@ PHP
 	public function test_symlinked_runtime_entrypoint_loads_lifecycle_and_manifest_from_elected_root(): void {
 		$this->write_plugin( 'example-plugin', 'https://releases.example.com/acme/package' );
 
-		// 1. Symlinked runtime.php pointing into a directory without src/ must still load lifecycle & manifest files from the elected root.
-		$bare_elected = $this->copy_runtime_tree( 'elected-symlink-bare', '1.2.0' );
-		$bare_target  = $this->root . '/bare-entrypoint-dir';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated symlink target directory without src/.
-		mkdir( $bare_target, 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Move runtime.php outside the elected root to test symlinked entrypoint resolution.
-		rename( $bare_elected . '/runtime.php', $bare_target . '/runtime.php' );
-		self::assertTrue( symlink( $bare_target . '/runtime.php', $bare_elected . '/runtime.php' ) );
+		// 1. In-root symlinked runtime.php pointing inside the elected root loads lifecycle & manifest files from the elected root.
+		$in_root_elected = $this->copy_runtime_tree( 'elected-symlink-in-root', '1.2.0' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create in-root subdirectory for contained symlink entrypoint test.
+		mkdir( $in_root_elected . '/entry', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Move runtime.php inside an elected-root subdirectory.
+		rename( $in_root_elected . '/runtime.php', $in_root_elected . '/entry/runtime.php' );
+		self::assertTrue( symlink( $in_root_elected . '/entry/runtime.php', $in_root_elected . '/runtime.php' ) );
 
-		$bare = $this->run_probe(
+		$in_root = $this->run_probe(
 			<<<'PHP'
 $r = require $data['copy'] . '/bootstrap.php';
 $h = $r->json_manifest( 'https://releases.example.com/releases.json' )->plugin( $data['plugin'], repository: 'acme/package' );
@@ -861,42 +860,62 @@ echo json_encode( array(
 ) );
 PHP
 			,
-			array( 'copy' => $bare_elected )
+			array( 'copy' => $in_root_elected )
 		);
-		self::assertTrue( $bare['loaded'] );
-		self::assertSame( 'runtime_active', $bare['code'] );
-		self::assertSame( 'target_active', $bare['target'] );
-		self::assertSame( realpath( $bare_elected ) . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'WordPress' . DIRECTORY_SEPARATOR . 'NativePackageUpdater.php', $bare['updater_file'] );
+		self::assertTrue( $in_root['loaded'] );
+		self::assertSame( 'runtime_active', $in_root['code'] );
+		self::assertSame( 'target_active', $in_root['target'] );
+		self::assertSame( realpath( $in_root_elected ) . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'WordPress' . DIRECTORY_SEPARATOR . 'NativePackageUpdater.php', $in_root['updater_file'] );
 
-		// 2. Symlinked runtime.php pointing at another full runtime copy must still load src/ and json-manifest.php from the elected root, never the target dir.
-		$full_elected = $this->copy_runtime_tree( 'elected-symlink-full', '1.2.0' );
-		$decoy        = $this->copy_runtime_tree( 'decoy-runtime-target', '1.0.0' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Plant a throwing decoy manifest in the symlink target directory.
+		// 2. Out-of-root symlinked root files (runtime.php, bootstrap.php, json-manifest.php) are refused at election.
+		$decoy = $this->copy_runtime_tree( 'decoy-runtime-target', '1.0.0' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Plant a throwing decoy manifest outside the elected root.
 		file_put_contents( $decoy . '/json-manifest.php', "<?php throw new \\RuntimeException( 'decoy manifest loaded' );\n" );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Replace elected runtime.php with a symlink to the decoy runtime.php.
-		unlink( $full_elected . '/runtime.php' );
-		self::assertTrue( symlink( $decoy . '/runtime.php', $full_elected . '/runtime.php' ) );
+		foreach ( array( 'runtime.php', 'bootstrap.php', 'json-manifest.php' ) as $escaped_file ) {
+			$escaped_copy = $this->copy_runtime_tree( 'escaped-' . str_replace( '.', '-', $escaped_file ), '1.2.0' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Replace root file with an out-of-root symlink.
+			unlink( $escaped_copy . '/' . $escaped_file );
+			self::assertTrue( symlink( $decoy . '/' . $escaped_file, $escaped_copy . '/' . $escaped_file ), $escaped_file );
 
-		$full = $this->run_probe(
+			$escaped = $this->run_probe(
+				<<<'PHP'
+require $data['repo'] . '/tests/bootstrap.php';
+$broker = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker( false );
+$reg    = $broker->register_candidate( $data['copy'] . '/runtime-copy.json' );
+$act    = $broker->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+echo json_encode( array( 'reg' => $reg, 'loaded' => $act['loaded'], 'code' => $act['code'] ) );
+PHP
+				,
+				array(
+					'copy' => $escaped_copy,
+					'repo' => dirname( __DIR__, 2 ),
+				)
+			);
+			self::assertFalse( $escaped['reg'], $escaped_file );
+			self::assertFalse( $escaped['loaded'], $escaped_file );
+			self::assertSame( 'runtime_selection_inactive', $escaped['code'], $escaped_file );
+		}
+
+		// 3. Post-election symlink swap on json-manifest.php outside the elected root is refused before require.
+		$post_swap = $this->copy_runtime_tree( 'post-election-manifest-swap', '1.2.0' );
+		$swapped   = $this->run_probe(
 			<<<'PHP'
 $r = require $data['copy'] . '/bootstrap.php';
+$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
+unlink( $data['copy'] . '/json-manifest.php' );
+symlink( $data['decoy'] . '/json-manifest.php', $data['copy'] . '/json-manifest.php' );
 $h = $r->json_manifest( 'https://releases.example.com/releases.json' )->plugin( $data['plugin'], repository: 'acme/package' );
 $h->register();
-$act = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate( array( 'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0' ) );
-echo json_encode( array(
-	'loaded'       => $act['loaded'],
-	'code'         => $act['code'],
-	'target'       => $h->status()['code'],
-	'updater_file' => ( new ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class ) )->getFileName(),
-) );
+echo json_encode( array( 'loaded' => $act['loaded'], 'target' => $h->status()['code'] ) );
 PHP
 			,
-			array( 'copy' => $full_elected )
+			array(
+				'copy'  => $post_swap,
+				'decoy' => $decoy,
+			)
 		);
-		self::assertTrue( $full['loaded'] );
-		self::assertSame( 'runtime_active', $full['code'] );
-		self::assertSame( 'target_active', $full['target'] );
-		self::assertSame( realpath( $full_elected ) . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'WordPress' . DIRECTORY_SEPARATOR . 'NativePackageUpdater.php', $full['updater_file'] );
+		self::assertTrue( $swapped['loaded'] );
+		self::assertSame( 'declaration_invalid', $swapped['target'] );
 	}
 
 	private function copy_runtime_tree( string $name, string $version ): string {

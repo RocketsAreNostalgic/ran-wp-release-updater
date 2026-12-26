@@ -320,6 +320,8 @@ final class JsonManifestSourceTest extends TestCase {
 				return match ($GLOBALS['mode']) {
 					'401' => ['response' => ['code' => 401], 'headers' => [], 'body' => ''],
 					'403' => ['response' => ['code' => 403], 'headers' => [], 'body' => ''],
+					'403_primary_rl' => ['response' => ['code' => 403], 'headers' => ['x-ratelimit-remaining' => '0', 'x-ratelimit-reset' => (string) (time() + 180)], 'body' => ''],
+					'403_secondary_rl' => ['response' => ['code' => 403], 'headers' => ['retry-after' => '90'], 'body' => ''],
 					'429' => ['response' => ['code' => 429], 'headers' => ['retry-after' => '120'], 'body' => ''],
 					'302' => ['response' => ['code' => 302], 'headers' => ['location' => 'https://evil.example.com/m.json'], 'body' => ''],
 					'oversize_body' => ['response' => ['code' => 200], 'headers' => [], 'body' => str_repeat('a', 1048577)],
@@ -344,7 +346,7 @@ final class JsonManifestSourceTest extends TestCase {
 				->releases('plugin', 'acme/err-demo', 'pkg-err');
 
 			$out = [];
-			foreach (['401', '403', '429', '302', 'oversize_body', 'oversize_cl', 'oversize_404', 'oversize_429', 'oversize_503', 'wrong_pkg'] as $m) {
+			foreach (['401', '403', '403_primary_rl', '403_secondary_rl', '429', '302', 'oversize_body', 'oversize_cl', 'oversize_404', 'oversize_429', 'oversize_503', 'wrong_pkg'] as $m) {
 				$GLOBALS['mode'] = $m;
 				$out['list_' . $m] = $source->list();
 			}
@@ -365,6 +367,15 @@ final class JsonManifestSourceTest extends TestCase {
 
 		self::assertSame( 'repository_access_unavailable', $result['list_401']['code'] );
 		self::assertSame( 'repository_access_unavailable', $result['list_403']['code'] );
+		self::assertSame( 'rate_limited', $result['list_403_primary_rl']['code'] );
+		self::assertSame( 'rate_limited', $result['list_403_primary_rl']['fault']['reason'] ?? null );
+		self::assertSame( 403, $result['list_403_primary_rl']['fault']['http_status'] ?? null );
+		self::assertSame( 0, $result['list_403_primary_rl']['fault']['remaining'] ?? null );
+		self::assertGreaterThan( 0, $result['list_403_primary_rl']['retry_after'] ?? 0 );
+		self::assertSame( 'rate_limited', $result['list_403_secondary_rl']['code'] );
+		self::assertSame( 'rate_limited_secondary', $result['list_403_secondary_rl']['fault']['reason'] ?? null );
+		self::assertSame( 403, $result['list_403_secondary_rl']['fault']['http_status'] ?? null );
+		self::assertSame( 90, $result['list_403_secondary_rl']['retry_after'] ?? null );
 		self::assertSame( 'rate_limited', $result['list_429']['code'] );
 		self::assertSame( 120, $result['list_429']['retry_after'] );
 		self::assertSame( 'operation_failed', $result['list_302']['code'] );

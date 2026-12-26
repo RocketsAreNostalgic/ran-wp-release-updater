@@ -425,11 +425,11 @@ final class ReleaseDownloadTransport {
 		if ( ! function_exists( 'wp_http_validate_url' ) ) {
 			return 'redirect_blocked';
 		}
-		if ( self::wordpress_accepts_url( $url ) ) {
-			return null;
-		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Callers have already checked the origin, so the host is a plain name.
-		$host = (string) parse_url( $url, PHP_URL_HOST );
+		$host = trim( (string) parse_url( $url, PHP_URL_HOST ), '[]' );
+		if ( self::wordpress_accepts_url( $url ) ) {
+			return self::has_disallowed_dns_record( $host ) ? 'redirect_blocked' : null;
+		}
 		if ( gethostbyname( $host ) === $host ) {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Probe DNS A/AAAA records so IPv6-only hosts are not misclassified as dns_failed.
 			$records = function_exists( 'dns_get_record' ) ? @dns_get_record( $host, DNS_A | DNS_AAAA ) : false;
@@ -437,7 +437,28 @@ final class ReleaseDownloadTransport {
 				return 'dns_failed';
 			}
 		}
-		return self::wordpress_accepts_url( $url ) ? null : 'redirect_blocked';
+		return self::wordpress_accepts_url( $url ) && ! self::has_disallowed_dns_record( $host ) ? null : 'redirect_blocked';
+	}
+
+	/** Rejects hosts when any resolved A/AAAA record falls in a private, reserved, or IPv4-mapped private range. */
+	private static function has_disallowed_dns_record( string $host ): bool {
+		if ( '' === $host || ! function_exists( 'dns_get_record' ) ) {
+			return '' === $host;
+		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect every resolved A/AAAA record against private and reserved ranges.
+		foreach ( (array) @dns_get_record( $host, DNS_A | DNS_AAAA ) as $record ) {
+			$ip = is_array( $record ) ? ( $record['ip'] ?? $record['ipv6'] ?? null ) : null;
+			if ( is_string( $ip ) && '' !== $ip ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect embedded IPv4 addresses inside IPv4-mapped IPv6 records.
+				$packed = @inet_pton( $ip );
+				$mapped = is_string( $packed ) && 16 === strlen( $packed ) && str_starts_with( $packed, "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" ) ? inet_ntop( substr( $packed, 12, 4 ) ) : null;
+				if ( false === filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE )
+					|| ( null !== $mapped && ( ! is_string( $mapped ) || false === filter_var( $mapped, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**

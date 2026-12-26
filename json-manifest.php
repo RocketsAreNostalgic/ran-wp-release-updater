@@ -72,12 +72,14 @@ return static function (
 	}
 
 	$valid_token  = static fn ( #[SensitiveParameter] mixed $v ): bool => is_string( $v ) && 1 === preg_match( '/\A[\x21-\x7E]{1,4089}\z/D', $v );
-	$err          = static function ( string $code, string $reason, ?int $http = null, ?int $retry = null, ?bool $cred = null ): array {
+	$err          = static function ( string $code, string $reason, ?int $http = null, ?int $retry = null, ?bool $cred = null, ?int $reset = null, ?int $remaining = null ): array {
 		$fault = array_filter(
 			array(
 				'reason'             => $reason,
 				'http_status'        => $http,
 				'retry_after'        => $retry,
+				'reset_at'           => $reset,
+				'remaining'          => $remaining,
 				'credential_present' => $cred,
 			),
 			static fn ( mixed $v ): bool => null !== $v
@@ -164,9 +166,12 @@ return static function (
 			);
 		}
 		if ( 200 !== $status ) {
+			$rate = 403 === $status || 429 === $status ? ReleaseDownloadTransport::classify_rate_limit( $http['response'] ) : null;
+			if ( null !== $rate && $rate['limited'] ) {
+				return $err( 'rate_limited', 403 === $status && 0 !== $rate['remaining'] ? 'rate_limited_secondary' : 'rate_limited', $status, $rate['retry_after'], 403 === $status ? null !== $token : null, $rate['reset_at'], $rate['remaining'] );
+			}
 			return match ( true ) {
 				in_array( $status, array( 401, 403, 404 ), true ) => $err( 'repository_access_unavailable', 'http_' . $status, $status, null, null !== $token ),
-				429 === $status => $err( 'rate_limited', 'rate_limited', 429, ReleaseDownloadTransport::classify_rate_limit( $http['response'] )['retry_after'] ),
 				500 <= $status && 599 >= $status => $err( 'operation_failed', 'http_5xx', $status ),
 				default => $err( 'operation_failed', 'response_invalid', $status ),
 			};

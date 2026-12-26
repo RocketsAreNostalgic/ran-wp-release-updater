@@ -63,6 +63,10 @@ final class InstallAttempt {
 	public bool $temp_backup_disarm_scheduled = false;
 	private bool $crash_guard_scheduled       = false;
 	public bool $crash_restore_failed         = false;
+	public bool $pre_existing_maintenance     = false;
+	private bool $attempt_had_maintenance     = false;
+	/** @var array{upgrader:\WP_Upgrader,backup:array<string,mixed>|null,expect_restore:bool}|null */
+	private ?array $deferred_restore_check = null;
 
 	/**
 	 * @param ArchiveIdentity $identity
@@ -94,17 +98,19 @@ final class InstallAttempt {
 
 	public function reset_attempt_state( bool $release_lock ): void {
 		$this->clear_pending();
-		$this->pending_temp_backup  = null;
-		$this->descriptor           = null;
-		$this->outcome              = null;
-		$this->native_owner         = null;
-		$this->native_outcome       = 'uncertain';
-		$this->crash_restore_failed = false;
+		$this->pending_temp_backup     = null;
+		$this->descriptor              = null;
+		$this->outcome                 = null;
+		$this->native_owner            = null;
+		$this->native_outcome          = 'uncertain';
+		$this->crash_restore_failed    = false;
+		$this->attempt_had_maintenance = false;
 		if ( $release_lock ) {
 			$this->lock_token                = null;
 			$this->lock_owned                = false;
 			$this->lock_multi_run            = false;
 			$this->lock_deferred_to_shutdown = false;
+			$this->deferred_restore_check    = null;
 		}
 	}
 
@@ -117,8 +123,10 @@ final class InstallAttempt {
 	}
 
 	public function start( IdentityDescriptor $descriptor ): void {
-		$this->descriptor = $descriptor;
-		$this->outcome    = array(
+		$this->descriptor               = $descriptor;
+		$this->attempt_had_maintenance  = $this->pre_existing_maintenance;
+		$this->pre_existing_maintenance = false;
+		$this->outcome                  = array(
 			'outcome'        => 'uncertain',
 			'source'         => 'release_updater',
 			'wordpress_code' => null,
@@ -273,7 +281,7 @@ final class InstallAttempt {
 	/**
 	 * Evaluates clear_pending() gates and snapshots attempt custody before state reset.
 	 *
-	 * @return array{exact:?ExactInstallInvocation,owner:?string,artifact:?TemporaryArtifact,record:?array{outcome:string,source:string,wordpress_code:string|null,release_identity:string,version:string,last_observed_step:string|null,recorded_at:int},release:bool,lock_token:?string,lock_owned:bool,lock_multi:bool,defer_lock:bool,remove_crash_guard:bool,native_outcome:string}|null
+	 * @return array{exact:?ExactInstallInvocation,owner:?string,artifact:?TemporaryArtifact,record:?array{outcome:string,source:string,wordpress_code:string|null,release_identity:string,version:string,last_observed_step:string|null,recorded_at:int},release:bool,lock_token:?string,lock_owned:bool,lock_multi:bool,defer_lock:bool,remove_crash_guard:bool,remove_deferred_verify:bool,native_outcome:string}|null
 	 */
 	public function prepare_clear( bool $release, bool $force, bool $shutdown, ?string $installed_directory = null ): ?array {
 		$exact = $this->exact;
@@ -299,19 +307,25 @@ final class InstallAttempt {
 		if ( $defer_lock ) {
 			$release                         = false;
 			$this->lock_deferred_to_shutdown = true;
+			$this->deferred_restore_check  ??= $this->backup_upgrader instanceof \WP_Upgrader ? array(
+				'upgrader'       => $this->backup_upgrader,
+				'backup'         => $this->pending_temp_backup,
+				'expect_restore' => function_exists( 'has_action' ) && false !== has_action( 'shutdown', array( $this->backup_upgrader, 'restore_temp_backup' ) ),
+			) : null;
 		}
 		return array(
-			'exact'              => $exact,
-			'owner'              => $this->native_owner,
-			'artifact'           => $this->artifact ?? $exact?->archive['artifact'] ?? null,
-			'record'             => $record,
-			'release'            => $release,
-			'lock_token'         => $this->lock_token,
-			'lock_owned'         => $this->lock_owned,
-			'lock_multi'         => $this->lock_multi_run,
-			'defer_lock'         => $defer_lock,
-			'remove_crash_guard' => $remove_crash_guard,
-			'native_outcome'     => $this->native_outcome,
+			'exact'                  => $exact,
+			'owner'                  => $this->native_owner,
+			'artifact'               => $this->artifact ?? $exact?->archive['artifact'] ?? null,
+			'record'                 => $record,
+			'release'                => $release,
+			'lock_token'             => $this->lock_token,
+			'lock_owned'             => $this->lock_owned,
+			'lock_multi'             => $this->lock_multi_run,
+			'defer_lock'             => $defer_lock,
+			'remove_crash_guard'     => $remove_crash_guard,
+			'remove_deferred_verify' => $release && null !== $this->deferred_restore_check,
+			'native_outcome'         => $this->native_outcome,
 		);
 	}
 	/** @param array<string,mixed>|null $temp_backup */
@@ -319,8 +333,20 @@ final class InstallAttempt {
 		$this->backup_upgrader     = $upgrader;
 		$this->pending_temp_backup = $temp_backup;
 	}
+	/** @param array<string,mixed> $hook_extra */
+	public function note_temp_backup( array $hook_extra ): void {
+		if ( null === $this->pending_temp_backup && is_array( $hook_extra['temp_backup'] ?? null ) && array() !== $hook_extra['temp_backup'] ) {
+			$this->pending_temp_backup = $hook_extra['temp_backup'];
+		}
+	}
+	/** @return array{upgrader:\WP_Upgrader,backup:array<string,mixed>|null,expect_restore:bool}|null */
+	public function take_deferred_restore_check(): ?array {
+		$check                        = $this->deferred_restore_check;
+		$this->deferred_restore_check = null;
+		return $check;
+	}
 	public function schedule_crash_guard(): bool {
-		if ( ! $this->backup_upgrader instanceof \WP_Upgrader || ( null === $this->pending_temp_backup && null === $this->exact ) || $this->crash_guard_scheduled ) {
+		if ( ! $this->backup_upgrader instanceof \WP_Upgrader || $this->crash_guard_scheduled ) {
 			return false;
 		}
 		$this->crash_guard_scheduled = true;
@@ -333,13 +359,15 @@ final class InstallAttempt {
 		$this->crash_guard_scheduled = false;
 		return true;
 	}
-	/** @return array{upgrader:\WP_Upgrader,backup:array<string,mixed>|null}|null */
+	/** @return array{upgrader:\WP_Upgrader,backup:array<string,mixed>|null,staging_verified:bool,had_maintenance:bool}|null */
 	public function take_aborted_temp_backup(): ?array {
 		$this->crash_guard_scheduled = false;
-		return $this->active && $this->staging_verified && ! $this->install_result_captured && $this->backup_upgrader instanceof \WP_Upgrader && ( null !== $this->pending_temp_backup || null !== $this->exact )
+		return ( $this->active || null !== $this->descriptor ) && ! $this->install_result_captured && $this->backup_upgrader instanceof \WP_Upgrader
 			? array(
-				'upgrader' => $this->backup_upgrader,
-				'backup'   => $this->pending_temp_backup,
+				'upgrader'         => $this->backup_upgrader,
+				'backup'           => $this->pending_temp_backup,
+				'staging_verified' => $this->staging_verified,
+				'had_maintenance'  => $this->attempt_had_maintenance,
 			)
 			: null;
 	}

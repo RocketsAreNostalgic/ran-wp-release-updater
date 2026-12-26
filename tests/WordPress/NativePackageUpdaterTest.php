@@ -8427,6 +8427,66 @@ PHP;
 			}
 		}
 
+		public function test_hook_guard_ordering_short_calls_and_routine_exhausted_search_recheck(): void {
+			// 1. Early-refused filter_pre_download() leaves preserved_error and backup_upgrader untouched; 1-arg filter calls are safe.
+			list( $disabled )         = $this->subject( 'disabled' );
+			$attempt                  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $disabled );
+			$sentinel_error           = new \WP_Error( 'prior_err', 'Prior' );
+			$attempt->preserved_error = $sentinel_error;
+			$disabled->filter_pre_download( false, 'ran-wp-release-updater:v1:tok', null, $this->extra() );
+			self::assertSame( $sentinel_error, $attempt->preserved_error );
+			self::assertNull( $disabled->filter_install_exact_release( null ) );
+			self::assertNull( $disabled->filter_check_releases( null ) );
+			self::assertNull( $disabled->filter_refresh_target( null ) );
+
+			list( $manual )                  = $this->subject( 'manual' );
+			$manual_attempt                  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $manual );
+			$manual_attempt->preserved_error = $sentinel_error;
+			$manual->filter_pre_download(
+				false,
+				'ran-wp-release-updater:v1:tok',
+				null,
+				array(
+					'plugin' => 'package/package.php',
+					'action' => 'install',
+				)
+			);
+			self::assertSame( $sentinel_error, $manual_attempt->preserved_error );
+
+			// 2. Routine filter_update() re-checks a cached offer when search_exhausted is true (keep valid, evict 404, preserve transient).
+			list( $updater, $adapter ) = $this->subject( 'manual' );
+			$this->wire_transient_hooks( $updater );
+			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array(
+				'last_checked' => 1700000700,
+				'checked'      => array( 'package/package.php' => '1.0.0' ),
+				'response'     => array(),
+			);
+			$seeded = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $seeded );
+			self::assertTrue( $seeded['offered'] );
+
+			$pkg_data               = array(
+				'Version'   => '1.0.0',
+				'UpdateURI' => $this->uri(),
+			);
+			$adapter->list_response = array(
+				'candidates'       => array(),
+				'not_modified'     => false,
+				'search_exhausted' => true,
+			);
+			$kept                   = $updater->filter_update( false, $pkg_data, 'package/package.php', array() );
+			self::assertIsArray( $kept );
+			self::assertSame( '2.0.0', $kept['version'] ?? null );
+
+			$adapter->inspect_outcomes['release:2'] = new ReleaseFailure( 'rate_limited', 60 );
+			$preserved                              = $updater->filter_update( false, $pkg_data, 'package/package.php', array() );
+			self::assertIsArray( $preserved );
+			self::assertSame( '2.0.0', $preserved['version'] ?? null );
+
+			$adapter->inspect_outcomes['release:2'] = new ReleaseFailure( 'release_unavailable' );
+			self::assertFalse( $updater->filter_update( false, $pkg_data, 'package/package.php', array() ) );
+		}
+
 		private function uri(): string {
 			return 'https://updates.example.test/owner/package';
 		}
