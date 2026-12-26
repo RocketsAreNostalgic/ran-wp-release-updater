@@ -1145,7 +1145,10 @@ PHP;
 		self::assertStringContainsString( 'basic-auth: last update error (rate_limited)', $health['description'] );
 		self::assertSame( array( 'existing' ), $chrome->filter_plugin_row_meta( array( 'existing' ) ) );
 		self::assertSame( '1.2.3-alpha.token.1', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( '1.2.3-alpha.token.1' ) );
+		self::assertSame( 'v1.2.3', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( 'v1.2.3' ) );
+		self::assertSame( '1.2.3+build.5', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( '1.2.3+build.5' ) );
 		self::assertSame( '1.0', \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( '1.0' ) );
+		self::assertNull( \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( '1.2.3-glpat-abcdefghijklmnopqrst' ) );
 		self::assertNull( \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::safe_version( "1.0.0\nEVIL" ) );
 
 		// 2. Elected runtime Site Health & WP-CLI trigger lazy header validation and show installed_version without warming handle->status().

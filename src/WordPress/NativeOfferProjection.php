@@ -776,7 +776,9 @@ final class NativeOfferProjection {
 
 	/** @internal Screens a local package or runtime SemVer version without prose keyword filtering. */
 	public static function safe_version( ?string $value ): ?string {
-		return null !== $value && 64 >= strlen( $value ) && null !== ReleaseVersion::normalize_header( $value ) ? $value : null;
+		$parts = is_string( $value ) && '' !== $value && 64 >= strlen( $value ) && ! RequestProtocolValidator::has_credential_prefix( $value )
+			? explode( '+', str_starts_with( $value, 'v' ) ? substr( $value, 1 ) : $value, 2 ) : null;
+		return null !== $parts && null !== ReleaseVersion::normalize_header( $parts[0] ) && ( ! isset( $parts[1] ) || 1 === preg_match( '/\A[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*\z/D', $parts[1] ) ) ? $value : null;
 	}
 
 	/** @internal Validates closed snake_case diagnostic codes without stripping documented codes such as credential_unavailable. */

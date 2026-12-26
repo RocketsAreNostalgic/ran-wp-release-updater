@@ -412,12 +412,13 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
-	 * Why WordPress refuses a URL, or null when it accepts it.
+	 * Why a URL is refused, or null when it is accepted.
 	 *
 	 * WordPress gives the same answer for an unsafe URL and a failed DNS lookup. When the host resolves after a refusal,
-	 * WordPress is asked once more, so a brief DNS failure doesn't stop the release. WordPress always decides.
-	 * Falls back to DNS A/AAAA records when IPv4-only gethostbyname() does not resolve so IPv6-only hosts are not
-	 * misclassified as dns_failed.
+	 * WordPress is asked once more so a brief DNS failure doesn't stop the release. Even when WordPress accepts a URL
+	 * (including via `http_request_host_is_external`), every resolved DNS `A`/`AAAA` record (including IPv4-mapped IPv6)
+	 * must also be outside private and reserved ranges. Falls back to DNS `A`/`AAAA` records when IPv4-only
+	 * `gethostbyname()` does not resolve so IPv6-only hosts are not misclassified as `dns_failed`.
 	 *
 	 * @internal Other copies' `json-manifest.php` also calls this; keep it compatible across `1.x`.
 	 */
@@ -448,14 +449,15 @@ final class ReleaseDownloadTransport {
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect every resolved A/AAAA record against private and reserved ranges.
 		foreach ( (array) @dns_get_record( $host, DNS_A | DNS_AAAA ) as $record ) {
 			$ip = is_array( $record ) ? ( $record['ip'] ?? $record['ipv6'] ?? null ) : null;
-			if ( is_string( $ip ) && '' !== $ip ) {
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect embedded IPv4 addresses inside IPv4-mapped IPv6 records.
-				$packed = @inet_pton( $ip );
-				$mapped = is_string( $packed ) && 16 === strlen( $packed ) && str_starts_with( $packed, "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" ) ? inet_ntop( substr( $packed, 12, 4 ) ) : null;
-				if ( false === filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE )
-					|| ( null !== $mapped && ( ! is_string( $mapped ) || false === filter_var( $mapped, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) ) ) {
-					return true;
-				}
+			if ( ! is_string( $ip ) || '' === $ip ) {
+				continue;
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect embedded IPv4 addresses inside IPv4-mapped IPv6 records.
+			$packed = @inet_pton( $ip );
+			$mapped = is_string( $packed ) && 16 === strlen( $packed ) && str_starts_with( $packed, "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" ) ? (string) inet_ntop( substr( $packed, 12, 4 ) ) : null;
+			$flags  = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
+			if ( false === filter_var( $ip, FILTER_VALIDATE_IP, $flags ) || ( null !== $mapped && false === filter_var( $mapped, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | $flags ) ) ) {
+				return true;
 			}
 		}
 		return false;

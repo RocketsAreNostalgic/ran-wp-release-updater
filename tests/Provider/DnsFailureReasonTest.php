@@ -20,7 +20,6 @@ final class DnsFailureReasonTest extends TestCase {
 	public static function url_answer_cases(): iterable {
 		yield 'accepted at once' => array( 'https://releases.invalid/demo.zip', array( true, true ), null, 1 );
 		yield 'host does not resolve' => array( 'https://releases.invalid/demo.zip', array( false, true ), 'dns_failed', 1 );
-		yield 'lookup recovers' => array( 'https://localhost/demo.zip', array( false, true ), null, 0 );
 		yield 'host resolves but WordPress still refuses it' => array( 'https://localhost/demo.zip', array( false, false ), 'redirect_blocked', 0 );
 	}
 
@@ -154,14 +153,12 @@ PHP;
 <?php
 declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Provider {
-	function dns_get_record( string $hostname, int $type = DNS_ANY ): array|false {
-		unset( $hostname, $type );
-		return $GLOBALS['ran_dns_records'];
-	}
+	function gethostbyname( string $hostname ): string { return $GLOBALS['ran_dns_a'] ?? $hostname; }
+	function dns_get_record( string $hostname, int $type = DNS_ANY ): array|false { unset( $hostname, $type ); return $GLOBALS['ran_dns_records']; }
 }
 namespace {
 	require $argv[1] . '/tests/bootstrap.php';
-	function wp_http_validate_url( string $url ): string { return $url; }
+	function wp_http_validate_url( string $url ): string|false { return ! array_key_exists( 'ran_url_answers', $GLOBALS ) || true === array_shift( $GLOBALS['ran_url_answers'] ) ? $url : false; }
 	$cases = array(
 		'dual_stack_loopback_aaaa'   => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => '::1' ) ),
 		'dual_stack_ula_aaaa'        => array( array( 'type' => 'A', 'ip' => '93.184.216.34' ), array( 'type' => 'AAAA', 'ipv6' => 'fc00::1' ) ),
@@ -175,6 +172,12 @@ namespace {
 		$GLOBALS['ran_dns_records'] = $records;
 		$out[ $name ]               = \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::wordpress_url_refusal( 'https://dual.invalid/release.zip' );
 	}
+	$retry = static function ( string $url, string $ip, array $recs ): array {
+		$GLOBALS['ran_dns_a'] = $ip; $GLOBALS['ran_dns_records'] = $recs; $GLOBALS['ran_url_answers'] = array( false, true );
+		return array( \RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::wordpress_url_refusal( $url ), count( $GLOBALS['ran_url_answers'] ) );
+	};
+	list( $out['lookup_recovers'], $out['lookup_unused'] ) = $retry( 'https://dual.invalid/release.zip', '93.184.216.34', array( array( 'type' => 'A', 'ip' => '93.184.216.34' ) ) );
+	list( $out['loopback_on_retry'] )                      = $retry( 'https://localhost/release.zip', '127.0.0.1', array( array( 'type' => 'A', 'ip' => '127.0.0.1' ), array( 'type' => 'AAAA', 'ipv6' => '::1' ) ) );
 	echo json_encode( $out, JSON_THROW_ON_ERROR );
 }
 PHP;
@@ -199,6 +202,9 @@ PHP;
 				'dual_stack_mapped_ipv4'     => 'redirect_blocked',
 				'multi_a_with_private'       => 'redirect_blocked',
 				'dual_stack_public_both'     => null,
+				'lookup_recovers'            => null,
+				'lookup_unused'              => 0,
+				'loopback_on_retry'          => 'redirect_blocked',
 			),
 			$res
 		);

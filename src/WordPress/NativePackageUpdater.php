@@ -233,17 +233,8 @@ final class NativePackageUpdater {
 			return $transient;
 		}
 		if ( null !== $this->descriptor_admission ) {
-			if ( ! $this->ensure_headers_loaded() ) {
-				unset( $transient->response[ $this->installed_identity ] );
-				return $transient;
-			}
-			$descriptor = $this->offer_projection()->cached_descriptor( $transient, $this->binding_hash, $this->target_binding );
-			if (
-				! $descriptor instanceof IdentityDescriptor
-				|| ! $this->live()
-				|| ! $this->descriptor_admitted( $descriptor )
-				|| ! NativeTargetValidator::newer_than_installed( $descriptor, NativeTargetValidator::loaded_headers( $this->headers )['Version'] )
-			) {
+			$descriptor = $this->ensure_headers_loaded() ? $this->offer_projection()->cached_descriptor( $transient, $this->binding_hash, $this->target_binding ) : null;
+			if ( ! $descriptor instanceof IdentityDescriptor || ! $this->live() || ! $this->descriptor_admitted( $descriptor ) || ! NativeTargetValidator::newer_than_installed( $descriptor, NativeTargetValidator::loaded_headers( $this->headers )['Version'] ) ) {
 				unset( $transient->response[ $this->installed_identity ] );
 				return $transient;
 			}
@@ -468,14 +459,14 @@ final class NativePackageUpdater {
 			return false;
 		}
 		$descriptor = NativeOfferProjection::parse_token( is_string( $item->package ?? null ) ? $item->package : '', $this->binding_hash, $this->target_binding );
-		$allowed    = ReleaseDownloadTransport::file_mod_allowed( 'automatic_updater' )
+		return ReleaseDownloadTransport::file_mod_allowed( 'automatic_updater' )
 			&& SelectedRuntimeState::direct_filesystem_available()
 			&& $descriptor instanceof IdentityDescriptor
 			&& $this->descriptor_admitted( $descriptor )
 			&& NativeTargetValidator::newer_than_installed( $descriptor, NativeTargetValidator::loaded_headers( $this->headers )['Version'] )
 			&& NativeTargetValidator::automatic_eligible( $descriptor, $this->policy, $this->target_binding )
-			&& $this->live();
-		return $allowed ? $this->sample_pre_existing_maintenance( true ) : false;
+			&& $this->live()
+			? $this->sample_pre_existing_maintenance( true ) : false;
 	}
 
 	public function capture_package_options( mixed $options ): mixed {
@@ -880,6 +871,7 @@ final class NativePackageUpdater {
 		$this->attempt->note_temp_backup( $hook_extra );
 		if ( $result instanceof \WP_Error ) {
 			$this->maybe_disarm_pre_move_temp_backup( $result, $hook_extra );
+			$this->arm_deferred_restore_check( true );
 		}
 		if ( $this->attempt->matches_preserved_error( $result ) ) {
 			$this->clear_pending();
@@ -926,6 +918,8 @@ final class NativePackageUpdater {
 
 	/** @param array<string,mixed> $hook_extra */
 	private function fail_and_disarm( string $code, ?string $reason, array $hook_extra ): mixed {
+		$this->attempt->note_temp_backup( $hook_extra );
+		$this->arm_deferred_restore_check( true );
 		$outgoing = $this->fail_pending( $code, false, $reason );
 		$this->maybe_disarm_pre_move_temp_backup( $outgoing, $hook_extra );
 		return $outgoing;
@@ -1042,19 +1036,19 @@ final class NativePackageUpdater {
 	}
 
 	/**
-	 * Restores this target's moved Core temp backup at shutdown:9 if a mid-copy abort bypassed Core's shutdown:10 restore scheduling.
+	 * Recovers an aborted upgrade at shutdown:9 if a fatal error interrupted download, staging, or file replacement.
 	 *
-	 * On confirmed restoration, deletes the consumed temp backup and clears `.maintenance` when no sibling restore remains pending.
-	 * On failed restoration, retains `auto_updater.lock` so a subsequent request does not overwrite a partially restored target.
+	 * Restores any moved Core temp backup that bypassed shutdown:10 scheduling, deletes the consumed backup on confirmed
+	 * restoration, and clears `.maintenance` on confirmed restoration or pre-move abort when maintenance was not already
+	 * active before the update, no sibling restore remains pending, and the live target directory exists. On failed
+	 * restoration, detaches the backup from deletion and retains `auto_updater.lock`.
 	 */
 	public function recover_aborted_temp_backup(): void {
 		$aborted = $this->attempt->take_aborted_temp_backup();
 		if ( null === $aborted ) {
 			return;
 		}
-		$restored = $aborted['staging_verified'] && ( null !== $aborted['backup'] || null !== $this->attempt->exact() )
-			? WordPressUpgraderSupport::restore_unscheduled_temp_backups( $aborted['upgrader'], $aborted['backup'], $this->installed_directory )
-			: null;
+		$restored = $aborted['staging_verified'] && ( null !== $aborted['backup'] || null !== $this->attempt->exact() ) ? WordPressUpgraderSupport::restore_unscheduled_temp_backups( $aborted['upgrader'], $aborted['backup'], $this->installed_directory ) : null;
 		if ( false === $restored ) {
 			WordPressUpgraderSupport::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], false );
 			$this->attempt->crash_restore_failed = true;
@@ -1067,10 +1061,8 @@ final class NativePackageUpdater {
 		if ( true === $restored ) {
 			WordPressUpgraderSupport::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], true );
 		}
-		$sibling_restore_pending = function_exists( 'has_action' )
-			&& false !== has_action( 'shutdown', array( $aborted['upgrader'], 'restore_temp_backup' ) );
-		$clear_maintenance       = ! $aborted['had_maintenance']
-			&& ( true === $restored || true === $this->attempt->exact()?->entered_maintenance || WordPressUpgraderSupport::restored_directory_exists( $this->installed_directory ) );
+		$sibling_restore_pending = function_exists( 'has_action' ) && false !== has_action( 'shutdown', array( $aborted['upgrader'], 'restore_temp_backup' ) );
+		$clear_maintenance       = ! $aborted['had_maintenance'] && ( true === $restored || true === $this->attempt->exact()?->entered_maintenance || WordPressUpgraderSupport::restored_directory_exists( $this->installed_directory ) );
 		if ( $clear_maintenance && ! $sibling_restore_pending && defined( 'ABSPATH' ) && is_file( ABSPATH . '.maintenance' ) ) {
 			try {
 				$aborted['upgrader']->maintenance_mode( false );
@@ -1157,9 +1149,10 @@ final class NativePackageUpdater {
 
 	private function reset_refresh_state( bool $remove_raw_host_hooks ): void {
 		$this->offer_projection()->reset_for_refresh();
-		$this->attempt->preserved_error = null;
-		$this->diagnostics              = array();
-		$this->last_failure_reason      = null;
+		$this->attempt->preserved_error          = null;
+		$this->attempt->pre_existing_maintenance = null;
+		$this->diagnostics                       = array();
+		$this->last_failure_reason               = null;
 		if ( null !== $this->header_loader ) {
 			$this->headers             = null;
 			$this->header_failure_code = null;
@@ -1583,13 +1576,19 @@ final class NativePackageUpdater {
 		}
 	}
 
+	private function arm_deferred_restore_check( bool $expect_restore ): void {
+		if ( function_exists( 'add_action' ) && $this->attempt->arm_deferred_restore_check( $expect_restore ) ) {
+			add_action( 'shutdown', array( $this, 'verify_deferred_temp_backup_restore' ), 11, 0 );
+		}
+	}
+
 	/**
 	 * @template T
 	 * @param T $value
 	 * @return T
 	 */
 	private function sample_pre_existing_maintenance( mixed $value ): mixed {
-		if ( ! $this->attempt->active && null === $this->attempt->descriptor && null === $this->attempt->exact() ) {
+		if ( null === $this->attempt->pre_existing_maintenance && ! $this->attempt->active && null === $this->attempt->descriptor && null === $this->attempt->exact() ) {
 			$this->attempt->pre_existing_maintenance = defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active();
 		}
 		return $value;
@@ -1624,13 +1623,8 @@ final class NativePackageUpdater {
 		if ( $s['remove_crash_guard'] && function_exists( 'remove_action' ) ) {
 			remove_action( 'shutdown', array( $this, 'recover_aborted_temp_backup' ), 9 );
 		}
-		if ( $s['remove_deferred_verify'] && function_exists( 'remove_action' ) ) {
-			remove_action( 'shutdown', array( $this, 'verify_deferred_temp_backup_restore' ), 11 );
-		}
 		if ( $s['defer_lock'] ) {
-			if ( function_exists( 'add_action' ) ) {
-				add_action( 'shutdown', array( $this, 'verify_deferred_temp_backup_restore' ), 11, 0 );
-			}
+			$this->arm_deferred_restore_check( false );
 			if ( $s['lock_multi'] && null !== $s['lock_token'] ) {
 				$this->updater_lock->mark_multi_run_settled( $s['lock_token'] );
 			}
