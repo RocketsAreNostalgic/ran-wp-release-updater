@@ -32,6 +32,9 @@ final class SensitiveParameterContractTest extends TestCase {
 			array( ReleaseDownloadTransport::class, 'request_bounded', 'url' ),
 			array( ReleaseDownloadTransport::class, 'request_bounded', 'headers' ),
 			array( ReleaseDownloadTransport::class, 'resolve_redirect_hop', 'current_url' ),
+			array( ReleaseDownloadTransport::class, 'resolve_redirect_hop', 'response' ),
+			array( ReleaseDownloadTransport::class, 'response_code', 'response' ),
+			array( ReleaseDownloadTransport::class, 'response_header', 'response' ),
 			array( ReleaseDownloadTransport::class, 'send_http_get', 'url' ),
 			array( ReleaseDownloadTransport::class, 'send_http_get', 'headers' ),
 			array( ReleaseDownloadTransport::class, 'download_archive', 'download' ),
@@ -109,10 +112,19 @@ final class SensitiveParameterContractTest extends TestCase {
 			. '$sentinel = ' . var_export( $sentinel, true ) . ';'
 			. 'function is_wp_error( mixed $v ): bool { unset( $v ); return false; }'
 			. 'function wp_http_validate_url( string $url ): string { return $url; }'
-			. 'function wp_remote_retrieve_body( array $r ): string { unset( $r ); return ""; }'
-			. 'function wp_remote_retrieve_header( array $r, string $n ): string { unset( $r, $n ); return ""; }'
+			. 'function wp_remote_retrieve_response_code( array $r ): int { return (int) ( $r["response"]["code"] ?? 0 ); }'
+			. 'function wp_remote_retrieve_body( array $r ): string { return (string) ( $r["body"] ?? "" ); }'
+			. 'function wp_remote_retrieve_header( array $r, string $n ): string { return (string) ( $r["headers"][ strtolower( $n ) ] ?? "" ); }'
 			. 'function wp_tempnam( string $f = "" ): string { unset( $f ); $p = tempnam( sys_get_temp_dir(), "ran-sens-" ); chmod( $p, 0600 ); return $p; }'
-			. 'function wp_safe_remote_get( string $url, array $args ): array { unset( $url, $args ); throw new \\RuntimeException( "Forced stream transport fault" ); }'
+			. '$GLOBALS["ran_sens_mode"] = "throw";'
+			. 'function wp_safe_remote_get( string $url, array $args ): array {'
+			. 'unset( $url, $args );'
+			. 'if ( "redirect" === $GLOBALS["ran_sens_mode"] ) {'
+			. 'return array( "response" => array( "code" => 302 ), "headers" => array( "location" => "https://evil.example.net/download.zip?sig=" . $GLOBALS["ran_sens_sentinel"] ), "body" => "" );'
+			. '}'
+			. 'throw new \\RuntimeException( "Forced stream transport fault" );'
+			. '}'
+			. '$GLOBALS["ran_sens_sentinel"] = $sentinel;'
 			. '$traces = array();'
 			. '$collect = static function ( \\Throwable $exception ) use ( &$traces ): void {'
 			. 'for ( $current = $exception; null !== $current; $current = $current->getPrevious() ) {'
@@ -133,6 +145,13 @@ final class SensitiveParameterContractTest extends TestCase {
 			. '} catch ( \\Throwable $exception ) {'
 			. '$collect( $exception );'
 			. '}'
+			. '$GLOBALS["ran_sens_mode"] = "redirect";'
+			. 'try {'
+			. '\\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::request_bounded( "https://api.github.com/repos/owner/repository", array( "Authorization" => "Bearer " . $sentinel ), 65536, array(), 1, array( "https://api.github.com" ), array( "https://api.github.com" ) );'
+			. '} catch ( \\Throwable $exception ) {'
+			. '$collect( $exception );'
+			. '}'
+			. '$GLOBALS["ran_sens_mode"] = "throw";'
 			. 'try {'
 			. '\\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::download_archive('
 			. '"release.zip", null, null,'
@@ -185,6 +204,7 @@ final class SensitiveParameterContractTest extends TestCase {
 			array(
 				ReleaseDownloadTransport::class . '::send_http_get',
 				ReleaseDownloadTransport::class . '::request_bounded',
+				ReleaseDownloadTransport::class . '::resolve_redirect_hop',
 				ReleaseDownloadTransport::class . '::send_stream_request',
 				ReleaseDownloadTransport::class . '::stream_download',
 				ReleaseDownloadTransport::class . '::download_archive',

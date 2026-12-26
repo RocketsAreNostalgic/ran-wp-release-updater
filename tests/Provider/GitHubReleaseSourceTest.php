@@ -702,6 +702,53 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 		}
 
+		public function test_metadata_redirect_strips_credentials_and_listing_requires_explicit_github_flags(): void {
+			$GLOBALS['ran_github_requests']  = array();
+			$GLOBALS['ran_github_responses'] = array(
+				$this->response( 302, null, array( 'location' => 'https://objects.githubusercontent.com/releases' ) ),
+				$this->response(
+					200,
+					array(
+						array(
+							'id'           => 101,
+							'tag_name'     => 'v2.0.0',
+							'html_url'     => 'https://github.com/owner/repository/releases/tag/v2.0.0',
+							'published_at' => '2026-01-01T00:00:00Z',
+							'assets'       => array( array( 'name' => 'repository-2.0.0.zip' ) ),
+						),
+					)
+				),
+			);
+			$service                         = GitHubReleaseSource::create_service(
+				$this->service_configuration( $this->binding() ),
+				static fn (): string => 'fixture-token'
+			);
+			$listing                         = $service->list();
+
+			self::assertCount( 2, $GLOBALS['ran_github_requests'] );
+			self::assertSame( 'Bearer fixture-token', $GLOBALS['ran_github_requests'][0][1]['headers']['Authorization'] ?? null );
+			self::assertArrayNotHasKey( 'Authorization', $GLOBALS['ran_github_requests'][1][1]['headers'] );
+			self::assertSame( array(), $listing['candidates'], 'GitHub listing item omitting draft/prerelease/immutable flags must be dropped.' );
+
+			$GLOBALS['ran_github_requests'] = array();
+			$revoked                        = (object) array( 'live' => true );
+			$liveness_service               = GitHubReleaseSource::create_service(
+				$this->service_configuration( $this->binding() ),
+				static function () use ( $revoked ): string {
+					$revoked->live = false;
+					return 'fixture-token';
+				},
+				liveness_guard: static fn (): ?string => $revoked->live ? null : 'runtime_unavailable'
+			);
+			try {
+				$liveness_service->list();
+				self::fail( 'Liveness loss during credential resolution must stop before transport.' );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'runtime_unavailable', $failure->release_code );
+			}
+			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
+		}
+
 		public function test_public_service_stops_after_liveness_changes_during_http_callback(): void {
 			$state                                  = new class() {
 				public bool $revoked = false;

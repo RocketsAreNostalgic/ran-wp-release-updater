@@ -42,7 +42,7 @@ final class ReleaseDownloadTransport {
 	 * Executes a bounded metadata GET request with conditional headers, validated redirect
 	 * following, byte-ceiling enforcement, and conditional response-header projection.
 	 *
-	 * @internal Shared by built-in GitHub and JSON manifest sources.
+	 * @internal Shared by built-in GitHub and JSON manifest sources. Other copies' `json-manifest.php` also calls this; keep it compatible across `1.x`.
 	 * @param array<string,string> $headers
 	 * @param array<string,mixed>  $conditional
 	 * @param list<string>         $redirect_origins
@@ -58,7 +58,8 @@ final class ReleaseDownloadTransport {
 		int $max_redirects = 0,
 		array $redirect_origins = array(),
 		array $credential_origins = array(),
-		?callable $assert_live = null
+		?callable $assert_live = null,
+		bool $limit_non_2xx = false
 	): array {
 		if ( null !== $assert_live ) {
 			$assert_live();
@@ -93,8 +94,10 @@ final class ReleaseDownloadTransport {
 			if ( ! is_string( $body ) ) {
 				self::operation_failed( 'response_invalid' );
 			}
-			$cl = self::response_header( $response, 'content-length' );
-			if ( ( 200 <= $status && 299 >= $status && null !== $cl && 1 === preg_match( '/\A[0-9]+\z/D', trim( $cl ) ) && $limit < (int) trim( $cl ) ) || strlen( $body ) > $limit ) {
+			$is_2xx = 200 <= $status && 299 >= $status;
+			$cl     = self::response_header( $response, 'content-length' );
+			if ( ( $is_2xx && null !== $cl && 1 === preg_match( '/\A[0-9]+\z/D', trim( $cl ) ) && $limit < (int) trim( $cl ) )
+				|| ( ( $is_2xx || $limit_non_2xx ) && strlen( $body ) > $limit ) ) {
 				self::operation_failed( 'response_too_large', $status );
 			}
 			if ( ! $is_redirect ) {
@@ -782,7 +785,7 @@ final class ReleaseDownloadTransport {
 	}
 
 	/** @param array<string,mixed> $response */
-	public static function response_code( array $response ): int {
+	public static function response_code( #[\SensitiveParameter] array $response ): int {
 		if ( ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'transport_other' ) );
 		}
@@ -797,7 +800,7 @@ final class ReleaseDownloadTransport {
 	}
 
 	/** @param array<string,mixed> $response */
-	public static function response_header( array $response, string $name ): ?string {
+	public static function response_header( #[\SensitiveParameter] array $response, string $name ): ?string {
 		if ( ! function_exists( 'wp_remote_retrieve_header' ) ) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'transport_other' ) );
 		}
@@ -899,7 +902,7 @@ final class ReleaseDownloadTransport {
 	 */
 	private static function resolve_redirect_hop(
 		#[\SensitiveParameter] string $current_url,
-		array $response,
+		#[\SensitiveParameter] array $response,
 		array $redirect_origins,
 		array $credential_origins,
 		bool &$credentials_stripped

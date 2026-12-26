@@ -676,7 +676,8 @@ final class GitHubReleaseSource {
 			1,
 			self::DOWNLOAD_REDIRECT_HOSTS,
 			self::DOWNLOAD_ALLOWED_ORIGINS,
-			fn () => $this->assert_live()
+			fn () => $this->assert_live(),
+			true
 		);
 	}
 
