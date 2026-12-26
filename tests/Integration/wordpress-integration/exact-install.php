@@ -6,6 +6,8 @@ use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
 
+require_once dirname( __DIR__, 2 ) . '/Support/provider-dns-stub.php';
+
 /** Exercise the selected runtime, its GitHub HTTP transport and stock WordPress upgraders. */
 function ran_wp_release_updater_test_install_exact( string $type, string $mode, string $direction, string $identity, string $archive, string $main_file, string $installed, string $source_root ): void {
 	$no_target   = apply_filters( 'ran_wp_release_updater_install_exact_release_v1', null, $type, $identity, '301', 'v2.0.0', '2.0.0' );

@@ -34,7 +34,7 @@ try {
 	$result['candidate_version']       = $runtime['package_version'];
 	$result['candidate_manifest_hash'] = hash_file( 'sha256', $source . '/runtime-copy.json' );
 	$suite_bytes                       = '';
-	foreach ( array( __FILE__, __DIR__ . '/wordpress-integration/automatic-example.php', __DIR__ . '/wordpress-integration/automatic-example-http.php', __DIR__ . '/wordpress-integration/distribution.php', __DIR__ . '/wordpress-integration/metadata-cache.php', __DIR__ . '/wordpress-integration/multi-consumer.php', __DIR__ . '/wordpress-integration/multisite.php', __DIR__ . '/wordpress-integration/multisite-nonstandard.php', __DIR__ . '/wordpress-integration/offer-release.php', __DIR__ . '/wordpress-integration/exact-install.php', __DIR__ . '/wordpress-integration/temp-backup-disarm.php', __DIR__ . '/wordpress-native-mixed-bulk-proof-harness.php', __DIR__ . '/wordpress-native-mixed-bulk-fixtures.php' ) as $file ) {
+	foreach ( array( __FILE__, dirname( __DIR__ ) . '/Support/provider-dns-stub.php', __DIR__ . '/wordpress-integration/automatic-example.php', __DIR__ . '/wordpress-integration/automatic-example-http.php', __DIR__ . '/wordpress-integration/distribution.php', __DIR__ . '/wordpress-integration/metadata-cache.php', __DIR__ . '/wordpress-integration/multi-consumer.php', __DIR__ . '/wordpress-integration/multisite.php', __DIR__ . '/wordpress-integration/multisite-nonstandard.php', __DIR__ . '/wordpress-integration/offer-release.php', __DIR__ . '/wordpress-integration/exact-install.php', __DIR__ . '/wordpress-integration/temp-backup-disarm.php', __DIR__ . '/wordpress-native-mixed-bulk-proof-harness.php', __DIR__ . '/wordpress-native-mixed-bulk-fixtures.php' ) as $file ) {
 		$suite_bytes .= basename( $file ) . "\0" . hash_file( 'sha256', $file ) . "\n";
 	}
 	$result['suite_revision'] = hash( 'sha256', $suite_bytes );
@@ -689,10 +689,12 @@ function ran_wp_release_updater_test_create_site( string $wordpress, string $sit
 	}
 	$config .= "\$table_prefix = 'wp_';\nif (!defined('ABSPATH')) define('ABSPATH', __DIR__ . '/');\nrequire_once ABSPATH . 'wp-settings.php';\n";
 	ran_wp_release_updater_test_write_file( $site . '/wp-config.php', $config );
+	$dns_stub = dirname( __DIR__ ) . '/Support/provider-dns-stub.php';
+	ran_wp_release_updater_test_require_fact( is_file( $dns_stub ), 'Offline provider DNS stub is unavailable.' );
 	ran_wp_release_updater_test_write_file(
 		$site . '/wp-content/mu-plugins/integration-http.php',
-		<<<'PHP'
-<?php
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as a PHP literal for the disposable MU-plugin; this is not debug output.
+		"<?php\nrequire_once " . var_export( $dns_stub, true ) . ";\n" . <<<'PHP'
 $GLOBALS['ran_updater_http_calls'] = 0;
 add_filter('pre_http_request', static function ($pre, $args, $url) {
 	if ('api.github.com' === parse_url($url, PHP_URL_HOST)) {

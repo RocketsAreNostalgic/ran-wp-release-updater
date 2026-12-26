@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname( __DIR__ ) . '/Support/provider-dns-stub.php';
+
 $source_root          = getenv( 'RAN_WP_RELEASE_UPDATER_SOURCE_ROOT' );
 $marker_file          = getenv( 'RAN_WP_RELEASE_UPDATER_MARKER_FILE' );
 $marker_root          = $marker_file ? realpath( dirname( $marker_file ) ) : false;

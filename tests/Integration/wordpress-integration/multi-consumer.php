@@ -2,6 +2,7 @@
 
 // wp eval-file wraps this fixture before execution, so strict_types cannot lead.
 
+require_once dirname( __DIR__, 2 ) . '/Support/provider-dns-stub.php';
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
 
 ( static function (): void {

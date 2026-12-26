@@ -2,6 +2,8 @@
 
 // Loaded as a disposable MU-plugin so a fresh WP-CLI cron process owns this HTTP boundary.
 
+require_once dirname( __DIR__, 2 ) . '/Support/provider-dns-stub.php';
+
 $ran_wp_release_updater_test_automatic_http_archive = getenv( 'RAN_UPDATER_AUTOMATIC_EXAMPLE_ARCHIVE' );
 $ran_wp_release_updater_test_automatic_http_version = getenv( 'RAN_UPDATER_AUTOMATIC_EXAMPLE_VERSION' );
 $ran_wp_release_updater_test_automatic_http_log     = getenv( 'RAN_UPDATER_AUTOMATIC_EXAMPLE_HTTP_LOG' );
