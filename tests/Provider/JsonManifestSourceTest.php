@@ -324,6 +324,10 @@ final class JsonManifestSourceTest extends TestCase {
 					'302' => ['response' => ['code' => 302], 'headers' => ['location' => 'https://evil.example.com/m.json'], 'body' => ''],
 					'oversize_body' => ['response' => ['code' => 200], 'headers' => [], 'body' => str_repeat('a', 1048577)],
 					'oversize_cl' => ['response' => ['code' => 200], 'headers' => ['content-length' => '1048577'], 'body' => '{"package_id":"pkg-err","releases":[]}'],
+					'oversize_404' => ['response' => ['code' => 404], 'headers' => [], 'body' => str_repeat('x', 1048577)],
+					'oversize_429' => ['response' => ['code' => 429], 'headers' => ['retry-after' => '120'], 'body' => str_repeat('x', 1048577)],
+					'oversize_503' => ['response' => ['code' => 503], 'headers' => [], 'body' => str_repeat('x', 1048577)],
+					'oversize_304' => ['response' => ['code' => 304], 'headers' => ['etag' => '"v-oversize"'], 'body' => str_repeat('x', 1048577)],
 					'wrong_pkg' => ['response' => ['code' => 200], 'headers' => [], 'body' => json_encode(['package_id' => 'pkg-other', 'releases' => []])],
 					default => ['response' => ['code' => 500], 'headers' => [], 'body' => ''],
 				};
@@ -340,10 +344,12 @@ final class JsonManifestSourceTest extends TestCase {
 				->releases('plugin', 'acme/err-demo', 'pkg-err');
 
 			$out = [];
-			foreach (['401', '403', '429', '302', 'oversize_body', 'oversize_cl', 'wrong_pkg'] as $m) {
+			foreach (['401', '403', '429', '302', 'oversize_body', 'oversize_cl', 'oversize_404', 'oversize_429', 'oversize_503', 'wrong_pkg'] as $m) {
 				$GLOBALS['mode'] = $m;
 				$out['list_' . $m] = $source->list();
 			}
+			$GLOBALS['mode'] = 'oversize_304';
+			$out['list_oversize_304'] = $source->list(['etag' => '"v-oversize"']);
 			$GLOBALS['mode'] = 'wrong_pkg';
 			$out['inspect_wrong_pkg'] = $source->inspect('rel-1', 'v1.0.0');
 
@@ -364,6 +370,14 @@ final class JsonManifestSourceTest extends TestCase {
 		self::assertSame( 'operation_failed', $result['list_302']['code'] );
 		self::assertSame( 'operation_failed', $result['list_oversize_body']['code'] );
 		self::assertSame( 'operation_failed', $result['list_oversize_cl']['code'] );
+		self::assertSame( 'repository_access_unavailable', $result['list_oversize_404']['code'] );
+		self::assertSame( 'http_404', $result['list_oversize_404']['fault']['reason'] ?? null );
+		self::assertSame( 'rate_limited', $result['list_oversize_429']['code'] );
+		self::assertSame( 120, $result['list_oversize_429']['retry_after'] );
+		self::assertSame( 'operation_failed', $result['list_oversize_503']['code'] );
+		self::assertSame( 'http_5xx', $result['list_oversize_503']['fault']['reason'] ?? null );
+		self::assertSame( 'releases_not_modified', $result['list_oversize_304']['code'] );
+		self::assertTrue( $result['list_oversize_304']['value']['not_modified'] ?? false );
 		self::assertSame( 'repository_identity_changed', $result['list_wrong_pkg']['code'] );
 		self::assertSame( 'repository_identity_changed', $result['inspect_wrong_pkg']['code'] );
 		self::assertSame( array( 0 ), $result['redirections'], 'Every manifest HTTP request must set redirection => 0.' );

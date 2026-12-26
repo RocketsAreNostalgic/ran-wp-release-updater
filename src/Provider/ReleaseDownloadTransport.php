@@ -30,12 +30,96 @@ use RuntimeException;
 final class ReleaseDownloadTransport {
 
 	private const DEFAULT_MAX_REDIRECTS = 5;
+	private const METADATA_HTTP_TIMEOUT = 10;
 	private const DOWNLOAD_HTTP_TIMEOUT = 120;
 	private const GUARDED_TEMP_SUBDIR   = 'ran-wp-release-updater-tmp';
 
 	/** @var array<string,array{identity:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int},exact:bool}> */
 	private static array $active_temp_files  = array();
 	private static bool $shutdown_registered = false;
+
+	/**
+	 * Executes a bounded metadata GET request with conditional headers, validated redirect
+	 * following, byte-ceiling enforcement, and conditional response-header projection.
+	 *
+	 * @internal Shared by built-in GitHub and JSON manifest sources.
+	 * @param array<string,string> $headers
+	 * @param array<string,mixed>  $conditional
+	 * @param list<string>         $redirect_origins
+	 * @param list<string>         $credential_origins
+	 * @param null|callable():void $assert_live
+	 * @return array{response:array<string,mixed>,status:int,body:string,conditional:array{etag:?string,last_modified:?string}}
+	 */
+	public static function request_bounded(
+		#[\SensitiveParameter] string $url,
+		#[\SensitiveParameter] array $headers,
+		int $limit,
+		array $conditional = array(),
+		int $max_redirects = 0,
+		array $redirect_origins = array(),
+		array $credential_origins = array(),
+		?callable $assert_live = null,
+		bool $limit_non_2xx = false
+	): array {
+		if ( null !== $assert_live ) {
+			$assert_live();
+		}
+		$req_etag = $conditional['etag'] ?? null;
+		$req_lm   = $conditional['last_modified'] ?? null;
+		if ( is_string( $req_etag ) && ReleaseCustodyService::valid_etag( $req_etag ) ) {
+			$headers['If-None-Match'] = $req_etag;
+		}
+		if ( is_string( $req_lm ) && ReleaseCustodyService::valid_last_modified( $req_lm ) ) {
+			$headers['If-Modified-Since'] = $req_lm;
+		}
+		$current_url          = $url;
+		$credentials_stripped = false;
+		for ( $redirects = 0; ; ++$redirects ) {
+			if ( 0 < $redirects && null !== $assert_live ) {
+				$assert_live();
+			}
+			$response = self::send_http_get( $current_url, $headers, $limit, self::METADATA_HTTP_TIMEOUT );
+			if ( null !== $assert_live ) {
+				$assert_live();
+			}
+			$status      = self::response_code( $response );
+			$is_redirect = HttpTransferPolicy::is_redirect_status( $status );
+			if ( $is_redirect && ( $redirects >= $max_redirects || array() === $redirect_origins ) ) {
+				self::operation_failed( 'redirect_blocked', $status );
+			}
+			if ( ! function_exists( 'wp_remote_retrieve_body' ) ) {
+				self::operation_failed( 'transport_other' );
+			}
+			$body = wp_remote_retrieve_body( $response );
+			if ( ! is_string( $body ) ) {
+				self::operation_failed( 'response_invalid' );
+			}
+			$is_2xx = 200 <= $status && 299 >= $status;
+			$cl     = self::response_header( $response, 'content-length' );
+			if ( ( $is_2xx && null !== $cl && 1 === preg_match( '/\A[0-9]+\z/D', trim( $cl ) ) && $limit < (int) trim( $cl ) )
+				|| ( ( $is_2xx || $limit_non_2xx ) && strlen( $body ) > $limit ) ) {
+				self::operation_failed( 'response_too_large', $status );
+			}
+			if ( ! $is_redirect ) {
+				$raw_etag = self::response_header( $response, 'etag' );
+				$raw_lm   = self::response_header( $response, 'last-modified' );
+				return array(
+					'response'    => $response,
+					'status'      => $status,
+					'body'        => $body,
+					'conditional' => array(
+						'etag'          => null !== $raw_etag && ReleaseCustodyService::valid_etag( $raw_etag ) ? $raw_etag : null,
+						'last_modified' => null !== $raw_lm && ReleaseCustodyService::valid_last_modified( $raw_lm ) ? $raw_lm : null,
+					),
+				);
+			}
+			$resolved = self::resolve_redirect_hop( $current_url, $response, $redirect_origins, $credential_origins, $credentials_stripped );
+			if ( $credentials_stripped ) {
+				$headers = self::strip_redirect_headers( $headers );
+			}
+			$current_url = $resolved['url'];
+		}
+	}
 
 	/**
 	 * Validates and normalizes a release download descriptor.
@@ -701,7 +785,7 @@ final class ReleaseDownloadTransport {
 	}
 
 	/** @param array<string,mixed> $response */
-	public static function response_code( array $response ): int {
+	public static function response_code( #[\SensitiveParameter] array $response ): int {
 		if ( ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'transport_other' ) );
 		}
@@ -716,7 +800,7 @@ final class ReleaseDownloadTransport {
 	}
 
 	/** @param array<string,mixed> $response */
-	public static function response_header( array $response, string $name ): ?string {
+	public static function response_header( #[\SensitiveParameter] array $response, string $name ): ?string {
 		if ( ! function_exists( 'wp_remote_retrieve_header' ) ) {
 			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'transport_other' ) );
 		}
@@ -795,36 +879,49 @@ final class ReleaseDownloadTransport {
 				return $response;
 			}
 			if ( $redirects >= $max_redirects ) {
-				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'redirect_blocked' ) );
+				self::operation_failed( 'redirect_blocked' );
 			}
 			self::reset_stream_target( $filename );
-			$location = self::response_header( $response, 'location' );
-			if ( null === $location || ! str_starts_with( strtolower( $location ), 'https://' ) ) {
-				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'redirect_blocked' ) );
-			}
 			$credential_origins = in_array( $current_origin, $allowed_origins, true ) ? array( $current_origin ) : array();
-			$resolved           = HttpTransferPolicy::resolve_redirect(
-				$current_url,
-				$location,
-				$redirect_origins,
-				$credential_origins,
-				$credentials_stripped
-			);
-			$redirect_reason    = null;
-			$next_url           = null !== $resolved
-				? self::validated_https_url( $resolved['url'], $redirect_origins, $redirect_reason )
-				: null;
-			if ( null === $resolved || null === $next_url ) {
-				$failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => $redirect_reason ?? 'redirect_blocked' ) );
-				throw $failure;
-			}
-			$credentials_stripped = $resolved['strip_auth'];
+			$resolved           = self::resolve_redirect_hop( $current_url, $response, $redirect_origins, $credential_origins, $credentials_stripped );
 			if ( $credentials_stripped ) {
 				$headers = self::strip_auth_headers( $headers );
 			}
-			$current_url    = $next_url;
+			$current_url    = $resolved['url'];
 			$current_origin = $resolved['origin'];
 		}
+	}
+
+	/**
+	 * Resolves and validates one HTTPS redirect Location hop against allowed redirect and credential origins.
+	 *
+	 * @param array<string,mixed>    $response
+	 * @param non-empty-list<string> $redirect_origins
+	 * @param list<string>           $credential_origins
+	 * @return array{url:string,origin:string}
+	 */
+	private static function resolve_redirect_hop(
+		#[\SensitiveParameter] string $current_url,
+		#[\SensitiveParameter] array $response,
+		array $redirect_origins,
+		array $credential_origins,
+		bool &$credentials_stripped
+	): array {
+		$location = self::response_header( $response, 'location' );
+		if ( null === $location || ! str_starts_with( strtolower( $location ), 'https://' ) ) {
+			self::operation_failed( 'redirect_blocked' );
+		}
+		$resolved        = HttpTransferPolicy::resolve_redirect( $current_url, $location, $redirect_origins, $credential_origins, $credentials_stripped );
+		$redirect_reason = null;
+		$next_url        = null !== $resolved ? self::validated_https_url( $resolved['url'], $redirect_origins, $redirect_reason ) : null;
+		if ( null === $resolved || null === $next_url ) {
+			self::operation_failed( $redirect_reason ?? 'redirect_blocked' );
+		}
+		$credentials_stripped = $resolved['strip_auth'];
+		return array(
+			'url'    => $next_url,
+			'origin' => $resolved['origin'],
+		);
 	}
 
 	/**
@@ -908,27 +1005,43 @@ final class ReleaseDownloadTransport {
 	 * @return array<string,mixed>
 	 */
 	private static function send_stream_request( #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $headers, int $limit, string $filename ): array {
+		return self::send_http_get( $url, $headers, $limit, self::DOWNLOAD_HTTP_TIMEOUT, $filename );
+	}
+
+	/**
+	 * @param array<string,string> $headers
+	 * @return array<string,mixed>
+	 */
+	private static function send_http_get( #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $headers, int $limit, int $timeout, ?string $filename = null ): array {
 		if ( ! function_exists( 'wp_safe_remote_get' ) || ! function_exists( 'is_wp_error' ) ) {
-			throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'transport_other' ) );
+			self::operation_failed( 'transport_other' );
 		}
-		$response = wp_safe_remote_get(
-			$url,
-			array(
-				'filename'            => $filename,
-				'headers'             => $headers,
-				'limit_response_size' => PHP_INT_MAX === $limit ? PHP_INT_MAX : $limit + 1,
-				'redirection'         => 0,
-				'reject_unsafe_urls'  => true,
-				'stream'              => true,
-				'timeout'             => self::DOWNLOAD_HTTP_TIMEOUT,
-			)
+		$args = array(
+			'headers'             => $headers,
+			'limit_response_size' => PHP_INT_MAX === $limit ? PHP_INT_MAX : $limit + 1,
+			'redirection'         => 0,
+			'reject_unsafe_urls'  => true,
+			'timeout'             => $timeout,
 		);
+		if ( null !== $filename ) {
+			$args['filename'] = $filename;
+			$args['stream']   = true;
+		}
+		$response = wp_safe_remote_get( $url, $args );
 		if ( is_wp_error( $response ) || ! is_array( $response ) ) {
-			$failure = new ReleaseFailure( 'operation_failed', fault: array( 'reason' => self::classify_transport_error( $response, $url ) ) );
-			throw $failure;
+			self::operation_failed( self::classify_transport_error( $response, $url ) );
 		}
 		self::response_code( $response );
 		return $response;
+	}
+
+	private static function operation_failed( string $reason, ?int $http_status = null ): never {
+		$fault = array( 'reason' => $reason );
+		if ( null !== $http_status ) {
+			$fault['http_status'] = $http_status;
+		}
+		$failure = new ReleaseFailure( 'operation_failed', fault: $fault );
+		throw $failure;
 	}
 
 	/**

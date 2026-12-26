@@ -6,8 +6,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
 
 use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseReadUnavailable;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
@@ -280,7 +278,7 @@ final class GitHubResponseRoutingTest extends TestCase {
 
 		// F02: distinct 401 / 403 / 404 / 422 / 5xx status & credential_present without exposing token.
 		$token_value = 'ghp_1234567890abcdefghijklmnopqrstuvwx';
-		$with_token  = $this->service( new GitHubCredentialResolver( static fn (): string => $token_value ) );
+		$with_token  = $this->service( static fn (): string => $token_value );
 		$http_cases  = array(
 			'401 with token' => array( $with_token, 401, 'repository_access_unavailable', 'http_401', true ),
 			'403 no token'   => array( $this->service(), 403, 'repository_access_unavailable', 'http_403', false ),
@@ -305,12 +303,10 @@ final class GitHubResponseRoutingTest extends TestCase {
 
 		// F07: credential resolver throwing vs invalid format.
 		$throwing_service = $this->service(
-			new GitHubCredentialResolver(
-				static function () use ( $token_value ): never {
-					$error = new \RuntimeException( 'Resolver broke with ' . $token_value );
-					throw $error;
-				}
-			)
+			static function () use ( $token_value ): never {
+				$error = new \RuntimeException( 'Resolver broke with ' . $token_value );
+				throw $error;
+			}
 		);
 		try {
 			$throwing_service->list_releases();
@@ -321,7 +317,7 @@ final class GitHubResponseRoutingTest extends TestCase {
 			self::assertNull( $failure->fault['detail'] ?? null );
 		}
 
-		$bad_format_service = $this->service( new GitHubCredentialResolver( static fn (): string => "bad token\nwith newline" ) );
+		$bad_format_service = $this->service( static fn (): string => "bad token\nwith newline" );
 		try {
 			$bad_format_service->list_releases();
 			self::fail( 'Expected credential_format_invalid.' );
@@ -363,7 +359,8 @@ final class GitHubResponseRoutingTest extends TestCase {
 		$this->assert_temporary_paths_absent();
 	}
 
-	private function service( ?GitHubCredentialResolver $credentials = null ): ReleaseCustodyService {
+	/** @param null|callable():mixed $credentials */
+	private function service( ?callable $credentials = null ): ReleaseCustodyService {
 		return GitHubReleaseSource::create_service(
 			array(
 				'canonical_repository_locator' => 'owner/repository',

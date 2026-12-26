@@ -8,8 +8,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubApiClient;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseReadUnavailable;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 
@@ -71,10 +69,10 @@ final class DnsFailureReasonTest extends TestCase {
 
 		$this->answer_url_checks( array( false ) );
 		try {
-			( new GitHubApiClient() )->request( $url, null, array(), 10 );
-			self::fail( 'Expected the GitHub request to fail.' );
-		} catch ( GitHubReleaseReadUnavailable $failure ) {
-			self::assertSame( 'dns_failed', $failure->fault_reason );
+			ReleaseDownloadTransport::request_bounded( $url, array(), 10 );
+			self::fail( 'Expected the bounded metadata request to fail.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'dns_failed', $failure->fault['reason'] ?? null );
 		}
 	}
 

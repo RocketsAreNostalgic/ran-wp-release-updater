@@ -341,7 +341,14 @@ final class ReleaseCustodyService {
 				++$diagnostics['scanned_count'];
 			}
 			$reason    = '';
-			$candidate = $this->listed_release( $item, $reason, $asset_binding );
+			$candidate = self::project_listed_candidate(
+				$item,
+				$this->binding['release_channel'],
+				fn ( mixed $url ): bool => $this->valid_release_page( $url ),
+				$reason,
+				$asset_binding,
+				$this->binding['canonical_update_uri']
+			);
 			if ( null === $candidate ) {
 				self::record_listing_drop(
 					$diagnostics,
@@ -613,24 +620,10 @@ final class ReleaseCustodyService {
 		) {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
-		if ( $draft ) {
-			throw ReleaseFailure::rejected( 'release_draft' );
-		}
-		$version = self::version_from_tag( $tag );
-		if ( null === $version ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
-			throw ReleaseFailure::rejected( 'tag_not_version', $tag );
-		}
-		if ( null !== $expected_tag && ! hash_equals( $expected_tag, $tag ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
-			throw ReleaseFailure::rejected( 'tag_mismatch', 'found ' . $tag . ', expected ' . $expected_tag );
-		}
-		$is_prerelease = $prerelease || ReleaseVersion::is_prerelease( $version );
-		if ( 'stable' === $this->binding['release_channel'] && $is_prerelease ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
-			throw ReleaseFailure::rejected( 'prerelease_not_allowed', $tag );
-		}
-		$details_url = array_key_exists( 'details_url', $data ) ? $data['details_url'] : $this->binding['canonical_update_uri'];
+		$validated     = self::validate_resolved_tag( $tag, $draft, $prerelease, $expected_tag, $this->binding['release_channel'] );
+		$version       = $validated['version'];
+		$is_prerelease = $validated['prerelease'];
+		$details_url   = array_key_exists( 'details_url', $data ) ? $data['details_url'] : $this->binding['canonical_update_uri'];
 		if ( ! $this->valid_release_page( $details_url ) ) {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
@@ -784,32 +777,79 @@ final class ReleaseCustodyService {
 		return $raw;
 	}
 
-	/** @return ListedRelease|null */
-	private function listed_release( mixed $release, string &$reason, bool $include_binding ): ?array {
+	/**
+	 * Validates draft/tag/expected-tag/channel rules for a resolved release and returns normalized version and prerelease flag.
+	 *
+	 * @internal Shared by built-in GitHub and host-agnostic release resolution.
+	 * @return array{version:string,prerelease:bool}
+	 */
+	public static function validate_resolved_tag(
+		string $tag,
+		bool $draft,
+		bool $prerelease,
+		?string $expected_tag,
+		string $channel
+	): array {
+		if ( $draft ) {
+			throw ReleaseFailure::rejected( 'release_draft' );
+		}
+		$version = self::version_from_tag( $tag );
+		if ( null === $version ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
+			throw ReleaseFailure::rejected( 'tag_not_version', $tag );
+		}
+		if ( null !== $expected_tag && ! hash_equals( $expected_tag, $tag ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
+			throw ReleaseFailure::rejected( 'tag_mismatch', 'found ' . $tag . ', expected ' . $expected_tag );
+		}
+		$is_prerelease = $prerelease || ReleaseVersion::is_prerelease( $version );
+		if ( 'stable' === $channel && $is_prerelease ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
+			throw ReleaseFailure::rejected( 'prerelease_not_allowed', $tag );
+		}
+		return array(
+			'version'    => $version,
+			'prerelease' => $is_prerelease,
+		);
+	}
+
+	/**
+	 * Projects and validates a candidate listing item against channel, timestamp, page, and asset bounds.
+	 *
+	 * @internal Shared by built-in GitHub and host-agnostic release listing.
+	 * @param callable(mixed):bool $valid_page
+	 * @return ListedRelease|null
+	 */
+	public static function project_listed_candidate(
+		mixed $release,
+		string $channel,
+		callable $valid_page,
+		string &$reason,
+		bool $include_binding,
+		?string $default_details_url = null,
+		bool $require_explicit_flags = false
+	): ?array {
 		$reason = 'release_metadata_invalid';
 		if ( ! is_array( $release ) ) {
 			return null;
 		}
-		$raw_prerelease = array_key_exists( 'prerelease', $release ) ? $release['prerelease'] : false;
-		$raw_immutable  = array_key_exists( 'publication_immutable', $release ) ? $release['publication_immutable'] : false;
-		$raw_details    = array_key_exists( 'details_url', $release ) ? $release['details_url'] : $this->binding['canonical_update_uri'];
-		if (
-			! is_bool( $raw_prerelease )
-			|| ! is_string( $release['tag'] ?? null )
-			|| ( array_key_exists( 'draft', $release ) && ! is_bool( $release['draft'] ) )
-		) {
+		$raw_draft      = array_key_exists( 'draft', $release ) ? $release['draft'] : ( $require_explicit_flags ? null : false );
+		$raw_prerelease = array_key_exists( 'prerelease', $release ) ? $release['prerelease'] : ( $require_explicit_flags ? null : false );
+		$raw_immutable  = array_key_exists( 'publication_immutable', $release ) ? $release['publication_immutable'] : ( $require_explicit_flags ? null : false );
+		$raw_details    = array_key_exists( 'details_url', $release ) ? $release['details_url'] : $default_details_url;
+		if ( ! is_bool( $raw_draft ) || ! is_bool( $raw_prerelease ) || ! is_string( $release['tag'] ?? null ) ) {
 			return null;
 		}
 		if ( ! is_bool( $raw_immutable ) ) {
 			$reason = 'release_immutable_invalid';
 			return null;
 		}
-		if ( true === ( $release['draft'] ?? false ) ) {
+		if ( $raw_draft ) {
 			$reason = 'release_draft';
 			return null;
 		}
 		$release_identity = $release['release_identity'] ?? null;
-		if ( ! IdentityDescriptor::is_bounded_opaque_identity( $release_identity ) ) {
+		if ( ! IdentityDescriptor::is_bounded_opaque_identity( $release_identity ) || ( $require_explicit_flags && ! is_string( $release['published_at'] ?? null ) ) ) {
 			return null;
 		}
 		$tag     = $release['tag'];
@@ -823,9 +863,9 @@ final class ReleaseCustodyService {
 		$published_at = self::normalize_utc_timestamp( $release['published_at'] ?? null );
 		$reason       = match ( true ) {
 			null === $version => 'tag_not_version',
-			'stable' === $this->binding['release_channel'] && $prerelease => 'prerelease_not_allowed',
+			'stable' === $channel && $prerelease => 'prerelease_not_allowed',
 			null === $published_at => 'release_publication_invalid',
-			! $this->valid_release_page( $raw_details ) => 'release_page_invalid',
+			! $valid_page( $raw_details ) => 'release_page_invalid',
 			default => '',
 		};
 		if ( '' !== $reason ) {

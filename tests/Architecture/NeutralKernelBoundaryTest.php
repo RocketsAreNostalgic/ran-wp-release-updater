@@ -107,7 +107,6 @@ final class NeutralKernelBoundaryTest extends TestCase {
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyService',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter',
-			'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubCredentialResolver',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource',
 		) as $class ) {
 			$levels     = str_starts_with( $class, 'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\' ) ? 4 : 3;
@@ -129,8 +128,10 @@ final class NeutralKernelBoundaryTest extends TestCase {
 	public function test_git_hub_protocol_is_confined_to_the_selected_provider_directory(): void {
 		$root     = dirname( __DIR__, 2 );
 		$provider = $root . '/src/Provider/GitHub';
-		self::assertFileExists( $provider . '/GitHubCredentialResolver.php' );
 		self::assertFileExists( $provider . '/GitHubReleaseSource.php' );
+		self::assertFileDoesNotExist( $provider . '/GitHubApiClient.php' );
+		self::assertFileDoesNotExist( $provider . '/GitHubCredentialResolver.php' );
+		self::assertFileDoesNotExist( $provider . '/GitHubReleaseReadUnavailable.php' );
 		self::assertFileDoesNotExist( $provider . '/GitHubReleaseService.php' );
 		self::assertFileDoesNotExist( $provider . '/GitHubReleaseAdapter.php' );
 		self::assertFileDoesNotExist( $provider . '/GitHubArtifactStore.php' );

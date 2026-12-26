@@ -1046,8 +1046,6 @@ $deferred  = [
 	'artifact'  => class_exists(\RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact::class, false),
 	'service'   => class_exists(\RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService::class, false),
 	'transport' => class_exists(\RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport::class, false),
-	'gh_client' => class_exists(\RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubApiClient::class, false),
-	'gh_creds'  => class_exists(\RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubCredentialResolver::class, false),
 	'proj'      => class_exists(\RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::class, false),
 	'modal'     => class_exists(\RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::class, false),
 	'chrome'    => class_exists(\RAN\WPReleaseUpdater\V1\WordPress\WordPressAdminChrome::class, false),
@@ -1463,7 +1461,7 @@ $deferred_before = ! class_exists( \RAN\WPReleaseUpdater\V1\Provider\ReleaseCust
 is_file( $data['copy'] . '/src/Provider/ReleaseCustodyService.php' );
 filesize( $data['copy'] . '/src/Provider/ReleaseCustodyService.php' );
 file_put_contents( $data['copy'] . '/src/Provider/ReleaseCustodyService.php', '' );
-file_put_contents( $data['copy'] . '/src/Provider/GitHub/GitHubApiClient.php', '' );
+file_put_contents( $data['copy'] . '/src/Provider/ReleaseDownloadTransport.php', '' );
 $opts = array( 'package' => 'unrelated.zip' );
 foreach ( $GLOBALS['ran_test_hooks']['upgrader_package_options'] ?? array() as $cb ) {
 	$opts = $cb( $opts );
@@ -1502,7 +1500,7 @@ PHP
 		// 3. Front-end/REST direct $load_symbol fault (without $preload_all) on a 0-byte or unreadable deferred file revokes SelectedRuntimeState and emits runtime_load_failed once without uncaught HTTP 500.
 		foreach ( array( 'empty', 'chmod' ) as $mode ) {
 			$direct_copy = $this->copy_runtime_tree( 'lazy-revoke-direct-' . $mode, '2.0.0' );
-			$target_file = $direct_copy . '/src/Provider/GitHub/GitHubApiClient.php';
+			$target_file = $direct_copy . '/src/Provider/ReleaseDownloadTransport.php';
 			try {
 				$direct_res = $this->run_probe(
 					<<<'PHP'

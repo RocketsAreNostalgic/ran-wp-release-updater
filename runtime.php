@@ -58,9 +58,6 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport' => 'src/Provider/ReleaseDownloadTransport.php',
 		'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyService' => 'src/Provider/ReleaseCustodyService.php',
 		'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter' => 'src/Provider/ReleaseCustodyAdapter.php',
-		'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseReadUnavailable' => 'src/Provider/GitHub/GitHubReleaseReadUnavailable.php',
-		'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubApiClient' => 'src/Provider/GitHub/GitHubApiClient.php',
-		'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubCredentialResolver' => 'src/Provider/GitHub/GitHubCredentialResolver.php',
 		'RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource' => 'src/Provider/GitHub/GitHubReleaseSource.php',
 	);
 
