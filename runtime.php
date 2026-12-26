@@ -199,6 +199,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		$runtime_root,
 	) {
 		private ?\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeKernel $kernel = null;
+		private ?int $network_id;
 
 		public function __construct(
 			private mixed $broker,
@@ -206,7 +207,14 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			private ?Closure $emit_failure,
 			private string $broker_key,
 			private string $runtime_root
-		) {}
+		) {
+			try {
+				$network_id       = function_exists( 'get_current_network_id' ) ? get_current_network_id() : 1;
+				$this->network_id = is_int( $network_id ) && 0 < $network_id ? $network_id : null;
+			} catch ( Throwable ) {
+				$this->network_id = null;
+			}
+		}
 
 		/** @phpstan-impure */
 		private function live(): bool {
@@ -228,6 +236,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 				$this->selected_runtime_state,
 				$this->emit_failure,
 				$this->runtime_root,
+				$this->network_id,
 				fn (): bool => $this->live(),
 				fn ( mixed $provider_code ): ?array => $this->builtin_provider( $provider_code )
 			);
@@ -269,7 +278,31 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		 * @return array{accepted:bool,code:string,source_handle:object|null}
 		 */
 		public function release_source( array $declaration ): array {
-			return $this->kernel()->release_source( $declaration );
+			$target_type = in_array( $declaration['target_type'] ?? null, array( 'plugin', 'theme' ), true ) ? $declaration['target_type'] : null;
+			$kernel      = null;
+			$reason      = 'runtime_not_live';
+			$detail      = null;
+			if ( $this->live() && $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ) {
+				try {
+					$kernel = $this->kernel();
+				} catch ( Throwable $error ) {
+					$reason = 'release_source_composition_threw';
+					$detail = class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false )
+						? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_exception_class( $error )
+						: null;
+				}
+			}
+			if ( null === $kernel ) {
+				if ( null !== $this->emit_failure ) {
+					( $this->emit_failure )( 'release_source', 'runtime_unavailable', $reason, $detail, $target_type );
+				}
+				return array(
+					'accepted'      => false,
+					'code'          => 'runtime_unavailable',
+					'source_handle' => null,
+				);
+			}
+			return $kernel->release_source( $declaration );
 		}
 
 		/* Built-in provider dispatch is sealed to this selected runtime. */

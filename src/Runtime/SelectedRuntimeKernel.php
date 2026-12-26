@@ -27,8 +27,7 @@ final class SelectedRuntimeKernel {
 	/** @var array<string,array{declaration:array<string,mixed>,handle:object,identity:string}> */
 	private array $targets = array();
 	/** @var list<array{target_type:?string,slug:?string,code:string}> */
-	private array $failed_targets = array();
-	private ?int $network_id;
+	private array $failed_targets               = array();
 	private ?WordPressAdminChrome $admin_chrome = null;
 
 	/**
@@ -40,11 +39,10 @@ final class SelectedRuntimeKernel {
 		private mixed $selected_runtime_state,
 		private ?Closure $emit_failure,
 		private string $runtime_root,
+		private ?int $network_id,
 		private Closure $is_live,
 		private Closure $builtin_provider
-	) {
-		$this->network_id = self::resolve_network_id();
-	}
+	) {}
 
 	/**
 	 * @param array<string,mixed>       $environment
@@ -329,15 +327,6 @@ final class SelectedRuntimeKernel {
 			'code'          => $code,
 			'source_handle' => null,
 		);
-	}
-
-	private static function resolve_network_id(): ?int {
-		try {
-			$network_id = function_exists( 'get_current_network_id' ) ? get_current_network_id() : 1;
-		} catch ( Throwable ) {
-			return null;
-		}
-		return is_int( $network_id ) && 0 < $network_id ? $network_id : null;
 	}
 
 	/**

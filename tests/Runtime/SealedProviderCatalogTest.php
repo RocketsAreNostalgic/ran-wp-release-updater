@@ -22,11 +22,13 @@ final class SealedProviderCatalogTest extends TestCase {
 	public function test_runtime_ships_only_the_private_github_catalog_and_no_catalog_extension_seam(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
 		$runtime = (string) file_get_contents( dirname( __DIR__, 2 ) . '/runtime.php' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
+		$kernel = (string) file_get_contents( dirname( __DIR__, 2 ) . '/src/Runtime/SelectedRuntimeKernel.php' );
 
 		self::assertStringContainsString( "'github' => \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource::provider_spec()", $runtime );
-		self::assertStringNotContainsString( 'private array $provider_catalog', $runtime );
-		self::assertStringNotContainsString( "'synthetic'", $runtime );
 		$seams = array(
+			'private array $provider_catalog',
+			"'synthetic'",
 			'registerProvider',
 			'register_provider',
 			'setProvider',
@@ -39,7 +41,8 @@ final class SealedProviderCatalogTest extends TestCase {
 			'RAN_WP_RELEASE_UPDATER_PROVIDER',
 		);
 		foreach ( $seams as $seam ) {
-			self::assertStringNotContainsString( $seam, $runtime );
+			self::assertStringNotContainsString( $seam, $runtime, 'runtime.php: ' . $seam );
+			self::assertStringNotContainsString( $seam, $kernel, 'SelectedRuntimeKernel.php: ' . $seam );
 		}
 		self::assertStringContainsString( 'spl_autoload_register', $runtime );
 		self::assertStringContainsString( '$classmap[ $symbol ]', $runtime );

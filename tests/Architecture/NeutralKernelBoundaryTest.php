@@ -84,6 +84,7 @@ final class NeutralKernelBoundaryTest extends TestCase {
 		);
 		self::assertStringNotContainsString( 'new GitHubCredentialResolver', $catalog );
 		self::assertStringNotContainsString( "'archive_root'", $catalog );
+		self::assertStringNotContainsString( "'canonical_update_uri'", $catalog );
 		self::assertStringNotContainsString( "'configuration_update_uri'", $catalog );
 	}
 
@@ -104,6 +105,7 @@ final class NeutralKernelBoundaryTest extends TestCase {
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeTargetValidator',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativeOfferProjection',
 			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater',
+			'RAN\\WPReleaseUpdater\\V1\\Runtime\\SelectedRuntimeKernel',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyService',
 			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter',
