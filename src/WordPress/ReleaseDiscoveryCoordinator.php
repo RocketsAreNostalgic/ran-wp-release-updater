@@ -201,7 +201,7 @@ final class ReleaseDiscoveryCoordinator {
 			return $this->check_report( 'runtime_liveness_lost', $status, false );
 		}
 		$persist_mode = ( $transient_persisted || $write_failed || 'filesystem_unsupported' === $reason ) ? 'none' : 'persist';
-		return $this->finish_check_report( $outcome, $reason, $offered, $persist_mode, true, $status, $descriptor );
+		return $this->finish_check_report( $outcome, $reason, $offered, $persist_mode, true, $status, $descriptor, false );
 	}
 
 	/**
@@ -628,8 +628,8 @@ final class ReleaseDiscoveryCoordinator {
 	 * @param IdentityDescriptor|null $descriptor
 	 * @return CheckReport
 	 */
-	private function finish_check_report( DiscoveryResult $outcome, string $reason, ?bool $offered, string $persist_mode, bool $clear_descriptor_on_loss, array &$status, ?IdentityDescriptor &$descriptor ): array {
-		if ( ! ( $this->is_live )() ) {
+	private function finish_check_report( DiscoveryResult $outcome, string $reason, ?bool $offered, string $persist_mode, bool $clear_descriptor_on_loss, array &$status, ?IdentityDescriptor &$descriptor, bool $check_live_before = true ): array {
+		if ( $check_live_before && ! ( $this->is_live )() ) {
 			$descriptor = $clear_descriptor_on_loss ? null : $descriptor;
 			$status     = NativePackageUpdater::EMPTY_STATUS;
 			$this->complete_check_observation( $outcome->check_id, 'runtime_liveness_lost', $status );

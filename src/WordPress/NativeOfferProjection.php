@@ -317,6 +317,19 @@ final class NativeOfferProjection {
 		}
 	}
 
+	/** Validates the shape and metadata token prefix of a stored metadata-cache entry without loading target headers. */
+	public static function has_valid_metadata_shape( mixed $cached, string $target_type, bool $require_projectable = true ): bool {
+		if ( ! is_array( $cached ) || ! is_string( $cached['checked'] ?? null ) ) {
+			return false;
+		}
+		$entry       = $cached['offer'] ?? null;
+		$package     = self::entry_package( $entry );
+		$valid_entry = ! $require_projectable || ( 'plugin' === $target_type
+			? is_object( $entry ) && null !== self::try_clone( $entry )
+			: is_array( $entry ) );
+		return $valid_entry && is_string( $package ) && str_starts_with( $package, self::METADATA_TOKEN_PREFIX );
+	}
+
 	/**
 	 * Validates a stored metadata-cache entry against installed version and target binding.
 	 *
@@ -324,17 +337,13 @@ final class NativeOfferProjection {
 	 * @return array{offer:object|array<string,mixed>,checked:string,descriptor:IdentityDescriptor}|null
 	 */
 	public static function validated_metadata_entry( mixed $cached, string $target_type, string $binding_hash, array $target_binding, string $installed_version, bool $require_projectable = true ): ?array {
-		if ( ! is_array( $cached ) || ( $cached['checked'] ?? null ) !== $installed_version ) {
+		if ( ! self::has_valid_metadata_shape( $cached, $target_type, $require_projectable ) || ! is_array( $cached ) || ( $cached['checked'] ?? null ) !== $installed_version ) {
 			return null;
 		}
-		$entry       = $cached['offer'] ?? null;
-		$package     = self::entry_package( $entry );
-		$valid_entry = ! $require_projectable || ( 'plugin' === $target_type
-			? is_object( $entry ) && null !== self::try_clone( $entry )
-			: is_array( $entry ) );
-		if ( ! $valid_entry || ! is_string( $package ) || ! str_starts_with( $package, self::METADATA_TOKEN_PREFIX ) ) {
-			return null;
-		}
+		/** @var object|array<string,mixed> $entry */
+		$entry = $cached['offer'];
+		/** @var string $package */
+		$package    = self::entry_package( $entry );
 		$descriptor = self::parse_token( $package, $binding_hash, $target_binding );
 		return null !== $descriptor && NativeTargetValidator::newer_than_installed( $descriptor, $installed_version )
 			? array(

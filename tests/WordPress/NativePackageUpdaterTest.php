@@ -8371,6 +8371,62 @@ PHP;
 			self::assertSame( array( true, true ), $res['ob'] );
 		}
 
+		public function test_filter_cached_update_skips_filesystem_probe_without_metadata_entry_and_skips_headers_on_malformed_entry(): void {
+			$header_calls      = 0;
+			$config            = $this->config( 'manual' );
+			$config['headers'] = null;
+			$archive_path      = $this->archive();
+			$descriptor        = $this->descriptor( $archive_path );
+			$adapter           = new ControllableReleaseAdapter( $descriptor, $archive_path, $this->temporary_directory );
+			$updater           = NativePackageUpdater::from_configuration(
+				$config,
+				$this->binding( 'manual' ),
+				$adapter,
+				new FakeOptionDatabase( 100 ),
+				$this->policy(),
+				header_loader: static function () use ( &$header_calls ): array {
+					++$header_calls;
+					return array( 'code' => 'installed_header_missing' );
+				}
+			);
+			self::assertInstanceOf( NativePackageUpdater::class, $updater );
+
+			\RAN\WPReleaseUpdater\V1\Dependency\WordPressDirectFilesystem::reset_cache();
+			$GLOBALS['ran_wp_release_updater_test_filesystem_method_calls'] = 0;
+			try {
+				$empty = (object) array( 'response' => array() );
+				self::assertSame( $empty, $updater->filter_cached_update( $empty ) );
+				self::assertSame( 0, $GLOBALS['ran_wp_release_updater_test_filesystem_method_calls'] );
+				self::assertSame( 0, $header_calls );
+
+				$cache_property = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::CACHE_PROPERTY;
+				$empty_sidecar  = (object) array(
+					'response'      => array(),
+					$cache_property => array(),
+				);
+				self::assertSame( $empty_sidecar, $updater->filter_cached_update( $empty_sidecar ) );
+				self::assertSame( 0, $GLOBALS['ran_wp_release_updater_test_filesystem_method_calls'] );
+				self::assertSame( 0, $header_calls );
+
+				$malformed = (object) array(
+					'response'      => array(),
+					$cache_property => array(
+						'package/package.php' => array(
+							'checked' => '1.0.0',
+							'offer'   => 'not-an-object',
+						),
+					),
+				);
+				self::assertSame( $malformed, $updater->filter_cached_update( $malformed ) );
+				self::assertSame( 1, $GLOBALS['ran_wp_release_updater_test_filesystem_method_calls'] );
+				self::assertSame( 0, $header_calls );
+				self::assertSame( array(), $updater->diagnostics() );
+			} finally {
+				\RAN\WPReleaseUpdater\V1\Dependency\WordPressDirectFilesystem::reset_cache();
+				unset( $GLOBALS['ran_wp_release_updater_test_filesystem_method_calls'] );
+			}
+		}
+
 		private function uri(): string {
 			return 'https://updates.example.test/owner/package';
 		}

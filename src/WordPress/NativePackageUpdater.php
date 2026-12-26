@@ -224,8 +224,8 @@ final class NativePackageUpdater {
 
 	public function filter_cached_update( mixed $transient ): mixed {
 		if ( ! is_object( $transient ) || ! is_array( $transient->response ?? null ) || ! array_key_exists( $this->installed_identity, $transient->response ) ) {
-			$entry  = is_object( $transient ) && SelectedRuntimeState::direct_filesystem_available() ? NativeOfferProjection::metadata_entry( $transient, $this->installed_identity ) : null;
-			$cached = null !== $entry ? $this->valid_metadata_offer( $entry ) : null;
+			$entry  = is_object( $transient ) ? NativeOfferProjection::metadata_entry( $transient, $this->installed_identity ) : null;
+			$cached = null !== $entry && SelectedRuntimeState::direct_filesystem_available() ? $this->valid_metadata_offer( $entry ) : null;
 			return is_object( $transient ) && null !== $cached ? $this->offer_projection()->project_metadata_entry( $transient, $cached ) : $transient;
 		}
 		if ( $this->policy_blocked() ) {
@@ -1036,7 +1036,12 @@ final class NativePackageUpdater {
 		}
 	}
 
-	/** Restores this target's moved Core temp backup at shutdown:9 if a mid-copy abort bypassed Core's shutdown:10 restore scheduling. */
+	/**
+	 * Restores this target's moved Core temp backup at shutdown:9 if a mid-copy abort bypassed Core's shutdown:10 restore scheduling.
+	 *
+	 * On confirmed restoration, deletes the consumed temp backup and clears `.maintenance` when no sibling restore remains pending.
+	 * On failed restoration, retains `auto_updater.lock` so a subsequent request does not overwrite a partially restored target.
+	 */
 	public function recover_aborted_temp_backup(): void {
 		$aborted = $this->attempt->take_aborted_temp_backup();
 		if ( null === $aborted ) {
@@ -1176,7 +1181,14 @@ final class NativePackageUpdater {
 
 	/** @return array{offer:object|array<string,mixed>,checked:string}|null */
 	private function valid_metadata_offer( mixed $cached ): ?array {
-		if ( ! $this->live() || $this->policy_blocked() || ! $this->ensure_headers_loaded() ) {
+		if (
+			! is_array( $cached )
+			|| ! is_string( $cached['checked'] ?? null )
+			|| ! $this->live()
+			|| $this->policy_blocked()
+			|| ! NativeOfferProjection::has_valid_metadata_shape( $cached, $this->target_type )
+			|| ! $this->ensure_headers_loaded()
+		) {
 			return null;
 		}
 		$validated = NativeOfferProjection::validated_metadata_entry( $cached, $this->target_type, $this->binding_hash, $this->target_binding, NativeTargetValidator::loaded_headers( $this->headers )['Version'] );
