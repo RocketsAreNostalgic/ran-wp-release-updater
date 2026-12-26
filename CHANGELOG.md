@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.0.0-beta.36](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.35...v1.0.0-beta.36) (2026-12-26)
+
+
+### Features
+
+* add native WP chrome, refined API defaults, and hygiene ([#328](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/328)) ([6957dd8](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/6957dd806f4453c377cbff9985d1f6a6e54f5d77))
+
+
+### Bug Fixes
+
+* **archive:** reject multi-plugin ZIPs and align requirements ([#353](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/353)) ([d57ed29](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/d57ed299cdde6d7c8120ec68472dc2d407a13a33))
+* **bootstrap:** report broker_origin_invalid, simplify runtime ([#347](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/347)) ([cb774ff](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/cb774ff76c9291f0e275cf2bba67af231cf571bf))
+* **download:** report failed DNS lookups by name ([#323](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/323)) ([ee340ad](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/ee340ad0862a78fdef8df5be73da3da1078891e9))
+* harden archive, modal, lock, and pre-election bootstrap ([#334](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/334)) ([341a556](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/341a556272cb806e8787ed403fe4867220520ef8))
+* **runtime:** harden candidate checks and lazy-load containment ([#348](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/348)) ([61b8fe6](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/61b8fe64e6a4bd26d7d2afbd68249ad38d2636dd))
+* **runtime:** preserve ETags, verify origins, lazy-load runtime ([#343](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/343)) ([35bf7ee](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/35bf7eeed9930f9ce4849854035be1d64bba0adf))
+* **security:** harden listing limits, redirects, and temp files ([#315](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/315)) ([e7a6d9e](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/e7a6d9eb7c7f64e3634950fb1324dd97fae23f33))
+* **support:** sync beta.22 helpers and retire FileCustody ([#354](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/354)) ([fb1c59f](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/fb1c59f635b1cb22c2c46e547ffb417b2a225e18))
+* **updater:** unify shared lock/ZIP primitives and cut state ([#337](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/337)) ([581b9e0](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/581b9e00edcf2f565e21a642987eb7a47f22746b))
+* **wordpress,ci:** disarm temp-backup, align lock, harden DNS ([#311](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/311)) ([54275c3](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/54275c350d7b7980ea56b69d08a8035b94ff76cb))
+* **wordpress:** adopt beta.21 custody, crash, and target guards ([0df7b23](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/0df7b238289d2d7a0d78bd0f6e338a455a546513)), closes [#338](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/338) [#340](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/340)
+* **wordpress:** harden hooks, rollback, discovery, policy, cli ([#349](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/349)) ([5b73afe](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/5b73afe472ac7800b9d8f8922b603560cb914768))
+* **wordpress:** harden theme roots, WP version read, and guards ([#355](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/355)) ([2688308](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/268830878bf2f3c26172f29274f393676da9b2d1))
+
 ## [1.0.0-beta.35](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.34...v1.0.0-beta.35) (2026-12-20)
 
 
