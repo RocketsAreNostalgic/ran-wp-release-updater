@@ -96,8 +96,9 @@ final class PackageDetailsModal {
 				'changelog'   => $changelog,
 			),
 		);
-		self::sanitize_base_fields( $info, $slug, $version, $download_token );
+		self::sanitize_envelope_fields( $info, $slug, $version, $download_token );
 		if ( ! function_exists( 'apply_filters' ) || ( function_exists( 'has_filter' ) && false === has_filter( 'ran_wp_release_updater_package_details_v1' ) ) ) {
+			self::sanitize_text_fields( $info );
 			return $info;
 		}
 		$filtered = apply_filters(
@@ -116,7 +117,8 @@ final class PackageDetailsModal {
 			$info = $filtered instanceof \stdClass ? $filtered : (object) get_object_vars( $filtered );
 		}
 		// Re-enforce post-filter security boundaries and lock immutable identity/custody fields.
-		self::sanitize_base_fields( $info, $slug, $version, $download_token );
+		self::sanitize_envelope_fields( $info, $slug, $version, $download_token );
+		self::sanitize_text_fields( $info );
 		self::set_or_unset( $info, 'tested', self::sanitize_plain_text( $info->tested ?? null, 64 ) );
 		self::set_or_unset( $info, 'donate_link', self::valid_https_url( $info->donate_link ?? null ) );
 		unset( $info->contributors, $info->ratings );
@@ -130,20 +132,23 @@ final class PackageDetailsModal {
 		return $info;
 	}
 
-	private static function sanitize_base_fields( \stdClass $info, string $slug, string $version, string $download_token ): void {
+	private static function sanitize_envelope_fields( \stdClass $info, string $slug, string $version, string $download_token ): void {
 		$info->slug          = $slug;
 		$info->version       = $version;
 		$info->download_link = $download_token;
 		$info->external      = true;
-		$info->name          = self::sanitize_plain_text( $info->name ?? null, 255 );
-		$info->requires      = self::sanitize_plain_text( $info->requires ?? null, 64 );
-		$info->requires_php  = self::sanitize_plain_text( $info->requires_php ?? null, 64 );
-		$info->author        = self::sanitize_html( is_string( $info->author ?? null ) ? $info->author : '', false );
 		$info->homepage      = self::valid_https_url( is_string( $info->homepage ?? null ) ? $info->homepage : null ) ?? '';
 		self::set_or_unset( $info, 'last_updated', self::valid_timestamp( $info->last_updated ?? null ) );
 		foreach ( array( 'icons', 'banners' ) as $asset ) {
 			self::set_or_unset( $info, $asset, self::sanitize_image_map( $info->$asset ?? null ) );
 		}
+	}
+
+	private static function sanitize_text_fields( \stdClass $info ): void {
+		$info->name         = self::sanitize_plain_text( $info->name ?? null, 255 );
+		$info->requires     = self::sanitize_plain_text( $info->requires ?? null, 64 );
+		$info->requires_php = self::sanitize_plain_text( $info->requires_php ?? null, 64 );
+		$info->author       = self::sanitize_html( is_string( $info->author ?? null ) ? $info->author : '', false );
 	}
 
 	private static function release_notes_link( string $release_url ): string {

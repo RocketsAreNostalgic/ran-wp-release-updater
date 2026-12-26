@@ -395,13 +395,16 @@ PHP;
 
 	private function package( string $name, string $runtime ): string {
 		$root = $this->root . '/' . $name;
-		foreach ( array( '/src/Contract', '/src/Dependency', '/src/Runtime' ) as $dir ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-			mkdir( $root . $dir, 0700, true );
-		}
-		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Contract/ReleaseVersion.php', 'src/Dependency/FailureText.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
-			copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
-		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
+		mkdir( $root . '/src/Runtime', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Include the real version validator needed by non-null outcome fixtures.
+		mkdir( $root . '/src/Contract', 0700, true );
+		copy( dirname( __DIR__, 2 ) . '/src/Contract/ReleaseVersion.php', $root . '/src/Contract/ReleaseVersion.php' );
+		copy( dirname( __DIR__, 2 ) . '/bootstrap.php', $root . '/bootstrap.php' );
+		copy( dirname( __DIR__, 2 ) . '/json-manifest.php', $root . '/json-manifest.php' );
+		copy( dirname( __DIR__, 2 ) . '/src/Runtime/RequestBroker.php', $root . '/src/Runtime/RequestBroker.php' );
+		copy( dirname( __DIR__, 2 ) . '/src/Runtime/RequestProtocolValidator.php', $root . '/src/Runtime/RequestProtocolValidator.php' );
+		copy( dirname( __DIR__, 2 ) . '/src/Runtime/SelectedRuntimeState.php', $root . '/src/Runtime/SelectedRuntimeState.php' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
 		file_put_contents( $root . '/runtime.php', $runtime );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.

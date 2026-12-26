@@ -435,6 +435,7 @@ require $argv[1] . '/tests/bootstrap.php';
 $GLOBALS['kses_calls']   = 0;
 $GLOBALS['filter_calls'] = 0;
 $GLOBALS['has_cb']       = false;
+$GLOBALS['seen_in_cb']   = [];
 function wp_kses( string $string, array $allowed_html, array $allowed_protocols = array() ): string {
 	unset( $allowed_html, $allowed_protocols );
 	++$GLOBALS['kses_calls'];
@@ -447,6 +448,7 @@ function apply_filters( string $tag, mixed $value, mixed ...$args ): mixed {
 	unset( $args );
 	++$GLOBALS['filter_calls'];
 	if ( 'ran_wp_release_updater_package_details_v1' === $tag && is_object( $value ) ) {
+		$GLOBALS['seen_in_cb'][] = [ 'name' => $value->name ?? null, 'author' => $value->author ?? null ];
 		$value->slug = 'tampered';
 	}
 	return $value;
@@ -481,8 +483,8 @@ $descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create( [
 	'version'                    => '2.0.0',
 ] );
 $headers = [
-	'Name'        => 'Acme <b>Plugin</b>',
-	'Author'      => 'Acme',
+	'Name'        => 'Tom & Jerry <b>Plugin</b>',
+	'Author'      => 'Acme <b>Co</b>',
 	'Description' => '<p>Desc</p><img src="https://evil.example/a.png" />',
 	'PluginURI'   => 'https://acme.example',
 	'RequiresWP'  => '6.5',
@@ -502,12 +504,17 @@ $GLOBALS['has_cb']       = true;
 $filtered = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::build( $descriptor, 'plugin', 'acme/acme.php', 'tok-2', $headers, null, $display );
 $filtered_counts = [ 'kses' => $GLOBALS['kses_calls'], 'filter' => $GLOBALS['filter_calls'] ];
 
+$boundary_headers = array_merge( $headers, [ 'Name' => str_repeat( 'A', 251 ) . '&' ] );
+$boundary_filtered = \RAN\WPReleaseUpdater\V1\WordPress\PackageDetailsModal::build( $descriptor, 'plugin', 'acme/acme.php', 'tok-3', $boundary_headers, null, $display );
+
 echo json_encode(
 	[
 		'unfiltered'        => $unfiltered,
 		'unfiltered_counts' => $unfiltered_counts,
 		'filtered'          => $filtered,
 		'filtered_counts'   => $filtered_counts,
+		'seen_in_cb'        => $GLOBALS['seen_in_cb'],
+		'boundary_name'     => $boundary_filtered->name,
 	],
 	JSON_THROW_ON_ERROR
 );
@@ -527,11 +534,15 @@ PHP;
 		$res = json_decode( implode( "\n", $out ), true, 32, JSON_THROW_ON_ERROR );
 		self::assertSame( 0, $res['unfiltered_counts']['filter'] );
 		self::assertSame( 3, $res['unfiltered_counts']['kses'] );
-		self::assertSame( 'Acme Plugin', $res['unfiltered']['name'] );
+		self::assertSame( 'Tom &amp; Jerry Plugin', $res['unfiltered']['name'] );
 		self::assertStringNotContainsString( '<img', $res['unfiltered']['sections']['description'] );
 		self::assertStringNotContainsString( '<img', $res['unfiltered']['sections']['changelog'] );
 		self::assertSame( 1, $res['filtered_counts']['filter'] );
-		self::assertSame( 6, $res['filtered_counts']['kses'] );
+		self::assertSame( 5, $res['filtered_counts']['kses'] );
+		self::assertSame( 'Tom & Jerry <b>Plugin</b>', $res['seen_in_cb'][0]['name'] ?? null );
+		self::assertSame( 'Acme <b>Co</b>', $res['seen_in_cb'][0]['author'] ?? null );
+		self::assertSame( 'Tom &amp; Jerry Plugin', $res['filtered']['name'] );
+		self::assertSame( str_repeat( 'A', 251 ) . '&amp;', $res['boundary_name'] );
 		self::assertSame( \RAN\WPReleaseUpdater\V1\WordPress\NativeTargetValidator::information_slug( 'plugin', 'acme/acme.php' ), $res['filtered']['slug'] );
 	}
 

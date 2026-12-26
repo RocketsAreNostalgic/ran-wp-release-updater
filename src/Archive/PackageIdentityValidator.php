@@ -337,57 +337,64 @@ final class PackageIdentityValidator {
 		if ( null === $zip ) {
 			return array( 'open', null, $open_failure );
 		}
+		$failure = null;
 		try {
 			if ( null !== $this->after_open ) {
 				( $this->after_open )( $archive_path );
 			}
 			if ( ! $this->matches_opened_archive( $archive_path, $facts, $identity, $digest_verified ) ) {
-				return array( 'toctou', null, null );
-			}
-			$max_expanded = self::maximum_expanded_bytes( $maximum_artifact_bytes );
-			$scan         = ArchiveScanner::scan( $zip, $expected_root, $max_expanded );
-			$root         = $scan->root();
-			if ( ! $scan->is_valid() || ! is_string( $root ) ) {
-				return array( 'scan', $scan->failure_code(), $scan->failure_reason() );
-			}
-			$expanded    = 0;
-			$seen_header = false;
-			foreach ( $scan->entries() as $entry ) {
-				$is_header = null !== $expected_header_path && hash_equals( $expected_header_path, $entry['path'] );
-				if ( $is_header && ( $entry['directory'] || $seen_header ) ) {
-					return array( 'duplicate_header', null, null );
-				}
-				if ( $entry['directory'] && null !== $expected_root ) {
-					continue;
-				}
-				$slash         = strpos( $entry['path'], '/' );
-				$filename      = false !== $slash ? substr( $entry['path'], $slash + 1 ) : '';
-				$is_top_header = ! $entry['directory'] && '' !== $filename && ! str_contains( $filename, '/' )
-					&& ( 'style.css' === $filename || str_ends_with( $filename, '.php' ) );
-				$entry_index   = $entry['index'] ?? null;
-				$streamed      = ( '' !== $filename || $entry['directory'] ) && is_int( $entry_index )
-					? ZipArchiveInspector::stream_entry( $zip, $entry_index, $entry['directory'] ? 0 : $entry['size'], $entry['crc'] ?? null, $max_expanded - $expanded, $is_top_header ? self::MAX_HEADER_BYTES : 0 )
-					: array(
-						'ok'     => false,
-						'reason' => 'archive_corrupt',
-					);
-				if ( ! $streamed['ok'] ) {
-					return array( 'stream', $is_header ? 'header' : 'entry', $streamed['reason'] );
-				}
-				$expanded += $streamed['size'];
-				if ( $is_header ) {
-					$seen_header = true;
-				}
-				if ( $is_top_header && $on_header( $root, $filename, $streamed['prefix'] ) ) {
-					return array( 'abort', null, null );
+				$failure = array( 'toctou', null, null );
+			} else {
+				$max_expanded = self::maximum_expanded_bytes( $maximum_artifact_bytes );
+				$scan         = ArchiveScanner::scan( $zip, $expected_root, $max_expanded );
+				$root         = $scan->root();
+				if ( ! $scan->is_valid() || ! is_string( $root ) ) {
+					$failure = array( 'scan', $scan->failure_code(), $scan->failure_reason() );
+				} else {
+					$expanded    = 0;
+					$seen_header = false;
+					foreach ( $scan->entries() as $entry ) {
+						$is_header = null !== $expected_header_path && hash_equals( $expected_header_path, $entry['path'] );
+						if ( $is_header && ( $entry['directory'] || $seen_header ) ) {
+							$failure = array( 'duplicate_header', null, null );
+							break;
+						}
+						if ( $entry['directory'] && null !== $expected_root ) {
+							continue;
+						}
+						$slash         = strpos( $entry['path'], '/' );
+						$filename      = false !== $slash ? substr( $entry['path'], $slash + 1 ) : '';
+						$is_top_header = ! $entry['directory'] && '' !== $filename && ! str_contains( $filename, '/' )
+							&& ( 'style.css' === $filename || str_ends_with( $filename, '.php' ) );
+						$entry_index   = $entry['index'] ?? null;
+						$streamed      = ( '' !== $filename || $entry['directory'] ) && is_int( $entry_index )
+							? ZipArchiveInspector::stream_entry( $zip, $entry_index, $entry['directory'] ? 0 : $entry['size'], $entry['crc'] ?? null, $max_expanded - $expanded, $is_top_header ? self::MAX_HEADER_BYTES : 0 )
+							: array(
+								'ok'     => false,
+								'reason' => 'archive_corrupt',
+							);
+						if ( ! $streamed['ok'] ) {
+							$failure = array( 'stream', $is_header ? 'header' : 'entry', $streamed['reason'] );
+							break;
+						}
+						$expanded += $streamed['size'];
+						if ( $is_header ) {
+							$seen_header = true;
+						}
+						if ( $is_top_header && $on_header( $root, $filename, $streamed['prefix'] ) ) {
+							$failure = array( 'abort', null, null );
+							break;
+						}
+					}
 				}
 			}
 		} finally {
 			$zip->close();
 		}
-		return self::read_archive_identity( $archive_path, $facts['artifact_size'] ) === $identity
-			? null
-			: array( 'toctou', null, null );
+		if ( self::read_archive_identity( $archive_path, $facts['artifact_size'] ) !== $identity ) {
+			return array( 'toctou', null, null );
+		}
+		return $failure;
 	}
 
 	/** @internal Reconciles an optional descriptor SHA-256 against an observed digest. */

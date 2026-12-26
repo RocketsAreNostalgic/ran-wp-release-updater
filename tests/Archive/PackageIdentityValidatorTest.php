@@ -1205,6 +1205,31 @@ PHP;
 		$validator->validate( $descriptor, $policy, $archive );
 	}
 
+	public function test_stream_verified_archive_checks_post_close_identity_even_after_early_abort(): void {
+		$archive    = $this->archive( array( 'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ) ) );
+		$descriptor = $this->descriptor( $archive, 'plugin', 'example-plugin/example-plugin.php' );
+		$policy     = $this->policy( 'plugin', 'example-plugin', 'example-plugin.php', 'Example Plugin' );
+		$validator  = new PackageIdentityValidator();
+		$method     = new \ReflectionMethod( PackageIdentityValidator::class, 'stream_verified_archive' );
+		$failure    = $method->invoke(
+			$validator,
+			$archive,
+			$descriptor->to_array(),
+			$policy['maximum_artifact_bytes'],
+			'example-plugin',
+			'example-plugin/example-plugin.php',
+			false,
+			static function () use ( $archive ): bool {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch -- Mutate local fixture mtime mid-stream to verify post-close TOCTOU precedence.
+				touch( $archive, time() + 60 );
+				clearstatcache( true, $archive );
+				return true;
+			}
+		);
+
+		self::assertSame( array( 'toctou', null, null ), $failure );
+	}
+
 	public function test_archive_scanner_allows_small_high_ratio_files_and_macos_or_ntfs_entries(): void {
 		$validator = new PackageIdentityValidator();
 		$policy    = $this->policy( 'plugin', 'example-plugin', 'example-plugin.php', 'Example Plugin' );
