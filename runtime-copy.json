@@ -1,5 +1,5 @@
 {
-    "package_version": "1.0.0-beta.36",
+    "package_version": "1.0.0-beta.37",
     "php_floor": "8.2.0",
     "runtime_file": "runtime.php",
     "runtime_protocol": 16,
