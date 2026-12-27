@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.37](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.36...v1.0.0-beta.37) (2026-12-27)
+
+
+### Bug Fixes
+
+* **discovery:** report no_newer_candidate when up to date ([#368](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/368)) ([5d3d889](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/5d3d889227c52cdff7e4db6a5f1e67b05ef239c3))
+
 ## [1.0.0-beta.36](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.35...v1.0.0-beta.36) (2026-12-26)
 
 
