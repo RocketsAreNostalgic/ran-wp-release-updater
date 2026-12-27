@@ -13,7 +13,6 @@ use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
-use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 use RuntimeException;

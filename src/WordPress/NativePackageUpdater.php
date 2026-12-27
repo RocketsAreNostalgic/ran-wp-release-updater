@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\WordPress;
 
+use InvalidArgumentException;
 use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
@@ -14,6 +15,8 @@ use RAN\WPReleaseUpdater\V1\Dependency\FailureText;
 use RAN\WPReleaseUpdater\V1\Dependency\TargetWorkingCopy;
 use RAN\WPReleaseUpdater\V1\Dependency\WordPressUpgraderSupport;
 use RAN\WPReleaseUpdater\V1\Dependency\ZipArchiveInspector;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
@@ -32,15 +35,19 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
  */
 final class NativePackageUpdater {
 	// Keep string literals rather than referencing NativeOfferProjection so front-end registration does not eagerly autoload it.
-	private const LEGACY_TOKEN_PREFIX   = 'ran-wp-release-updater:v1:';
-	private const METADATA_TOKEN_PREFIX = 'ran-wp-release-updater:metadata:v1:';
-	private const EXACT_TOKEN_PREFIX    = 'ran-wp-release-updater:exact:v1:';
-	private const MAX_DIAGNOSTICS       = 16;
-	/**
-	 * @internal Shared empty NativeStatus template for NativePackageUpdater and ReleaseDiscoveryCoordinator.
-	 * @var NativeStatus
-	 */
-	public const EMPTY_STATUS = array(
+	private const LEGACY_TOKEN_PREFIX               = 'ran-wp-release-updater:v1:';
+	private const METADATA_TOKEN_PREFIX             = 'ran-wp-release-updater:metadata:v1:';
+	private const EXACT_TOKEN_PREFIX                = 'ran-wp-release-updater:exact:v1:';
+	private const MAX_DIAGNOSTICS                   = 16;
+	private const PRESERVED_DISCOVERY_FAILURE_CODES = array(
+		'rate_limited',
+		'credential_unavailable',
+		'repository_access_unavailable',
+		'repository_identity_changed',
+		'plan_feature_unavailable',
+	);
+	/** @var NativeStatus */
+	private const EMPTY_STATUS = array(
 		'candidate_header_version'  => null,
 		'candidate_tag'             => null,
 		'candidate_validation_code' => null,
@@ -67,10 +74,10 @@ final class NativePackageUpdater {
 	/** @var array{outcome:string,source:string,wordpress_code:string|null,release_identity:string,version:string,last_observed_step:string|null,recorded_at:int}|null */
 	private ?array $last_native_outcome = null;
 	private int $refresh_epoch          = 0;
+	private int $discovery_epoch        = 0;
 	private InstallAttempt $attempt;
 	private WordPressUpdaterLock $updater_lock;
 	private ?NativeOfferProjection $offer_projection = null;
-	private ?ReleaseDiscoveryCoordinator $discovery  = null;
 	private ?\Closure $operation_guard;
 	private ?\Closure $native_mutation_begin;
 	private ?\Closure $native_mutation_complete;
@@ -276,14 +283,13 @@ final class NativePackageUpdater {
 		}
 		$epoch                    = $this->refresh_epoch;
 		$prior_transient          = $this->read_site_transient();
-		$coordinator              = $this->discovery();
-		list( $result, $outcome ) = $coordinator->checked_update( $update, is_array( $package_data ) ? $package_data : array(), $prior_transient, $this->status, $this->descriptor, $this->discovery_snapshot );
+		list( $result, $outcome ) = $this->checked_update( $update, is_array( $package_data ) ? $package_data : array(), $prior_transient );
 		if ( ! $this->live() ) {
 			$this->status = self::EMPTY_STATUS;
-			$coordinator->complete_check_observation( $outcome->check_id, 'runtime_liveness_lost', $this->status );
+			$this->complete_check_observation( $outcome->check_id, 'runtime_liveness_lost' );
 			return null === $this->operation_guard ? $result : false;
 		}
-		$coordinator->complete_check_observation( $outcome->check_id, $outcome->reason, $this->status, $outcome->newest_rejection, $outcome->check_fault, 'stage', $this->refresh_epoch === $epoch ? $prior_transient : null );
+		$this->complete_check_observation( $outcome->check_id, $outcome->reason, $outcome->newest_rejection, $outcome->check_fault, 'stage', $this->refresh_epoch === $epoch ? $prior_transient : null );
 		return null !== $this->operation_guard && ! $this->live() ? false : $result;
 	}
 
@@ -364,7 +370,7 @@ final class NativePackageUpdater {
 			return $result;
 		}
 		try {
-			return $this->discovery()->read_only_check( $this->attempt->is_busy(), $this->status, $this->descriptor, $this->discovery_snapshot );
+			return $this->read_only_check( $this->attempt->is_busy() );
 		} finally {
 			$this->restore_read_only_state( $previous, $previous_descriptor, $previous_snapshot, true );
 		}
@@ -397,11 +403,11 @@ final class NativePackageUpdater {
 			return $result;
 		}
 		if ( $this->attempt->is_busy() ) {
-			return $this->discovery()->check_report( 'runtime_busy', $this->status, false, true );
+			return $this->check_report( 'runtime_busy', false, true );
 		}
 		$this->reset_refresh_state( false );
 		$this->descriptor = null;
-		return $this->discovery()->refresh_single_target( $this->read_site_transient(), $this->status, $this->descriptor, $this->discovery_snapshot );
+		return $this->refresh_single_target( $this->read_site_transient() );
 	}
 
 	public function filter_plugin_information( mixed $result = false, mixed $action = '', mixed $arguments = null ): mixed {
@@ -423,7 +429,7 @@ final class NativePackageUpdater {
 				return $result;
 			}
 			$loaded = NativeTargetValidator::loaded_headers( $this->headers );
-			$found  = $this->discovery()->discover( $loaded['Version'], null, false, false, null, $this->status, $this->descriptor, $this->discovery_snapshot )->descriptor;
+			$found  = $this->discover( $loaded['Version'], null, false, false, null )->descriptor;
 			if ( ! $found instanceof IdentityDescriptor || ! NativeTargetValidator::manual_eligible( $found ) ) {
 				return $result;
 			}
@@ -1169,29 +1175,661 @@ final class NativePackageUpdater {
 		return $this->offer_projection ??= new NativeOfferProjection( $this->installed_identity, $this->update_uri );
 	}
 
-	private function discovery(): ReleaseDiscoveryCoordinator {
-		return $this->discovery ??= new ReleaseDiscoveryCoordinator(
-			$this->installed_identity,
-			$this->update_uri,
-			$this->policy,
-			$this->selected_runtime_state,
-			$this->native_discovery_reuse,
-			$this->offer_projection(),
-			fn (): array => array(
-				'target_type'         => $this->target_type,
-				'adapter'             => $this->adapter,
-				'headers'             => NativeTargetValidator::loaded_headers( $this->headers ),
-				'target_binding'      => $this->target_binding,
-				'binding_hash'        => $this->binding_hash,
-				'header_failure_code' => $this->header_failure_code,
-				'refresh_epoch'       => $this->refresh_epoch,
-			),
-			fn (): bool => $this->ensure_headers_loaded(),
-			fn (): bool => $this->live(),
-			fn ( IdentityDescriptor $descriptor ): bool => $this->descriptor_admitted( $descriptor ),
-			fn ( string $code ) => $this->diagnose( $code, null ),
-			static fn ( string $stage, array $payload ) => self::observe_check( $stage, $payload )
+	/**
+	 * @param array<string,mixed> $package_data
+	 * @return array{0:mixed,1:DiscoveryResult}
+	 */
+	private function checked_update( mixed $update, array $package_data, mixed $prior_transient ): array {
+		$installed   = is_string( $package_data['Version'] ?? null ) ? $package_data['Version'] : '';
+		$runtime_uri = is_string( $package_data['UpdateURI'] ?? null ) ? $package_data['UpdateURI'] : '';
+		$epoch       = $this->refresh_epoch;
+		$outcome     = $this->discover_offer( $installed, $runtime_uri, null, true, true, $prior_transient );
+		$snapshot    = $this->refresh_epoch === $epoch ? $prior_transient : null;
+		if ( null === $outcome->descriptor && 'not_modified' === $outcome->reason ) {
+			$resolved = $this->resolve_not_modified( $installed, $runtime_uri, false, $snapshot, $outcome );
+			$outcome  = $resolved['outcome'];
+			if ( $resolved['descriptor'] instanceof IdentityDescriptor ) {
+				$token = NativeOfferProjection::encode_token( $resolved['descriptor'], $this->binding_hash, NativeOfferProjection::METADATA_TOKEN_PREFIX );
+				if ( null !== $token ) {
+					return array( $this->build_offer( $resolved['descriptor'], $token ), $outcome );
+				}
+				$this->offer_projection()->evict_stored_etag( $this->target_type );
+				$outcome = $this->discover_offer( $installed, $runtime_uri, $outcome->check_id, true, false, false );
+			}
+		} elseif ( null === $outcome->descriptor && self::is_transient_discovery_failure( $outcome->check_fault ) ) {
+			$preserved = $this->refresh_epoch === $epoch
+				? $this->preserve_on_transient_failure( $installed, $outcome, $snapshot )
+				: null;
+			if ( null !== $preserved ) {
+				return array( $preserved, $outcome );
+			}
+		}
+		if ( null === $outcome->descriptor || null === $outcome->token ) {
+			if ( ( $outcome->search_exhausted || ! in_array( $outcome->reason, array( 'not_modified', 'no_candidates', 'no_newer_candidate' ), true ) ) && ! self::is_transient_discovery_failure( $outcome->check_fault ) ) {
+				$this->offer_projection()->clear_pending_etag( true );
+			}
+			$fallback = ( 'policy_disabled' === $outcome->reason || 'policy_forced_off' === $outcome->reason || 'candidate_admission_rejected' === $this->status['candidate_validation_code'] ) ? false : $update;
+			return array( $fallback, $outcome );
+		}
+		return array(
+			$this->build_offer( $outcome->descriptor, $outcome->token ),
+			$outcome->with( descriptor: $outcome->descriptor, reason: 'update_available', token: $outcome->token ),
 		);
+	}
+
+	/** @return CheckReport */
+	private function read_only_check( bool $is_busy ): array {
+		if ( $is_busy ) {
+			$this->status = self::EMPTY_STATUS;
+			return $this->check_report( 'runtime_busy' );
+		}
+		$outcome = $this->preflight_discovery( 'read_only', null, null, null );
+		if ( null === $outcome ) {
+			$installed                  = $this->status['installed_version'] ?? '';
+			$this->status['last_check'] = time();
+			// Always discover afresh: a native snapshot must not answer, so every check is observed.
+			$this->discovery_snapshot = null;
+			$outcome                  = $this->discover( $installed, null, true, false, null );
+			if ( $outcome->descriptor instanceof IdentityDescriptor ) {
+				$outcome = $outcome->with(
+					descriptor: $outcome->descriptor,
+					reason: NativeTargetValidator::manual_eligible( $outcome->descriptor ) ? 'newer_release_observed' : 'candidate_not_eligible',
+				);
+			}
+		}
+		return $this->finish_check_report( $outcome, $outcome->reason, null, 'none', false );
+	}
+
+	/** @return CheckReport */
+	private function refresh_single_target( mixed $prior_transient ): array {
+		$this->clear_discovery_snapshot();
+		$offered  = false;
+		$epoch    = $this->refresh_epoch;
+		$outcome  = $this->discover_offer( null, null, null, true, true, $prior_transient );
+		$snapshot = $this->refresh_epoch === $epoch ? $prior_transient : null;
+		if ( null === $outcome->descriptor && 'not_modified' === $outcome->reason && $this->live() ) {
+			$outcome = $this->resolve_not_modified( $this->status['installed_version'] ?? '', null, true, $snapshot, $outcome )['outcome'];
+		}
+		$reason              = $outcome->reason;
+		$transient_persisted = false;
+		$write_failed        = false;
+		$wrote_transient     = false;
+		$is_live             = $this->live();
+		$projection          = $this->offer_projection();
+		$has_offer           = null !== $outcome->descriptor && null !== $outcome->token;
+		if ( $is_live && ( $has_offer || $outcome->evict_cached || in_array( $reason, array( 'no_candidates', 'no_newer_candidate', 'candidate_rejected', 'candidate_not_eligible' ), true ) ) ) {
+			$wrote_transient = true;
+			if ( $has_offer ) {
+				/** @var IdentityDescriptor $found_descriptor */
+				$found_descriptor = $outcome->descriptor;
+				/** @var string $found_token */
+				$found_token                         = $outcome->token;
+				$projected_status                    = $this->status;
+				$projected_status['offered_version'] = (string) $found_descriptor->to_array()['version'];
+				$projection->stage_check_outcome( $this->target_type, NativeFailureCatalog::check_facts( $projected_status, 'update_available', $outcome->newest_rejection ), 'update_available', $snapshot );
+				$persisted = $projection->upsert_target_offer( $found_descriptor, $found_token, $this->status['installed_version'] ?? '', $this->target_type, $this->policy, $this->binding_hash, $this->target_binding );
+				if ( $persisted ) {
+					$offered                                  = true;
+					$this->status['offered_version']          = (string) $found_descriptor->to_array()['version'];
+					$this->status['offered_release_identity'] = $found_descriptor->release_identity();
+					$reason                                   = 'update_available';
+				}
+			} else {
+				$evict_facts = NativeFailureCatalog::check_facts( $this->status, $reason, $outcome->newest_rejection );
+				$evict_fault = 'failed' === $evict_facts['status'] ? $outcome->check_fault : null;
+				$projection->stage_check_outcome( $this->target_type, $evict_facts, null !== $evict_fault ? $evict_fault['code'] : $evict_facts['reason'], $snapshot );
+				$persisted = $projection->evict_target_offer( $this->status['installed_version'] ?? '', $this->target_type );
+			}
+			if ( $persisted ) {
+				$transient_persisted = true;
+			} else {
+				$projection->clear_pending_last_check();
+				$write_failed = true;
+				$reason       = 'unexpected_failure';
+			}
+		}
+		if ( ! $is_live || ( $wrote_transient && ! $this->live() ) ) {
+			$this->descriptor = null;
+			$this->status     = self::EMPTY_STATUS;
+			$this->complete_check_observation( $outcome->check_id, 'runtime_liveness_lost' );
+			return $this->check_report( 'runtime_liveness_lost', false );
+		}
+		$persist_mode = ( $transient_persisted || $write_failed || 'filesystem_unsupported' === $reason ) ? 'none' : 'persist';
+		return $this->finish_check_report( $outcome, $reason, $offered, $persist_mode, true, false );
+	}
+
+	private function discover( string $installed, ?string $check_id, bool $observe_check, bool $use_conditional, mixed $prior_transient ): DiscoveryResult {
+		$newest_rejection        = null;
+		$check_fault             = null;
+		$sent_etag               = null;
+		$received_etag           = null;
+		$sent_offer_fingerprint  = null;
+		$reason                  = 'release_list_failed';
+		$search_exhausted        = false;
+		$saw_not_newer           = false;
+		$rejected                = false;
+		$skipped_newer_candidate = false;
+		$normalized_installed    = ReleaseVersion::normalize_header( $installed );
+		if ( ! is_string( $normalized_installed ) ) {
+			return new DiscoveryResult( reason: $reason, check_id: $check_id );
+		}
+		$reused = $this->reusable_discovery( $normalized_installed );
+		if ( $reused instanceof IdentityDescriptor ) {
+			return new DiscoveryResult( descriptor: $reused, reason: $reason, check_id: $check_id );
+		}
+		if ( $observe_check && null === $check_id ) {
+			$check_id = $this->start_check_observation();
+		}
+		$this->clear_discovery_snapshot();
+		$discovery_epoch = $this->discovery_epoch;
+		$conditional     = array();
+		$runtime_version = NativeOfferProjection::runtime_version( $this->selected_runtime_state );
+		$projection      = $this->offer_projection();
+		if ( $use_conditional ) {
+			$stored_conditional = $projection->stored_conditional( $this->target_type, $this->binding_hash, $normalized_installed, $runtime_version, $prior_transient );
+			if ( null !== $stored_conditional ) {
+				$sent_etag              = $stored_conditional['etag'];
+				$sent_offer_fingerprint = $stored_conditional['offer_fingerprint'];
+				$conditional['etag']    = $sent_etag;
+			}
+		}
+		$finish = static function ( string $code, ?IdentityDescriptor $found = null, bool $exhausted = false, ?array $rejection = null, ?array $fault = null ) use ( &$check_id, &$sent_etag, &$received_etag, &$sent_offer_fingerprint ): DiscoveryResult {
+			/** @var RejectedCandidate|null $rejection */
+			/** @var CheckFault|null $fault */
+			return new DiscoveryResult(
+				descriptor: $found,
+				reason: $code,
+				check_id: $check_id,
+				search_exhausted: $exhausted,
+				newest_rejection: $rejection,
+				check_fault: $fault,
+				sent_etag: $sent_etag,
+				received_etag: $received_etag,
+				sent_offer_fingerprint: $sent_offer_fingerprint,
+			);
+		};
+		try {
+			$listed     = $this->adapter->list_releases( $conditional );
+			$candidates = $listed['candidates'] ?? null;
+		} catch ( \Throwable $failure ) {
+			$reason                                    = self::preserved_discovery_code( $failure, 'release_list_failed' );
+			$this->status['candidate_validation_code'] = $reason;
+			return $finish( $reason, fault: NativeFailureCatalog::check_fault_from_throwable( $failure ) );
+		}
+		if ( ! is_array( $candidates ) || count( $candidates ) > 8 ) {
+			$this->status['candidate_validation_code'] = 'candidate_list_invalid';
+			return $finish( 'candidate_invalid' );
+		}
+		if ( $use_conditional ) {
+			$raw_etag      = is_array( $listed['conditional'] ?? null ) ? ( $listed['conditional']['etag'] ?? null ) : null;
+			$received_etag = ReleaseCustodyService::valid_etag( $raw_etag ) ? $raw_etag : null;
+		}
+		foreach ( $candidates as $candidate ) {
+			if ( ! is_array( $candidate ) || ! is_string( $candidate['release_identity'] ?? null ) || ! is_string( $candidate['tag'] ?? null ) || ! is_string( $candidate['version'] ?? null ) ) {
+				$this->status['candidate_validation_code'] = 'candidate_invalid';
+				return $finish( 'candidate_invalid' );
+			}
+			$relationship = ReleaseVersion::relationship( $candidate['version'], $installed );
+			if ( ReleaseVersion::RELATIONSHIP_SAME === $relationship || ReleaseVersion::RELATIONSHIP_OLDER === $relationship ) {
+				$saw_not_newer = true;
+				if ( $rejected ) {
+					continue;
+				}
+			}
+			$this->status['candidate_tag']     = $candidate['tag'];
+			$this->status['candidate_version'] = $candidate['version'];
+			$this->status['relationship']      = $relationship;
+			if ( ReleaseVersion::RELATIONSHIP_NEWER !== $relationship ) {
+				if ( ReleaseVersion::RELATIONSHIP_INVALID === $relationship ) {
+					$rejected                                  = true;
+					$skipped_newer_candidate                   = true;
+					$reason                                    = 'candidate_invalid';
+					$this->status['candidate_validation_code'] = 'candidate_invalid';
+				} else {
+					$this->status['candidate_validation_code'] = 'candidate_not_newer';
+				}
+				continue;
+			}
+			$rejected = true;
+			$reason   = 'candidate_rejected';
+			$fault    = null;
+			$admitted = $this->inspect_and_admit_candidate( $candidate, true, $newest_rejection, $reason, null, $fault );
+			if ( 'skip' === $admitted ) {
+				$skipped_newer_candidate = true;
+				continue;
+			}
+			if ( ! $admitted instanceof IdentityDescriptor ) {
+				return $finish( $reason, rejection: $newest_rejection, fault: $fault );
+			}
+			$this->status['candidate_validation_code'] = null;
+			$this->descriptor                          = $admitted;
+			if ( $use_conditional ) {
+				if ( ! $skipped_newer_candidate && true !== ( $listed['search_exhausted'] ?? null ) && null !== $received_etag ) {
+					$projection->stage_etag( $received_etag, $this->binding_hash, $normalized_installed, $admitted->fingerprint_value(), $runtime_version );
+				} elseif ( $skipped_newer_candidate || null !== $sent_etag ) {
+					$projection->clear_pending_etag( true );
+				}
+			}
+			$is_live = $this->live();
+			if ( $this->native_discovery_reuse && $is_live && $this->discovery_epoch === $discovery_epoch ) {
+				$this->discovery_snapshot = array(
+					'descriptor' => $admitted,
+					'installed'  => $normalized_installed,
+				);
+			}
+			return $finish( $reason, found: $is_live ? $admitted : null );
+		}
+		if ( true === ( $listed['not_modified'] ?? null ) && ! $rejected ) {
+			$reason      = 'not_modified';
+			$check_fault = NativeFailureCatalog::check_fault( 'not_modified' );
+			if ( $use_conditional && null !== ( $received_etag ?? $sent_etag ) ) {
+				$projection->stage_etag( $received_etag ?? $sent_etag, $this->binding_hash, $normalized_installed, $sent_offer_fingerprint, $runtime_version );
+			}
+		} elseif ( false === ( $listed['not_modified'] ?? null ) ) {
+			$list_exhausted = $listed['search_exhausted'] ?? null;
+			if ( true === $list_exhausted ) {
+				$search_exhausted = true;
+				if ( ! $rejected ) {
+					if ( $saw_not_newer ) {
+						$reason                                    = 'no_newer_candidate';
+						$this->status['candidate_validation_code'] = 'candidate_not_newer';
+					} else {
+						$reason                                    = 'search_exhausted';
+						$this->status['candidate_validation_code'] = 'search_exhausted';
+						$check_fault                               = NativeFailureCatalog::check_fault( 'search_exhausted' );
+					}
+				}
+				if ( $use_conditional ) {
+					$projection->clear_pending_etag( null !== $sent_etag );
+				}
+			} elseif ( ! $rejected && false === $list_exhausted ) {
+				$reason = array() === $candidates ? 'no_candidates' : 'no_newer_candidate';
+				if ( $use_conditional && null !== $received_etag ) {
+					$projection->stage_etag( $received_etag, $this->binding_hash, $normalized_installed, null, $runtime_version );
+				} elseif ( $use_conditional && null !== $sent_etag ) {
+					$projection->clear_pending_etag( true );
+				}
+			} elseif ( $use_conditional && ( $rejected || null !== $sent_etag ) ) {
+				$projection->clear_pending_etag( true );
+			}
+			$search_exhausted = $search_exhausted || ( $rejected && ! $saw_not_newer && 8 === count( $candidates ) );
+		}
+		return $finish( $reason, exhausted: $search_exhausted, rejection: $newest_rejection, fault: $check_fault );
+	}
+
+	/**
+	 * @param RejectedCandidate|null $newest_rejection
+	 * @param CheckFault|null        $check_fault
+	 */
+	private function complete_check_observation( ?string $check_id, string $reason, ?array $newest_rejection = null, ?array $check_fault = null, string $persist_mode = 'none', mixed $prior_transient = null ): void {
+		$facts            = NativeFailureCatalog::check_facts( $this->status, $reason, $newest_rejection );
+		$fault            = ( 'failed' === $facts['status'] || 'not_modified' === $facts['reason'] ) ? $check_fault : null;
+		$effective_reason = null !== $fault ? $fault['code'] : $facts['reason'];
+		if ( 'stage' === $persist_mode ) {
+			$this->offer_projection()->stage_check_outcome( $this->target_type, $facts, $effective_reason, $prior_transient );
+		} elseif ( 'persist' === $persist_mode ) {
+			NativeOfferProjection::record_check_outcome( $this->target_type, $this->installed_identity, $facts, $effective_reason );
+		}
+		if ( null === $check_id ) {
+			return;
+		}
+		self::observe_check(
+			'completed',
+			array(
+				'check_id'                  => $check_id,
+				'status'                    => $facts['status'],
+				'reason'                    => $effective_reason,
+				'relationship'              => $facts['relationship'],
+				'installed_version'         => $facts['installed_version'],
+				'candidate_version'         => $facts['candidate_version'],
+				'offered_version'           => $facts['offered_version'],
+				'candidate_validation_code' => $facts['candidate_validation_code'],
+				'rejections'                => 'rejected' === $facts['status'] && null !== $newest_rejection ? $newest_rejection['reasons'] : array(),
+				'fault'                     => $fault,
+			)
+		);
+	}
+
+	/**
+	 * @param RejectedCandidate|null $newest_rejection
+	 * @return CheckReport
+	 */
+	private function check_report( string $reason, ?bool $offered = null, bool $clear_facts = false, ?array $newest_rejection = null ): array {
+		$payload = NativeFailureCatalog::check_facts( $clear_facts ? self::EMPTY_STATUS : $this->status, $reason, $clear_facts ? null : $newest_rejection );
+		$report  = array(
+			'status'            => $payload['status'],
+			'reason'            => $payload['reason'],
+			'policy'            => $this->policy,
+			'relationship'      => $payload['relationship'],
+			'installed_version' => $payload['installed_version'],
+			'candidate_version' => $payload['candidate_version'],
+		);
+		if ( null !== $offered ) {
+			$report['offered_version'] = $payload['offered_version'];
+		}
+		$report['candidate_validation_code'] = $payload['candidate_validation_code'];
+		$report['offered']                   = $offered ?? false;
+		return $report;
+	}
+
+	/** @param 'read_only'|'offer' $mode */
+	private function preflight_discovery( string $mode, ?string $installed, ?string $runtime_uri, ?string $check_id ): ?DiscoveryResult {
+		$is_offer = 'offer' === $mode;
+		if ( $is_offer ) {
+			$this->begin_operation();
+		}
+		$this->status                      = self::EMPTY_STATUS;
+		$headers_loaded                    = $this->ensure_headers_loaded();
+		$loaded_headers                    = NativeTargetValidator::loaded_headers( $this->headers );
+		$installed_value                   = $installed ?? ( $headers_loaded ? $loaded_headers['Version'] : '' );
+		$valid_installed                   = $headers_loaded && null !== ReleaseVersion::normalize_header( $installed_value );
+		$this->status['installed_version'] = $valid_installed ? $installed_value : null;
+		if ( ! $valid_installed || ( $is_offer && null !== $runtime_uri && ! NativeTargetValidator::matches_runtime_uri( $runtime_uri, $loaded_headers, $this->update_uri, $this->target_binding ) ) ) {
+			$reason     = ( ! $headers_loaded ? $this->header_failure_code : null ) ?? 'runtime_identity_invalid';
+			$check_id ??= $this->start_check_observation();
+			if ( $is_offer ) {
+				$diag_code = ! $headers_loaded && null !== $this->header_failure_code && RequestProtocolValidator::is_native_failure_code( $this->header_failure_code )
+					? $this->header_failure_code : 'runtime_package_identity_invalid';
+				$this->diagnose( $diag_code, null );
+			}
+			return new DiscoveryResult( reason: $reason, check_id: $check_id );
+		}
+		if ( 'forced-off' === $this->policy || ( $is_offer && 'disabled' === $this->policy ) ) {
+			return new DiscoveryResult( reason: 'disabled' === $this->policy ? 'policy_disabled' : 'policy_forced_off', check_id: $check_id ?? $this->start_check_observation() );
+		}
+		if ( ! $is_offer ) {
+			$this->begin_operation();
+		}
+		return SelectedRuntimeState::direct_filesystem_available()
+			? null
+			: new DiscoveryResult( reason: 'filesystem_unsupported', check_id: $check_id ?? $this->start_check_observation() );
+	}
+
+	private function discover_offer( ?string $installed, ?string $runtime_uri, ?string $check_id, bool $recheck_on_exhausted, bool $use_conditional, mixed $prior_transient ): DiscoveryResult {
+		$blocked = $this->preflight_discovery( 'offer', $installed, $runtime_uri, $check_id );
+		if ( null !== $blocked ) {
+			return $blocked;
+		}
+		$effective_installed        = $this->status['installed_version'] ?? '';
+		$this->status['last_check'] = time();
+		$outcome                    = $this->discover( $effective_installed, $check_id, true, $use_conditional, $prior_transient );
+		if ( ! $outcome->descriptor instanceof IdentityDescriptor && $recheck_on_exhausted && $outcome->search_exhausted ) {
+			$outcome = $this->recheck_cached_offer_on_exhausted_search( $effective_installed, $outcome );
+		}
+		if ( ! $outcome->descriptor instanceof IdentityDescriptor ) {
+			return $outcome;
+		}
+		$token = NativeTargetValidator::manual_eligible( $outcome->descriptor )
+			? NativeOfferProjection::encode_token( $outcome->descriptor, $this->binding_hash, NativeOfferProjection::METADATA_TOKEN_PREFIX )
+			: false;
+		if ( ! is_string( $token ) ) {
+			if ( $use_conditional ) {
+				$this->offer_projection()->clear_pending_etag( null !== $outcome->sent_etag );
+			}
+			return $outcome->with( reason: false === $token ? 'candidate_not_eligible' : 'offer_token_unavailable' );
+		}
+		return $outcome->with( descriptor: $outcome->descriptor, token: $token );
+	}
+
+	/**
+	 * Resolves a 304 Not Modified response across both automatic and single-target refresh flows,
+	 * running one unconditional retry when the cached offer is missing, invalid, or unadmitted.
+	 *
+	 * @return array{descriptor:?IdentityDescriptor,outcome:DiscoveryResult}
+	 */
+	private function resolve_not_modified( string $installed, ?string $runtime_uri, bool $is_refresh, mixed $snapshot, DiscoveryResult $outcome ): array {
+		$projection        = $this->offer_projection();
+		$cached_descriptor = $projection->cached_offer_for_not_modified( $this->target_type, $this->binding_hash, $this->target_binding, $installed, $snapshot );
+		$sent_fp           = $outcome->sent_offer_fingerprint;
+		$valid_cached      = null !== $cached_descriptor && $this->descriptor_admitted( $cached_descriptor ) && ( null === $sent_fp || hash_equals( $sent_fp, $cached_descriptor->fingerprint_value() ) );
+		if ( ( null !== $sent_fp && ! $valid_cached ) || ( null === $sent_fp && null !== $cached_descriptor && ! $this->descriptor_admitted( $cached_descriptor ) ) ) {
+			$projection->evict_stored_etag( $this->target_type );
+			return array(
+				'descriptor' => null,
+				'outcome'    => $this->discover_offer( $is_refresh ? null : $installed, $runtime_uri, $outcome->check_id, true, false, false ),
+			);
+		}
+		if ( $is_refresh ) {
+			if ( null !== $outcome->received_etag && $outcome->received_etag !== $outcome->sent_etag ) {
+				$normalized = ReleaseVersion::normalize_header( $installed );
+				if ( is_string( $normalized ) ) {
+					$projection->persist_etag_only( $this->target_type, $outcome->received_etag, $this->binding_hash, $normalized, $sent_fp, NativeOfferProjection::runtime_version( $this->selected_runtime_state ) );
+				}
+			} else {
+				$projection->clear_pending_etag();
+			}
+			return array(
+				'descriptor' => null,
+				'outcome'    => $outcome,
+			);
+		}
+		return array(
+			'descriptor' => $valid_cached ? $cached_descriptor : null,
+			'outcome'    => $outcome,
+		);
+	}
+
+	private function recheck_cached_offer_on_exhausted_search( string $installed, DiscoveryResult $prior ): DiscoveryResult {
+		$cached = $this->offer_projection()->cached_offer_descriptor( $this->target_type, $this->binding_hash, $this->target_binding );
+		if ( ! $cached instanceof IdentityDescriptor ) {
+			return $prior;
+		}
+		$facts            = $cached->to_array();
+		$cached_ver       = (string) $facts['version'];
+		$relationship     = ReleaseVersion::relationship( $cached_ver, $installed );
+		$newest_rejection = $prior->newest_rejection;
+		$reason           = $prior->reason;
+		if ( ReleaseVersion::RELATIONSHIP_NEWER !== $relationship ) {
+			$this->status['candidate_validation_code'] = ReleaseVersion::RELATIONSHIP_INVALID === $relationship ? 'candidate_invalid' : 'candidate_not_newer';
+			return $prior->with( reason: ReleaseVersion::RELATIONSHIP_INVALID === $relationship ? 'candidate_invalid' : $reason, evict_cached: true );
+		}
+		$previous                          = array( $this->status['candidate_tag'], $this->status['candidate_version'], $this->status['candidate_validation_code'], $this->status['relationship'] );
+		$this->status['candidate_tag']     = (string) $facts['tag'];
+		$this->status['candidate_version'] = $cached_ver;
+		$this->status['relationship']      = $relationship;
+		$candidate                         = array(
+			'release_identity' => (string) $facts['release_identity'],
+			'tag'              => (string) $facts['tag'],
+			'version'          => $cached_ver,
+		);
+		$fault                             = null;
+		$admitted                          = $this->inspect_and_admit_candidate( $candidate, false, $newest_rejection, $reason, $previous, $fault );
+		if ( 'evict' === $admitted ) {
+			return $prior->with( reason: $reason, evict_cached: true, newest_rejection: $newest_rejection );
+		}
+		if ( 'skip' === $admitted ) {
+			return $prior->with( reason: $reason, newest_rejection: $newest_rejection, clear_fault: true );
+		}
+		if ( ! $admitted instanceof IdentityDescriptor ) {
+			return $prior->with( reason: $reason, newest_rejection: $newest_rejection, check_fault: $fault ?? $prior->check_fault );
+		}
+		$this->status['candidate_validation_code'] = null;
+		$this->descriptor                          = $admitted;
+		return $prior->with( descriptor: $this->live() ? $admitted : null, reason: $reason, clear_fault: true, clear_rejection: true );
+	}
+
+	/**
+	 * Inspects and admits one candidate across both normal listing and exhausted-search cached-offer rechecks.
+	 *
+	 * @param array{release_identity:string,tag:string,version:string} $candidate
+	 * @param RejectedCandidate|null                                   $newest_rejection
+	 * @param array{0:?string,1:?string,2:?string,3:?string}|null      $restore_on_unavailable
+	 * @param CheckFault|null                                          $fault
+	 * @param-out CheckFault|null                                      $fault
+	 * @return IdentityDescriptor|'skip'|'evict'|'abort'
+	 */
+	private function inspect_and_admit_candidate( array $candidate, bool $allow_listed_cache, ?array &$newest_rejection, string &$reason, ?array $restore_on_unavailable = null, ?array &$fault = null ): IdentityDescriptor|string {
+		$fault = null;
+		try {
+			$inspected = $allow_listed_cache && $this->adapter instanceof ReleaseCustodyAdapter
+				? $this->adapter->inspect( $candidate['release_identity'], $candidate['tag'], true )
+				: $this->adapter->inspect( $candidate['release_identity'], $candidate['tag'] );
+			NativeTargetValidator::assert_descriptor_binding( $inspected, $this->target_binding );
+		} catch ( \Throwable $failure ) {
+			if ( null !== $restore_on_unavailable && $failure instanceof ReleaseFailure && NativeFailureCatalog::can_reject_candidate( $failure ) && 'release_unavailable' === $failure->release_code ) {
+				list( $this->status['candidate_tag'], $this->status['candidate_version'], $this->status['candidate_validation_code'], $this->status['relationship'] ) = $restore_on_unavailable;
+				return 'evict';
+			}
+			if ( ( $failure instanceof ReleaseFailure && NativeFailureCatalog::can_reject_candidate( $failure ) ) || ( null !== $restore_on_unavailable && $failure instanceof InvalidArgumentException ) ) {
+				$reason                                    = 'candidate_rejected';
+				$this->status['candidate_validation_code'] = 'candidate_inspection_failed';
+				NativeFailureCatalog::record_candidate_rejection( $newest_rejection, $candidate['version'], 'candidate_inspection_failed', $failure instanceof ReleaseFailure ? $failure : null );
+				return 'skip';
+			}
+			$reason                                    = self::preserved_discovery_code( $failure, 'candidate_inspection_failed' );
+			$this->status['candidate_validation_code'] = $reason;
+			$fault                                     = NativeFailureCatalog::check_fault_from_throwable( $failure );
+			return 'abort';
+		}
+		if ( ! $this->descriptor_admitted( $inspected ) ) {
+			$reason                                    = 'candidate_rejected';
+			$this->status['candidate_validation_code'] = 'candidate_admission_rejected';
+			NativeFailureCatalog::record_candidate_rejection( $newest_rejection, $candidate['version'], 'candidate_admission_rejected' );
+			return 'skip';
+		}
+		$facts = $inspected->to_array();
+		if (
+			! hash_equals( $candidate['release_identity'], $facts['release_identity'] )
+			|| ! hash_equals( $candidate['tag'], $facts['tag'] )
+			|| 0 !== ReleaseVersion::compare( $candidate['version'], $facts['version'] )
+		) {
+			$reason                                    = 'candidate_descriptor_mismatch';
+			$this->status['candidate_validation_code'] = 'candidate_descriptor_mismatch';
+			return 'abort';
+		}
+		return $inspected;
+	}
+
+	/** @return CheckReport */
+	private function finish_check_report( DiscoveryResult $outcome, string $reason, ?bool $offered, string $persist_mode, bool $clear_descriptor_on_loss, bool $check_live_before = true ): array {
+		if ( $check_live_before && ! $this->live() ) {
+			$this->descriptor = $clear_descriptor_on_loss ? null : $this->descriptor;
+			$this->status     = self::EMPTY_STATUS;
+			$this->complete_check_observation( $outcome->check_id, 'runtime_liveness_lost' );
+			return $this->check_report( 'runtime_liveness_lost', null !== $offered ? false : null );
+		}
+		$report = $this->check_report( $reason, $offered, false, $outcome->newest_rejection );
+		$this->complete_check_observation( $outcome->check_id, $reason, $outcome->newest_rejection, $outcome->check_fault, $persist_mode );
+		if ( ! $this->live() ) {
+			$this->descriptor = $clear_descriptor_on_loss ? null : $this->descriptor;
+			$this->status     = self::EMPTY_STATUS;
+			return $this->check_report( 'runtime_liveness_lost', null !== $offered ? false : null );
+		}
+		return $report;
+	}
+
+	/**
+	 * Carries forward a validated cached offer and prior ETag across a fresh WordPress transient save
+	 * when discovery hits a transient transport or rate-limit failure.
+	 *
+	 * @return array<string,mixed>|null
+	 */
+	private function preserve_on_transient_failure( string $installed, DiscoveryResult $outcome, mixed $prior_transient ): ?array {
+		$projection = $this->offer_projection();
+		if ( ! $this->live() ) {
+			$projection->clear_pending_etag( true );
+			return null;
+		}
+		$normalized_installed = ReleaseVersion::normalize_header( $installed );
+		$runtime_version      = NativeOfferProjection::runtime_version( $this->selected_runtime_state );
+		$cached_descriptor    = $projection->cached_offer_for_not_modified( $this->target_type, $this->binding_hash, $this->target_binding, $installed, $prior_transient );
+		if ( $cached_descriptor instanceof IdentityDescriptor && $this->descriptor_admitted( $cached_descriptor ) ) {
+			$token = NativeOfferProjection::encode_token( $cached_descriptor, $this->binding_hash, NativeOfferProjection::METADATA_TOKEN_PREFIX );
+			if ( null !== $token ) {
+				if ( null !== $outcome->sent_etag && is_string( $normalized_installed ) && ( null === $outcome->sent_offer_fingerprint || hash_equals( $outcome->sent_offer_fingerprint, $cached_descriptor->fingerprint_value() ) ) ) {
+					$projection->stage_etag( $outcome->sent_etag, $this->binding_hash, $normalized_installed, $cached_descriptor->fingerprint_value(), $runtime_version );
+				}
+				return $this->build_offer( $cached_descriptor, $token );
+			}
+		}
+		if ( null === $cached_descriptor && null !== $outcome->sent_etag && null === $outcome->sent_offer_fingerprint && is_string( $normalized_installed ) ) {
+			$projection->stage_etag( $outcome->sent_etag, $this->binding_hash, $normalized_installed, null, $runtime_version );
+		} else {
+			$projection->clear_pending_etag( true );
+		}
+		return null;
+	}
+
+	/** @return array<string,mixed> */
+	private function build_offer( IdentityDescriptor $descriptor, string $token ): array {
+		$this->status['offered_version']          = (string) $descriptor->to_array()['version'];
+		$this->status['offered_release_identity'] = $descriptor->release_identity();
+		return $this->offer_projection()->offer_entry( $descriptor, $token, NativeTargetValidator::automatic_eligible( $descriptor, $this->policy, $this->target_binding ), $this->target_type, $this->binding_hash );
+	}
+
+	private function start_check_observation(): ?string {
+		$facts = $this->target_binding;
+		if (
+			! function_exists( 'do_action' )
+			|| ! function_exists( 'get_current_blog_id' )
+			|| strlen( $facts['provider_code'] ) > 32
+			|| strlen( $facts['stable_repository_identity'] ) > 191
+			|| strlen( $facts['installed_package_identity'] ) > 255
+		) {
+			return null;
+		}
+		try {
+			$blog_id = get_current_blog_id();
+			if ( $blog_id < 1 ) {
+				return null;
+			}
+			$check_id = bin2hex( random_bytes( 16 ) );
+		} catch ( \Throwable ) {
+			return null;
+		}
+		$previous_status = $this->status;
+		try {
+			self::observe_check(
+				'started',
+				array(
+					'check_id'            => $check_id,
+					'network_id'          => $facts['network_id'],
+					'blog_id'             => $blog_id,
+					'target_type'         => $this->target_type,
+					'installed_identity'  => $this->installed_identity,
+					'provider_code'       => $facts['provider_code'],
+					'repository_identity' => $facts['stable_repository_identity'],
+					'channel'             => $facts['release_channel'],
+					'binding_hash'        => $this->binding_hash,
+				)
+			);
+		} finally {
+			$this->status = $previous_status;
+		}
+		return $check_id;
+	}
+
+	private function reusable_discovery( string $installed ): ?IdentityDescriptor {
+		if ( ! $this->live() || ! $this->native_discovery_reuse || ! is_array( $this->discovery_snapshot ) || $this->discovery_snapshot['installed'] !== $installed ) {
+			return null;
+		}
+		$cached = $this->discovery_snapshot['descriptor'];
+		if ( ! $this->descriptor_admitted( $cached ) ) {
+			++$this->discovery_epoch;
+			$this->discovery_snapshot                  = null;
+			$this->status['offered_release_identity']  = null;
+			$this->status['offered_version']           = null;
+			$this->descriptor                          = null;
+			$this->status['candidate_validation_code'] = 'candidate_admission_rejected';
+			return null;
+		}
+		$facts                                     = $cached->to_array();
+		$cached_ver                                = (string) $facts['version'];
+		$this->status['candidate_tag']             = (string) $facts['tag'];
+		$this->status['candidate_version']         = $cached_ver;
+		$this->status['candidate_validation_code'] = null;
+		$this->status['relationship']              = ReleaseVersion::relationship( $cached_ver, $installed );
+		$this->descriptor                          = $cached;
+		return $cached;
+	}
+
+	/** @param CheckFault|null $check_fault */
+	private static function is_transient_discovery_failure( ?array $check_fault ): bool {
+		return is_array( $check_fault ) && in_array( $check_fault['reason'] ?? null, array( 'rate_limited', 'rate_limited_secondary', 'http_timeout', 'http_5xx', 'dns_failed' ), true );
+	}
+
+	private static function preserved_discovery_code( \Throwable $failure, string $fallback ): string {
+		return $failure instanceof ReleaseFailure && in_array( $failure->release_code, self::PRESERVED_DISCOVERY_FAILURE_CODES, true ) ? $failure->release_code : $fallback;
 	}
 
 	private function validator(): PackageIdentityValidator {
@@ -1238,7 +1876,7 @@ final class NativePackageUpdater {
 	}
 
 	private function clear_discovery_snapshot(): void {
-		$this->discovery?->bump_epoch();
+		++$this->discovery_epoch;
 		$this->discovery_snapshot                 = null;
 		$this->status['offered_release_identity'] = null;
 		$this->status['offered_version']          = null;

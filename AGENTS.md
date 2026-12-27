@@ -52,13 +52,13 @@ or whole-file rules. The existing coverage guards reject broad/case-variant
 suppressions, unrelated local rule exclusions, weakened severity and checker arguments,
 and exercise real diagnostics immediately outside retained annotations.
 The generated `src/Dependency/ArchiveSafety.php`, `src/Dependency/RepositoryRelativePath.php`, and `src/Dependency/WordPressUpdaterLock.php` stay PHPCS-excluded; they, `src/Dependency/FailureText.php`,
-`src/Dependency/HttpTransferPolicy.php`, `src/Dependency/TargetWorkingCopy.php`, `src/Dependency/PackageDirectory.php`,
+`src/Dependency/TargetWorkingCopy.php`, `src/Dependency/PackageDirectory.php`,
 `src/Dependency/InvalidRepositoryPathException.php`,
 `src/Dependency/RegularFileStat.php`, `src/Dependency/TemporaryArchive.php`, `src/Dependency/TemporaryArchiveException.php`, `src/Dependency/WordPressHeaders.php`,
 `src/Dependency/RuntimeVersion.php`, `src/Dependency/PluginFileIdentifier.php`,
 `src/Dependency/WordPressDirectFilesystem.php`, `src/Dependency/WordPressUpdaterLockException.php`,
 `src/Dependency/WordPressUpgraderSupport.php`, and `src/Dependency/ZipArchiveInspector.php` (plus the synced `src/Dependency/VERSION` marker) are parity checked
-against the locked upstream package. All 55 shipped PHP files (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and 52 files under `src/`, including those generated
+against the locked upstream package. All 54 shipped PHP files (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and 51 files under `src/`, including those generated
 copies) remain directly analysed at PHPStan level 8.
 Analysis defaults to the repository root, including new root/nested PHP and the
 generated helper. Root-relative tests/scripts, dependencies and disposable state
@@ -127,6 +127,36 @@ boundaries, and `test` for unit tests followed by the no-dev consumer proof.
 - Preserve the fresh-history boundary: import reviewed source bytes only, not
   Git objects, refs, tags, remotes, or internal planning evidence from another
   repository.
+
+## Net concept count, `@internal` splits, and shared-primitive guardrails
+
+Treat production NCLOC and concept count as strict reviewed restrictions:
+
+- **Net subtraction, never sideways complexity-shifting:** Judge concept count by **net**
+  concrete-type and seam delta, not a blanket ban on internal helpers. A cohesive `@internal`
+  helper or type is valid **only** when it delivers a net production-NCLOC and concept reduction
+  without increasing call-stack depth, retaining 1-to-1 forwarding or test-preservation wrappers,
+  or steering divergent callers with mutating callbacks or mode flags. Callers must invoke the
+  single owner directly.
+- **No closure bags or by-ref mutable state-bag splits:** Extracted internal collaborators under
+  `src/` must NOT hold more than 2 host-state closures or accept host mutable state bags by
+  reference (`&$status`, `&$descriptor`, `&$discovery_snapshot`) just to shrink a single file.
+- **Account for `src/Dependency/`'s 2x shipped multiplier (`>= 2` consumers):** Every class
+  synced from `rocketsarenostalgic/updater-support` into `src/Dependency/` ships twice in Booster
+  release ZIPs (the synced copy here plus `vendor/rocketsarenostalgic/updater-support/`). Only
+  primitives with **at least two live runtime consumers** belong in `updater-support`;
+  single-consumer helpers (such as `src/Provider/HttpTransferPolicy.php`) live directly in this
+  repository.
+- **Separate safety/convergence unification from net subtraction & enforce paired `-Y`:**
+  Security- or correctness-driven cross-repo unification must be justified explicitly on
+  correctness/convergence grounds under the budget gate rather than misclassified as net
+  subtraction; cross-repo extractions claimed as subtraction must pair `+X` with a completed
+  downstream deletion `-Y` (`Y > X`) at whole-product NCLOC.
+- **Cap adapter stacking over shared primitives:** Disallow more than one thin forwarding wrapper
+  layer above `src/Dependency/*` (`ran-updater-support`) unless the wrapper enforces a distinct
+  persisted or cross-runtime invariant (such as cross-copy standalone multi-run refcounting or a
+  non-throwing failure-reason boundary). Actively retire any forwarding shim once its consumer is
+  removed.
 
 ## Pre-implementation LoC budget gate
 

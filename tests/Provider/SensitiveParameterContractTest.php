@@ -6,7 +6,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
 
 use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
-use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
+use RAN\WPReleaseUpdater\V1\Provider\HttpTransferPolicy;
 use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;

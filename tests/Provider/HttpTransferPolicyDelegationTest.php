@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace RAN\WPReleaseUpdater\V1\Tests\Provider;
 
 use PHPUnit\Framework\TestCase;
-use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
+use RAN\WPReleaseUpdater\V1\Provider\HttpTransferPolicy;
 use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
 
 final class HttpTransferPolicyDelegationTest extends TestCase {

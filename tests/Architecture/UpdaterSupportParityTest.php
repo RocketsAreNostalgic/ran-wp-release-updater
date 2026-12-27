@@ -19,7 +19,6 @@ final class UpdaterSupportParityTest extends TestCase {
 	private const SYNCED_CLASSES = array(
 		'ArchiveSafety',
 		'FailureText',
-		'HttpTransferPolicy',
 		'TargetWorkingCopy',
 		'PackageDirectory',
 		'RepositoryRelativePath',
@@ -99,10 +98,13 @@ final class UpdaterSupportParityTest extends TestCase {
 			self::assertStringContainsString( "'src/Dependency/" . $class_name . ".php'", $runtime, $class_name );
 		}
 
-		foreach ( array( 'NativeArchiveHandoff', 'NativeDiscoveryCoordinator', 'OwnedArchiveStore', 'PendingInstallState', 'UpdateTransientMetadataCache' ) as $retired ) {
+		foreach ( array( 'NativeArchiveHandoff', 'NativeDiscoveryCoordinator', 'OwnedArchiveStore', 'PendingInstallState', 'ReleaseDiscoveryCoordinator', 'UpdateTransientMetadataCache' ) as $retired ) {
 			self::assertFileDoesNotExist( $root . '/src/WordPress/' . $retired . '.php' );
 			self::assertStringNotContainsString( $retired, $runtime );
 		}
+		self::assertFileDoesNotExist( $root . '/src/Dependency/HttpTransferPolicy.php' );
+		self::assertFileExists( $root . '/src/Provider/HttpTransferPolicy.php' );
+		self::assertStringContainsString( "'src/Provider/HttpTransferPolicy.php'", $runtime );
 		self::assertFileDoesNotExist( $root . '/src/Archive/FileCustody.php' );
 		self::assertStringNotContainsString( 'FileCustody', $runtime );
 	}
@@ -132,6 +134,39 @@ final class UpdaterSupportParityTest extends TestCase {
 			foreach ( $reflection->getMethods() as $method ) {
 				foreach ( $method->getParameters() as $parameter ) {
 					$assert_no_callback( $parameter->getType(), $class_name . '::' . $method->getName() . '::$' . $parameter->getName() );
+				}
+			}
+		}
+
+		// Mirror #2278/#2277: no helper under src/WordPress/ may hold >2 host-state closures or by-ref mutable state bags.
+		$root  = dirname( __DIR__, 2 );
+		$files = glob( $root . '/src/WordPress/*.php' );
+		self::assertIsArray( $files );
+		foreach ( $files as $file ) {
+			$short = basename( $file, '.php' );
+			if ( 'NativePackageUpdater' === $short ) {
+				continue;
+			}
+			/** @var class-string $fqcn */
+			$fqcn          = 'RAN\\WPReleaseUpdater\\V1\\WordPress\\' . $short;
+			$reflection    = new ReflectionClass( $fqcn );
+			$closure_props = 0;
+			foreach ( $reflection->getProperties() as $property ) {
+				$type = $property->getType();
+				if ( $type instanceof ReflectionNamedType && in_array( $type->getName(), array( \Closure::class, 'callable' ), true ) ) {
+					++$closure_props;
+				}
+			}
+			self::assertLessThanOrEqual( 2, $closure_props, $fqcn . ' exceeds the maximum of 2 host-state closure properties.' );
+			foreach ( $reflection->getMethods() as $method ) {
+				foreach ( $method->getParameters() as $parameter ) {
+					if ( $parameter->isPassedByReference() ) {
+						self::assertNotContains(
+							$parameter->getName(),
+							array( 'status', 'descriptor', 'discovery_snapshot' ),
+							$fqcn . '::' . $method->getName() . '::$' . $parameter->getName() . ' passes a mutable host state bag by reference.'
+						);
+					}
 				}
 			}
 		}
