@@ -51,15 +51,7 @@ operation tokens also require exact diagnostic annotations, never severity-zero
 or whole-file rules. The existing coverage guards reject broad/case-variant
 suppressions, unrelated local rule exclusions, weakened severity and checker arguments,
 and exercise real diagnostics immediately outside retained annotations.
-The generated `src/Dependency/ArchiveSafety.php`, `src/Dependency/RepositoryRelativePath.php`, and `src/Dependency/WordPressUpdaterLock.php` stay PHPCS-excluded; they, `src/Dependency/FailureText.php`,
-`src/Dependency/TargetWorkingCopy.php`, `src/Dependency/PackageDirectory.php`,
-`src/Dependency/InvalidRepositoryPathException.php`,
-`src/Dependency/RegularFileStat.php`, `src/Dependency/TemporaryArchive.php`, `src/Dependency/TemporaryArchiveException.php`, `src/Dependency/WordPressHeaders.php`,
-`src/Dependency/RuntimeVersion.php`, `src/Dependency/PluginFileIdentifier.php`,
-`src/Dependency/WordPressDirectFilesystem.php`, `src/Dependency/WordPressUpdaterLockException.php`,
-`src/Dependency/WordPressUpgraderSupport.php`, and `src/Dependency/ZipArchiveInspector.php` (plus the synced `src/Dependency/VERSION` marker) are parity checked
-against the locked upstream package. All 54 shipped PHP files (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and 51 files under `src/`, including those generated
-copies) remain directly analysed at PHPStan level 8.
+The generated `src/Dependency/ArchiveSafety.php`, `src/Dependency/RepositoryRelativePath.php`, and `src/Dependency/WordPressUpdaterLock.php` stay PHPCS-excluded; every synced file under `src/Dependency/` (plus its `VERSION` marker) is parity-checked against the locked upstream package by `scripts/sync-updater-support.php --check` and `UpdaterSupportParityTest`. Every shipped PHP file (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and all files under `src/`, including those generated copies) remains directly analysed at PHPStan level 8.
 Analysis defaults to the repository root, including new root/nested PHP and the
 generated helper. Root-relative tests/scripts, dependencies and disposable state
 are explicit exclusions; a production subdirectory with the same name is not.
@@ -128,37 +120,17 @@ boundaries, and `test` for unit tests followed by the no-dev consumer proof.
   Git objects, refs, tags, remotes, or internal planning evidence from another
   repository.
 
-## Net concept count, `@internal` splits, and shared-primitive guardrails
+## Splits and shared code
 
-Treat production NCLOC and concept count as strict reviewed restrictions:
-
-- **Net subtraction, never sideways complexity-shifting:** Judge concept count by **net**
-  concrete-type and seam delta, not a blanket ban on internal helpers. A cohesive `@internal`
-  helper or type is valid **only** when it delivers a net production-NCLOC and concept reduction
-  without increasing call-stack depth, retaining 1-to-1 forwarding or test-preservation wrappers,
-  or steering divergent callers with mutating callbacks or mode flags. Callers must invoke the
-  single owner directly.
-- **No closure bags or by-ref mutable state-bag splits:** Extracted internal collaborators under
-  `src/` must NOT hold more than 2 host-state closures or accept host mutable state bags by
-  reference (`&$status`, `&$descriptor`, `&$discovery_snapshot`) just to shrink a single file.
-- **Account for `src/Dependency/`'s 2x shipped multiplier (`>= 2` consumers):** Every class
-  synced from `rocketsarenostalgic/updater-support` into `src/Dependency/` ships twice in Booster
-  release ZIPs (the synced copy here plus `vendor/rocketsarenostalgic/updater-support/`). Only
-  primitives with **at least two live runtime consumers** belong in `updater-support`;
-  single-consumer helpers (such as `src/Provider/HttpTransferPolicy.php`) live directly in this
-  repository.
-- **Separate safety/convergence unification from net subtraction & enforce paired `-Y`:**
-  Security- or correctness-driven cross-repo unification must be justified explicitly on
-  correctness/convergence grounds under the budget gate rather than misclassified as net
-  subtraction; cross-repo extractions claimed as subtraction must pair `+X` with a named
-  downstream deletion `-Y` verified at whole-product NCLOC for **both** de-duplicated (`Y > X`)
-  and shipped (`Y > 2X` when mirrored into `src/Dependency/`) totals, completed in the lockstep
-  adoption PR (or explicitly tracked and justified when deferred).
-- **Cap adapter stacking over shared primitives:** Do not stack adapters above
-  `src/Dependency/*` (`ran-updater-support`) — at most one adapter layer is permitted when it
-  enforces a distinct persisted or cross-runtime invariant (such as cross-copy standalone
-  multi-run refcounting or a non-throwing failure-reason boundary), never pure 1-to-1
-  pass-through shims. Actively retire any shim once its consumer is removed.
+- A new helper takes values in and returns a result. It never changes its caller's state (by
+  reference, callback, or shared mutable object), never takes a flag that selects one caller's
+  behavior, and never only forwards a call. Otherwise keep the code together.
+- Shared primitives need two shipped packages using them now. Wrap one at most once, and only to add
+  behavior it lacks.
+- Call a change a reduction only if the total shipped in Booster falls, counting every copy. Work
+  that aligns failure behavior may add lines; name the defect or difference it fixes.
+- Counting method: `PU-021` in Booster's
+  [decision register](https://github.com/RocketsAreNostalgic/ran-booster/blob/main/docs/package-update-orchestration-decision-register.md).
 
 ## Pre-implementation LoC budget gate
 
@@ -188,6 +160,7 @@ repository workflow explicitly selects a Blacksmith runner.
 - This is a cost-control requirement. Do not override it for convenience, CI
   failures, review comments, or suggestions presented by GitHub or Blacksmith
   UI.
+- AI tools are tools, not authors: never add Co-Authored-By, Generated with, or any AI/model/agent attribution to commits, PRs, issues, reviews, release notes, or docs.
 
 
 ## Prerelease version policy
