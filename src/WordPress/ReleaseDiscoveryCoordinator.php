@@ -98,7 +98,7 @@ final class ReleaseDiscoveryCoordinator {
 			}
 		}
 		if ( null === $outcome->descriptor || null === $outcome->token ) {
-			if ( ! in_array( $outcome->reason, array( 'not_modified', 'no_candidates', 'no_newer_candidate' ), true ) && ! self::is_transient_discovery_failure( $outcome->check_fault ) ) {
+			if ( ( $outcome->search_exhausted || ! in_array( $outcome->reason, array( 'not_modified', 'no_candidates', 'no_newer_candidate' ), true ) ) && ! self::is_transient_discovery_failure( $outcome->check_fault ) ) {
 				$this->projection->clear_pending_etag( true );
 			}
 			$fallback = ( 'policy_disabled' === $outcome->reason || 'policy_forced_off' === $outcome->reason || 'candidate_admission_rejected' === $status['candidate_validation_code'] ) ? false : $update;
@@ -344,12 +344,17 @@ final class ReleaseDiscoveryCoordinator {
 			if ( true === $list_exhausted ) {
 				$search_exhausted = true;
 				if ( ! $rejected ) {
-					$reason                              = 'search_exhausted';
-					$status['candidate_validation_code'] = 'search_exhausted';
-					$check_fault                         = NativeFailureCatalog::check_fault( 'search_exhausted' );
+					if ( $saw_not_newer ) {
+						$reason                              = 'no_newer_candidate';
+						$status['candidate_validation_code'] = 'candidate_not_newer';
+					} else {
+						$reason                              = 'search_exhausted';
+						$status['candidate_validation_code'] = 'search_exhausted';
+						$check_fault                         = NativeFailureCatalog::check_fault( 'search_exhausted' );
+					}
 				}
-				if ( $use_conditional && null !== $sent_etag ) {
-					$this->projection->clear_pending_etag( true );
+				if ( $use_conditional ) {
+					$this->projection->clear_pending_etag( null !== $sent_etag );
 				}
 			} elseif ( ! $rejected && false === $list_exhausted ) {
 				$reason = array() === $candidates ? 'no_candidates' : 'no_newer_candidate';
