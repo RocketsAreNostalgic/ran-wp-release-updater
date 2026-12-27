@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.38](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.37...v1.0.0-beta.38) (2026-12-27)
+
+
+### Bug Fixes
+
+* **support:** sync updater-support beta.23 ([#372](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/372)) ([df83555](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/df83555f48024850a7cc2be5794be0dddbd06b33))
+
 ## [1.0.0-beta.37](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.36...v1.0.0-beta.37) (2026-12-27)
 
 
