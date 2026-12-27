@@ -3781,7 +3781,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				'search_exhausted' => true,
 			);
 
-			// 1. Withdrawn (404 release_unavailable) on incomplete search -> evicts withdrawn offer while keeping release_list_failed.
+			// 1. Withdrawn (404 release_unavailable) on incomplete search with observed installed version -> evicts withdrawn offer and reports no_newer_candidate.
 			list( $updater, $adapter ) = $this->subject( 'manual' );
 			$this->wire_transient_hooks( $updater );
 			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = (object) array(
@@ -3797,9 +3797,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$adapter->inspect_outcomes['release:2'] = new ReleaseFailure( 'release_unavailable' );
 			$withdrawn                              = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 			self::assertIsArray( $withdrawn );
-			self::assertSame( 'failed', $withdrawn['status'] );
-			self::assertSame( 'search_exhausted', $withdrawn['reason'] );
-			self::assertSame( 'search_exhausted', $withdrawn['candidate_validation_code'] );
+			self::assertSame( 'succeeded', $withdrawn['status'] );
+			self::assertSame( 'no_newer_candidate', $withdrawn['reason'] );
+			self::assertSame( 'candidate_not_newer', $withdrawn['candidate_validation_code'] );
 			self::assertFalse( $withdrawn['offered'] );
 			self::assertSame( 'same', $updater->status()['relationship'] );
 			$after_withdrawn = get_site_transient( 'update_plugins' );
@@ -3860,17 +3860,30 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertTrue( $still_valid['offered'] );
 			self::assertArrayHasKey( 'package/package.php', get_site_transient( 'update_plugins' )->response );
 
-			// 5. No cached offer when search is exhausted -> retains v1 release_list_failed with no inspect() call.
+			// 5. No cached offer when search is exhausted: zero usable releases reports search_exhausted; observed non-newer reports no_newer_candidate (no inspect() calls).
 			$this->tearDown();
 			$this->setUp();
 			list( $updater, $adapter ) = $this->subject( 'manual' );
 			$this->wire_transient_hooks( $updater );
-			$adapter->list_response = $exhausted_list;
+			$adapter->list_response = array(
+				'candidates'       => array(),
+				'not_modified'     => false,
+				'search_exhausted' => true,
+			);
 			$no_cache               = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 			self::assertIsArray( $no_cache );
 			self::assertSame( 'failed', $no_cache['status'] );
 			self::assertSame( 'search_exhausted', $no_cache['reason'] );
 			self::assertSame( 'search_exhausted', $no_cache['candidate_validation_code'] );
+			self::assertSame( 0, $adapter->inspect_calls );
+
+			$adapter->list_response = $exhausted_list;
+			$up_to_date_no_cache    = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $up_to_date_no_cache );
+			self::assertSame( 'succeeded', $up_to_date_no_cache['status'] );
+			self::assertSame( 'no_newer_candidate', $up_to_date_no_cache['reason'] );
+			self::assertSame( 'candidate_not_newer', $up_to_date_no_cache['candidate_validation_code'] );
+			self::assertSame( 'same', $up_to_date_no_cache['relationship'] );
 			self::assertSame( 0, $adapter->inspect_calls );
 
 			// 6. Exhausted listing with a rejected newer candidate (3.0.0) still re-checks cached valid 2.0.0 instead of evicting it.
@@ -3923,7 +3936,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( 'candidate_descriptor_mismatch', $mismatched['reason'] );
 			self::assertFalse( $mismatched['offered'] );
 			$mismatch_outcome = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::read_check_outcome( 'plugin', 'package/package.php' );
-			self::assertSame( 'search_exhausted', $mismatch_outcome['failure_code'] ?? null );
+			self::assertSame( 'candidate_descriptor_mismatch', $mismatch_outcome['failure_code'] ?? null );
 			self::assertSame( 'candidate_descriptor_mismatch', $mismatch_outcome['candidate_validation_code'] ?? null );
 			$after_mismatch = get_site_transient( 'update_plugins' );
 			self::assertInstanceOf( \stdClass::class, $after_mismatch );
@@ -4035,7 +4048,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertArrayNotHasKey( 'package', $theme_after_evict->response );
 			self::assertArrayHasKey( 'other-theme', $theme_after_evict->response );
 
-			// 12. Cached offer no longer newer than installed on exhausted search -> evicted without calling inspect(), keeping release_list_failed.
+			// 12. Cached offer no longer newer than installed on exhausted search with older listed candidate -> evicted without calling inspect(), reporting no_newer_candidate.
 			$this->tearDown();
 			$this->setUp();
 			list( $same_updater, $same_adapter, , $same_descriptor, $same_binding ) = $this->subject( 'manual', installed_version: '2.0.0' );
@@ -4054,8 +4067,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$same_adapter->list_response = $exhausted_list;
 			$stale_equal                 = $same_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 			self::assertIsArray( $stale_equal );
-			self::assertSame( 'failed', $stale_equal['status'] );
-			self::assertSame( 'search_exhausted', $stale_equal['reason'] );
+			self::assertSame( 'succeeded', $stale_equal['status'] );
+			self::assertSame( 'no_newer_candidate', $stale_equal['reason'] );
 			self::assertSame( 'candidate_not_newer', $stale_equal['candidate_validation_code'] );
 			self::assertFalse( $stale_equal['offered'] );
 			self::assertSame( 0, $same_adapter->inspect_calls );
@@ -8018,15 +8031,44 @@ PHP;
 			self::assertSame( array( 'succeeded', 'no_newer_candidate' ), array( $complete['status'], $complete['reason'] ) );
 			$updater->filter_update( false, $plugin_hdr, 'package/package.php', array() );
 			$stored_complete = $updater->filter_store_update( (object) array( 'response' => array() ) );
-			self::assertSame( '"complete-8"', is_object( $stored_complete ) ? ( $stored_complete->{$etag_prop}['package/package.php']['etag'] ?? null ) : null );
+			self::assertIsObject( $stored_complete );
+			self::assertSame( '"complete-8"', $stored_complete->{$etag_prop}['package/package.php']['etag'] ?? null );
 
-			// Real truncation with 8 non-newer candidates still reports search_exhausted and never persists an ETag.
-			$adapter->list_response = $make_list( $eight, true, '"truncated-8"' );
-			$truncated              = $this->manual_check( $updater );
-			self::assertSame( array( 'failed', 'search_exhausted' ), array( $truncated['status'], $truncated['reason'] ) );
+			// Truncated scan that observed non-newer candidates reports succeeded / no_newer_candidate (fault: null), never persists an ETag, and evicts any prior ETag.
+			$adapter->list_response                              = $make_list( $eight, true, '"truncated-8"' );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$truncated = $this->manual_check( $updater );
+			self::assertSame( array( 'succeeded', 'no_newer_candidate', 'candidate_not_newer', $complete['relationship'] ), array( $truncated['status'], $truncated['reason'], $truncated['candidate_validation_code'], $truncated['relationship'] ) );
+			$truncated_event = $GLOBALS['ran_wp_release_updater_test_observations'][1][1] ?? array();
+			self::assertSame( array( 'succeeded', 'no_newer_candidate', 'candidate_not_newer' ), array( $truncated_event['status'] ?? null, $truncated_event['reason'] ?? null, $truncated_event['candidate_validation_code'] ?? null ) );
+			self::assertArrayHasKey( 'fault', $truncated_event );
+			self::assertNull( $truncated_event['fault'] );
+			$GLOBALS['ran_wp_release_updater_test_site_transients']['update_plugins'] = $stored_complete;
 			$updater->filter_update( false, $plugin_hdr, 'package/package.php', array() );
-			$stored_truncated = $updater->filter_store_update( (object) array( 'response' => array() ) );
+			$stored_truncated = $updater->filter_store_update( clone $stored_complete );
 			self::assertArrayNotHasKey( 'package/package.php', is_object( $stored_truncated ) ? ( $stored_truncated->{$etag_prop} ?? array() ) : array() );
+
+			// Installed version newer than all listed releases on a truncated scan also reports succeeded / no_newer_candidate with fault: null.
+			list( $ahead_updater, $ahead_adapter )               = $this->subject( 'manual', installed_version: '2.0.0' );
+			$ahead_adapter->list_response                        = $make_list( $eight, true, '"truncated-ahead"' );
+			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
+			$ahead_report                                        = $this->manual_check( $ahead_updater );
+			self::assertSame( array( 'succeeded', 'no_newer_candidate', 'candidate_not_newer', 'older' ), array( $ahead_report['status'], $ahead_report['reason'], $ahead_report['candidate_validation_code'], $ahead_report['relationship'] ) );
+			$ahead_event = $GLOBALS['ran_wp_release_updater_test_observations'][1][1] ?? array();
+			self::assertSame( array( 'succeeded', 'no_newer_candidate', 'candidate_not_newer' ), array( $ahead_event['status'] ?? null, $ahead_event['reason'] ?? null, $ahead_event['candidate_validation_code'] ?? null ) );
+			self::assertArrayHasKey( 'fault', $ahead_event );
+			self::assertNull( $ahead_event['fault'] );
+			$ahead_refresh = $ahead_updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
+			self::assertIsArray( $ahead_refresh );
+			self::assertSame( array( 'succeeded', 'no_newer_candidate', 'candidate_not_newer', 'older' ), array( $ahead_refresh['status'], $ahead_refresh['reason'], $ahead_refresh['candidate_validation_code'], $ahead_refresh['relationship'] ) );
+
+			// Truncated scan with zero usable releases still reports failed / search_exhausted and never persists an ETag.
+			$adapter->list_response = $make_list( array(), true, '"truncated-empty"' );
+			$empty_truncated        = $this->manual_check( $updater );
+			self::assertSame( array( 'failed', 'search_exhausted', 'search_exhausted' ), array( $empty_truncated['status'], $empty_truncated['reason'], $empty_truncated['candidate_validation_code'] ) );
+			$updater->filter_update( false, $plugin_hdr, 'package/package.php', array() );
+			$stored_empty = $updater->filter_store_update( (object) array( 'response' => array() ) );
+			self::assertArrayNotHasKey( 'package/package.php', is_object( $stored_empty ) ? ( $stored_empty->{$etag_prop} ?? array() ) : array() );
 
 			// Real truncation with 8 non-newer candidates re-checks and retains a valid cached 2.0.0 offer.
 			list( $cached_updater, $cached_adapter ) = $this->subject( 'manual', installed_version: '1.0.0' );
