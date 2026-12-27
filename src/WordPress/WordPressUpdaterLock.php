@@ -37,14 +37,6 @@ final class WordPressUpdaterLock {
 		return $this->last_failure_reason;
 	}
 
-	/**
-	 * Parses the integer timestamp prefix from a WordPress Core integer lock
-	 * or a 27-digit fractional RAN lock token.
-	 */
-	public static function parse_timestamp( string $token ): ?int {
-		return SharedUpdaterLock::token_timestamp( $token );
-	}
-
 	/** Atomically acquires auto_updater.lock, refusing active Core upgrades and reclaiming only expired valid rows. */
 	public function acquire(): ?string {
 		return $this->run_lock_call( fn (): string => $this->inner->acquire(), null );

@@ -19,7 +19,6 @@ final class UpdaterSupportParityTest extends TestCase {
 	private const SYNCED_CLASSES = array(
 		'ArchiveSafety',
 		'FailureText',
-		'HttpTransferPolicy',
 		'TargetWorkingCopy',
 		'PackageDirectory',
 		'RepositoryRelativePath',
@@ -99,42 +98,96 @@ final class UpdaterSupportParityTest extends TestCase {
 			self::assertStringContainsString( "'src/Dependency/" . $class_name . ".php'", $runtime, $class_name );
 		}
 
-		foreach ( array( 'NativeArchiveHandoff', 'NativeDiscoveryCoordinator', 'OwnedArchiveStore', 'PendingInstallState', 'UpdateTransientMetadataCache' ) as $retired ) {
+		foreach ( array( 'NativeArchiveHandoff', 'NativeDiscoveryCoordinator', 'OwnedArchiveStore', 'PendingInstallState', 'ReleaseDiscoveryCoordinator', 'UpdateTransientMetadataCache' ) as $retired ) {
 			self::assertFileDoesNotExist( $root . '/src/WordPress/' . $retired . '.php' );
 			self::assertStringNotContainsString( $retired, $runtime );
 		}
+		self::assertFileDoesNotExist( $root . '/src/Dependency/HttpTransferPolicy.php' );
+		self::assertFileExists( $root . '/src/Provider/HttpTransferPolicy.php' );
+		self::assertStringContainsString( "'src/Provider/HttpTransferPolicy.php'", $runtime );
 		self::assertFileDoesNotExist( $root . '/src/Archive/FileCustody.php' );
 		self::assertStringNotContainsString( 'FileCustody', $runtime );
 	}
 
 	public function test_extracted_wordpress_state_objects_hold_zero_callback_parameters(): void {
-		$assert_no_callback = static function ( ?ReflectionType $type, string $label ): void {
-			if ( null === $type ) {
-				return;
-			}
-			$named = match ( true ) {
-				$type instanceof ReflectionNamedType => array( $type ),
-				$type instanceof ReflectionUnionType, $type instanceof ReflectionIntersectionType => $type->getTypes(),
-				default => array(),
-			};
-			foreach ( $named as $candidate ) {
-				if ( $candidate instanceof ReflectionNamedType ) {
-					self::assertNotSame( 'callable', $candidate->getName(), $label );
-					self::assertNotSame( \Closure::class, $candidate->getName(), $label );
-				}
-			}
-		};
 		foreach ( array( NativeOfferProjection::class, InstallAttempt::class, DiscoveryResult::class ) as $class_name ) {
 			$reflection = new ReflectionClass( $class_name );
 			foreach ( $reflection->getProperties() as $property ) {
-				$assert_no_callback( $property->getType(), $class_name . '::$' . $property->getName() );
+				self::assertFalse( self::type_includes_callback( $property->getType() ), $class_name . '::$' . $property->getName() );
 			}
 			foreach ( $reflection->getMethods() as $method ) {
 				foreach ( $method->getParameters() as $parameter ) {
-					$assert_no_callback( $parameter->getType(), $class_name . '::' . $method->getName() . '::$' . $parameter->getName() );
+					self::assertFalse( self::type_includes_callback( $parameter->getType() ), $class_name . '::' . $method->getName() . '::$' . $parameter->getName() );
 				}
 			}
 		}
+	}
+
+	public function test_shipped_classes_honor_closure_budget_and_avoid_by_ref_host_state_bags(): void {
+		// Mirror #2278/#2277: non-orchestrator classes under src/ (excluding synced Dependency/) may hold at most 2 callback properties
+		// and must not accept canonical host state bags (status, descriptor, discovery_snapshot) by reference.
+		$root                    = dirname( __DIR__, 2 );
+		$src_prefix              = str_replace( '\\', '/', $root . '/src/' );
+		$callback_host_allowlist = array(
+			'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater',
+			'RAN\\WPReleaseUpdater\\V1\\Runtime\\SelectedRuntimeKernel',
+			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyService',
+			'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter',
+		);
+		$iterator                = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/src', \FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $iterator as $file ) {
+			if ( ! $file instanceof \SplFileInfo || ! $file->isFile() || 'php' !== $file->getExtension() ) {
+				continue;
+			}
+			$normalized = str_replace( '\\', '/', $file->getPathname() );
+			$relative   = substr( $normalized, strlen( $src_prefix ) );
+			if ( str_starts_with( $relative, 'Dependency/' ) ) {
+				continue;
+			}
+			/** @var class-string $fqcn */
+			$fqcn       = 'RAN\\WPReleaseUpdater\\V1\\' . str_replace( '/', '\\', substr( $relative, 0, -4 ) );
+			$reflection = new ReflectionClass( $fqcn );
+			if ( ! in_array( $fqcn, $callback_host_allowlist, true ) ) {
+				$closure_props = 0;
+				foreach ( $reflection->getProperties() as $property ) {
+					if ( self::type_includes_callback( $property->getType() ) ) {
+						++$closure_props;
+					}
+				}
+				self::assertLessThanOrEqual( 2, $closure_props, $fqcn . ' exceeds the maximum of 2 host-state closure properties.' );
+			}
+			if ( 'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' === $fqcn ) {
+				continue;
+			}
+			foreach ( $reflection->getMethods() as $method ) {
+				foreach ( $method->getParameters() as $parameter ) {
+					if ( $parameter->isPassedByReference() ) {
+						self::assertNotContains(
+							$parameter->getName(),
+							array( 'status', 'descriptor', 'discovery_snapshot' ),
+							$fqcn . '::' . $method->getName() . '::$' . $parameter->getName() . ' passes a mutable host state bag by reference.'
+						);
+					}
+				}
+			}
+		}
+	}
+
+	private static function type_includes_callback( ?ReflectionType $type ): bool {
+		if ( null === $type ) {
+			return false;
+		}
+		$named = match ( true ) {
+			$type instanceof ReflectionNamedType => array( $type ),
+			$type instanceof ReflectionUnionType, $type instanceof ReflectionIntersectionType => $type->getTypes(),
+			default => array(),
+		};
+		foreach ( $named as $candidate ) {
+			if ( $candidate instanceof ReflectionNamedType && in_array( $candidate->getName(), array( 'callable', \Closure::class ), true ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public function test_production_sources_do_not_call_untargeted_clearstatcache(): void {

@@ -46,6 +46,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 	require_once dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php';
 
 	use PHPUnit\Framework\TestCase;
+	use RAN\WPReleaseUpdater\V1\Dependency\WordPressUpdaterLock as SharedUpdaterLock;
 	use RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase;
 	use RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock;
 
@@ -85,7 +86,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$token = $lock->acquire();
 			self::assertIsString( $token );
 			self::assertMatchesRegularExpression( '/\A1700000000\.[0-9]{27}\z/D', $token );
-			self::assertSame( $now, WordPressUpdaterLock::parse_timestamp( $token ) );
+			self::assertSame( $now, SharedUpdaterLock::token_timestamp( $token ) );
 
 			$rows = $database->rows();
 			self::assertArrayHasKey( WordPressUpdaterLock::OPTION_NAME, $rows );

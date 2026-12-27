@@ -7,7 +7,6 @@ namespace RAN\WPReleaseUpdater\V1\Provider;
 use Closure;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
-use RAN\WPReleaseUpdater\V1\Dependency\HttpTransferPolicy;
 use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;

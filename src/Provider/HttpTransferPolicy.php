@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace RAN\WPReleaseUpdater\V1\Dependency;
+namespace RAN\WPReleaseUpdater\V1\Provider;
 
 use DateTimeImmutable;
 use DateTimeZone;
