@@ -1322,11 +1322,12 @@ final class NativePackageUpdater {
 		}
 		$this->clear_discovery_snapshot();
 		$discovery_epoch = $this->discovery_epoch;
+		$binding_hash    = $this->binding_hash;
 		$conditional     = array();
 		$runtime_version = NativeOfferProjection::runtime_version( $this->selected_runtime_state );
 		$projection      = $this->offer_projection();
 		if ( $use_conditional ) {
-			$stored_conditional = $projection->stored_conditional( $this->target_type, $this->binding_hash, $normalized_installed, $runtime_version, $prior_transient );
+			$stored_conditional = $projection->stored_conditional( $this->target_type, $binding_hash, $normalized_installed, $runtime_version, $prior_transient );
 			if ( null !== $stored_conditional ) {
 				$sent_etag              = $stored_conditional['etag'];
 				$sent_offer_fingerprint = $stored_conditional['offer_fingerprint'];
@@ -1405,7 +1406,7 @@ final class NativePackageUpdater {
 			$this->descriptor                          = $admitted;
 			if ( $use_conditional ) {
 				if ( ! $skipped_newer_candidate && true !== ( $listed['search_exhausted'] ?? null ) && null !== $received_etag ) {
-					$projection->stage_etag( $received_etag, $this->binding_hash, $normalized_installed, $admitted->fingerprint_value(), $runtime_version );
+					$projection->stage_etag( $received_etag, $binding_hash, $normalized_installed, $admitted->fingerprint_value(), $runtime_version );
 				} elseif ( $skipped_newer_candidate || null !== $sent_etag ) {
 					$projection->clear_pending_etag( true );
 				}
@@ -1423,7 +1424,7 @@ final class NativePackageUpdater {
 			$reason      = 'not_modified';
 			$check_fault = NativeFailureCatalog::check_fault( 'not_modified' );
 			if ( $use_conditional && null !== ( $received_etag ?? $sent_etag ) ) {
-				$projection->stage_etag( $received_etag ?? $sent_etag, $this->binding_hash, $normalized_installed, $sent_offer_fingerprint, $runtime_version );
+				$projection->stage_etag( $received_etag ?? $sent_etag, $binding_hash, $normalized_installed, $sent_offer_fingerprint, $runtime_version );
 			}
 		} elseif ( false === ( $listed['not_modified'] ?? null ) ) {
 			$list_exhausted = $listed['search_exhausted'] ?? null;
@@ -1445,7 +1446,7 @@ final class NativePackageUpdater {
 			} elseif ( ! $rejected && false === $list_exhausted ) {
 				$reason = array() === $candidates ? 'no_candidates' : 'no_newer_candidate';
 				if ( $use_conditional && null !== $received_etag ) {
-					$projection->stage_etag( $received_etag, $this->binding_hash, $normalized_installed, null, $runtime_version );
+					$projection->stage_etag( $received_etag, $binding_hash, $normalized_installed, null, $runtime_version );
 				} elseif ( $use_conditional && null !== $sent_etag ) {
 					$projection->clear_pending_etag( true );
 				}

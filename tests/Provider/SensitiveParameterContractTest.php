@@ -58,6 +58,13 @@ final class SensitiveParameterContractTest extends TestCase {
 			array( HttpTransferPolicy::class, 'strip_auth_headers', 'headers' ),
 			array( HttpTransferPolicy::class, 'resolve_redirect', 'current_url' ),
 			array( HttpTransferPolicy::class, 'resolve_redirect', 'location' ),
+			array( HttpTransferPolicy::class, 'parse_https_url', 'url' ),
+			array( HttpTransferPolicy::class, 'is_safe_url_chars', 'value' ),
+			array( HttpTransferPolicy::class, 'normalize_authority', 'authority' ),
+			array( HttpTransferPolicy::class, 'resolve_location_candidate', 'current' ),
+			array( HttpTransferPolicy::class, 'resolve_location_candidate', 'location' ),
+			array( HttpTransferPolicy::class, 'remove_dot_segments', 'path' ),
+			array( HttpTransferPolicy::class, 'safe_header_value', 'value' ),
 		);
 
 		foreach ( $expected as [$class, $method, $parameter_name] ) {
@@ -80,6 +87,7 @@ final class SensitiveParameterContractTest extends TestCase {
 	public function test_every_provider_method_with_token_parameter_carries_sensitive_parameter(): void {
 		$classes = array(
 			GitHubReleaseSource::class,
+			HttpTransferPolicy::class,
 			ProspectiveReleaseInspection::class,
 			ReleaseCustodyAdapter::class,
 			ReleaseCustodyService::class,

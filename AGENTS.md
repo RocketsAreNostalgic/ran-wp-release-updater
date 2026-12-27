@@ -150,13 +150,15 @@ Treat production NCLOC and concept count as strict reviewed restrictions:
 - **Separate safety/convergence unification from net subtraction & enforce paired `-Y`:**
   Security- or correctness-driven cross-repo unification must be justified explicitly on
   correctness/convergence grounds under the budget gate rather than misclassified as net
-  subtraction; cross-repo extractions claimed as subtraction must pair `+X` with a completed
-  downstream deletion `-Y` (`Y > X`) at whole-product NCLOC.
-- **Cap adapter stacking over shared primitives:** Disallow more than one thin forwarding wrapper
-  layer above `src/Dependency/*` (`ran-updater-support`) unless the wrapper enforces a distinct
-  persisted or cross-runtime invariant (such as cross-copy standalone multi-run refcounting or a
-  non-throwing failure-reason boundary). Actively retire any forwarding shim once its consumer is
-  removed.
+  subtraction; cross-repo extractions claimed as subtraction must pair `+X` with a named
+  downstream deletion `-Y` verified at whole-product NCLOC for **both** de-duplicated (`Y > X`)
+  and shipped (`Y > 2X` when mirrored into `src/Dependency/`) totals, completed in the lockstep
+  adoption PR (or explicitly tracked and justified when deferred).
+- **Cap adapter stacking over shared primitives:** Do not stack adapters above
+  `src/Dependency/*` (`ran-updater-support`) — at most one adapter layer is permitted when it
+  enforces a distinct persisted or cross-runtime invariant (such as cross-copy standalone
+  multi-run refcounting or a non-throwing failure-reason boundary), never pure 1-to-1
+  pass-through shims. Actively retire any shim once its consumer is removed.
 
 ## Pre-implementation LoC budget gate
 
