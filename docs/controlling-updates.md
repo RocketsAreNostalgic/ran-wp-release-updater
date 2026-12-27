@@ -66,8 +66,8 @@ It returns the same 8 keys as `check_releases_v1` plus `offered_version` (`?stri
 | --- | --- |
 | `update_available` | The new offer is written. |
 | `not_modified` | The cached offer stays as it is (`status: 'skipped'`, `offered: false`). If the offer saved with that ETag is missing, invalid, or no longer allowed, the updater forgets the ETag and checks again without it. |
-| `no_candidates`, `no_newer_candidate`, `candidate_rejected` | Any old offer is removed. |
-| `search_exhausted`, with an offer already cached | That exact release is checked again. The offer stays if the release is still valid, or if the check hits a temporary error. It's removed if the release is invalid, withdrawn, or no longer newer. This doesn't mean the package is up to date. |
+| `no_candidates`, `no_newer_candidate`, `candidate_rejected` | Any old offer is removed, unless the search reached its limit (next row). |
+| The search reached its limit, with an offer already cached | That exact release is checked again. The offer stays if the release is still valid, or if the check hits a temporary error. It's removed if the release is invalid, withdrawn, or no longer newer. A newer release may exist beyond the releases searched. |
 
 WordPress's own update checks also keep a valid offer when the release host is temporarily unavailable: a rate limit, a timeout, a 5xx error, or a DNS failure. Other failures, such as a refused token, remove it.
 

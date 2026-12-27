@@ -89,7 +89,7 @@ Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`,
 | `update_available` | Eligible newer release offered. | Ready to install. |
 | `newer_release_observed` | Read-only check found a newer manually eligible release (not offered). | Install explicitly if desired. |
 | `no_candidates` | Listing succeeded and found no eligible releases. | Publish a valid release. |
-| `no_newer_candidate` | Listing succeeded; no release is newer than installed. | Site is up to date. |
+| `no_newer_candidate` | No release found in the search is newer than installed. | Nothing to do. If the repository has more releases than one search covers, a newer version may be outside it. |
 | `candidate_rejected` | One or more newer candidates failed inspection or admission. | Check `candidate_validation_code`, and `rejections` on `check_completed_v1`. |
 | `policy_disabled` | Target policy is `'disabled'`. | Switch policy to `'manual'` or `'automatic'`, or use `check_releases_v1`. |
 | `policy_forced_off` | Target policy is `'forced-off'`. | Change site policy to enable checks or updates. |
@@ -101,7 +101,7 @@ Found in `status()['native']['candidate_validation_code']`, `check_releases_v1`,
 | `repository_access_unavailable` | Release host refused access to the repository, or it doesn't exist. | Check the token's access and the repository name. |
 | `repository_identity_changed` | Live repository ID (or `releases.json` `package_id`) no longer matches `repository_id` (or the installed package's folder name when `repository_id` was omitted on `json_manifest()`). | Stop; check whether the repository was moved or replaced, or verify `package_id` matches your folder name. |
 | `plan_feature_unavailable` | Release host returned HTTP `402`. | Check your release host plan. |
-| `search_exhausted` | The search reached its limit without finding an eligible release. | This doesn't mean the package is up to date. Install a chosen release instead. |
+| `search_exhausted` | The search reached its limit without finding a usable release. | This doesn't mean the package is up to date. Install a chosen release instead. |
 | `not_modified` | Release host says nothing changed since the last check (`status: 'skipped'`). | No action needed. |
 | `release_list_failed` | Release listing failed for another reason, such as a network error. | Check `fault` on `check_completed_v1` for the cause. |
 | `candidate_list_invalid` | Provider returned a malformed or oversized (>8) candidate list. | Fix custom `list_releases()` output. |
