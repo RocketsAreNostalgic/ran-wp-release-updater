@@ -103,7 +103,7 @@ To get a default, leave the field out. Don't set it to `null`: a release with `n
 
 - **`Update URI` and custom domains:** Your plugin or theme header's `Update URI` must use the same HTTPS host as `$manifest_url` (cross-domain `Update URI` values aren't supported). By default `repository` is inferred by stripping `<web_origin>/` from `Update URI`; for sub-path-mounted hosts or custom paths on the same host, pass **both** `repository` and `canonical_update_uri`. Put S3 or R2 buckets behind your own custom domain rather than shared `s3.amazonaws.com` or `*.r2.dev` hosts, so `Update URI` stays on a host you control.
 - **`repository_id` rule:** `repository_id` is required for every source except `json_manifest()` (including GitHub, `with_source()`, and `with_release_source()`).
-- **Allowed download hosts:** The manifest's own host is always allowed for ZIP downloads. List any extra download or redirect target hosts (such as a CDN) in `allowed_download_origins`, up to 8 unique HTTPS origins in total; redirects to unlisted origins fail with `redirect_blocked`.
+- **Allowed download hosts:** The manifest's own host is always allowed for ZIP downloads. List any extra download or redirect target hosts (such as a CDN) in `allowed_download_origins`, up to 8 unique HTTPS origins in total; redirects to unlisted origins fail with `redirect_blocked`. Unlike custom sources (`with_source()` and `with_release_source()`), `json_manifest()` always restricts download redirects to these listed origins.
 - **Where your token goes:** If you pass `credentials`, the updater sends `Authorization: Bearer <token>` when fetching `$manifest_url`. For a ZIP, it sends the token **only** when `zip_url` is on the same host as `$manifest_url`, has no port, and isn't a presigned link (one with `X-Amz-*`, `X-Goog-*`, `se`, `Expires`, `Signature`, `sig`, or `AWSAccessKeyId` in its query). The token stays with a redirect to the same host. It's dropped when a redirect goes anywhere else, so it's never sent to a CDN or another host.
 - **Use a read-only token:** Limit it to the files or repository this package needs, and give it an expiry date if your host allows it. The updater can't check what a token is allowed to do.
 - **Default `provider` and automatic updates:** `provider` defaults to `'json_manifest'`. Static manifests never claim immutable releases or verified build provenance, so automatic updates require the opt-in below.
@@ -213,6 +213,7 @@ final class ExampleReleaseHost {
                 'download'            => array(
                     'url'             => (string) $item['zip_url'],
                     'allowed_origins' => array( $this->download_origin ),
+                    // Omit redirect_origins to allow redirects to any public HTTPS host (credentials are still stripped off-origin).
                     'headers'         => array( 'Accept' => 'application/octet-stream' ),
                 ),
             );
@@ -405,12 +406,19 @@ Automatic updates need `publication_immutable`, `commit_identity`, and `artifact
 | --- | --- |
 | `url` | Required HTTPS URL on port 443 (max 4,096 bytes), no userinfo, fragment, control chars, or `\`; origin in `allowed_origins`. When the URL also carries a signature query parameter (`sig`, `signature`, `x-amz-signature`, or `x-goog-signature`), expired timestamps (`se`, `expires`, `x-amz-date`/`x-amz-expires`, or `x-goog-date`/`x-goog-expires`) fail with `operation_failed` (`signed_url_expired`). |
 | `allowed_origins` | Required list of 1–8 canonical `https://<host>` origins for the first request. |
-| `redirect_origins` | Optional list of 1–8 `https://<host>` origins that redirects may go to. Defaults to `allowed_origins` when omitted; wildcard `null` is not permitted. Include the first host if it redirects to itself. |
+| `redirect_origins` | Optional list of 1–8 exact `https://<host>` origins that redirects may go to. Leave the key out to allow redirects to any public HTTPS host (port 443) — recommended when storage or CDN hosts can change or self-hosted servers use their own object storage. Supply 1–8 origins when redirect hosts are known and stay fixed; any redirect to another host fails with `redirect_blocked` (include the first host if it redirects to itself). An explicit `null` or empty list (`[]`) is refused (`package_incompatible`), so a bug can't accidentally widen access. |
 | `max_redirects` | Optional integer `0`–`5` (default `5`) capping redirect hops (for example `1` when an API redirects once to a signed object URL). |
 | `headers` | Optional. Only `Accept` (safe MIME value, max 1,024 bytes) and `X-GitHub-Api-Version` (`YYYY-MM-DD`). No control characters or duplicate header names. |
 | `authorize` | Optional callable receiving `$url` once before temp-file allocation. Returns `null`, `[]`, or **only** `Authorization` (`Bearer`, `Basic`, or `token`) and/or `Private-Token` (max 4,096 bytes each, printable ASCII, with no spaces in the token). Any other header or exception fails with `credential_unavailable`. |
 
-Downloads time out at 120 seconds and follow `301`/`302`/`303`/`307`/`308` redirects up to `max_redirects` (default 5) times over public HTTPS. Redirects on the same host keep your headers. When one goes to a different host, `Authorization`, `Private-Token`, `Accept`, and `X-GitHub-Api-Version` are dropped for the rest of the download, so your token is never sent there. Rate-limited downloads (`429`, or `403` with rate-limit headers) are reported as `rate_limited`.
+Downloads time out at 120 seconds and follow `301`/`302`/`303`/`307`/`308` redirects. Every redirect hop is checked against all of these rules, whether `redirect_origins` is omitted or set:
+
+- The `Location` header must be a full `https://` address; relative redirects are refused.
+- Port 443 only, no IP-address hosts, no single-label (`localhost`) or `xn--` hosts, and no username or password.
+- No hostname that resolves any `A`/`AAAA` record to a private or reserved address, even if `http_request_host_is_external` allows it.
+- At most `max_redirects` hops (default `5`).
+
+Redirects on the same host keep your headers. As soon as a redirect goes to a different host, `Authorization`, `Private-Token`, `Accept`, and `X-GitHub-Api-Version` are dropped permanently for the rest of the download — even if a later hop redirects back to the first host — so your token is never sent there. Rate-limited downloads (`429`, or `403` with rate-limit headers) are reported as `rate_limited`.
 
 ## Failure text rules
 

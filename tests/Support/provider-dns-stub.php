@@ -12,6 +12,12 @@ if ( ! function_exists( __NAMESPACE__ . '\\dns_get_record' ) ) {
 	 */
 	function dns_get_record( string $hostname, int $type = DNS_ANY ): array {
 		unset( $type );
+		$overrides = $GLOBALS['ran_dns_records_by_host'] ?? null;
+		if ( is_array( $overrides ) && isset( $overrides[ $hostname ] ) && is_array( $overrides[ $hostname ] ) ) {
+			/** @var list<array<string,string>> $records */
+			$records = $overrides[ $hostname ];
+			return $records;
+		}
 		if ( str_ends_with( $hostname, '.invalid' ) ) {
 			return array();
 		}
