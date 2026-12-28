@@ -37,6 +37,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		$GLOBALS['ran_github_temp_directory']   = $this->tmp_dir;
 		$GLOBALS['ran_github_temp_paths']       = array();
 		$GLOBALS['ran_github_tempnam_callback'] = null;
+		$GLOBALS['ran_dns_records_by_host']     = array();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
@@ -48,7 +49,8 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			$GLOBALS['ran_github_validate_urls'],
 			$GLOBALS['ran_github_temp_directory'],
 			$GLOBALS['ran_github_temp_paths'],
-			$GLOBALS['ran_github_tempnam_callback']
+			$GLOBALS['ran_github_tempnam_callback'],
+			$GLOBALS['ran_dns_records_by_host']
 		);
 		$this->remove_tree( $this->tmp_dir );
 	}
@@ -832,44 +834,32 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			self::assertSame( 'complete', $failure->cleanup_status );
 		}
 
-		// 5. Omitted redirect_origins defaults to allowed_origins and blocks cross-origin redirects.
-		$defaulted                       = $this->custody_service(
-			resolve_release: static fn ( string $id, ?string $tag ): array => array(
-				'ok'                  => true,
-				'repository_identity' => '{repo-uuid-1}',
-				'release_identity'    => $id,
-				'tag'                 => $tag ?? 'v2.0.0',
-				'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
-				'commit_identity'     => null,
-				'artifact_filename'   => 'demo-2.0.0.zip',
-				'artifact_identity'   => 'demo-2.0.0.zip@120',
-				'artifact_size'       => strlen( $zip ),
-				'artifact_sha256'     => hash( 'sha256', $zip ),
-				'download'            => array(
-					'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
-					'allowed_origins' => array( 'https://api.bitbucket.org' ),
+		// 4. Out-of-range/null max_redirects and explicit-null/empty/invalid redirect_origins fail closed before HTTP.
+		$GLOBALS['ran_github_requests'] = array();
+		$invalid_download_overrides     = array(
+			'negative max_redirects'       => array( 'max_redirects' => -1 ),
+			'max_redirects above 5'        => array( 'max_redirects' => 6 ),
+			'string max_redirects'         => array( 'max_redirects' => '1' ),
+			'null max_redirects'           => array( 'max_redirects' => null ),
+			'null redirect_origins'        => array( 'redirect_origins' => null ),
+			'empty redirect_origins'       => array( 'redirect_origins' => array() ),
+			'non-443 redirect_origins'     => array( 'redirect_origins' => array( 'https://cdn.example.test:8443' ) ),
+			'ip literal redirect_origins'  => array( 'redirect_origins' => array( 'https://1.2.3.4' ) ),
+			'more than 8 redirect_origins' => array(
+				'redirect_origins' => array(
+					'https://a.example.test',
+					'https://b.example.test',
+					'https://c.example.test',
+					'https://d.example.test',
+					'https://e.example.test',
+					'https://f.example.test',
+					'https://g.example.test',
+					'https://h.example.test',
+					'https://i.example.test',
 				),
-			)
-		);
-		$GLOBALS['ran_github_requests']  = array();
-		$GLOBALS['ran_github_responses'] = array(
-			array(
-				'response' => array( 'code' => 302 ),
-				'headers'  => array( 'location' => 'https://untrusted.example.test/steal.zip' ),
-				'body'     => '',
 			),
 		);
-		try {
-			$defaulted->inspect( 'v2.0.0', 'v2.0.0' );
-			self::fail( 'Omitted redirect_origins must fail closed on cross-origin redirects.' );
-		} catch ( ReleaseFailure $failure ) {
-			self::assertSame( 'operation_failed', $failure->release_code );
-			self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null );
-			self::assertSame( 'complete', $failure->cleanup_status );
-		}
-
-		// 4. Out-of-range or explicit-null max_redirects and explicit-null redirect_origins fail closed before HTTP.
-		foreach ( array( -1, 6, '1', null ) as $bad_max ) {
+		foreach ( $invalid_download_overrides as $label => $override ) {
 			$bad = $this->custody_service(
 				resolve_release: static fn ( string $id, ?string $tag ): array => array(
 					'ok'                  => true,
@@ -881,20 +871,208 @@ final class ReleaseCustodyServiceTest extends TestCase {
 					'artifact_identity'   => 'demo-2.0.0.zip@120',
 					'artifact_size'       => null,
 					'artifact_sha256'     => null,
-					'download'            => array(
-						'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
-						'allowed_origins' => array( 'https://api.bitbucket.org' ),
-						'max_redirects'   => $bad_max,
+					'download'            => array_merge(
+						array(
+							'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+							'allowed_origins' => array( 'https://api.bitbucket.org' ),
+						),
+						$override
 					),
 				)
 			);
 			try {
 				$bad->inspect( 'v2.0.0', 'v2.0.0' );
-				self::fail( 'Out-of-range max_redirects must fail closed.' );
+				self::fail( 'Invalid download redirect config must fail closed: ' . $label );
 			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'package_incompatible', $failure->release_code );
+				self::assertSame( 'package_incompatible', $failure->release_code, $label );
 			}
 		}
+		self::assertSame( array(), $GLOBALS['ran_github_requests'] );
+		$this->assert_temp_files_cleaned();
+	}
+
+	public function test_omitted_redirect_origins_allows_public_https_redirects_with_permanent_auth_stripping_and_guards(): void {
+		$zip             = $this->build_plugin_zip( 'demo', 'demo.php', '2.0.0', 'https://bitbucket.org/acme/demo' );
+		$authorize_calls = 0;
+		$service         = $this->custody_service(
+			resolve_release: static function ( string $id, ?string $tag ) use ( $zip, &$authorize_calls ): array {
+				return array(
+					'ok'                  => true,
+					'repository_identity' => '{repo-uuid-1}',
+					'release_identity'    => $id,
+					'tag'                 => $tag ?? 'v2.0.0',
+					'details_url'         => 'https://bitbucket.org/acme/demo/downloads',
+					'commit_identity'     => null,
+					'artifact_filename'   => 'demo-2.0.0.zip',
+					'artifact_identity'   => 'demo-2.0.0.zip@120',
+					'artifact_size'       => strlen( $zip ),
+					'artifact_sha256'     => hash( 'sha256', $zip ),
+					'download'            => array(
+						'url'             => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
+						'allowed_origins' => array( 'https://api.bitbucket.org' ),
+						'headers'         => array(
+							'Accept'               => 'application/octet-stream',
+							'X-GitHub-Api-Version' => '2026-03-10',
+						),
+						'authorize'       => static function () use ( &$authorize_calls ): array {
+							++$authorize_calls;
+							return array(
+								'Authorization' => 'Bearer secret-token',
+								'Private-Token' => 'glpat-secret',
+							);
+						},
+					),
+				);
+			}
+		);
+
+		// 1. Cross-host public HTTPS 302 succeeds, strips credentials/provider headers on Hop 2, and never restores them even if Hop 3 bounces back to the first host.
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://bbuseruploads.s3.amazonaws.com/signed/demo-2.0.0.zip' ),
+				'body'     => '',
+			),
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://api.bitbucket.org/final/demo-2.0.0.zip' ),
+				'body'     => '',
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '',
+				'file'     => $zip,
+			),
+		);
+
+		$inspection = $service->inspect( 'v2.0.0', 'v2.0.0' );
+		self::assertSame( '2.0.0', $inspection['version'] );
+		self::assertSame( 1, $authorize_calls );
+		self::assertCount( 3, $GLOBALS['ran_github_requests'] );
+		self::assertSame( 'Bearer secret-token', $GLOBALS['ran_github_requests'][0][1]['headers']['Authorization'] );
+		self::assertSame( 'glpat-secret', $GLOBALS['ran_github_requests'][0][1]['headers']['Private-Token'] );
+		self::assertSame( 'application/octet-stream', $GLOBALS['ran_github_requests'][0][1]['headers']['Accept'] );
+		self::assertSame( '2026-03-10', $GLOBALS['ran_github_requests'][0][1]['headers']['X-GitHub-Api-Version'] );
+		self::assertSame( array( 'User-Agent' => 'ran-wp-release-updater' ), $GLOBALS['ran_github_requests'][1][1]['headers'] );
+		self::assertSame( array( 'User-Agent' => 'ran-wp-release-updater' ), $GLOBALS['ran_github_requests'][2][1]['headers'] );
+
+		// 2. Same-host redirect preserves headers when redirect_origins is omitted.
+		$GLOBALS['ran_github_requests']  = array();
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://api.bitbucket.org/redirected/demo-2.0.0.zip' ),
+				'body'     => '',
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '',
+				'file'     => $zip,
+			),
+		);
+		self::assertSame( '2.0.0', $service->inspect( 'v2.0.0', 'v2.0.0' )['version'] );
+		self::assertCount( 2, $GLOBALS['ran_github_requests'] );
+		self::assertSame( 'Bearer secret-token', $GLOBALS['ran_github_requests'][1][1]['headers']['Authorization'] );
+		self::assertSame( 'glpat-secret', $GLOBALS['ran_github_requests'][1][1]['headers']['Private-Token'] );
+
+		// 3. Unsafe targets (HTTP downgrade, relative URLs, non-443 ports, IP literals, localhost, userinfo, punycode, fragments, and private/reserved DNS records) fail closed.
+		$GLOBALS['ran_dns_records_by_host'] = array(
+			'private-a.example.test'      => array(
+				array(
+					'type' => 'A',
+					'ip'   => '10.0.0.1',
+				),
+			),
+			'metadata-a.example.test'     => array(
+				array(
+					'type' => 'A',
+					'ip'   => '169.254.169.254',
+				),
+			),
+			'mapped-private.example.test' => array(
+				array(
+					'type' => 'AAAA',
+					'ipv6' => '::ffff:10.0.0.1',
+				),
+			),
+		);
+		$blocked_locations                  = array(
+			'http downgrade'      => 'http://cdn.example.test/demo-2.0.0.zip',
+			'relative path'       => '/downloads/demo-2.0.0.zip',
+			'protocol relative'   => '//cdn.example.test/demo-2.0.0.zip',
+			'non-443 port'        => 'https://cdn.example.test:8443/demo-2.0.0.zip',
+			'public ipv4 literal' => 'https://93.184.216.34/demo-2.0.0.zip',
+			'loopback ipv4'       => 'https://127.0.0.1/demo-2.0.0.zip',
+			'ipv6 literal'        => 'https://[2606:4700:4700::1111]/demo-2.0.0.zip',
+			'localhost'           => 'https://localhost/demo-2.0.0.zip',
+			'userinfo'            => 'https://user:pass@cdn.example.test/demo-2.0.0.zip',
+			'punycode host'       => 'https://xn--example-9h2c.test/demo-2.0.0.zip',
+			'fragment'            => 'https://cdn.example.test/demo-2.0.0.zip#frag',
+			'private dns A'       => 'https://private-a.example.test/demo-2.0.0.zip',
+			'link-local metadata' => 'https://metadata-a.example.test/demo-2.0.0.zip',
+			'ipv4-mapped private' => 'https://mapped-private.example.test/demo-2.0.0.zip',
+		);
+		foreach ( $blocked_locations as $label => $location ) {
+			$GLOBALS['ran_github_requests']  = array();
+			$GLOBALS['ran_github_responses'] = array(
+				array(
+					'response' => array( 'code' => 302 ),
+					'headers'  => array( 'location' => $location ),
+					'body'     => '',
+				),
+			);
+			try {
+				$service->inspect( 'v2.0.0', 'v2.0.0' );
+				self::fail( 'Unsafe redirect target must fail closed: ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'operation_failed', $failure->release_code, $label );
+				self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null, $label );
+				self::assertSame( 'complete', $failure->cleanup_status, $label );
+				self::assertCount( 1, $GLOBALS['ran_github_requests'], $label );
+			}
+		}
+
+		// 4. Exceeding the default 5-hop cap (a 6th redirect) fails closed before sending a 7th request.
+		$GLOBALS['ran_github_requests']  = array();
+		$GLOBALS['ran_github_responses'] = array();
+		for ( $hop = 1; $hop <= 6; ++$hop ) {
+			$GLOBALS['ran_github_responses'][] = array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://hop-' . $hop . '.example.test/demo-2.0.0.zip' ),
+				'body'     => '',
+			);
+		}
+		try {
+			$service->inspect( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'A sixth redirect hop must fail closed under the default 5-hop cap.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+			self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null );
+			self::assertSame( 'complete', $failure->cleanup_status );
+			self::assertCount( 6, $GLOBALS['ran_github_requests'] );
+		}
+
+		// 5. Expired signed URL on Hop-2 still reports signed_url_expired when redirect_origins is omitted.
+		$GLOBALS['ran_github_requests']  = array();
+		$GLOBALS['ran_github_responses'] = array(
+			array(
+				'response' => array( 'code' => 302 ),
+				'headers'  => array( 'location' => 'https://bbuseruploads.s3.amazonaws.com/signed/demo-2.0.0.zip?X-Amz-Date=20200101T000000Z&X-Amz-Expires=60&X-Amz-Signature=deadbeef' ),
+				'body'     => '',
+			),
+		);
+		try {
+			$service->inspect( 'v2.0.0', 'v2.0.0' );
+			self::fail( 'Expired signed redirect target must fail with signed_url_expired.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'operation_failed', $failure->release_code );
+			self::assertSame( 'signed_url_expired', $failure->fault['reason'] ?? null );
+			self::assertSame( 'complete', $failure->cleanup_status );
+			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
+		}
+
 		$this->assert_temp_files_cleaned();
 	}
 

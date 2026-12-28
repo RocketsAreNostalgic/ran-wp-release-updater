@@ -20,7 +20,7 @@ use RuntimeException;
  * @phpstan-type DownloadDescriptor array{
  *   url:string,
  *   allowed_origins:non-empty-list<string>,
- *   redirect_origins:non-empty-list<string>,
+ *   redirect_origins:null|non-empty-list<string>,
  *   max_redirects:int,
  *   headers:array<string,string>,
  *   authorize:?Closure
@@ -134,7 +134,7 @@ final class ReleaseDownloadTransport {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
 		$origins          = self::normalize_origins( $value['allowed_origins'] ?? null );
-		$redirect_origins = $origins;
+		$redirect_origins = null;
 		if ( array_key_exists( 'redirect_origins', $value ) ) {
 			$redirect_origins = self::normalize_origins( $value['redirect_origins'] );
 		}
@@ -880,17 +880,17 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
-	 * @param non-empty-list<string> $allowed_origins
-	 * @param non-empty-list<string> $redirect_origins
-	 * @param array<string,string>   $headers
-	 * @param callable():void        $assert_live
+	 * @param non-empty-list<string>      $allowed_origins
+	 * @param null|non-empty-list<string> $redirect_origins
+	 * @param array<string,string>        $headers
+	 * @param callable():void             $assert_live
 	 * @return array<string,mixed>
 	 */
 	private static function stream_download(
 		#[\SensitiveParameter] string $current_url,
 		string $current_origin,
 		array $allowed_origins,
-		array $redirect_origins,
+		?array $redirect_origins,
 		int $max_redirects,
 		#[\SensitiveParameter] array $headers,
 		int $limit,
@@ -921,17 +921,19 @@ final class ReleaseDownloadTransport {
 	}
 
 	/**
-	 * Resolves and validates one HTTPS redirect Location hop against allowed redirect and credential origins.
+	 * Resolves and validates one HTTPS redirect Location hop against an optional explicit
+	 * redirect-origin allowlist (or any canonical public port-443 HTTPS origin when null)
+	 * and Hop-1 credential origins.
 	 *
-	 * @param array<string,mixed>    $response
-	 * @param non-empty-list<string> $redirect_origins
-	 * @param list<string>           $credential_origins
+	 * @param array<string,mixed>         $response
+	 * @param null|non-empty-list<string> $redirect_origins
+	 * @param list<string>                $credential_origins
 	 * @return array{url:string,origin:string}
 	 */
 	private static function resolve_redirect_hop(
 		#[\SensitiveParameter] string $current_url,
 		#[\SensitiveParameter] array $response,
-		array $redirect_origins,
+		?array $redirect_origins,
 		array $credential_origins,
 		bool &$credentials_stripped
 	): array {
@@ -939,9 +941,19 @@ final class ReleaseDownloadTransport {
 		if ( null === $location || ! str_starts_with( strtolower( $location ), 'https://' ) ) {
 			self::operation_failed( 'redirect_blocked' );
 		}
-		$resolved        = HttpTransferPolicy::resolve_redirect( $current_url, $location, $redirect_origins, $credential_origins, $credentials_stripped );
+		if ( null === $redirect_origins ) {
+			$candidate_origin = HttpTransferPolicy::normalize_origin( $location, true );
+			$canonical_origin = null !== $candidate_origin ? CanonicalUpdateUri::canonicalize_origin( $candidate_origin ) : null;
+			if ( null === $canonical_origin ) {
+				self::operation_failed( 'redirect_blocked' );
+			}
+			$effective_redirect_origins = array( $canonical_origin );
+		} else {
+			$effective_redirect_origins = $redirect_origins;
+		}
+		$resolved        = HttpTransferPolicy::resolve_redirect( $current_url, $location, $effective_redirect_origins, $credential_origins, $credentials_stripped );
 		$redirect_reason = null;
-		$next_url        = null !== $resolved ? self::validated_https_url( $resolved['url'], $redirect_origins, $redirect_reason ) : null;
+		$next_url        = null !== $resolved ? self::validated_https_url( $resolved['url'], $effective_redirect_origins, $redirect_reason ) : null;
 		if ( null === $resolved || null === $next_url ) {
 			self::operation_failed( $redirect_reason ?? 'redirect_blocked' );
 		}

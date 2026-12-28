@@ -101,7 +101,7 @@ $registrar
     ->register();
 ```
 
-Pass `allowed_download_origins: array( 'https://cdn.example.com' )` to `json_manifest()` if your ZIPs are served from a separate CDN host.
+Pass `allowed_download_origins: array( 'https://cdn.example.com' )` to `json_manifest()` if your ZIPs are served from or redirect to a separate CDN host. Unlike custom sources (`with_source()` and `with_release_source()`), `json_manifest()` blocks redirects to any host not listed there.
 
 [Using another release host](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/other-hosts.md) shows what goes in `releases.json`, how to keep it private, and how to connect a host with its own API, such as GitLab, Bitbucket, Gitea, or a private registry.
 
