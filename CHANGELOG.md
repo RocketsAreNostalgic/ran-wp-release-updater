@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.39](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.38...v1.0.0-beta.39) (2026-12-28)
+
+
+### Features
+
+* **faults:** add blocked_by_site and credential_missing ([#374](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/374)) ([fda1439](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/fda1439faa67b42ce0bf60259fdd9db242e922cf))
+
 ## [1.0.0-beta.38](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.37...v1.0.0-beta.38) (2026-12-27)
 
 
