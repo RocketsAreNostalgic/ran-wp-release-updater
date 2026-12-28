@@ -237,13 +237,14 @@ final class GitHubResponseRoutingTest extends TestCase {
 	}
 	public function test_transport_http_and_credential_fault_classification_never_leaks_secrets(): void {
 		$transport_cases = array(
-			'blocked by site code'    => array( new \WP_Error( 'http_request_not_executed', 'User has blocked requests through HTTP. Bearer ghp_123456' ), 'blocked_by_site' ),
-			'blocked by site message' => array( new \WP_Error( 'http_request_failed', 'Blocked by WP_HTTP_BLOCK_EXTERNAL for https://user:secret@api.github.com' ), 'blocked_by_site' ),
-			'timeout code'            => array( new \WP_Error( 'http_request_timeout', 'Timed out fetching https://user:ghp_secret@api.github.com/repos/private' ), 'http_timeout' ),
-			'timeout curl 28'         => array( new \WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 10000 milliseconds with Bearer ghp_123456' ), 'http_timeout' ),
-			'dns curl 6'              => array( new \WP_Error( 'http_request_failed', 'cURL error 6: Could not resolve host: api.github.com /var/www/secret' ), 'dns_failed' ),
-			'tls curl 60'             => array( new \WP_Error( 'http_request_failed', 'cURL error 60: SSL certificate problem <script>bad</script>' ), 'tls_failed' ),
-			'other transport'         => array( new \WP_Error( 'http_request_failed', 'Connection refused at /etc/passwd' ), 'transport_other' ),
+			'blocked by site code'        => array( new \WP_Error( 'http_request_not_executed', 'Anfrage blockiert. Bearer ghp_123456' ), 'blocked_by_site' ),
+			'blocked by site user phrase' => array( new \WP_Error( 'http_request_failed', 'User has blocked requests through HTTP. Bearer ghp_123456' ), 'blocked_by_site' ),
+			'blocked by site message'     => array( new \WP_Error( 'http_request_failed', 'Blocked by WP_HTTP_BLOCK_EXTERNAL for https://user:secret@api.github.com' ), 'blocked_by_site' ),
+			'timeout code'                => array( new \WP_Error( 'http_request_timeout', 'Timed out fetching https://user:ghp_secret@api.github.com/repos/private' ), 'http_timeout' ),
+			'timeout curl 28'             => array( new \WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 10000 milliseconds with Bearer ghp_123456' ), 'http_timeout' ),
+			'dns curl 6'                  => array( new \WP_Error( 'http_request_failed', 'cURL error 6: Could not resolve host: api.github.com /var/www/secret' ), 'dns_failed' ),
+			'tls curl 60'                 => array( new \WP_Error( 'http_request_failed', 'cURL error 60: SSL certificate problem <script>bad</script>' ), 'tls_failed' ),
+			'other transport'             => array( new \WP_Error( 'http_request_failed', 'Connection refused at /etc/passwd' ), 'transport_other' ),
 		);
 		foreach ( $transport_cases as $label => list( $error, $expected_reason ) ) {
 			$GLOBALS['ran_github_requests']  = array();
