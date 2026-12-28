@@ -421,9 +421,10 @@ final class ReleaseDownloadTransport {
 	 *
 	 * WordPress gives the same answer for an unsafe URL and a failed DNS lookup. When the host resolves after a refusal,
 	 * WordPress is asked once more so a brief DNS failure doesn't stop the release. Even when WordPress accepts a URL
-	 * (including via `http_request_host_is_external`), every resolved DNS `A`/`AAAA` record (including IPv4-mapped IPv6)
-	 * must also be outside private and reserved ranges. Falls back to DNS `A`/`AAAA` records when IPv4-only
-	 * `gethostbyname()` does not resolve so IPv6-only hosts are not misclassified as `dns_failed`.
+	 * (including via `http_request_host_is_external`), every resolved DNS `A`/`AAAA` record (including embedded IPv4
+	 * prefixes) must also be outside private, reserved, CGNAT (`100.64.0.0/10`), multicast, and documentation ranges.
+	 * Falls back to DNS `A`/`AAAA` records when IPv4-only `gethostbyname()` does not resolve so IPv6-only hosts are not
+	 * misclassified as `dns_failed`.
 	 *
 	 * @internal Other copies' `json-manifest.php` also calls this; keep it compatible across `1.x`.
 	 */
