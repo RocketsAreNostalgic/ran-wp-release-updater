@@ -113,7 +113,7 @@ To get a default, leave the field out. Don't set it to `null`: a release with `n
 | Behavior | Rule |
 | --- | --- |
 | Timeout and size limit | 10-second timeout and 1 MiB (1,048,576 bytes) cap. A response over 1 MiB (by `Content-Length` or body size) fails with `operation_failed` (`response_too_large`). |
-| Redirects and blocked URLs | Manifest fetches don't follow redirects (`redirection => 0`); any `301`, `302`, `303`, `307`, or `308` fails with `operation_failed` (`redirect_blocked`). A `$manifest_url` rejected by WordPress's `wp_http_validate_url()` or resolving any `A`/`AAAA` record to a private or reserved address also fails with `redirect_blocked` (even when `http_request_host_is_external` allows the host), or with `dns_failed` when the site can't look up the host. |
+| Redirects and blocked URLs | Manifest fetches don't follow redirects (`redirection => 0`); any `301`, `302`, `303`, `307`, or `308` fails with `operation_failed` (`redirect_blocked`). A `$manifest_url` rejected by WordPress's `wp_http_validate_url()` or resolving any `A`/`AAAA` record to a private, reserved, or other [non-public address](#download-and-redirects) also fails with `redirect_blocked` (even when `http_request_host_is_external` allows the host), or with `dns_failed` when the site can't look up the host. |
 | HTTP error codes | `429`, and `403` with rate-limit headers (`X-RateLimit-Remaining: 0` or `Retry-After`), return `rate_limited` (reading `Retry-After` and `X-RateLimit-Reset` when present). `401`, other `403`, and `404` return `repository_access_unavailable`. `5xx` returns `operation_failed` (`http_5xx`). Anything else that isn't `200` or an expected `304` returns `operation_failed` (`response_invalid`). |
 | Conditional requests (`304`) | Listing sends `If-None-Match` and `If-Modified-Since` when you pass saved conditional headers, and treats `304` as unchanged only when at least one of those headers was sent. WordPress update checks save and send the `ETag` themselves, and don't save `Last-Modified`. Within one PHP request, after a `200` fetch, resolving a release sends the saved `ETag` or `Last-Modified` back to the manifest host and reuses the parsed manifest from memory if the server replies `304`. |
 
@@ -415,7 +415,7 @@ Downloads time out at 120 seconds and follow `301`/`302`/`303`/`307`/`308` redir
 
 - The `Location` header must be a full `https://` address; relative redirects are refused.
 - Port 443 only, no IP-address hosts, no single-label (`localhost`) or `xn--` hosts, and no username or password.
-- No hostname that resolves any `A`/`AAAA` record to a private or reserved address, even if `http_request_host_is_external` allows it.
+- No hostname that resolves any `A`/`AAAA` record to a private, reserved, or other non-public address, even if `http_request_host_is_external` allows it. This includes shared addresses (`100.64.0.0/10`, which some VPNs and carrier networks use), multicast and documentation ranges, and IPv6 addresses that wrap a non-public IPv4 address.
 - At most `max_redirects` hops (default `5`).
 
 Redirects on the same host keep your headers. As soon as a redirect goes to a different host, `Authorization`, `Private-Token`, `Accept`, and `X-GitHub-Api-Version` are dropped permanently for the rest of the download — even if a later hop redirects back to the first host — so your token is never sent there. Rate-limited downloads (`429`, or `403` with rate-limit headers) are reported as `rate_limited`.

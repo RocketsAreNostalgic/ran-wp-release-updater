@@ -421,9 +421,10 @@ final class ReleaseDownloadTransport {
 	 *
 	 * WordPress gives the same answer for an unsafe URL and a failed DNS lookup. When the host resolves after a refusal,
 	 * WordPress is asked once more so a brief DNS failure doesn't stop the release. Even when WordPress accepts a URL
-	 * (including via `http_request_host_is_external`), every resolved DNS `A`/`AAAA` record (including IPv4-mapped IPv6)
-	 * must also be outside private and reserved ranges. Falls back to DNS `A`/`AAAA` records when IPv4-only
-	 * `gethostbyname()` does not resolve so IPv6-only hosts are not misclassified as `dns_failed`.
+	 * (including via `http_request_host_is_external`), every resolved DNS `A`/`AAAA` record (including embedded IPv4
+	 * prefixes) must also be outside private, reserved, CGNAT (`100.64.0.0/10`), multicast, and documentation ranges.
+	 * Falls back to DNS `A`/`AAAA` records when IPv4-only `gethostbyname()` does not resolve so IPv6-only hosts are not
+	 * misclassified as `dns_failed`.
 	 *
 	 * @internal Other copies' `json-manifest.php` also calls this; keep it compatible across `1.x`.
 	 */
@@ -446,26 +447,65 @@ final class ReleaseDownloadTransport {
 		return self::wordpress_accepts_url( $url ) && ! self::has_disallowed_dns_record( $host ) ? null : 'redirect_blocked';
 	}
 
-	/** Rejects hosts when any resolved A/AAAA record falls in a private, reserved, or IPv4-mapped private range. */
+	/** Rejects hosts when any resolved A/AAAA record falls in a private, reserved, CGNAT, multicast, documentation, or disallowed embedded-IPv4 range. */
 	private static function has_disallowed_dns_record( string $host ): bool {
 		if ( '' === $host || ! function_exists( 'dns_get_record' ) ) {
 			return '' === $host;
 		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect every resolved A/AAAA record against private and reserved ranges.
+		$flags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect every resolved A/AAAA record against private, reserved, CGNAT, multicast, documentation, and embedded-IPv4 ranges.
 		foreach ( (array) @dns_get_record( $host, DNS_A | DNS_AAAA ) as $record ) {
 			$ip = is_array( $record ) ? ( $record['ip'] ?? $record['ipv6'] ?? null ) : null;
 			if ( ! is_string( $ip ) || '' === $ip ) {
 				continue;
 			}
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect embedded IPv4 addresses inside IPv4-mapped IPv6 records.
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Inspect packed IPv4 and IPv6 addresses, including embedded IPv4 prefixes.
 			$packed = @inet_pton( $ip );
-			$mapped = is_string( $packed ) && 16 === strlen( $packed ) && str_starts_with( $packed, "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" ) ? (string) inet_ntop( substr( $packed, 12, 4 ) ) : null;
-			$flags  = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
-			if ( false === filter_var( $ip, FILTER_VALIDATE_IP, $flags ) || ( null !== $mapped && false === filter_var( $mapped, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | $flags ) ) ) {
+			if ( ! is_string( $packed ) || false === filter_var( $ip, FILTER_VALIDATE_IP, $flags ) ) {
+				return true;
+			}
+			if ( 4 === strlen( $packed ) ) {
+				if ( self::is_disallowed_ipv4( $packed ) ) {
+					return true;
+				}
+				continue;
+			}
+			if ( 16 !== strlen( $packed ) ) {
+				return true;
+			}
+			if ( 0xff === ord( $packed[0] ) || str_starts_with( $packed, "\x20\x01\x0d\xb8" ) ) {
+				return true;
+			}
+			$embedded_v4 = match ( true ) {
+				str_starts_with( $packed, "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" ),
+				str_starts_with( $packed, "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00" ) => substr( $packed, 12, 4 ),
+				str_starts_with( $packed, "\x20\x02" ) => substr( $packed, 2, 4 ),
+				default => null,
+			};
+			if ( null !== $embedded_v4 && self::is_disallowed_ipv4( $embedded_v4 ) ) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/** Rejects packed 4-byte IPv4 addresses in private, reserved, CGNAT, multicast, or documentation ranges. */
+	private static function is_disallowed_ipv4( string $packed_v4 ): bool {
+		if ( 4 !== strlen( $packed_v4 ) ) {
+			return true;
+		}
+		$v4 = inet_ntop( $packed_v4 );
+		if ( false === $v4 || false === filter_var( $v4, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
+			return true;
+		}
+		$b0 = ord( $packed_v4[0] );
+		$b1 = ord( $packed_v4[1] );
+		$b2 = ord( $packed_v4[2] );
+		return ( 100 === $b0 && 64 === ( $b1 & 0xC0 ) )
+			|| 224 === ( $b0 & 0xF0 )
+			|| ( 192 === $b0 && 0 === $b1 && 2 === $b2 )
+			|| ( 198 === $b0 && 51 === $b1 && 100 === $b2 )
+			|| ( 203 === $b0 && 0 === $b1 && 113 === $b2 );
 	}
 
 	/**
