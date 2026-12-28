@@ -760,7 +760,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				'download'            => array(
 					'url'              => 'https://api.bitbucket.org/2.0/repositories/acme/demo/downloads/demo-2.0.0.zip',
 					'allowed_origins'  => array( 'https://api.bitbucket.org' ),
-					'redirect_origins' => array( 'https://cdn.example.test' ),
+					'redirect_origins' => array( 'https://api.bitbucket.org', 'https://cdn.example.test' ),
 					'max_redirects'    => 1,
 					'headers'          => array(
 						'Accept'               => 'application/octet-stream',
@@ -793,22 +793,29 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		self::assertSame( 'Bearer secret-token', $GLOBALS['ran_github_requests'][0][1]['headers']['Authorization'] );
 		self::assertSame( array( 'User-Agent' => 'ran-wp-release-updater' ), $GLOBALS['ran_github_requests'][1][1]['headers'] );
 
-		// 2. Non-allowlisted redirect host is refused.
-		$GLOBALS['ran_github_requests']  = array();
-		$GLOBALS['ran_github_responses'] = array(
-			array(
-				'response' => array( 'code' => 302 ),
-				'headers'  => array( 'location' => 'https://evil.example.test/releases/demo-2.0.0.zip' ),
-				'body'     => '',
-			),
-		);
-		try {
-			$service->inspect( 'v2.0.0', 'v2.0.0' );
-			self::fail( 'Non-allowlisted redirect origin must be refused.' );
-		} catch ( ReleaseFailure $failure ) {
-			self::assertSame( 'operation_failed', $failure->release_code );
-			self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null );
-			self::assertSame( 'complete', $failure->cleanup_status );
+		// 2. Non-allowlisted hosts and relative Location values are refused without a second request.
+		foreach ( array(
+			'non-allowlisted host' => 'https://evil.example.test/releases/demo-2.0.0.zip',
+			'relative path'        => '/downloads/demo-2.0.0.zip',
+			'protocol relative'    => '//cdn.example.test/demo-2.0.0.zip',
+		) as $label => $blocked_location ) {
+			$GLOBALS['ran_github_requests']  = array();
+			$GLOBALS['ran_github_responses'] = array(
+				array(
+					'response' => array( 'code' => 302 ),
+					'headers'  => array( 'location' => $blocked_location ),
+					'body'     => '',
+				),
+			);
+			try {
+				$service->inspect( 'v2.0.0', 'v2.0.0' );
+				self::fail( 'Explicit redirect_origins must refuse: ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'operation_failed', $failure->release_code, $label );
+				self::assertSame( 'redirect_blocked', $failure->fault['reason'] ?? null, $label );
+				self::assertSame( 'complete', $failure->cleanup_status, $label );
+				self::assertCount( 1, $GLOBALS['ran_github_requests'], $label );
+			}
 		}
 
 		// 3. Exceeding max_redirects (1) is refused.
@@ -977,28 +984,41 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		self::assertSame( 'Bearer secret-token', $GLOBALS['ran_github_requests'][1][1]['headers']['Authorization'] );
 		self::assertSame( 'glpat-secret', $GLOBALS['ran_github_requests'][1][1]['headers']['Private-Token'] );
 
-		// 3. Unsafe targets (HTTP downgrade, relative URLs, non-443 ports, IP literals, localhost, userinfo, punycode, fragments, and private/reserved DNS records) fail closed.
-		$GLOBALS['ran_dns_records_by_host'] = array(
-			'private-a.example.test'      => array(
-				array(
-					'type' => 'A',
-					'ip'   => '10.0.0.1',
-				),
-			),
-			'metadata-a.example.test'     => array(
-				array(
-					'type' => 'A',
-					'ip'   => '169.254.169.254',
-				),
-			),
-			'mapped-private.example.test' => array(
-				array(
-					'type' => 'AAAA',
-					'ipv6' => '::ffff:10.0.0.1',
-				),
-			),
+		// 3. Unsafe targets (HTTP downgrade, relative URLs, non-443 ports, IP literals, localhost, userinfo, punycode, fragments, and disallowed DNS records) fail closed.
+		$dns_fixtures = array(
+			'private-a.example.test'          => array( 'A', '10.0.0.1' ),
+			'metadata-a.example.test'         => array( 'A', '169.254.169.254' ),
+			'mapped-private.example.test'     => array( 'AAAA', '::ffff:10.0.0.1' ),
+			'cgnat-start.example.test'        => array( 'A', '100.64.0.1' ),
+			'cgnat-metadata.example.test'     => array( 'A', '100.100.100.200' ),
+			'cgnat-end.example.test'          => array( 'A', '100.127.255.254' ),
+			'multicast-v4.example.test'       => array( 'A', '224.0.0.1' ),
+			'multicast-v4-end.example.test'   => array( 'A', '239.255.255.255' ),
+			'doc-testnet1.example.test'       => array( 'A', '192.0.2.1' ),
+			'doc-testnet2.example.test'       => array( 'A', '198.51.100.1' ),
+			'doc-testnet3.example.test'       => array( 'A', '203.0.113.1' ),
+			'sixtofour-priv.example.test'     => array( 'AAAA', '2002:0a00:0001::1' ),
+			'sixtofour-cgnat.example.test'    => array( 'AAAA', '2002:6440:0001::1' ),
+			'sixtofour-mcast.example.test'    => array( 'AAAA', '2002:e000:0001::1' ),
+			'sixtofour-doc.example.test'      => array( 'AAAA', '2002:c000:0201::1' ),
+			'nat64-priv.example.test'         => array( 'AAAA', '64:ff9b::a00:1' ),
+			'nat64-cgnat.example.test'        => array( 'AAAA', '64:ff9b::6440:1' ),
+			'multicast-v6.example.test'       => array( 'AAAA', 'ff02::1' ),
+			'doc-v6.example.test'             => array( 'AAAA', '2001:db8::1' ),
+			'public-below-cgnat.example.test' => array( 'A', '100.63.255.255' ),
+			'public-above-cgnat.example.test' => array( 'A', '100.128.0.1' ),
+			'public-sixtofour.example.test'   => array( 'AAAA', '2002:5db8:d822::1' ),
+			'public-nat64.example.test'       => array( 'AAAA', '64:ff9b::141a:9cd2' ),
 		);
-		$blocked_locations                  = array(
+		foreach ( $dns_fixtures as $host => list( $type, $addr ) ) {
+			$GLOBALS['ran_dns_records_by_host'][ $host ] = array(
+				array(
+					'type'                        => $type,
+					'A' === $type ? 'ip' : 'ipv6' => $addr,
+				),
+			);
+		}
+		$blocked_locations = array(
 			'http downgrade'      => 'http://cdn.example.test/demo-2.0.0.zip',
 			'relative path'       => '/downloads/demo-2.0.0.zip',
 			'protocol relative'   => '//cdn.example.test/demo-2.0.0.zip',
@@ -1013,6 +1033,22 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			'private dns A'       => 'https://private-a.example.test/demo-2.0.0.zip',
 			'link-local metadata' => 'https://metadata-a.example.test/demo-2.0.0.zip',
 			'ipv4-mapped private' => 'https://mapped-private.example.test/demo-2.0.0.zip',
+			'cgnat start'         => 'https://cgnat-start.example.test/demo-2.0.0.zip',
+			'cgnat metadata'      => 'https://cgnat-metadata.example.test/demo-2.0.0.zip',
+			'cgnat end'           => 'https://cgnat-end.example.test/demo-2.0.0.zip',
+			'ipv4 multicast'      => 'https://multicast-v4.example.test/demo-2.0.0.zip',
+			'ipv4 multicast end'  => 'https://multicast-v4-end.example.test/demo-2.0.0.zip',
+			'doc test-net-1'      => 'https://doc-testnet1.example.test/demo-2.0.0.zip',
+			'doc test-net-2'      => 'https://doc-testnet2.example.test/demo-2.0.0.zip',
+			'doc test-net-3'      => 'https://doc-testnet3.example.test/demo-2.0.0.zip',
+			'6to4 private ipv4'   => 'https://sixtofour-priv.example.test/demo-2.0.0.zip',
+			'6to4 cgnat ipv4'     => 'https://sixtofour-cgnat.example.test/demo-2.0.0.zip',
+			'6to4 multicast ipv4' => 'https://sixtofour-mcast.example.test/demo-2.0.0.zip',
+			'6to4 doc ipv4'       => 'https://sixtofour-doc.example.test/demo-2.0.0.zip',
+			'nat64 private ipv4'  => 'https://nat64-priv.example.test/demo-2.0.0.zip',
+			'nat64 cgnat ipv4'    => 'https://nat64-cgnat.example.test/demo-2.0.0.zip',
+			'ipv6 multicast'      => 'https://multicast-v6.example.test/demo-2.0.0.zip',
+			'ipv6 doc'            => 'https://doc-v6.example.test/demo-2.0.0.zip',
 		);
 		foreach ( $blocked_locations as $label => $location ) {
 			$GLOBALS['ran_github_requests']  = array();
@@ -1032,6 +1068,31 @@ final class ReleaseCustodyServiceTest extends TestCase {
 				self::assertSame( 'complete', $failure->cleanup_status, $label );
 				self::assertCount( 1, $GLOBALS['ran_github_requests'], $label );
 			}
+		}
+
+		// Public boundary addresses adjacent to CGNAT and public-embedded 6to4/NAT64 IPv6 records remain accepted.
+		foreach ( array(
+			'public below cgnat' => 'https://public-below-cgnat.example.test/demo-2.0.0.zip',
+			'public above cgnat' => 'https://public-above-cgnat.example.test/demo-2.0.0.zip',
+			'public 6to4'        => 'https://public-sixtofour.example.test/demo-2.0.0.zip',
+			'public nat64'       => 'https://public-nat64.example.test/demo-2.0.0.zip',
+		) as $label => $allowed_location ) {
+			$GLOBALS['ran_github_requests']  = array();
+			$GLOBALS['ran_github_responses'] = array(
+				array(
+					'response' => array( 'code' => 302 ),
+					'headers'  => array( 'location' => $allowed_location ),
+					'body'     => '',
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => '',
+					'file'     => $zip,
+				),
+			);
+			self::assertSame( '2.0.0', $service->inspect( 'v2.0.0', 'v2.0.0' )['version'], $label );
+			self::assertCount( 2, $GLOBALS['ran_github_requests'], $label );
 		}
 
 		// 4. Exceeding the default 5-hop cap (a 6th redirect) fails closed before sending a 7th request.

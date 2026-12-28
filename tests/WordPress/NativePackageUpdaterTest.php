@@ -5,7 +5,7 @@ namespace {
 	if ( ! class_exists( 'WP_Error' ) ) {
 		// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
 		final class WP_Error {
-			public function __construct( public string $code, public string $message, public mixed $data = '' ) {}
+			public function __construct( public string $code, public string $message = '', public mixed $data = '' ) {}
 			public function get_error_code(): string {
 				return $this->code;
 			}

@@ -7,9 +7,15 @@ namespace {
 	if ( ! class_exists( 'WP_Error' ) ) {
 		// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- Conditional WP_Error stubs model the same foreign class without redeclaring it when already loaded. This stub must occupy the WordPress global class identity used by production calls.
 		final class WP_Error {
-			public function __construct( public string $code, public string $message ) {}
+			public function __construct( public string $code, public string $message = '', public mixed $data = '' ) {}
 			public function get_error_code(): string {
 				return $this->code;
+			}
+			public function get_error_message(): string {
+				return $this->message;
+			}
+			public function get_error_data(): mixed {
+				return $this->data;
 			}
 		}
 	}
@@ -22,10 +28,7 @@ namespace {
 		function add_action( string $hook, mixed $callback, int $priority, int $arguments ): void {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'action', $hook, $callback, $priority, $arguments ); }
 	}
-	if ( ! function_exists( 'get_filesystem_method' ) ) {
-		function get_filesystem_method(): string {
-			return $GLOBALS['ran_wp_release_updater_test_filesystem_method'] ?? 'direct'; }
-	}
+	require_once dirname( __DIR__ ) . '/Support/WordPressTransientStubs.php';
 }
 
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- This fixture colocates foreign global stubs and namespaced test or injected provider seams. Keep global WordPress stubs and namespaced test code in the same isolated fixture.
