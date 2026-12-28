@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.0-beta.40](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.39...v1.0.0-beta.40) (2026-12-28)
+
+
+### Bug Fixes
+
+* **security:** harden DNS ranges and redirect/WP_Error tests ([#382](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/382)) ([0eb0526](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/0eb05261777dd5efeec67101ab7c101fac9b42d7))
+* **transport:** allow public HTTPS redirects by default ([#377](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/377)) ([a6e05e8](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/a6e05e8667062186868af61688aaf508bbc3e3b1))
+
 ## [1.0.0-beta.39](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.38...v1.0.0-beta.39) (2026-12-28)
 
 
