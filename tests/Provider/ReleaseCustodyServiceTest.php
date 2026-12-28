@@ -959,6 +959,38 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		$this->assert_temp_files_cleaned();
 	}
 
+	public function test_custom_source_preserves_blocked_by_site_and_credential_missing_fault_reasons(): void {
+		foreach (
+			array(
+				'blocked_by_site'    => array( 'operation_failed', 'blocked_by_site' ),
+				'credential_missing' => array( 'credential_unavailable', 'credential_missing' ),
+			) as $label => list( $code, $reason )
+		) {
+			$service = $this->custody_service(
+				list_releases: static fn (): array => array(
+					'ok'    => false,
+					'code'  => $code,
+					'fault' => array(
+						'reason'             => $reason,
+						'credential_present' => false,
+					),
+				),
+				resolve_release: static fn (): array => array(
+					'ok'   => false,
+					'code' => 'operation_failed',
+				)
+			);
+			try {
+				$service->list();
+				self::fail( 'Expected failure for ' . $label );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( $code, $failure->release_code, $label );
+				self::assertSame( $reason, $failure->fault['reason'] ?? null, $label );
+				self::assertFalse( $failure->fault['credential_present'] ?? null, $label );
+			}
+		}
+	}
+
 	public function test_list_releases_merges_optional_diagnostics_and_rejects_malformed_diagnostics(): void {
 		$service = $this->custody_service(
 			list_releases: static fn (): array => array(
