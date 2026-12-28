@@ -386,6 +386,12 @@ final class ReleaseDownloadTransport {
 		$code    = strtolower( (string) $response->get_error_code() );
 		$message = is_callable( array( $response, 'get_error_message' ) ) ? strtolower( (string) $response->get_error_message() ) : '';
 		if (
+			'http_request_not_executed' === $code
+			|| 1 === preg_match( '/\bwp_http_block_external\b|user\s+has\s+blocked\s+requests\s+through\s+http/', $message )
+		) {
+			return 'blocked_by_site';
+		}
+		if (
 			str_contains( $code, 'timeout' )
 			|| str_contains( $code, 'timed_out' )
 			|| 1 === preg_match( '/\bcurl error 28\b|operation timed out|timed out|\btimeout\b/', $message )

@@ -419,4 +419,31 @@ final class ReleaseRejectionTest extends TestCase {
 		self::assertNull( $failure->rejection_reason );
 		self::assertNull( $failure->rejection_detail );
 	}
+
+	public function test_blocked_by_site_and_credential_missing_fault_reasons_are_accepted(): void {
+		foreach (
+			array(
+				'blocked_by_site'    => 'operation_failed',
+				'credential_missing' => 'credential_unavailable',
+			) as $reason => $release_code
+		) {
+			self::assertTrue( ReleaseFailure::valid_fault_reason( $reason ), $reason );
+			$failure = new ReleaseFailure(
+				$release_code,
+				fault: array(
+					'reason'             => $reason,
+					'detail'             => 'https://user:ghp_secret@example.invalid/blocked',
+					'credential_present' => false,
+				)
+			);
+			self::assertIsArray( $failure->fault, $reason );
+			self::assertSame( $reason, $failure->fault['reason'], $reason );
+			self::assertNull( $failure->fault['detail'], $reason );
+			self::assertFalse( $failure->fault['credential_present'], $reason );
+		}
+
+		self::assertFalse( ReleaseFailure::valid_fault_reason( 'made_up_fault_reason' ) );
+		$unknown = ReleaseFailure::normalize_fault( array( 'reason' => 'made_up_fault_reason' ), 'credential_unavailable' );
+		self::assertSame( 'operation_failed', $unknown['reason'] );
+	}
 }
