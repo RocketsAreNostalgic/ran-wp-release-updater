@@ -1,4 +1,7 @@
 <?php
+/**
+ * Security contract guards for active disposable WordPress integration proofs.
+ */
 
 declare(strict_types=1);
 
@@ -9,32 +12,27 @@ use PHPUnit\Framework\TestCase;
 final class IntegrationProofSecurityContractTest extends TestCase {
 
 	public function test_disposable_proofs_require_and_validate_an_explicit_word_press_root(): void {
-		foreach ( array( 'phase-2.4-wordpress-core-proof.php' ) as $script ) {
-			$proof = $this->proof( $script );
+		$proof = $this->proof( 'wordpress-integration.php' );
 
-			self::assertStringContainsString( "getenv( 'RAN_WP_RELEASE_UPDATER_LOCAL_WP_ROOT' )", $proof );
-			self::assertStringContainsString( 'realpath( $wp_root_input )', $proof );
-			self::assertStringNotContainsString( '?: $wp_root', $proof );
-			foreach ( array( '/wp-load.php', '/wp-settings.php', '/wp-includes/version.php' ) as $required_file ) {
-				self::assertStringContainsString( $required_file, $proof );
-			}
-		}
+		self::assertStringContainsString( "ran_wp_release_updater_test_input_directory( 'RAN_UPDATER_WP_ROOT', false )", $proof );
+		self::assertStringContainsString( 'realpath( $value )', $proof );
+		self::assertStringContainsString( '! is_link( (string) $value ) && is_dir( $path )', $proof );
+		self::assertStringNotContainsString( '?: $wordpress', $proof );
+		self::assertStringContainsString( "is_file( \$wordpress . '/wp-load.php' )", $proof );
 	}
 
 	public function test_disposable_proofs_keep_admin_passwords_out_of_source_and_process_arguments(): void {
-		foreach ( array( 'phase-2.4-wordpress-core-proof.php' ) as $script ) {
-			$proof = $this->proof( $script );
+		$proof = $this->proof( 'wordpress-integration.php' );
 
-			self::assertStringNotContainsString( '--admin_password=', $proof );
-			self::assertStringNotContainsString( 'password123!', $proof );
-			self::assertStringContainsString( '--prompt=admin_password', $proof );
-			self::assertStringContainsString( 'bin2hex( random_bytes( 32 ) )', $proof );
-			self::assertStringContainsString( 'fwrite( $pipes[0], $stdin )', $proof );
-			self::assertStringContainsString( 'proc_terminate(', $proof );
-			self::assertStringContainsString( 'fclose( $pipes[1] );', $proof );
-			self::assertStringContainsString( 'fclose( $pipes[2] );', $proof );
-			self::assertStringContainsString( 'proc_close(', $proof );
-		}
+		self::assertStringNotContainsString( '--admin_password=', $proof );
+		self::assertStringNotContainsString( 'password123!', $proof );
+		self::assertStringContainsString( '--prompt=admin_password', $proof );
+		self::assertStringContainsString( 'bin2hex( random_bytes( 24 ) )', $proof );
+		self::assertStringContainsString( '$redactions[]                = $password;', $proof );
+		self::assertStringContainsString( 'fwrite( $pipes[0], $stdin )', $proof );
+		self::assertStringContainsString( 'proc_terminate(', $proof );
+		self::assertStringContainsString( 'fclose( $entry[\'pipes\'][ $number ] );', $proof );
+		self::assertStringContainsString( 'proc_close(', $proof );
 	}
 
 	public function test_distribution_manifest_rejects_native_zip_symlink_attributes(): void {
@@ -94,7 +92,6 @@ final class IntegrationProofSecurityContractTest extends TestCase {
 			'wordpress-integration/multi-consumer.php',
 			'wordpress-integration/temp-backup-disarm.php',
 			'wordpress-native-mixed-bulk-proof-harness.php',
-			'phase-2.4-wordpress-core-proof-harness.php',
 		) as $script ) {
 			self::assertStringContainsString( "/Support/provider-dns-stub.php'", $this->proof( $script ), $script );
 		}
