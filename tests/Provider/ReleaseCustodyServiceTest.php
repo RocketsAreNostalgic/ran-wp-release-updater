@@ -1228,9 +1228,9 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		$content_dir = $this->tmp_dir . '/wp-content';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated fake wp-content dir for unit test.
 		mkdir( $content_dir, 0700, true );
-		$decoded = $this->run_json_temp_probe(
+		$decoded = $this->run_json_runtime_probe(
 			'temp-guard-probe',
-			$content_dir,
+			self::wp_content_temp_stubs( $content_dir, $content_dir ),
 			"list(\$path, \$id) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('predictable-plugin-1.0.0.zip');\n"
 				. "echo json_encode(['seen_name' => \$GLOBALS['seen_name'], 'seen_dir' => \$GLOBALS['seen_dir'], 'path' => \$path, 'existed' => is_file(\$path)], JSON_THROW_ON_ERROR);\n"
 		);
@@ -1257,12 +1257,11 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make wp-content root read-only while leaving nested temp dir writable.
 		chmod( $ro_content, 0555 );
 		try {
-			$this->run_json_temp_probe(
+			$this->run_json_runtime_probe(
 				'nested-temp-probe',
-				$ro_content,
+				self::wp_content_temp_stubs( $ro_content, $nested_tmp ),
 				"list(\$path, \$id) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('nested.zip');\n"
-					. "echo json_encode(['path' => \$path], JSON_THROW_ON_ERROR);\n",
-				$nested_tmp
+					. "echo json_encode(['path' => \$path], JSON_THROW_ON_ERROR);\n"
 			);
 			self::assertDirectoryExists( $nested_tmp . '/ran-wp-release-updater-tmp' );
 			self::assertFileExists( $nested_tmp . '/ran-wp-release-updater-tmp/.htaccess' );
@@ -1275,18 +1274,18 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp dir for symlink guard test.
 			mkdir( $symlink_guarded, 0700, true );
 			symlink( $outside_target, $symlink_guarded . '/.htaccess' );
-			$sym_out = $this->run_temp_probe(
+			$sym_out = $this->run_runtime_probe(
 				'symlink-guard-probe',
-				$symlink_content,
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				'define("WP_CONTENT_DIR", ' . var_export( $symlink_content, true ) . ");\n"
+					. "function get_temp_dir(): string { return WP_CONTENT_DIR . '/'; }\n"
+					. "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false { unset(\$filename, \$dir); return false; }\n",
 				"try {\n"
 					. "    \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('a.zip');\n"
 					. "    echo 'UNEXPECTED';\n"
 					. "} catch (\\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure \$e) {\n"
 					. "    echo \$e->fault['reason'] ?? 'MISSING';\n"
-					. "}\n",
-				null,
-				'',
-				false
+					. "}\n"
 			);
 			self::assertSame( 'temp_unwritable', $sym_out );
 			self::assertFileDoesNotExist( $outside_target );
@@ -1297,9 +1296,21 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			$custody_dir = $this->tmp_dir . '/custody-tmp';
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp dir for shutdown custody test.
 			mkdir( $custody_dir, 0700, true );
-			$custody_decoded = $this->run_json_temp_probe(
+			$custody_decoded = $this->run_json_runtime_probe(
 				'custody-shutdown-probe',
-				$custody_dir,
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+				'require_once ' . var_export( dirname( __DIR__ ) . '/Support/provider-dns-stub.php', true ) . ";\n"
+					. "function wp_http_validate_url(string \$url): string { return \$url; }\n"
+					. "function wp_remote_retrieve_response_code(array \$response): int { return (int) (\$response['response']['code'] ?? 0); }\n"
+					. "function wp_remote_retrieve_headers(array \$response): array { return \$response['headers'] ?? []; }\n"
+					. "function wp_remote_retrieve_header(array \$response, string \$header): string { return ''; }\n"
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+					. 'function wp_tempnam(string $filename = "", string $dir = ""): string|false { $p = ' . var_export( $custody_dir, true ) . " . '/' . \$filename; file_put_contents(\$p, ''); return \$p; }\n"
+					. "function wp_safe_remote_get(string \$url, array \$args = []): array {\n"
+					. "    file_put_contents(\$args['filename'], 'original-archive-bytes');\n"
+					. "    return ['response' => ['code' => 200], 'headers' => [], 'body' => ''];\n"
+					. "}\n"
+					. "function is_wp_error(mixed \$thing): bool { return false; }\n",
 				"\$artifact = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::download_archive(\n"
 					. "    'pkg.zip', null, null,\n"
 					. "    ['url' => 'https://downloads.example.test/pkg.zip', 'allowed_origins' => ['https://downloads.example.test'], 'redirect_origins' => ['https://downloads.example.test'], 'max_redirects' => 0, 'headers' => [], 'authorize' => null],\n"
@@ -1309,21 +1320,7 @@ final class ReleaseCustodyServiceTest extends TestCase {
 					. "\$artifact->inspect(static function (string \$p) use (&\$path): void { \$path = \$p; });\n"
 					. "file_put_contents(\$path, 'mutated-in-place-bytes-longer');\n"
 					. "\$discarded = \$artifact->discard();\n"
-					. "echo json_encode(['path' => \$path, 'discarded' => \$discarded], JSON_THROW_ON_ERROR);\n",
-				null,
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
-				'require_once ' . var_export( dirname( __DIR__ ) . '/Support/provider-dns-stub.php', true ) . ";\n"
-					. "function wp_http_validate_url(string \$url): string { return \$url; }\n"
-					. "function wp_remote_retrieve_response_code(array \$response): int { return (int) (\$response['response']['code'] ?? 0); }\n"
-					. "function wp_remote_retrieve_headers(array \$response): array { return \$response['headers'] ?? []; }\n"
-					. "function wp_remote_retrieve_header(array \$response, string \$header): string { return ''; }\n"
-					. "function wp_safe_remote_get(string \$url, array \$args = []): array {\n"
-					. "    file_put_contents(\$args['filename'], 'original-archive-bytes');\n"
-					. "    return ['response' => ['code' => 200], 'headers' => [], 'body' => ''];\n"
-					. "}\n"
-					. "function is_wp_error(mixed \$thing): bool { return false; }\n",
-				true,
-				false
+					. "echo json_encode(['path' => \$path, 'discarded' => \$discarded], JSON_THROW_ON_ERROR);\n"
 			);
 			self::assertFalse( $custody_decoded['discarded'] ?? true );
 			self::assertIsString( $custody_decoded['path'] ?? null );
@@ -1337,9 +1334,9 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Simulate an existing guarded dir inaccessible to the current account.
 			chmod( $peer_primary, 0000 );
 			try {
-				$peer_decoded = $this->run_json_temp_probe(
+				$peer_decoded = $this->run_json_runtime_probe(
 					'peer-account-probe',
-					$peer_content,
+					self::wp_content_temp_stubs( $peer_content, $peer_content ),
 					"list(\$path, \$id) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('peer.zip');\n"
 						. "echo json_encode(['dir' => dirname(\$path)], JSON_THROW_ON_ERROR);\n"
 				);
@@ -1443,13 +1440,11 @@ final class ReleaseCustodyServiceTest extends TestCase {
 			mkdir( $content_dir, 0700, true );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated external temp dir for file-mod policy proof.
 			mkdir( $ext_dir, 0700, true );
-			$out = $this->run_temp_probe(
+			$out = $this->run_runtime_probe(
 				'fm-' . $label,
-				$content_dir,
+				$setup . "\n" . self::wp_content_temp_stubs( $content_dir, $in_dir ? $content_dir : $ext_dir ),
 				"try { list(\$p) = \\RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseDownloadTransport::allocate_temp_file('a.zip'); echo is_file(\$p) ? 'ok' : 'missing'; }"
-					. " catch (\\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure \$e) { echo \$e->fault['reason'] ?? 'missing'; }\n",
-				$in_dir ? $content_dir : $ext_dir,
-				$setup . "\n"
+					. " catch (\\RAN\\WPReleaseUpdater\\V1\\Runtime\\ReleaseFailure \$e) { echo \$e->fault['reason'] ?? 'missing'; }\n"
 			);
 			self::assertSame( $expect, $out, $label );
 			self::assertDirectoryDoesNotExist( $content_dir . '/ran-wp-release-updater-tmp', $label );
@@ -1616,38 +1611,30 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		}
 	}
 
-	/**
-	 * Run an isolated PHP subprocess with controlled WP_CONTENT_DIR/wp_tempnam stubs and return trimmed stdout.
-	 */
-	private function run_temp_probe(
-		string $name,
-		string $base_dir,
-		string $body,
-		?string $temp_dir = null,
-		string $preamble = '',
-		bool $create_temp_file = true,
-		bool $define_wp_content_dir = true
-	): string {
-		$repo       = dirname( __DIR__, 2 );
-		$script     = $this->tmp_dir . '/' . $name . '.php';
-		$target_dir = $temp_dir ?? $base_dir;
-		$tempnam    = $create_temp_file
-			? "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false {\n"
-				. "    \$GLOBALS['seen_name'] = \$filename;\n"
-				. "    \$GLOBALS['seen_dir'] = \$dir;\n"
-				. "    \$target = rtrim('' !== \$dir ? \$dir : get_temp_dir(), '/\\\\') . '/' . \$filename;\n"
-				. "    file_put_contents(\$target, '');\n"
-				. "    return \$target;\n"
-				. "}\n"
-			: "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false { unset(\$filename, \$dir); return false; }\n";
-		$code       = "<?php\ndeclare(strict_types=1);\n"
-			. $preamble
+	/** Build WP_CONTENT_DIR, get_temp_dir(), and writable wp_tempnam() stub PHP code. */
+	private static function wp_content_temp_stubs( string $content_dir, string $temp_dir ): string {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
+		return 'define("WP_CONTENT_DIR", ' . var_export( $content_dir, true ) . ");\n"
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
-			. ( $define_wp_content_dir ? 'define("WP_CONTENT_DIR", ' . var_export( $base_dir, true ) . ");\n" : '' )
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as PHP literal.
-			. 'function get_temp_dir(): string { return ' . var_export( $target_dir . '/', true ) . "; }\n"
+			. 'function get_temp_dir(): string { return ' . var_export( $temp_dir . '/', true ) . "; }\n"
 			. "\$GLOBALS['seen_name'] = null;\n\$GLOBALS['seen_dir'] = null;\n"
-			. $tempnam
+			. "function wp_tempnam(string \$filename = '', string \$dir = ''): string|false {\n"
+			. "    \$GLOBALS['seen_name'] = \$filename;\n"
+			. "    \$GLOBALS['seen_dir'] = \$dir;\n"
+			. "    \$target = rtrim('' !== \$dir ? \$dir : get_temp_dir(), '/\\\\') . '/' . \$filename;\n"
+			. "    file_put_contents(\$target, '');\n"
+			. "    return \$target;\n"
+			. "}\n";
+	}
+
+	/**
+	 * Run an isolated PHP subprocess loading runtime.php and return trimmed stdout.
+	 */
+	private function run_runtime_probe( string $name, string $stubs, string $body ): string {
+		$repo   = dirname( __DIR__, 2 );
+		$script = $this->tmp_dir . '/' . $name . '.php';
+		$code   = "<?php\ndeclare(strict_types=1);\n"
+			. $stubs
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled repo path as PHP literal.
 			. 'require ' . var_export( $repo . '/runtime.php', true ) . ";\n"
 			. $body;
@@ -1662,21 +1649,8 @@ final class ReleaseCustodyServiceTest extends TestCase {
 	}
 
 	/** @return array<string,mixed> */
-	private function run_json_temp_probe(
-		string $name,
-		string $base_dir,
-		string $body,
-		?string $temp_dir = null,
-		string $preamble = '',
-		bool $create_temp_file = true,
-		bool $define_wp_content_dir = true
-	): array {
-		$decoded = json_decode(
-			$this->run_temp_probe( $name, $base_dir, $body, $temp_dir, $preamble, $create_temp_file, $define_wp_content_dir ),
-			true,
-			512,
-			JSON_THROW_ON_ERROR
-		);
+	private function run_json_runtime_probe( string $name, string $stubs, string $body ): array {
+		$decoded = json_decode( $this->run_runtime_probe( $name, $stubs, $body ), true, 512, JSON_THROW_ON_ERROR );
 		self::assertIsArray( $decoded );
 		return $decoded;
 	}

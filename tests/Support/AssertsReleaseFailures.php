@@ -40,6 +40,6 @@ trait AssertsReleaseFailures {
 			}
 			return $failure;
 		}
-		Assert::fail( '' !== $message ? $message : 'Expected ReleaseFailure (' . $expected_code . ').' );
+		Assert::fail( ( '' !== $message ? $message . ': ' : '' ) . 'Expected ReleaseFailure (' . $expected_code . ').' );
 	}
 }

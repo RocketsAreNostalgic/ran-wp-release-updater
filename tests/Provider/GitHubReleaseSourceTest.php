@@ -269,6 +269,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				}
 			}
 			unset(
+				$GLOBALS['ran_github_requests'],
+				$GLOBALS['ran_github_responses'],
+				$GLOBALS['ran_github_temp_paths'],
+				$GLOBALS['ran_github_validate_urls'],
+				$GLOBALS['ran_github_request_callback'],
+				$GLOBALS['ran_github_chmod_failures'],
+				$GLOBALS['ran_github_lstat_failure_at'],
+				$GLOBALS['ran_github_unlink_failures'],
+				$GLOBALS['ran_github_unlink_warnings'],
+				$GLOBALS['ran_github_temp_directory'],
+				$GLOBALS['ran_github_tempnam_callback'],
 				$GLOBALS['ran_wp_release_updater_v1_broker_p16'],
 				$GLOBALS['ran_wp_release_updater_conflict_health_registered'],
 				$GLOBALS['ran_wp_release_updater_test_hooks'],
