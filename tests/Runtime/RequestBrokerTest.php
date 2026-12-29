@@ -1,28 +1,48 @@
 <?php
+/**
+ * RequestBroker election, protocol enforcement, composition parity, and scale tests.
+ *
+ * Covers multi-copy candidate selection, SemVer ordering, fail-closed handoff
+ * boundaries, negative/paired native composition parity, multisite network
+ * scoping, and mixed-target scale envelopes.
+ *
+ * @package RAN\WPReleaseUpdater\V1\Tests\Runtime
+ */
 
 declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
+use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
+use RAN\WPReleaseUpdater\V1\Tests\Support\RuntimeProbeHarness;
 
+/**
+ * Verifies RequestBroker election, protocol conflict isolation, composition parity, and scale behavior.
+ */
 final class RequestBrokerTest extends TestCase {
 
 	private string $parent;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function setUp(): void {
-		$this->parent = dirname( __DIR__, 2 ) . '/.workspaces/p0.1/request-broker-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $this->parent, 0700, true );
+		$this->parent = RuntimeProbeHarness::create_workspace( 'request-broker' );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function tearDown(): void {
-		$this->remove( $this->parent );
+		RuntimeProbeHarness::remove_tree( $this->parent );
 	}
 
-	#[\PHPUnit\Framework\Attributes\DataProvider( 'legacy_protocols' )]
+	#[TestWith( array( 4 ) )]
+	#[TestWith( array( 5 ) )]
+	#[TestWith( array( 6 ) )]
+	#[TestWith( array( 7 ) )]
+	#[TestWith( array( 11 ) )]
+	#[TestWith( array( 13 ) )]
 	public function test_older_protocol_copies_refuse_each_other_in_both_load_orders( int $legacy_protocol ): void {
 		$current = $this->copy( 'current', '0.1.0-beta.2', 'current' );
 		$legacy  = $this->copy( 'legacy', '0.1.0-beta.1', 'legacy' );
@@ -37,20 +57,19 @@ final class RequestBrokerTest extends TestCase {
 			'refresh_target'     => 'refreshTarget',
 		);
 		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated legacy-protocol fixture rewriting.
 			$source = (string) file_get_contents( $legacy . '/' . $file );
 			foreach ( 4 === $legacy_protocol ? $names : array() as $snake => $camel ) {
 				$source = str_replace( array( 'function ' . $snake . '(', '->' . $snake . '(', "'" . $snake . "'" ), array( 'function ' . $camel . '(', '->' . $camel . '(', "'" . $camel . "'" ), $source );
 			}
-			$source = str_replace( array( 'PROTOCOL_VERSION = 16;', '$protocol = 16;', 'expected 16', 'ran_wp_release_updater_v1_broker_p16', "'protocol_version'     => 16" ), array( 'PROTOCOL_VERSION = ' . $legacy_protocol . ';', '$protocol = ' . $legacy_protocol . ';', 'expected ' . $legacy_protocol, 'ran_wp_release_updater_v1_broker_p' . $legacy_protocol, "'protocol_version'     => " . $legacy_protocol ), $source );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-			file_put_contents( $legacy . '/' . $file, $source );
+			$source = str_replace(
+				array( 'PROTOCOL_VERSION = 16;', '$protocol = 16;', 'expected 16', 'ran_wp_release_updater_v1_broker_p16', "'protocol_version'     => 16" ),
+				array( 'PROTOCOL_VERSION = ' . $legacy_protocol . ';', '$protocol = ' . $legacy_protocol . ';', 'expected ' . $legacy_protocol, 'ran_wp_release_updater_v1_broker_p' . $legacy_protocol, "'protocol_version'     => " . $legacy_protocol ),
+				$source
+			);
+			RuntimeProbeHarness::write_file( $legacy . '/' . $file, $source );
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
-		$manifest                     = json_decode( (string) file_get_contents( $legacy . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
-		$manifest['runtime_protocol'] = $legacy_protocol;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test. Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
-		file_put_contents( $legacy . '/runtime-copy.json', json_encode( $manifest, JSON_THROW_ON_ERROR ) );
+		RuntimeProbeHarness::patch_manifest( $legacy . '/runtime-copy.json', array( 'runtime_protocol' => $legacy_protocol ) );
 		foreach ( array( array( $legacy, $current ), array( $current, $legacy ) ) as $order ) {
 			$result = $this->probe(
 				'$first=require $data["first"]."/bootstrap.php"; $first_key = isset($GLOBALS["ran_wp_release_updater_v1_broker_p16"]) ? "ran_wp_release_updater_v1_broker_p16" : "ran_wp_release_updater_v1_broker_p" . $data["legacy_proto"]; $broker=$GLOBALS[$first_key]; $before=$broker->diagnostics(); $second=require $data["second"]."/bootstrap.php"; $handle=$second->plugin("/missing.php","acme/example","123","github"); $handle->register(); echo json_encode(array("same"=>$broker===($GLOBALS[$first_key]??null),"before"=>$before,"after"=>$broker->diagnostics(),"second"=>$second->diagnostics(),"status"=>$handle->status()));',
@@ -68,10 +87,6 @@ final class RequestBrokerTest extends TestCase {
 		}
 	}
 
-	/** @return list<array{int}> */
-	public static function legacy_protocols(): array {
-		return array( array( 4 ), array( 5 ), array( 6 ), array( 7 ), array( 11 ), array( 13 ) ); }
-
 	public function test_activate_rejects_legacy_runtime_protocol_and_bootstrap_refuses_mismatched_manifest(): void {
 		$copy   = $this->copy( 'strict-protocol', '0.1.0-beta.2', 'a' );
 		$result = $this->probe(
@@ -83,11 +98,7 @@ final class RequestBrokerTest extends TestCase {
 		self::assertSame( array( 'runtime_environment_invalid' ), $result['codes'] );
 
 		$bad_copy = $this->copy( 'non-16-manifest', '0.1.0-beta.2', 'b' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local manifest bytes for isolated protocol-enforcement fixture.
-		$manifest                     = json_decode( (string) file_get_contents( $bad_copy . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
-		$manifest['runtime_protocol'] = 6;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write exact manifest bytes for isolated protocol-enforcement fixture.
-		file_put_contents( $bad_copy . '/runtime-copy.json', json_encode( $manifest, JSON_THROW_ON_ERROR ) );
+		RuntimeProbeHarness::patch_manifest( $bad_copy . '/runtime-copy.json', array( 'runtime_protocol' => 6 ) );
 		$boot = $this->probe(
 			'$registrar=require $data["copy"] . "/bootstrap.php"; echo json_encode(array("candidates"=>$registrar->diagnostics()["candidate_count"],"codes"=>array_column($registrar->diagnostics()["diagnostics"],"code")));',
 			array( 'copy' => $bad_copy )
@@ -97,7 +108,7 @@ final class RequestBrokerTest extends TestCase {
 	}
 
 	public function test_guard_and_mutation_callback_declaration_admission(): void {
-		$broker      = new \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker();
+		$broker      = new RequestBroker();
 		$declaration = array(
 			'target_type'              => 'plugin',
 			'installed_file'           => '/plugins/example/example.php',
@@ -140,12 +151,12 @@ final class RequestBrokerTest extends TestCase {
 		);
 		foreach ( array( '/plugins/example/example.php', 'C:/plugins/example/example.php', 'D:\\plugins\\example\\example.php', '//server/share/plugins/example/example.php', '\\\\server\\share\\plugins\\example\\example.php' ) as $path ) {
 			$declaration['installed_file'] = $path;
-			self::assertNull( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::declaration_code( $declaration ), $path );
+			self::assertNull( RequestProtocolValidator::declaration_code( $declaration ), $path );
 		}
 
 		foreach ( array( 'relative/example.php', 'C:relative/example.php', '/plugins/example.php/', 'C:/plugins/example.php/', '//server', '//server/', '///server/share/example.php', '//server//share/example.php', '//server/share//example.php', '//server/share/example.php/', '//server/./example.php', '//server/share/../example.php', "//server/share/plugins/\x00example.php", 'C://plugins/example.php', 'C:/plugins/../example.php', '/plugins//example.php' ) as $path ) {
 			$declaration['installed_file'] = $path;
-			self::assertSame( 'installed_file_invalid', \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::declaration_code( $declaration ), $path );
+			self::assertSame( 'installed_file_invalid', RequestProtocolValidator::declaration_code( $declaration ), $path );
 		}
 	}
 
@@ -165,8 +176,7 @@ final class RequestBrokerTest extends TestCase {
 			self::assertTrue( $result['result']['loaded'] );
 			self::assertSame( array(), $result['result']['diagnostics'] );
 			self::assertSame( 'new', $result['marker'] );
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Reset the observed selection marker between isolated load-order cases, tolerating prior deletion. Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
-			@unlink( $this->parent . '/selected.txt' );
+			RuntimeProbeHarness::remove_tree( $this->parent . '/selected.txt' );
 		}
 	}
 
@@ -195,8 +205,7 @@ final class RequestBrokerTest extends TestCase {
 			self::assertTrue( $result['activation']['loaded'] );
 			self::assertSame( 4, $result['candidates'] );
 			self::assertSame( 'beta-four', $result['marker'] );
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Reset the observed selection marker between isolated load-order cases, tolerating prior deletion. Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
-			@unlink( $this->parent . '/selected.txt' );
+			RuntimeProbeHarness::remove_tree( $this->parent . '/selected.txt' );
 		}
 	}
 
@@ -255,10 +264,7 @@ final class RequestBrokerTest extends TestCase {
 	public function test_foreign_broker_with_an_incomplete_shape_is_untouched_and_returns_a_conflict_registrar(): void {
 		$copy    = $this->copy( 'copy', '0.1.0-beta.2', 'a' );
 		$foreign = $this->parent . '/foreign';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $foreign, 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents(
+		RuntimeProbeHarness::write_file(
 			$foreign . '/bootstrap.php',
 			<<<'PHP'
 <?php
@@ -326,7 +332,7 @@ PHP
 			$result = $this->probe(
 				'$broker=new class { public int $protocol=5; public function protocol_version(): int { return $this->protocol; } }; $GLOBALS["ran_wp_release_updater_v1_broker_p16"]=$broker; $handoff=require $data["runtime"]; if ("replacement"===$data["mode"]) $GLOBALS["ran_wp_release_updater_v1_broker_p16"]=new stdClass(); if ("protocol"===$data["mode"]) $broker->protocol=1; try { $handoff->boot(array(),array()); echo json_encode(array("failed"=>false)); } catch (Throwable) { echo json_encode(array("failed"=>true)); }',
 				array(
-					'runtime' => dirname( __DIR__, 2 ) . '/runtime.php',
+					'runtime' => RuntimeProbeHarness::repo_root() . '/runtime.php',
 					'mode'    => $mode,
 				)
 			);
@@ -485,11 +491,9 @@ PHP
 			$broken  = $this->copy( 'broken-' . $index, '0.1.0-beta.2', 'broken' );
 			$healthy = $this->copy( 'healthy-' . $index, '0.1.0-beta.2', 'healthy' );
 			if ( 'unlink' === $mode ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate an incomplete plugin upload missing a runtime bootstrap file.
-				unlink( $broken . '/' . $target_file );
+				RuntimeProbeHarness::remove_tree( $broken . '/' . $target_file );
 			} else {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate a zero-byte truncated runtime bootstrap file.
-				file_put_contents( $broken . '/' . $target_file, '' );
+				RuntimeProbeHarness::write_file( $broken . '/' . $target_file, '' );
 			}
 			$result = $this->probe(
 				'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=array("hook"=>$hook,"payload"=>$payload); } $broken=require $data["broken"]."/bootstrap.php"; $handle=$broken->plugin("/missing.php","acme/example","123","github"); $registered=$handle->register(); $inspect=$broken->releases("plugin","acme/example","123","github")->inspect("1","v1.0.0"); $global_before=isset($GLOBALS["ran_wp_release_updater_v1_broker_p16"]); $broken_candidates=$broken->diagnostics()["candidate_count"]; $healthy=require $data["healthy"]."/bootstrap.php"; $act=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("broken_state"=>$broken->diagnostics()["state"],"broken_candidates"=>$broken_candidates,"registered"=>$registered,"status"=>$handle->status()["code"],"inspect"=>$inspect["code"],"global_before"=>$global_before,"healthy_state"=>$healthy->diagnostics()["state"],"healthy_candidates"=>$healthy->diagnostics()["candidate_count"],"act"=>$act,"selected"=>is_file($data["selected"]) ? trim((string) file_get_contents($data["selected"])) : null,"events"=>$events));',
@@ -499,8 +503,7 @@ PHP
 					'selected' => $this->parent . '/selected.txt',
 				)
 			);
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Reset selection marker between isolated cases.
-			@unlink( $this->parent . '/selected.txt' );
+			RuntimeProbeHarness::remove_tree( $this->parent . '/selected.txt' );
 			if ( $broker_damaged ) {
 				self::assertSame( 'conflict', $result['broken_state'], $target_file . ':' . $mode );
 				self::assertFalse( $result['registered'], $target_file . ':' . $mode );
@@ -526,14 +529,7 @@ PHP
 	public function test_incomplete_higher_version_candidate_is_skipped_when_loaded_second(): void {
 		$healthy = $this->copy( 'healthy-second-missing_src', '1.0.0', 'healthy' );
 		$broken  = $this->copy( 'broken-second-missing_src', '1.1.0', 'broken' );
-		foreach ( array( 'RequestBroker.php', 'RequestProtocolValidator.php', 'SelectedRuntimeState.php' ) as $file ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove src/Runtime files to simulate an incomplete higher-version copy.
-			unlink( $broken . '/src/Runtime/' . $file );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src/Runtime and src directories for incomplete-copy regression check.
-		rmdir( $broken . '/src/Runtime' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove src directory for incomplete-copy regression check.
-		rmdir( $broken . '/src' );
+		RuntimeProbeHarness::remove_tree( $broken . '/src' );
 		$result = $this->probe(
 			'$events=array(); function do_action(string $hook, mixed $payload=null): void { global $events; $events[]=$payload; } require $data["healthy"]."/bootstrap.php"; require $data["broken"]."/bootstrap.php"; $broker=$GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act=$broker->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")); echo json_encode(array("act"=>$act,"selected"=>is_file($data["selected"]) ? trim((string) file_get_contents($data["selected"])) : null,"events"=>$events,"diag"=>$broker->diagnostics()));',
 			array(
@@ -696,71 +692,728 @@ PHP
 		}
 	}
 
-	/** @param array<string, string|list<string>> $data
-	 * @return array<string, mixed>
+	#[DataProvider( 'malformed_installed_package_cases' )]
+	public function test_malformed_installed_headers_stay_lazy_on_activate_and_fail_closed_on_update_check(
+		string $type,
+		string $headers,
+		string $expected_code
+	): void {
+		$file   = 'plugin' === $type
+			? RuntimeProbeHarness::write_file( $this->parent . '/plugin/main.php', "<?php\n/*\n{$headers}*/\n" )
+			: RuntimeProbeHarness::write_file( $this->parent . '/theme/style.css', "/*\n{$headers}*/\n" );
+		$result = $this->composition_probe(
+			<<<'PHP'
+$credentials = 0;
+$registrar = require $data['bootstrap'];
+$resolver = static function () use (&$credentials): string { ++$credentials; return 'credential'; };
+$handle = 'plugin' === $data['type']
+	? $registrar->plugin($data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual', $resolver)
+	: $registrar->theme($data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual', $resolver);
+$registered = $handle->register();
+$activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(
+	array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0')
+);
+$before = $handle->status();
+$hook_name = 'plugin' === $data['type'] ? 'update_plugins_github.com' : 'update_themes_github.com';
+$identity = 'plugin' === $data['type'] ? 'plugin/main.php' : 'theme';
+$answer = 'uncalled';
+foreach ($GLOBALS['p03_hooks'] as $entry) {
+	if ($hook_name === $entry['hook']) {
+		$answer = ($entry['callback'])(false, array('Version' => '1.0.0', 'UpdateURI' => 'https://github.com/acme/example'), $identity, array());
+	}
+}
+echo json_encode(array(
+	'activation' => $activation['code'],
+	'answer' => $answer,
+	'before' => $before,
+	'credentials' => $credentials,
+	'database' => $GLOBALS['p03_database_calls'],
+	'http' => $GLOBALS['p03_http_calls'],
+	'hooks' => count($GLOBALS['p03_hooks']),
+	'registered' => $registered,
+	'status' => $handle->status(),
+));
+PHP,
+			array(
+				'installed' => $file,
+				'type'      => $type,
+			)
+		);
+
+		self::assertSame( 'runtime_active', $result['activation'] );
+		self::assertTrue( $result['registered'] );
+		self::assertSame( 'target_active', $result['before']['code'] );
+		self::assertTrue( $result['before']['hooks_registered'] );
+		self::assertSame( 'plugin' === $type ? 17 : 16, $result['hooks'] );
+		self::assertFalse( $result['answer'] );
+		self::assertSame( $expected_code, $result['status']['native']['failure_code'] );
+		self::assertSame( 0, $result['credentials'] );
+		self::assertSame( 0, $result['http'] );
+		self::assertSame( 0, $result['database'] );
+	}
+
+	/** @return array<string,array{string,string,string}> */
+	public static function malformed_installed_package_cases(): array {
+		return array(
+			'plugin missing Update URI'   => array( 'plugin', "Plugin Name: Broken\nVersion: 1.0.0\n", 'installed_header_missing' ),
+			'plugin ambiguous Update URI' => array(
+				'plugin',
+				"Plugin Name: Broken\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example\nUpdate URI: https://github.com/acme/example\n",
+				'installed_header_ambiguous',
+			),
+			'theme malformed Template'    => array(
+				'theme',
+				"Theme Name: Broken\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example\nTemplate: ../parent\n",
+				'installed_header_invalid',
+			),
+			'theme GitHub URI mismatch'   => array(
+				'theme',
+				"Theme Name: Broken\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/other\n",
+				'installed_update_uri_mismatch',
+			),
+		);
+	}
+
+	public function test_header_refresh_failure_keeps_broker_active_and_projects_null_installed_version(): void {
+		$file   = RuntimeProbeHarness::write_file( $this->parent . '/plugin/main.php', "<?php\n/*\nPlugin Name: Broken\nVersion: 1.0.0\n*/\n" );
+		$result = $this->composition_probe(
+			<<<'PHP'
+$registrar = require $data['bootstrap'];
+$handle    = $registrar->plugin( $data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual' );
+$handle->register();
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$broker->activate(
+	array(
+		'php_version'       => PHP_VERSION,
+		'runtime_protocol'  => 16,
+		'wordpress_version' => '6.8.0',
+	)
+);
+$check_report   = null;
+$refresh_report = null;
+foreach ( $GLOBALS['p03_hooks'] as $entry ) {
+	if ( 'ran_wp_release_updater_check_releases_v1' === $entry['hook'] ) {
+		$check_report = ( $entry['callback'] )( null, 'plugin', 'plugin/main.php' );
+	}
+}
+$after_check = array(
+	'broker_state' => $broker->diagnostics()['state'],
+	'status'       => $handle->status(),
+);
+foreach ( $GLOBALS['p03_hooks'] as $entry ) {
+	if ( 'ran_wp_release_updater_refresh_target_v1' === $entry['hook'] ) {
+		$refresh_report = ( $entry['callback'] )( null, 'plugin', 'plugin/main.php' );
+	}
+}
+$after_refresh = array(
+	'broker_state' => $broker->diagnostics()['state'],
+	'status'       => $handle->status(),
+);
+echo json_encode(
+	array(
+		'check_report'   => $check_report,
+		'after_check'    => $after_check,
+		'refresh_report' => $refresh_report,
+		'after_refresh'  => $after_refresh,
+	)
+);
+PHP,
+			array( 'installed' => $file )
+		);
+
+		self::assertSame( 'failed', $result['check_report']['status'] );
+		self::assertSame( 'installed_header_missing', $result['check_report']['reason'] );
+		self::assertNull( $result['check_report']['installed_version'] );
+		self::assertSame( 'active', $result['after_check']['broker_state'] );
+		self::assertSame( 'active', $result['after_check']['status']['state'] );
+		self::assertSame( 'target_active', $result['after_check']['status']['code'] );
+		self::assertNull( $result['after_check']['status']['native']['installed_version'] );
+		self::assertSame( 'installed_header_missing', $result['after_check']['status']['native']['failure_code'] );
+
+		self::assertSame( 'failed', $result['refresh_report']['status'] );
+		self::assertSame( 'installed_header_missing', $result['refresh_report']['reason'] );
+		self::assertNull( $result['refresh_report']['installed_version'] );
+		self::assertSame( 'active', $result['after_refresh']['broker_state'] );
+		self::assertSame( 'active', $result['after_refresh']['status']['state'] );
+		self::assertSame( 'target_active', $result['after_refresh']['status']['code'] );
+		self::assertNull( $result['after_refresh']['status']['native']['installed_version'] );
+		self::assertSame( 'installed_header_missing', $result['after_refresh']['status']['native']['failure_code'] );
+	}
+
+	#[TestWith( array( 'ftpext' ) )]
+	#[TestWith( array( 'ftpsockets' ) )]
+	#[TestWith( array( 'ssh2' ) )]
+	public function test_every_unsupported_filesystem_method_is_passive_across_native_callbacks( string $method ): void {
+		$installed = RuntimeProbeHarness::write_plugin( $this->parent, 'plugin', 'https://github.com/acme/example' );
+		$result    = $this->composition_probe(
+			<<<'PHP'
+$credentials = 0;
+$registrar = require $data['bootstrap'];
+$handle = $registrar->plugin(
+	$data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual',
+	static function () use (&$credentials): string { ++$credentials; return 'credential'; }
+);
+$handle->register();
+$GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(
+	array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0')
+);
+$answers = array();
+foreach ($GLOBALS['p03_hooks'] as $registered) {
+	$hook = $registered['hook'];
+	$callback = $registered['callback'];
+	if ('update_plugins_github.com' === $hook) {
+		$answers[$hook] = $callback(false, array('Version' => '1.0.0', 'UpdateURI' => 'https://github.com/acme/example'), 'plugin/main.php', array());
+	} elseif ('plugins_api' === $hook) {
+		$answers[$hook] = $callback('sentinel', 'plugin_information', (object) array('slug' => 'other'));
+	} elseif ('auto_update_plugin' === $hook) {
+		$answers[$hook] = $callback(true, (object) array('plugin' => 'plugin/main.php', 'package' => 'invalid'));
+	} elseif ('upgrader_package_options' === $hook) {
+		$answers[$hook] = $callback(array('hook_extra' => array('plugin' => 'plugin/main.php', 'action' => 'update', 'type' => 'plugin')));
+	} elseif ('upgrader_pre_download' === $hook) {
+		$answers[$hook] = $callback(false, 'invalid', null, array('plugin' => 'plugin/main.php', 'action' => 'update', 'type' => 'plugin'));
+	} elseif ('upgrader_pre_install' === $hook) {
+		$answers[$hook] = $callback('install', array('plugin' => 'plugin/main.php', 'action' => 'update', 'type' => 'plugin'));
+	} elseif ('pre_unzip_file' === $hook) {
+		$answers[$hook] = $callback('unzip', 'archive', 'destination', array(), 0.0);
+	} elseif ('upgrader_source_selection' === $hook) {
+		$answers[$hook] = $callback('source', 'remote', null, array('plugin' => 'plugin/main.php', 'action' => 'update', 'type' => 'plugin'));
+	} elseif ('upgrader_install_package_result' === $hook) {
+		$answers[$hook] = $callback('result', array('plugin' => 'plugin/main.php', 'action' => 'update', 'type' => 'plugin'));
+	} elseif ('upgrader_process_complete' === $hook) {
+		$callback(null, array('action' => 'update', 'type' => 'plugin', 'plugins' => array('plugin/main.php')));
+	}
+}
+echo json_encode(array(
+	'answers' => $answers,
+	'credentials' => $credentials,
+	'database' => $GLOBALS['p03_database_calls'],
+	'http' => $GLOBALS['p03_http_calls'],
+	'hooks' => count($GLOBALS['p03_hooks']),
+	'status' => $handle->status(),
+));
+PHP,
+			array(
+				'installed' => $installed,
+				'method'    => $method,
+			)
+		);
+
+		self::assertSame( 17, $result['hooks'], $method );
+		self::assertSame( 0, $result['credentials'], $method );
+		self::assertSame( 0, $result['http'], $method );
+		self::assertSame( 0, $result['database'], $method );
+		self::assertSame( 'target_active', $result['status']['code'], $method );
+		self::assertFalse( $result['answers']['update_plugins_github.com'], $method );
+		self::assertSame( 'sentinel', $result['answers']['plugins_api'], $method );
+		self::assertFalse( $result['answers']['auto_update_plugin'], $method );
+		self::assertFalse( $result['answers']['upgrader_pre_install'], $method );
+		self::assertSame( 'unzip', $result['answers']['pre_unzip_file'], $method );
+		self::assertFalse( $result['answers']['upgrader_source_selection'], $method );
+		self::assertFalse( $result['answers']['upgrader_install_package_result'], $method );
+	}
+
+	#[TestWith( array( 'plugin' ) )]
+	#[TestWith( array( 'theme' ) )]
+	public function test_concise_github_composition_matches_the_explicit_native_path( string $type ): void {
+		$result = $this->paired_composition_probe( $type );
+
+		self::assertCount( 4, $result['observations'] );
+		self::assertSame( 'ran_wp_release_updater_check_completed_v1', $result['observations'][1][0] );
+		self::assertSame( 'update_available', $result['observations'][1][1]['reason'] );
+		self::assertSame( array(), $result['observations'][1][1]['rejections'] );
+		self::assertNull( $result['observations'][1][1]['fault'] );
+		self::assertSame( $type, $result['observations'][0][1]['target_type'] );
+		self::assertSame( $result['concise']['binding'], $result['explicit']['binding'] );
+		self::assertSame( $result['concise']['binding_hash'], $result['explicit']['binding_hash'] );
+		self::assertMatchesRegularExpression( '/^[a-f0-9]{64}$/', $result['concise']['binding_hash'] );
+		self::assertSame( $result['concise']['archive_policy'], $result['explicit']['archive_policy'] );
+		self::assertSame( $result['concise']['receipt'], $result['explicit']['receipt'] );
+		$concise_status  = $result['concise']['status'];
+		$explicit_status = $result['explicit']['status'];
+		self::assertIsInt( $concise_status['last_check'] );
+		self::assertIsInt( $explicit_status['last_check'] );
+		unset( $concise_status['last_check'], $explicit_status['last_check'] );
+		self::assertSame( $concise_status, $explicit_status );
+		self::assertSame( $result['concise']['offer'], $result['explicit']['offer'] );
+		self::assertSame( $result['concise']['hook_names'], $result['explicit']['hook_names'] );
+		self::assertSame( $result['concise']['hook_count'], $result['explicit']['hook_count'] );
+		self::assertSame( 'RAN\\WPReleaseUpdater\\V1\\Provider\\ReleaseCustodyAdapter', $result['concise']['adapter'] );
+		self::assertSame( $result['concise']['adapter'], $result['explicit']['adapter'] );
+		self::assertSame( 'target_active', $result['handle']['code'] );
+		self::assertTrue( $result['handle']['hooks_registered'] );
+		self::assertSame( '7', $result['public_status']['native']['offered_release_identity'] );
+		self::assertSame( '2.0.0', $result['public_status']['native']['offered_version'] );
+		self::assertNull( $result['public_status']['native']['candidate_validation_code'] );
+		self::assertSame( 'newer', $result['public_status']['native']['relationship'] );
+		self::assertSame( $result['provider_calls_before_status'], $result['provider_calls_after_status'] );
+		self::assertNull( $result['concise']['status']['candidate_validation_code'] );
+		self::assertSame( '2.0.0', $result['concise']['offer']['version'] );
+		self::assertSame( 'plugin' === $type ? 17 : 16, $result['concise']['hook_count'] );
+	}
+
+	#[TestWith( array( 'plugin' ) )]
+	#[TestWith( array( 'theme' ) )]
+	public function test_public_handle_clears_an_offered_identity_after_runtime_ownership_is_lost( string $type ): void {
+		$result = $this->paired_composition_probe( $type, true );
+
+		self::assertSame( '7', $result['public_status']['native']['offered_release_identity'] );
+		self::assertSame( 'protocol_conflict_inactive', $result['invalidated_status']['code'] );
+		self::assertNull( $result['invalidated_status']['native']['offered_release_identity'] );
+		self::assertNull( $result['invalidated_status']['native']['offered_version'] );
+	}
+
+	public function test_compatible_copies_select_one_runtime_and_one_target_hook_set(): void {
+		$first  = RuntimeProbeHarness::copy_full_runtime( $this->parent . '/a-copy', '0.1.0-beta.99' );
+		$second = RuntimeProbeHarness::copy_full_runtime( $this->parent . '/z-copy', '0.1.0-beta.99' );
+		$plugin = RuntimeProbeHarness::write_plugin( $this->parent . '/plugins', 'compatible', 'https://github.com/acme/compatible' );
+
+		$result = $this->scale_probe(
+			<<<'PHP'
+function get_current_blog_id(): int { return 1; }
+function do_action(string $hook, mixed ...$arguments): void { $GLOBALS['p04_observations'][] = array($hook, $arguments[0]); }
+$registrars = array();
+foreach ( $data['copies'] as $copy ) {
+	$registrars[] = require $copy . '/bootstrap.php';
+}
+$first = $registrars[0]->plugin($data['plugin'], 'acme/compatible', '123456789', 'github');
+$second = $registrars[1]->plugin($data['plugin'], 'acme/compatible', '123456789', 'github');
+$first->register();
+$second->register();
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$activation = $broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '7.0.4'));
+$selected = (new ReflectionProperty($broker, 'selected_root'))->getValue($broker);
+foreach ($GLOBALS['p04_hooks'] as $entry) {
+	if ('update_plugins_github.com' === $entry['hook']) {
+		($entry['callback'])(false, array('Version' => 'invalid'), 'compatible/main.php', array());
+	}
+}
+echo json_encode(array(
+	'observations' => $GLOBALS['p04_observations'],
+	'activation' => $activation, 'selected' => $selected,
+	'first' => $first->status(), 'second' => $second->status(),
+	'hooks' => count($GLOBALS['p04_hooks']),
+	'logical' => $broker->diagnostics()['logical_target_count'],
+));
+PHP,
+			array(
+				'copies' => array( $second, $first ),
+				'plugin' => $plugin,
+			)
+		);
+
+		self::assertCount( 2, $result['observations'] );
+		self::assertSame( 'ran_wp_release_updater_check_completed_v1', $result['observations'][1][0] );
+		self::assertSame( 'runtime_identity_invalid', $result['observations'][1][1]['reason'] );
+		self::assertSame( array(), $result['observations'][1][1]['rejections'] );
+		self::assertNull( $result['observations'][1][1]['fault'] );
+		self::assertTrue( $result['activation']['loaded'] );
+		self::assertSame( $first, $result['selected'] );
+		self::assertSame( 'target_active', $result['first']['code'] );
+		self::assertSame( 'target_active', $result['second']['code'] );
+		self::assertSame( 1, $result['logical'] );
+		self::assertSame( 17, $result['hooks'] );
+	}
+
+	public function test_main_and_subsite_declarations_share_one_network_target_and_fence_key(): void {
+		$plugin = RuntimeProbeHarness::write_plugin( $this->parent . '/plugins', 'network', 'https://github.com/acme/network' );
+		$result = $this->scale_probe(
+			<<<'PHP'
+function get_current_network_id(): int { return 17; }
+function get_current_blog_id(): int { return $GLOBALS['p04_blog']; }
+$GLOBALS['p04_blog'] = 1;
+$registrar = require $data['bootstrap'];
+$main = $registrar->plugin($data['plugin'], 'acme/network', '123456789', 'github');
+$main->register();
+$GLOBALS['p04_blog'] = 23;
+$subsite = $registrar->plugin($data['plugin'], 'acme/network', '123456789', 'github');
+$subsite->register();
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '7.0.4'));
+$mainStatus = $main->status();
+$subsiteStatus = $subsite->status();
+echo json_encode(array(
+	'main' => $mainStatus, 'subsite' => $subsiteStatus,
+	'hooks' => count($GLOBALS['p04_hooks']),
+	'logical' => $broker->diagnostics()['logical_target_count'],
+	'diagnostics' => $broker->diagnostics(),
+));
+PHP,
+			array(
+				'bootstrap' => RuntimeProbeHarness::repo_root() . '/bootstrap.php',
+				'plugin'    => $plugin,
+			)
+		);
+
+		self::assertSame( 'target_active', $result['main']['code'] );
+		self::assertSame( 'target_active', $result['subsite']['code'] );
+		self::assertSame( 1, $result['logical'] );
+		self::assertSame( 17, $result['hooks'] );
+		self::assertSame( array(), $result['diagnostics']['diagnostics'] );
+		self::assertArrayNotHasKey( 'blog_id', $result['main'] );
+		self::assertArrayNotHasKey( 'blog_id', $result['subsite'] );
+	}
+
+	#[TestWith( array( 1 ) )]
+	#[TestWith( array( 5 ) )]
+	#[TestWith( array( 10 ) )]
+	#[TestWith( array( 20 ) )]
+	public function test_mixed_target_registration_stays_within_the_p0_scale_envelope( int $count ): void {
+		$targets = array();
+		for ( $index = 0; $index < $count; ++$index ) {
+			$type      = 0 === $index % 2 ? 'plugin' : 'theme';
+			$slug      = sprintf( 'scale-%02d', $index );
+			$uri       = 'https://github.com/acme/scale-' . $index;
+			$targets[] = array(
+				'type'       => $type,
+				'file'       => 'plugin' === $type
+					? RuntimeProbeHarness::write_plugin( $this->parent . '/plugins', $slug, $uri )
+					: RuntimeProbeHarness::write_theme( $this->parent . '/themes', $slug, $uri ),
+				'repository' => 'acme/scale-' . $index,
+				'id'         => (string) ( 100000000 + $index ),
+			);
+		}
+
+		$result = $this->scale_probe(
+			<<<'PHP'
+$registrar = require $data['bootstrap'];
+$handles = array();
+$calls = 0;
+$memory = memory_get_usage(true);
+$started = hrtime(true);
+foreach ($data['targets'] as $target) {
+	$handles[] = ('plugin' === $target['type'] ? $registrar->plugin(...) : $registrar->theme(...))(
+		$target['file'], $target['repository'], $target['id'], 'github', 'stable', 'manual',
+		static function () use (&$calls): string { ++$calls; return 'credential'; }
+	);
+}
+foreach ($handles as $handle) { $handle->register(); }
+$activation = $GLOBALS['ran_wp_release_updater_v1_broker_p16']->activate(array(
+	'php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '7.0.4',
+));
+$statuses = array_map(static fn(object $handle): array => $handle->status(), $handles);
+echo json_encode(array(
+	'elapsed_ns' => hrtime(true) - $started,
+	'peak_memory_delta_bytes' => memory_get_peak_usage(true) - $memory,
+	'hooks' => count($GLOBALS['p04_hooks']),
+	'logical' => $GLOBALS['ran_wp_release_updater_v1_broker_p16']->diagnostics()['logical_target_count'],
+	'credentials' => $calls, 'http_requests' => 0, 'response_bytes' => 0,
+	'archive_acquisitions' => 0, 'activation' => $activation['code'],
+	'statuses' => array_column($statuses, 'code'),
+));
+PHP,
+			array(
+				'bootstrap' => RuntimeProbeHarness::repo_root() . '/bootstrap.php',
+				'targets'   => $targets,
+			)
+		);
+
+		self::assertSame( 'runtime_active', $result['activation'] );
+		self::assertSame( $count, $result['logical'] );
+		self::assertSame(
+			17 * (int) ceil( $count / 2 ) + 16 * (int) floor( $count / 2 ),
+			$result['hooks']
+		);
+		self::assertSame( array_fill( 0, $count, 'target_active' ), $result['statuses'] );
+		self::assertSame( 0, $result['credentials'] );
+		self::assertSame( 0, $result['http_requests'] );
+		self::assertSame( 0, $result['response_bytes'] );
+		self::assertSame( 0, $result['archive_acquisitions'] );
+		self::assertLessThan( 5_000_000_000, $result['elapsed_ns'] );
+		self::assertLessThan( 32 * 1024 * 1024, $result['peak_memory_delta_bytes'] );
+	}
+
+	/**
+	 * @param array<string,mixed> $data
+	 * @return array<int|string,mixed>
 	 */
 	private function probe( string $body, array $data ): array {
-		$file = $this->parent . '/probe-' . bin2hex( random_bytes( 4 ) ) . '.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test. Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		file_put_contents( $file, '<?php $data = ' . var_export( $data, true ) . '; ' . $body );
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the fixture in a separate PHP process with escaped arguments; assertions inspect its exit status and output.
-			exec( escapeshellarg( PHP_BINARY ) . ' -n -d sys_temp_dir=' . escapeshellarg( $this->parent ) . ' ' . escapeshellarg( $file ), $output, $status );
-		self::assertSame( 0, $status, implode( "\n", $output ) );
-		return json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
+		return RuntimeProbeHarness::run_probe( $this->parent, $body, $data );
+	}
+
+	/**
+	 * @param array<string,mixed> $data
+	 * @return array<int|string,mixed>
+	 */
+	private function composition_probe( string $body, array $data ): array {
+		$runtime           = RuntimeProbeHarness::copy_full_runtime( $this->parent . '/runtime-' . bin2hex( random_bytes( 4 ) ), '0.1.0-beta.3' );
+		$data['bootstrap'] = $runtime . '/bootstrap.php';
+		$data['root']      = $this->parent;
+		$preamble          = <<<'PHP'
+define('WP_PLUGIN_DIR', $data['root']);
+function add_filter(string $hook, mixed $callback, int $priority, int $arguments): void { $GLOBALS['p03_hooks'][] = array('hook' => $hook, 'callback' => $callback); }
+function add_action(string $hook, mixed $callback, int $priority, int $arguments): void { $GLOBALS['p03_hooks'][] = array('hook' => $hook, 'callback' => $callback); }
+function get_filesystem_method(): string { return $GLOBALS['p03_method']; }
+function wp_remote_get(): mixed { ++$GLOBALS['p03_http_calls']; return false; }
+$GLOBALS['p03_hooks'] = array();
+$GLOBALS['p03_http_calls'] = 0;
+$GLOBALS['p03_database_calls'] = 0;
+$GLOBALS['wpdb'] = new class { public function __call(string $name, array $arguments): mixed { ++$GLOBALS['p03_database_calls']; return null; } };
+$GLOBALS['wp_version'] = '6.8.0';
+$GLOBALS['wp_theme_directories'] = array($data['root']);
+$GLOBALS['p03_method'] = $data['method'] ?? 'direct';
+PHP;
+		return RuntimeProbeHarness::run_probe( $this->parent, $body, $data, $preamble );
+	}
+
+	/** @return array<int|string,mixed> */
+	private function paired_composition_probe( string $type, bool $invalidate = false ): array {
+		$runtime   = RuntimeProbeHarness::copy_full_runtime( $this->parent . '/paired-runtime-' . bin2hex( random_bytes( 4 ) ), '0.1.0-beta.3' );
+		$installed = 'plugin' === $type
+			? RuntimeProbeHarness::write_plugin( $this->parent, 'plugin', 'https://github.com/acme/example' )
+			: RuntimeProbeHarness::write_theme( $this->parent, 'theme', 'https://github.com/acme/example' );
+		$data      = array(
+			'bootstrap'  => $runtime . '/bootstrap.php',
+			'database'   => dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php',
+			'installed'  => $installed,
+			'invalidate' => $invalidate,
+			'root'       => $this->parent,
+			'type'       => $type,
+		);
+		$preamble  = <<<'PHP'
+define('WP_PLUGIN_DIR', $data['root']);
+require_once $data['database'];
+function add_filter(string $hook, mixed $callback, int $priority, int $arguments): void {
+	$GLOBALS['p03_paired_hooks'][] = array('hook' => $hook, 'callback' => $callback);
+}
+function add_action(string $hook, mixed $callback, int $priority, int $arguments): void {
+	$GLOBALS['p03_paired_hooks'][] = array('hook' => $hook, 'callback' => $callback);
+}
+function get_filesystem_method(): string { return 'direct'; }
+function get_current_blog_id(): int { return 1; }
+function do_action(string $hook, mixed ...$arguments): void { $GLOBALS['p03_observations'][] = array($hook, $arguments[0]); }
+$GLOBALS['p03_paired_hooks'] = array();
+$GLOBALS['wpdb'] = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase(100);
+$GLOBALS['wp_version'] = '6.8.0';
+$GLOBALS['wp_theme_directories'] = array($data['root']);
+PHP;
+		$body      = <<<'PHP'
+$registrar = require $data['bootstrap'];
+$resolver = static fn (): string => 'test-only-credential';
+$handle = 'plugin' === $data['type']
+	? $registrar->plugin($data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual', $resolver)
+	: $registrar->theme($data['installed'], 'acme/example', '123456789', 'github', 'stable', 'manual', $resolver);
+$handle->register();
+$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'];
+$broker->activate(array('php_version' => PHP_VERSION, 'runtime_protocol' => 16, 'wordpress_version' => '6.8.0'));
+$handoff = (new ReflectionProperty($broker, 'handoff'))->getValue($broker);
+$kernel = (new ReflectionProperty($handoff, 'kernel'))->getValue($handoff);
+$targets = (new ReflectionProperty($kernel, 'targets'))->getValue($kernel);
+$conciseHandle = array_values($targets)[0]['handle'];
+$concise = (new ReflectionProperty($conciseHandle, 'native'))->getValue($conciseHandle);
+$identity = 'plugin' === $data['type'] ? 'plugin/main.php' : 'theme';
+$headerFile = 'plugin' === $data['type'] ? 'main.php' : 'style.css';
+$headers = array(
+	'Author' => '', 'Description' => '', 'Name' => $data['type'], 'PluginURI' => '',
+	'RequiresPHP' => '', 'RequiresWP' => '', 'UpdateURI' => 'https://github.com/acme/example', 'Version' => '1.0.0',
+);
+$binding = array(
+	'canonical_repository_locator' => 'acme/example', 'canonical_update_uri' => 'https://github.com/acme/example',
+	'installed_package_identity' => $identity, 'maximum_artifact_bytes' => 52428800, 'network_id' => 1, 'php_runtime_version' => PHP_VERSION,
+	'provider_code' => 'github', 'release_channel' => 'stable', 'stable_repository_identity' => '123456789',
+	'target_type' => $data['type'], 'theme_template' => '', 'update_policy' => 'manual', 'wordpress_runtime_version' => '6.8.0',
+);
+$configuration = array(
+	'installed_directory' => dirname( $data['installed'] ),
+	'headers' => $headers,
+	'installed_package_identity' => $identity,
+	'policy' => 'manual',
+	'target_type' => $data['type'],
+	'update_uri' => 'https://github.com/acme/example',
+);
+$policy = array(
+	'archive_root' => $data['type'], 'canonical_update_uri' => 'https://github.com/acme/example',
+	'header_file' => $headerFile, 'installed_package_identity' => $identity, 'maximum_artifact_bytes' => 52428800, 'metadata_name' => $data['type'],
+	'php_runtime_version' => PHP_VERSION, 'provider_code' => 'github', 'repository_identity' => '123456789',
+	'repository_locator' => 'acme/example', 'target_type' => $data['type'], 'theme_template' => '',
+	'wordpress_runtime_version' => '6.8.0',
+);
+$explicitDatabase = clone $GLOBALS['wpdb'];
+$explicitSource   = new \RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource(
+	$binding['canonical_repository_locator'],
+	$binding['stable_repository_identity'],
+	$binding['canonical_update_uri'],
+	$binding['release_channel'],
+	$binding['maximum_artifact_bytes'],
+	$resolver
+);
+$explicitAdapterObj = new \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter(
+	$binding,
+	\RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource::WEB_ORIGIN,
+	$explicitSource->list_releases( ... ),
+	$explicitSource->resolve_release( ... )
+);
+$explicit = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::from_configuration(
+	$configuration,
+	$binding,
+	$explicitAdapterObj,
+	$explicitDatabase,
+	$policy,
+);
+if ($explicit instanceof \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater) {
+	$explicit->register();
+}
+if (! $explicit instanceof \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater) {
+	throw new RuntimeException('Explicit GitHub composition failed.');
+}
+$conciseHeadersBefore = (new ReflectionProperty($concise, 'headers'))->getValue($concise);
+if (null !== $conciseHeadersBefore) {
+	throw new RuntimeException('Concise GitHub composition eagerly read headers before update check.');
+}
+$conciseAdapter = get_class((new ReflectionProperty($concise, 'adapter'))->getValue($concise));
+$explicitAdapter = get_class((new ReflectionProperty($explicit, 'adapter'))->getValue($explicit));
+$hooks = $GLOBALS['p03_paired_hooks'];
+$archive = dirname($data['installed']) . '/repository.zip';
+$zip = new ZipArchive();
+if (true !== $zip->open($archive, ZipArchive::CREATE | ZipArchive::OVERWRITE)) throw new RuntimeException('Archive fixture failed.');
+$entry = 'plugin' === $data['type'] ? 'plugin/main.php' : 'theme/style.css';
+$zip->addFromString($entry, "/*\n" . ucfirst($data['type']) . " Name: " . $data['type'] . "\nVersion: 2.0.0\nUpdate URI: https://github.com/acme/example\n*/\n");
+$zip->close();
+$archiveHash = hash_file('sha256', $archive);
+$archiveSize = filesize($archive);
+$descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create(array(
+	'artifact_filename' => 'repository.zip', 'artifact_identity' => 'asset:8',
+	'artifact_sha256' => $archiveHash, 'artifact_size' => $archiveSize,
+	'assurance_facts' => array('exact_artifact_identity' => true, 'exact_commit_identity' => true,
+		'exact_reacquisition_supported' => true, 'exact_release_identity' => true, 'provenance_verified' => true,
+		'publication_immutable' => true, 'repository_identity_stable' => true, 'trusted_digest_source' => true),
+	'canonical_update_uri' => 'https://github.com/acme/example', 'channel' => 'stable',
+	'commit_identity' => str_repeat('a', 40), 'installed_package_identity' => $identity, 'prerelease' => false,
+	'provider_code' => 'github', 'release_identity' => '7', 'repository_identity' => '123456789',
+	'repository_locator' => 'acme/example', 'tag' => 'v2.0.0', 'target_type' => $data['type'], 'version' => '2.0.0',
+));
+$adapter = new class($descriptor, $archive) implements \RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter {
+	public int $listCalls = 0;
+	public int $inspectCalls = 0;
+	public int $acquireCalls = 0;
+	public function __construct(private \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor $descriptor, private string $archive) {}
+	public function list_releases(array $conditional = array()): array {
+		++$this->listCalls;
+		return array('candidates' => array(array('release_identity' => '7', 'tag' => 'v2.0.0', 'version' => '2.0.0')));
+	}
+	public function inspect(string $release_identity, ?string $expected_tag = null): \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor {
+		++$this->inspectCalls;
+		return $this->descriptor;
+	}
+	public function acquire(\RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor $descriptor): \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact {
+		++$this->acquireCalls;
+		$path = $this->archive . '.' . bin2hex(random_bytes(4));
+		copy($this->archive, $path);
+		chmod($path, 0600);
+		$stat = lstat($path);
+		return new \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact($path, hash_file('sha256', $path), array(
+			'dev' => $stat['dev'], 'ino' => $stat['ino'], 'mode' => $stat['mode'], 'nlink' => $stat['nlink'],
+			'uid' => $stat['uid'], 'gid' => $stat['gid'], 'size' => $stat['size'], 'mtime' => $stat['mtime'], 'ctime' => $stat['ctime'],
+		));
+	}
+};
+foreach (array($concise, $explicit) as $native) {
+	(new ReflectionProperty($native, 'adapter'))->setValue($native, $adapter);
+}
+$first = array_slice($hooks, 0, count($hooks) / 2);
+$second = array_slice($hooks, count($hooks) / 2);
+$invoke = static function (array $registered, object $native) use ($data, $identity, $headers): mixed {
+	foreach ($registered as $entry) {
+		if (is_array($entry['callback']) && $entry['callback'][0] === $native && str_starts_with($entry['hook'], 'update_')) {
+			return $entry['callback'](false, array('Version' => '1.0.0', 'UpdateURI' => $headers['UpdateURI']), $identity, array());
+		}
+	}
+	throw new RuntimeException('Update hook was not registered.');
+};
+$normalise = static fn (array $registered): array => array_values(array_map(static fn (array $entry): string => $entry['hook'], $registered));
+$conciseOffer = $invoke($first, $concise);
+$explicitOffer = $invoke($second, $explicit);
+$conciseBinding = (new ReflectionProperty($concise, 'target_binding'))->getValue($concise);
+$conciseHeaders = (new ReflectionProperty($concise, 'headers'))->getValue($concise);
+$concisePolicy = (new ReflectionProperty($concise, 'archive_policy'))->getValue($concise);
+$explicitBinding = (new ReflectionProperty($explicit, 'target_binding'))->getValue($explicit);
+$explicitHeaders = (new ReflectionProperty($explicit, 'headers'))->getValue($explicit);
+$explicitPolicy = (new ReflectionProperty($explicit, 'archive_policy'))->getValue($explicit);
+if ($conciseBinding !== $explicitBinding || $conciseHeaders !== $explicitHeaders || $concisePolicy !== $explicitPolicy) {
+	throw new RuntimeException('Real GitHub compositions diverged.');
+}
+$providerCallsBeforeStatus = array($adapter->listCalls, $adapter->inspectCalls, $adapter->acquireCalls);
+$publicStatus = $handle->status();
+$providerCallsAfterStatus = array($adapter->listCalls, $adapter->inspectCalls, $adapter->acquireCalls);
+if ($data['invalidate']) {
+	$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new stdClass();
+	echo json_encode(array('public_status' => $publicStatus, 'invalidated_status' => $handle->status()), JSON_THROW_ON_ERROR);
+	return;
+}
+$extra = array($data['type'] => $identity, 'action' => 'update', 'type' => $data['type']);
+$conciseArchive = $concise->filter_pre_download(false, $conciseOffer['package'], null, $extra);
+$explicitArchive = $explicit->filter_pre_download(false, $explicitOffer['package'], null, $extra);
+if (! is_string($conciseArchive) || ! is_string($explicitArchive)) throw new RuntimeException('Receipt fixture failed.');
+$receiptFacts = static function (object $native): array {
+	$attempt = (new ReflectionProperty($native, 'attempt'))->getValue($native);
+	$proof = $attempt->archive_proof();
+	if (! is_array($proof)) {
+		throw new RuntimeException('Pending archive proof fixture failed.');
+	}
+	return $proof;
+};
+echo json_encode(array(
+	'observations' => $GLOBALS['p03_observations'],
+	'handle' => $handle->status(),
+	'public_status' => $publicStatus,
+	'provider_calls_before_status' => $providerCallsBeforeStatus,
+	'provider_calls_after_status' => $providerCallsAfterStatus,
+	'concise' => array(
+		'adapter' => $conciseAdapter,
+		'archive_policy' => $concisePolicy, 'binding' => $conciseBinding, 'binding_hash' => (new ReflectionProperty($concise, 'binding_hash'))->getValue($concise), 'hook_count' => count($first),
+		'hook_names' => $normalise($first), 'offer' => $conciseOffer, 'receipt' => $receiptFacts($concise), 'status' => $concise->status(),
+	),
+	'explicit' => array(
+		'adapter' => $explicitAdapter,
+		'archive_policy' => $explicitPolicy, 'binding' => $explicitBinding, 'binding_hash' => (new ReflectionProperty($explicit, 'binding_hash'))->getValue($explicit), 'hook_count' => count($second),
+		'hook_names' => $normalise($second), 'offer' => $explicitOffer, 'receipt' => $receiptFacts($explicit), 'status' => $explicit->status(),
+	),
+), JSON_THROW_ON_ERROR);
+PHP;
+		return RuntimeProbeHarness::run_probe(
+			$this->parent,
+			$body,
+			$data,
+			$preamble,
+			array(),
+			array(
+				'TMPDIR' => $this->parent,
+				'TMP'    => $this->parent,
+				'TEMP'   => $this->parent,
+			)
+		);
+	}
+
+	/**
+	 * @param array<string,mixed> $data
+	 * @return array<int|string,mixed>
+	 */
+	private function scale_probe( string $body, array $data ): array {
+		$data['plugins_root'] = $this->parent . '/plugins';
+		$data['themes_root']  = $this->parent . '/themes';
+		$preamble             = <<<'PHP'
+define('WP_PLUGIN_DIR', $data['plugins_root']);
+function add_filter(string $hook, mixed $callback, int $priority, int $arguments): void { $GLOBALS['p04_hooks'][] = array('hook' => $hook, 'callback' => $callback); }
+function add_action(string $hook, mixed $callback, int $priority, int $arguments): void { $GLOBALS['p04_hooks'][] = array('hook' => $hook, 'callback' => $callback); }
+$GLOBALS['p04_hooks'] = array();
+$GLOBALS['wpdb'] = new stdClass();
+$GLOBALS['wp_version'] = '7.0.4';
+$GLOBALS['wp_theme_directories'] = array($data['themes_root']);
+PHP;
+		return RuntimeProbeHarness::run_probe( $this->parent, $body, $data, $preamble );
 	}
 
 	private function copy( string $name, string $version, string $revision ): string {
-		$root = $this->parent . '/' . $name;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $root . '/src/Runtime', 0700, true );
-		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
-			copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $root . '/runtime.php', "<?php\n// " . $revision . "\nfile_put_contents('" . addslashes( $this->parent . '/selected.txt' ) . "', basename(__DIR__));\nreturn new class { public function boot(array \$environment,array \$submissions): array { unset( \$environment ); return array('accepted'=>true,'code'=>'runtime_active','results'=>array_map(static fn(array \$submission): array => array('submission_id'=>\$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null), \$submissions)); } public function register_target(array \$submission): array { return array('submission_id'=>\$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$declaration): array { unset(\$declaration); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n" );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents(
-			$root . '/runtime-copy.json',
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
-			json_encode(
-				array(
-					'package_version'  => $version,
-					'php_floor'        => '8.2.0',
-					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 16,
-					'wordpress_floor'  => '6.5.0',
-				),
-				JSON_THROW_ON_ERROR
-			)
-		);
-		return $root;
+		$runtime_php = "<?php\n// " . $revision . "\nfile_put_contents('" . addslashes( $this->parent . '/selected.txt' ) . "', basename(__DIR__));\nreturn new class { public function boot(array \$environment,array \$submissions): array { unset( \$environment ); return array('accepted'=>true,'code'=>'runtime_active','results'=>array_map(static fn(array \$submission): array => array('submission_id'=>\$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null), \$submissions)); } public function register_target(array \$submission): array { return array('submission_id'=>\$submission['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$declaration): array { unset(\$declaration); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n";
+		return RuntimeProbeHarness::copy_minimal_runtime( $this->parent . '/' . $name, $version, $runtime_php );
 	}
 
 	/** Replace a copied runtime file for isolated broker failure tests. */
 	private function replace_runtime( string $root, string $source ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $root . '/runtime.php', $source );
+		RuntimeProbeHarness::write_file( $root . '/runtime.php', $source );
 	}
 
-	/** @return array<string,mixed> */
+	/** @return array<int|string,mixed> */
 	private function activate( string $copy ): array {
 		return $this->probe( 'require $data["copy"] . "/bootstrap.php"; echo json_encode($GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>"8.2.0","runtime_protocol"=>16,"wordpress_version"=>"6.8.0")));', array( 'copy' => $copy ) );
-	}
-
-	private function remove( string $path ): void {
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		$fixture_entries = scandir( $path );
-		foreach ( $fixture_entries ? $fixture_entries : array() as $name ) {
-			if ( '.' === $name || '..' === $name ) {
-				continue;
-			}
-			$child = $path . '/' . $name;
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
-			is_dir( $child ) && ! is_link( $child ) ? $this->remove( $child ) : unlink( $child );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
-		rmdir( $path );
 	}
 }

@@ -1,10 +1,16 @@
 <?php
+/**
+ * Dual-bundled-copy load-order safety and per-target release source coexistence tests.
+ *
+ * @package RAN\WPReleaseUpdater\V1\Tests\Runtime
+ */
 
 declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 
 use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\Tests\Support\RuntimeProbeHarness;
 
 /**
  * Verifies dual-bundled-copy load-order safety, per-target custom source coexistence
@@ -17,16 +23,12 @@ final class PerTargetReleaseSourceCoexistenceTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function setUp(): void {
-		$this->root = dirname( __DIR__, 2 )
-			. '/.workspaces/p0.2/php-tmp/per-target-coexistence-'
-			. bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp root for dual-bundled-copy subprocess fixtures.
-		mkdir( $this->root, 0700, true );
+		$this->root = RuntimeProbeHarness::create_workspace( 'per-target-coexistence' );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function tearDown(): void {
-		$this->remove_tree( $this->root );
+		RuntimeProbeHarness::remove_tree( $this->root );
 	}
 
 	public function test_dual_bundled_copies_coexist_in_both_load_orders_without_symbol_conflict(): void {
@@ -544,73 +546,38 @@ PHP,
 	}
 
 	private function package_copy( string $name, string $version, int $protocol ): string {
-		$source = dirname( __DIR__, 2 );
-		$target = $this->root . '/' . $name;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated physical copy fixture.
-		mkdir( $target, 0700, true );
-		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' ) as $file ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local repository PHP source to clone physical copy fixture.
-			$bytes = (string) file_get_contents( $source . '/' . $file );
-			if ( 13 === $protocol ) {
-				$bytes = str_replace( array( '$protocol = 16;', 'expected 16', 'ran_wp_release_updater_v1_broker_p16', "'protocol_version'     => 16" ), array( '$protocol = 13;', 'expected 13', 'ran_wp_release_updater_v1_broker_p13', "'protocol_version'     => 13" ), $bytes );
+		$target = RuntimeProbeHarness::copy_full_runtime( $this->root . '/' . $name, $version, '8.2.0', $protocol );
+		if ( 13 === $protocol ) {
+			foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read isolated physical copy file to rewrite protocol marker for mixed-protocol test.
+				$bytes = (string) file_get_contents( $target . '/' . $file );
+				$bytes = str_replace(
+					array( 'PROTOCOL_VERSION = 16;', '$protocol = 16;', 'expected 16', 'ran_wp_release_updater_v1_broker_p16', "'protocol_version'     => 16" ),
+					array( 'PROTOCOL_VERSION = 13;', '$protocol = 13;', 'expected 13', 'ran_wp_release_updater_v1_broker_p13', "'protocol_version'     => 13" ),
+					$bytes
+				);
+				RuntimeProbeHarness::write_file( $target . '/' . $file, $bytes );
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated physical copy fixture file.
-			file_put_contents( $target . '/' . $file, $bytes );
 		}
-		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $source . '/src', \FilesystemIterator::SKIP_DOTS ) );
-		foreach ( $iterator as $entry ) {
-			if ( ! $entry->isFile() || 'php' !== $entry->getExtension() ) {
-				continue;
-			}
-			$relative = str_replace( '\\', '/', substr( $entry->getPathname(), strlen( $source ) + 1 ) );
-			$dest     = $target . '/' . $relative;
-			$dir      = dirname( $dest );
-			if ( ! is_dir( $dir ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create nested src directories in physical copy fixture.
-				mkdir( $dir, 0700, true );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local repository PHP source for physical copy fixture.
-			$bytes = (string) file_get_contents( $entry->getPathname() );
-			if ( 13 === $protocol ) {
-				$bytes = str_replace( array( 'PROTOCOL_VERSION = 16;', 'expected 16', 'ran_wp_release_updater_v1_broker_p16' ), array( 'PROTOCOL_VERSION = 13;', 'expected 13', 'ran_wp_release_updater_v1_broker_p13' ), $bytes );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write physical copy fixture source file.
-			file_put_contents( $dest, $bytes );
-		}
-		$manifest = array(
-			'package_version'  => $version,
-			'php_floor'        => '8.2.0',
-			'runtime_file'     => 'runtime.php',
-			'runtime_protocol' => $protocol,
-			'wordpress_floor'  => '6.5.0',
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write manifest for isolated physical copy fixture.
-		file_put_contents( $target . '/runtime-copy.json', json_encode( $manifest, JSON_THROW_ON_ERROR ) );
 		return $target;
 	}
 
 	private function plugin_fixture( string $slug, string $update_uri ): string {
-		$dir = $this->root . '/plugins/' . $slug;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugin fixture directory.
-		mkdir( $dir, 0700, true );
-		$file = $dir . '/' . $slug . '.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated plugin header fixture.
-		file_put_contents( $file, "<?php\n/*\nPlugin Name: {$slug}\nVersion: 1.0.0\nUpdate URI: {$update_uri}\n*/\n" );
-		return $file;
+		return RuntimeProbeHarness::write_plugin( $this->root . '/plugins', $slug, $update_uri, '1.0.0', $slug . '.php' );
 	}
-
 
 	/**
 	 * @param array<string,mixed> $data
-	 * @return array<string,mixed>
+	 * @return array<int|string,mixed>
 	 */
 	private function probe( string $body, array $data ): array {
-		$file   = $this->root . '/probe-' . bin2hex( random_bytes( 4 ) ) . '.php';
-		$prefix = <<<'PHP'
-<?php
-define( 'WP_PLUGIN_DIR', __PLUGINS__ );
-require_once __FAKE_DATABASE__;
-require_once __DNS_STUB__;
+		$data['plugins_dir']   = $this->root . '/plugins';
+		$data['fake_database'] = dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php';
+		$data['dns_stub']      = dirname( __DIR__ ) . '/Support/provider-dns-stub.php';
+		$preamble              = <<<'PHP'
+define( 'WP_PLUGIN_DIR', $data['plugins_dir'] );
+require_once $data['fake_database'];
+require_once $data['dns_stub'];
 function add_filter( string $hook, mixed $callback, int $priority = 10, int $arguments = 1 ): void {
 	unset( $priority, $arguments );
 	$GLOBALS['ran_coex_hooks'][] = array( 'hook' => $hook, 'callback' => $callback );
@@ -628,50 +595,18 @@ $GLOBALS['wpdb'] = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase
 $GLOBALS['wp_version'] = '6.8.0';
 define( 'FS_METHOD', 'direct' );
 function get_filesystem_method(): string { return 'direct'; }
-$data = __DATA__;
 PHP;
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$prefix = str_replace( '__PLUGINS__', var_export( $this->root . '/plugins', true ), $prefix );
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$prefix = str_replace( '__FAKE_DATABASE__', var_export( dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php', true ), $prefix );
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$prefix = str_replace( '__DNS_STUB__', var_export( dirname( __DIR__ ) . '/Support/provider-dns-stub.php', true ), $prefix );
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$prefix = str_replace( '__DATA__', var_export( $data, true ), $prefix );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess probe script.
-		file_put_contents( $file, $prefix . "\n" . $body );
-
-		$temporary = dirname( __DIR__, 2 ) . '/.workspaces/p0.2/php-tmp';
-		$command   = 'TMPDIR=' . escapeshellarg( $temporary )
-			. ' TMP=' . escapeshellarg( $temporary )
-			. ' TEMP=' . escapeshellarg( $temporary )
-			. ' ' . escapeshellarg( PHP_BINARY )
-			. ' -d sys_temp_dir=' . escapeshellarg( $temporary )
-			. ' ' . escapeshellarg( $file );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the isolated dual-copy fixture in a separate PHP process with escaped arguments.
-		exec( $command, $output, $status );
-		self::assertSame( 0, $status, implode( "\n", $output ) );
-		return json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( ! file_exists( $path ) ) {
-			return;
-		}
-		$iterator = new \RecursiveIteratorIterator(
-			new \RecursiveDirectoryIterator( $path, \FilesystemIterator::SKIP_DOTS ),
-			\RecursiveIteratorIterator::CHILD_FIRST
+		return RuntimeProbeHarness::run_probe(
+			$this->root,
+			$body,
+			$data,
+			$preamble,
+			array(),
+			array(
+				'TMPDIR' => $this->root,
+				'TMP'    => $this->root,
+				'TEMP'   => $this->root,
+			)
 		);
-		foreach ( $iterator as $item ) {
-			if ( $item->isDir() ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated subprocess test directory.
-				rmdir( $item->getPathname() );
-			} else {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated subprocess test file.
-				unlink( $item->getPathname() );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated subprocess test root.
-		rmdir( $path );
 	}
 }

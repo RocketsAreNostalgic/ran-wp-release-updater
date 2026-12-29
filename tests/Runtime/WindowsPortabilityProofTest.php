@@ -1,44 +1,44 @@
 <?php
+/**
+ * Windows drive-path, provenance, realpath normalization, and case-insensitive custody proofs.
+ *
+ * @package RAN\WPReleaseUpdater\V1\Tests\Runtime
+ */
 
 declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 
 use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\Tests\Support\RuntimeProbeHarness;
 
+/**
+ * Verifies cross-platform path normalization, runtime reentry, and case-insensitive file custody.
+ */
 final class WindowsPortabilityProofTest extends TestCase {
 
 	private string $workspace;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function setUp(): void {
-		$this->workspace = dirname( __DIR__, 2 ) . '/.workspaces/windows-portability-proof-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $this->workspace . '/plugins/example', 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $this->workspace . '/themes/example', 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $this->workspace . '/php-tmp', 0700, true );
+		$this->workspace = RuntimeProbeHarness::create_workspace( 'windows-portability-proof' );
+		RuntimeProbeHarness::write_file( $this->workspace . '/php-tmp/.keep', '' );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function tearDown(): void {
 		if ( isset( $this->workspace ) ) {
-			$this->remove( $this->workspace );
+			RuntimeProbeHarness::remove_tree( $this->workspace );
 		}
 	}
 
 	public function test_checked_in_runtime_identity_activates_and_resolves_plugin_and_theme_on_drive_paths(): void {
-		$plugin = $this->workspace . '/plugins/example/main.php';
-		$theme  = $this->workspace . '/themes/example/style.css';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $plugin, "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example-plugin\n*/\n" );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $theme, "/*\nTheme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example-theme\n*/\n" );
+		$plugin = RuntimeProbeHarness::write_plugin( $this->workspace . '/plugins', 'example', 'https://github.com/acme/example-plugin' );
+		$theme  = RuntimeProbeHarness::write_theme( $this->workspace . '/themes', 'example', 'https://github.com/acme/example-theme' );
 
 		$result = $this->probe(
 			array(
-				'package' => dirname( __DIR__, 2 ),
+				'package' => RuntimeProbeHarness::repo_root(),
 				'plugin'  => $plugin,
 				'plugins' => $this->workspace . '/plugins',
 				'theme'   => $theme,
@@ -64,12 +64,8 @@ final class WindowsPortabilityProofTest extends TestCase {
 
 	public function test_copied_package_bootstrap_verifies_provenance_on_native_paths(): void {
 		$copy   = $this->package_copy();
-		$plugin = $this->workspace . '/plugins/example/main.php';
-		$theme  = $this->workspace . '/themes/example/style.css';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $plugin, "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example-plugin\n*/\n" );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $theme, "/*\nTheme Name: Example Theme\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/example-theme\n*/\n" );
+		$plugin = RuntimeProbeHarness::write_plugin( $this->workspace . '/plugins', 'example', 'https://github.com/acme/example-plugin' );
+		$theme  = RuntimeProbeHarness::write_theme( $this->workspace . '/themes', 'example', 'https://github.com/acme/example-theme' );
 
 		$result = $this->probe(
 			array(
@@ -89,13 +85,9 @@ final class WindowsPortabilityProofTest extends TestCase {
 
 	public function test_native_file_custody_proves_deletion_and_absence_case_insensitively(): void {
 		$directory = $this->workspace . DIRECTORY_SEPARATOR . 'php-tmp';
-		$owned     = $directory . DIRECTORY_SEPARATOR . 'owned.zip';
-		$variant   = $directory . DIRECTORY_SEPARATOR . 'CASE.ZIP';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for native file custody fixtures.
-		file_put_contents( $owned, 'archive' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for native file custody fixtures.
-		file_put_contents( $variant, 'archive' );
-		$identity = \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::read_stat( $owned );
+		$owned     = RuntimeProbeHarness::write_file( $directory . DIRECTORY_SEPARATOR . 'owned.zip', 'archive' );
+		$variant   = RuntimeProbeHarness::write_file( $directory . DIRECTORY_SEPARATOR . 'CASE.ZIP', 'archive' );
+		$identity  = \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::read_stat( $owned );
 		self::assertIsArray( $identity );
 		$artifact = new \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact( $owned, (string) hash_file( 'sha256', $owned ), $identity );
 		self::assertTrue( $artifact->discard() );
@@ -118,89 +110,36 @@ final class WindowsPortabilityProofTest extends TestCase {
 			self::markTestSkipped( 'Symlinks are unavailable in this environment.' );
 		}
 		try {
-			$script = $this->workspace . '/runtime-realpath.php';
-			$code   = '<?php '
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture paths as PHP literals for the isolated child script.
-				. '$copy = ' . var_export( $copy, true ) . '; '
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture paths as PHP literals for the isolated child script.
-				. '$alias = ' . var_export( $alias_dir, true ) . '; '
-				. 'require_once $copy . "/src/Contract/CanonicalUpdateUri.php"; '
-				. '$handoff = require $alias . "/runtime.php"; '
-				. 'echo json_encode(array("object" => is_object($handoff), "has_boot" => method_exists($handoff, "boot")));';
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated child probe script.
-			file_put_contents( $script, $code );
-			$output = array();
-			$status = 0;
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run runtime.php reentry in a clean PHP process.
-			exec( escapeshellarg( PHP_BINARY ) . ' -n ' . escapeshellarg( $script ), $output, $status );
-			self::assertSame( 0, $status, implode( "\n", $output ) );
-			$result = json_decode( implode( "\n", $output ), true, 64, JSON_THROW_ON_ERROR );
-			self::assertIsArray( $result );
+			$result = RuntimeProbeHarness::run_probe(
+				$this->workspace . '/php-tmp',
+				'require_once $data["copy"] . "/src/Contract/CanonicalUpdateUri.php"; $handoff = require $data["alias"] . "/runtime.php"; echo json_encode(array("object" => is_object($handoff), "has_boot" => method_exists($handoff, "boot")));',
+				array(
+					'copy'  => $copy,
+					'alias' => $alias_dir,
+				)
+			);
 			self::assertTrue( $result['object'] );
 			self::assertTrue( $result['has_boot'] );
 		} finally {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove symlink alias during test teardown.
-			@unlink( $alias_dir );
+			RuntimeProbeHarness::remove_tree( $alias_dir );
 		}
 	}
 
 	private function package_copy(): string {
-		$root = $this->workspace . '/package';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $root, 0700, true );
-		$source = dirname( __DIR__, 2 );
-		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' ) as $file ) {
-			copy( $source . DIRECTORY_SEPARATOR . $file, $root . DIRECTORY_SEPARATOR . $file );
-		}
-		$this->copy_directory( $source . DIRECTORY_SEPARATOR . 'src', $root . DIRECTORY_SEPARATOR . 'src' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
+		$source = RuntimeProbeHarness::repo_root();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read checked-in runtime-copy.json version directly.
 		$checked_in = json_decode( (string) file_get_contents( $source . DIRECTORY_SEPARATOR . 'runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents(
-			$root . DIRECTORY_SEPARATOR . 'runtime-copy.json',
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
-			json_encode(
-				array(
-					'package_version'  => $checked_in['package_version'],
-					'php_floor'        => '8.2.0',
-					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 16,
-					'wordpress_floor'  => '6.5.0',
-				),
-				JSON_THROW_ON_ERROR
-			)
-		);
-
-		return $root;
-	}
-
-
-	private function copy_directory( string $source, string $destination ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $destination, 0700, true );
-		$fixture_entries = scandir( $source );
-		foreach ( $fixture_entries ? $fixture_entries : array() as $name ) {
-			if ( '.' === $name || '..' === $name ) {
-				continue;
-			}
-			$from = $source . DIRECTORY_SEPARATOR . $name;
-			$to   = $destination . DIRECTORY_SEPARATOR . $name;
-			is_dir( $from ) ? $this->copy_directory( $from, $to ) : copy( $from, $to );
-		}
+		self::assertIsArray( $checked_in );
+		self::assertIsString( $checked_in['package_version'] ?? null );
+		return RuntimeProbeHarness::copy_full_runtime( $this->workspace . '/package', $checked_in['package_version'] );
 	}
 
 	/**
 	 * @param array<string,string> $data
-	 * @return array{activation:array<string,mixed>,hooks:int,package:string,plugin:array<string,mixed>,theme:array<string,mixed>}
+	 * @return array<int|string,mixed>
 	 */
 	private function probe( array $data ): array {
-		$probe = $this->workspace . '/proof.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents(
-			$probe,
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-			'<?php $data = ' . var_export( $data, true ) . <<<'PHP'
-;
+		$body = <<<'PHP'
 define('WP_PLUGIN_DIR', $data['plugins']);
 function add_filter(string $hook, mixed $callback, int $priority, int $arguments): void { $GLOBALS['windows_portability_hooks'][] = $hook; }
 function add_action(string $hook, mixed $callback, int $priority, int $arguments): void { $GLOBALS['windows_portability_hooks'][] = $hook; }
@@ -216,33 +155,7 @@ $theme = $registrar->theme($data['theme'], 'acme/example-theme', '987654321', 'g
 $plugin->register();
 $theme->register();
 echo json_encode(array('activation' => $activation, 'hooks' => count($GLOBALS['windows_portability_hooks']), 'package' => $data['package'], 'plugin' => $plugin->status(), 'theme' => $theme->status()), JSON_THROW_ON_ERROR);
-PHP
-		);
-		$command = escapeshellarg( PHP_BINARY ) . ' -n -d sys_temp_dir=' . escapeshellarg( $this->workspace . '/php-tmp' ) . ' ' . escapeshellarg( $probe );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the fixture in a separate PHP process with escaped arguments; assertions inspect its exit status and output.
-		exec( $command, $output, $status );
-		self::assertSame( 0, $status, implode( "\n", $output ) );
-
-		return json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
-	}
-
-	private function remove( string $path ): void {
-		if ( ! is_dir( $path ) ) {
-			if ( file_exists( $path ) || is_link( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
-				unlink( $path );
-			}
-			return;
-		}
-		$fixture_entries = scandir( $path );
-		foreach ( $fixture_entries ? $fixture_entries : array() as $name ) {
-			if ( '.' !== $name && '..' !== $name ) {
-				$child = $path . '/' . $name;
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
-				is_dir( $child ) && ! is_link( $child ) ? $this->remove( $child ) : unlink( $child );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
-		rmdir( $path );
+PHP;
+		return RuntimeProbeHarness::run_probe( $this->workspace . '/php-tmp', $body, $data );
 	}
 }
