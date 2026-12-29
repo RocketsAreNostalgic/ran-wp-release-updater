@@ -1,26 +1,34 @@
 <?php
+/**
+ * Theme self-registration timing and theme operation-cutoff deferral tests.
+ *
+ * @package RAN\WPReleaseUpdater\V1\Tests\Runtime
+ */
 
 declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 
 use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\Tests\Support\RuntimeProbeHarness;
 
+/**
+ * Verifies active-theme registration before `after_setup_theme` and deferral of late theme declarations.
+ */
 final class ThemeActivationTimingTest extends TestCase {
 
 	private string $root;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function setUp(): void {
-		$this->root = dirname( __DIR__, 2 ) . '/.workspaces/p0.2/php-tmp/theme-activation-timing-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $this->root . '/active-theme', 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $this->root . '/inactive-theme', 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $this->root . '/active-theme/style.css', "/*\nTheme Name: Active Theme\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/active-theme\n*/\n" );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $this->root . '/inactive-theme/style.css', "/*\nTheme Name: Inactive Theme\nVersion: 1.0.0\nUpdate URI: https://github.com/acme/inactive-theme\n*/\n" );
+		$this->root = RuntimeProbeHarness::create_workspace( 'theme-activation-timing' );
+		RuntimeProbeHarness::write_theme( $this->root, 'active-theme', 'https://github.com/acme/active-theme' );
+		RuntimeProbeHarness::write_theme( $this->root, 'inactive-theme', 'https://github.com/acme/inactive-theme' );
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
+	protected function tearDown(): void {
+		RuntimeProbeHarness::remove_tree( $this->root );
 	}
 
 	public function test_theme_self_registration_before_the_boundary_activates_and_its_native_callback_starts_the_theme_cutoff(): void {
@@ -89,74 +97,21 @@ PHP
 		self::assertSame( $result['before_hooks'], $result['after_hooks'] );
 	}
 
-	/** @return array<string,mixed> */
+	/** @return array<int|string,mixed> */
 	private function probe( string $body ): array {
-		$file = $this->root . '/probe.php';
-		$data = array(
+		$runtime = RuntimeProbeHarness::copy_full_runtime( $this->root . '/runtime', '0.1.0-beta.2' );
+		$data    = array(
 			'active'    => $this->root . '/active-theme/style.css',
-			'bootstrap' => $this->package_copy() . '/bootstrap.php',
+			'bootstrap' => $runtime . '/bootstrap.php',
 			'hooks'     => dirname( __DIR__ ) . '/Support/WordPressHookFixture.php',
 			'inactive'  => $this->root . '/inactive-theme/style.css',
+			'root'      => $this->root,
 		);
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$prefix = '<?php define("WP_PLUGIN_DIR", ' . var_export( $this->root, true ) . '); require ' . var_export( $data['hooks'], true ) . '; $GLOBALS["wpdb"]=new stdClass(); $GLOBALS["wp_theme_directories"]=array(' . var_export( $this->root, true ) . '); $GLOBALS["wp_version"]="6.8.0"; $data=' . var_export( $data, true ) . ';';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $file, $prefix . $body );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the fixture in a separate PHP process with escaped arguments; assertions inspect its exit status and output.
-		exec( escapeshellarg( PHP_BINARY ) . ' -n -d sys_temp_dir=' . escapeshellarg( $this->root ) . ' ' . escapeshellarg( $file ), $output, $status );
-		self::assertSame( 0, $status, implode( "\n", $output ) );
-		return json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
-	}
-
-	private function package_copy(): string {
-		$copy = $this->root . '/runtime';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $copy, 0700, true );
-		copy( dirname( __DIR__, 2 ) . '/bootstrap.php', $copy . '/bootstrap.php' );
-		copy( dirname( __DIR__, 2 ) . '/json-manifest.php', $copy . '/json-manifest.php' );
-		copy( dirname( __DIR__, 2 ) . '/runtime.php', $copy . '/runtime.php' );
-		$this->copy_directory( dirname( __DIR__, 2 ) . '/src', $copy . '/src' );
-		$files    = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' );
-		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $copy . '/src', \FilesystemIterator::SKIP_DOTS ) );
-		foreach ( $iterator as $candidate ) {
-			if ( $candidate->isFile() && 'php' === $candidate->getExtension() ) {
-				$files[] = str_replace( '\\', '/', substr( $candidate->getPathname(), strlen( $copy ) + 1 ) );
-			}
-		}
-		sort( $files, SORT_STRING );
-		$payload = '';
-		foreach ( $files as $runtime_file ) {
-			$payload .= $runtime_file . "\0" . hash_file( 'sha256', $copy . '/' . $runtime_file ) . "\n";
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents(
-			$copy . '/runtime-copy.json',
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
-			json_encode(
-				array(
-					'package_version'  => '0.1.0-beta.2',
-					'php_floor'        => '8.2.0',
-					'runtime_file'     => 'runtime.php',
-					'runtime_protocol' => 16,
-					'wordpress_floor'  => '6.5.0',
-				),
-				JSON_THROW_ON_ERROR
-			)
+		return RuntimeProbeHarness::run_probe(
+			$this->root,
+			$body,
+			$data,
+			'define("WP_PLUGIN_DIR", $data["root"]); require $data["hooks"]; $GLOBALS["wpdb"]=new stdClass(); $GLOBALS["wp_theme_directories"]=array($data["root"]); $GLOBALS["wp_version"]="6.8.0";'
 		);
-		return $copy;
-	}
-
-	private function copy_directory( string $source, string $destination ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $destination, 0700, true );
-		$fixture_entries = scandir( $source );
-		foreach ( $fixture_entries ? $fixture_entries : array() as $name ) {
-			if ( '.' === $name || '..' === $name ) {
-				continue;
-			}
-			$from = $source . '/' . $name;
-			$to   = $destination . '/' . $name;
-			is_dir( $from ) ? $this->copy_directory( $from, $to ) : copy( $from, $to );
-		}
 	}
 }

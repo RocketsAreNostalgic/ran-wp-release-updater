@@ -1,4 +1,9 @@
 <?php
+/**
+ * Public prospective release-source lifecycle, filesystem gate, and liveness tests.
+ *
+ * @package RAN\WPReleaseUpdater\V1\Tests\Runtime
+ */
 
 declare(strict_types=1);
 
@@ -6,8 +11,24 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\Tests\Support\RuntimeProbeHarness;
 
+/**
+ * Verifies the public `releases()` handle readiness, filesystem checks, and broker liveness boundaries.
+ */
 final class PublicReleaseSourceTest extends TestCase {
+
+	private string $root;
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
+	protected function setUp(): void {
+		$this->root = RuntimeProbeHarness::create_workspace( 'public-release-source' );
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
+	protected function tearDown(): void {
+		RuntimeProbeHarness::remove_tree( $this->root );
+	}
 
 	#[Test]
 	public function construction_and_invalid_operations_are_inert_and_precede_readiness(): void {
@@ -192,15 +213,13 @@ PHP
 
 	#[Test]
 	public function wp_cron_loads_file_php_for_direct_filesystem_detection_in_release_source_and_native_updater(): void {
-		$root = dirname( __DIR__, 2 ) . '/.workspaces/p0.3/php-tmp/cron-abspath-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an isolated WordPress ABSPATH tree for WP-Cron filesystem-helper loading tests.
-		mkdir( $root . '/wp-admin/includes', 0700, true );
+		$root = $this->root . '/cron-abspath';
 		foreach ( array(
 			'direct' => true,
 			'ftpext' => false,
 		) as $method => $expected_direct ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Write controlled fixture file.php returning the target filesystem method.
-			file_put_contents( $root . '/wp-admin/includes/file.php', "<?php\nfunction get_filesystem_method(): string { return " . var_export( $method, true ) . "; }\n" );
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture filesystem method as a PHP literal.
+			RuntimeProbeHarness::write_file( $root . '/wp-admin/includes/file.php', "<?php\nfunction get_filesystem_method(): string { return " . var_export( $method, true ) . "; }\n" );
 			$result = $this->probe(
 				<<<'PHP'
 define('ABSPATH', $data['abspath'] . '/');
@@ -231,40 +250,29 @@ PHP,
 				self::assertSame( 0, $result['http_calls'], $method );
 			}
 		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove temporary fixture file.php after test assertions.
-		@unlink( $root . '/wp-admin/includes/file.php' );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove temporary fixture directories after test assertions.
-		@rmdir( $root . '/wp-admin/includes' );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove temporary fixture directories after test assertions.
-		@rmdir( $root . '/wp-admin' );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove temporary fixture directories after test assertions.
-		@rmdir( $root );
 	}
 
 	/**
-	 * @return array<string,mixed>
 	 * @param array<string,mixed> $data
+	 * @return array<int|string,mixed>
 	 */
 	private function probe( string $body, array $data = array() ): array {
-		$file              = dirname( __DIR__, 2 ) . '/.workspaces/p0.3/php-tmp/release-source-' . bin2hex( random_bytes( 6 ) ) . '.php';
-		$filesystem_method = array_key_exists( 'filesystem_method', $data ) ? $data['filesystem_method'] : 'direct';
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$filesystem_definition = null === $filesystem_method ? '' : 'define("FS_METHOD",' . var_export( $filesystem_method, true ) . '); ';
+		$filesystem_method     = array_key_exists( 'filesystem_method', $data ) ? $data['filesystem_method'] : 'direct';
 		$filesystem_class      = null === $filesystem_method ? 'class WP_Filesystem_Direct{} ' : '';
-		$prefix                = '<?php '
-			. '$GLOBALS["release_source_hooks"]=array(); '
+		$filesystem_definition = null === $filesystem_method ? '' : 'define("FS_METHOD", $data["filesystem_method"]); ';
+		$data                  = array_merge(
+			array(
+				'bootstrap'         => RuntimeProbeHarness::repo_root() . '/bootstrap.php',
+				'filesystem_method' => $filesystem_method,
+			),
+			$data
+		);
+		$preamble              = '$GLOBALS["release_source_hooks"]=array(); '
 			. $filesystem_class
 			. 'function add_action(string $hook,mixed $callback,int $priority,int $arguments):void{$GLOBALS["release_source_hooks"][]=$hook;} '
 			. 'function add_filter(string $hook,mixed $callback,int $priority,int $arguments):void{$GLOBALS["release_source_hooks"][]=$hook;} '
 			. 'function wp_safe_remote_get():mixed{++$GLOBALS["release_source_http_calls"];return false;} function is_wp_error():bool{return false;} '
-			. '$GLOBALS["release_source_filesystem_gate_calls"]=0;$GLOBALS["release_source_http_calls"]=0;$GLOBALS["wp_version"]="6.8.0";' . $filesystem_definition
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-			. '$data=' . var_export( array_merge( array( 'bootstrap' => dirname( __DIR__, 2 ) . '/bootstrap.php' ), $data ), true ) . '; ';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $file, $prefix . $body );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the fixture in a separate PHP process with escaped arguments; assertions inspect its exit status and output.
-		exec( escapeshellarg( PHP_BINARY ) . ' -n -d sys_temp_dir=' . escapeshellarg( dirname( __DIR__, 2 ) . '/.workspaces/p0.3/php-tmp' ) . ' ' . escapeshellarg( $file ), $output, $status );
-		self::assertSame( 0, $status, implode( "\n", $output ) );
-		return json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
+			. '$GLOBALS["release_source_filesystem_gate_calls"]=0;$GLOBALS["release_source_http_calls"]=0;$GLOBALS["wp_version"]="6.8.0";' . $filesystem_definition;
+		return RuntimeProbeHarness::run_probe( $this->root, $body, $data, $preamble );
 	}
 }

@@ -1,4 +1,12 @@
 <?php
+/**
+ * Runtime failure-observer causes, detail/slug/version redaction, and broker isolation tests.
+ *
+ * Covers candidate validation diagnostics, hostile-string screening, exception
+ * propagation, single-target fault containment, and preloaded-origin guards.
+ *
+ * @package RAN\WPReleaseUpdater\V1\Tests\Runtime
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +15,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
 use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
+use RAN\WPReleaseUpdater\V1\Tests\Support\RuntimeProbeHarness;
 
 /**
  * Verifies failure-observer causes, detail/slug/version redaction, exception propagation,
@@ -18,14 +27,12 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function setUp(): void {
-		$this->parent = dirname( __DIR__, 2 ) . '/.workspaces/p0.2/broker-isolation-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated fixture directory outside WordPress.
-		mkdir( $this->parent, 0700, true );
+		$this->parent = RuntimeProbeHarness::create_workspace( 'broker-isolation' );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function tearDown(): void {
-		$this->remove( $this->parent );
+		RuntimeProbeHarness::remove_tree( $this->parent );
 	}
 
 	public function test_candidate_selection_and_release_declaration_causes_in_process(): void {
@@ -216,18 +223,10 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 			mkdir( $dir, 0700, true );
 		}
 
-		$make_bundled = function ( string $base_dir, string $version, ?string $broken_runtime = null ): string {
-			$root = $base_dir . '/vendor/rocketsarenostalgic/wp-release-updater';
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create bundled runtime copy fixture.
-			mkdir( $root . '/src/Runtime', 0700, true );
-			foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
-				copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
-			}
+		$make_bundled = static function ( string $base_dir, string $version, ?string $broken_runtime = null ): string {
+			$root         = $base_dir . '/vendor/rocketsarenostalgic/wp-release-updater';
 			$runtime_code = $broken_runtime ?? "<?php\nreturn new class { public function boot(array \$e, array \$s): array { unset(\$e,\$s); return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$s): array { return array('submission_id'=>\$s['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$d): array { unset(\$d); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n";
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write synthetic runtime.php fixture.
-			file_put_contents( $root . '/runtime.php', $runtime_code );
-			$this->write_manifest( $root, $version );
-			return $root;
+			return RuntimeProbeHarness::copy_minimal_runtime( $root, $version, $runtime_code );
 		};
 
 		$healthy_plugin = $make_bundled( $plugins_dir . '/healthy-plugin', '1.0.0' );
@@ -240,8 +239,7 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		$sibling_trap   = $make_bundled( $evil_sibling . '/sneaky-plugin', '2.6.0', "<?php\nclass Broken { function ( }\n" );
 		$hostile_name   = $make_bundled( $plugins_dir . '/ghp_secretplugin', '2.7.0', "<?php\nclass Broken { function ( }\n" );
 		$bad_candidate  = $make_bundled( $plugins_dir . '/bad-candidate-plugin', '1.5.0' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove runtime.php to force candidate_files_missing.
-		unlink( $bad_candidate . '/runtime.php' );
+		RuntimeProbeHarness::remove_tree( $bad_candidate . '/runtime.php' );
 
 		$run_case = function ( array $copies ) use ( $wp_content, $plugins_dir, $mu_dir, $custom_themes ): array {
 			return $this->probe(
@@ -321,8 +319,7 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 
 		// Custom-version and released-version copies with syntax-damaged FailureText.php never escape activate().
 		$custom_broken = $this->full_copy( 'custom-broken-ft', '1.0.0-dev.custom' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Inject parse error into isolated FailureText fixture.
-		file_put_contents( $custom_broken . '/src/Dependency/FailureText.php', "<?php\nclass Broken { function ( }\n" );
+		RuntimeProbeHarness::write_file( $custom_broken . '/src/Dependency/FailureText.php', "<?php\nclass Broken { function ( }\n" );
 		$custom_admin = $this->probe(
 			'define("WP_PLUGIN_DIR", $data["plugins"]); $GLOBALS["ev"] = array(); function is_admin(): bool { return true; } function do_action(string $h, mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1" === $h) { $GLOBALS["ev"][] = $a[0]; } } require $data["copy"] . "/bootstrap.php"; $b = $GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act = $b->activate(array("php_version" => PHP_VERSION, "runtime_protocol" => 16, "wordpress_version" => "6.8.0")); echo json_encode(array("act" => $act, "events" => $GLOBALS["ev"]));',
 			array(
@@ -347,8 +344,7 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 
 		$partial_broken = $this->full_copy( 'partial-broken', '1.0.0-beta.35' );
 		foreach ( array( 'ArchiveSafety.php', 'FailureText.php' ) as $dep ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate partial deploy parse errors in isolated copy.
-			file_put_contents( $partial_broken . '/src/Dependency/' . $dep, "<?php\nclass Broken { function ( }\n" );
+			RuntimeProbeHarness::write_file( $partial_broken . '/src/Dependency/' . $dep, "<?php\nclass Broken { function ( }\n" );
 		}
 		$partial_admin = $this->probe(
 			'define("WP_PLUGIN_DIR", $data["plugins"]); $GLOBALS["ev"] = array(); function is_admin(): bool { return true; } function do_action(string $h, mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1" === $h) { $GLOBALS["ev"][] = $a[0]; } } require $data["copy"] . "/bootstrap.php"; $b = $GLOBALS["ran_wp_release_updater_v1_broker_p16"]; $act = $b->activate(array("php_version" => PHP_VERSION, "runtime_protocol" => 16, "wordpress_version" => "6.8.0")); echo json_encode(array("act" => $act, "events" => $GLOBALS["ev"]));',
@@ -365,12 +361,13 @@ final class BrokerIsolationAndRuntimeCausesTest extends TestCase {
 		$copy      = $this->full_copy( 'real-containment' );
 		$installed = $this->parent . '/installed-plugins';
 		foreach ( array( 'healthy', 'faulting' ) as $slug ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated installed plugin fixtures.
-			mkdir( $installed . '/' . $slug, 0700, true );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated plugin header fixtures.
-			file_put_contents(
-				$installed . '/' . $slug . '/main.php',
-				"<?php\n/*\nPlugin Name: " . ucfirst( $slug ) . "\nVersion: 1.0.0\nRequires PHP: 8.2\nRequires at least: 6.5\nUpdate URI: https://github.com/acme/" . $slug . "\n*/\n"
+			RuntimeProbeHarness::write_plugin(
+				$installed,
+				$slug,
+				'https://github.com/acme/' . $slug,
+				'1.0.0',
+				'main.php',
+				"Requires PHP: 8.2\nRequires at least: 6.5"
 			);
 		}
 		$real_refresh = $this->probe(
@@ -443,8 +440,7 @@ return new class( $state ) {
 	public function release_source( array $d ): array { unset( $d ); return array( 'accepted' => false, 'code' => 'unsupported_provider', 'source_handle' => null ); }
 };
 PHP;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated synthetic runtime for fault-containment checks.
-		file_put_contents( $synthetic . '/runtime.php', $runtime );
+		RuntimeProbeHarness::write_file( $synthetic . '/runtime.php', $runtime );
 		foreach ( array(
 			array( 'status_throws', 'target_status', 'target_status_threw', '$s->status();' ),
 			array( 'status_invalid', 'target_status', 'target_status_invalid', '$s->status();' ),
@@ -489,13 +485,7 @@ PHP;
 
 	public function test_protocol_15_first_conflict_reports_detail_slug_and_version_and_scrubs_credential_prefixes(): void {
 		$plugins_dir = $this->parent . '/wp-plugins-p15';
-		$v16_root    = $plugins_dir . '/my-v16-plugin/vendor/rocketsarenostalgic/wp-release-updater';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugin copy root for protocol-15 conflict test.
-		mkdir( $v16_root . '/src/Runtime', 0700, true );
-		foreach ( array( 'bootstrap.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
-			copy( dirname( __DIR__, 2 ) . '/' . $file, $v16_root . '/' . $file );
-		}
-		$this->write_manifest( $v16_root, '2.0.0' );
+		$v16_root    = RuntimeProbeHarness::copy_full_runtime( $plugins_dir . '/my-v16-plugin/vendor/rocketsarenostalgic/wp-release-updater', '2.0.0' );
 
 		// Match real protocol-15 shape: RequestProtocolValidator has no PROTOCOL_VERSION constant, and the live legacy broker reports protocol_version() === 15.
 		$res = $this->probe(
@@ -514,14 +504,8 @@ PHP;
 		self::assertSame( '2.0.0', $res['events'][0]['copy_version'] );
 
 		// Fallback screening must still scrub credential-shaped slugs and versions when protocol 15 loaded first.
-		$secret_root = $plugins_dir . '/ghp_FAKEfake0123456789/vendor/rocketsarenostalgic/wp-release-updater';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugin copy root for fallback credential-prefix scrubbing test.
-		mkdir( $secret_root . '/src/Runtime', 0700, true );
-		foreach ( array( 'bootstrap.php', 'runtime.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
-			copy( dirname( __DIR__, 2 ) . '/' . $file, $secret_root . '/' . $file );
-		}
-		$this->write_manifest( $secret_root, '1.0.0-AKIAFAKEFAKE1234' );
-		$scrubbed = $this->probe(
+		$secret_root = RuntimeProbeHarness::copy_full_runtime( $plugins_dir . '/ghp_FAKEfake0123456789/vendor/rocketsarenostalgic/wp-release-updater', '1.0.0-AKIAFAKEFAKE1234' );
+		$scrubbed    = $this->probe(
 			'define("WP_PLUGIN_DIR", $data["plugins"]); eval("namespace RAN\\\\WPReleaseUpdater\\\\V1\\\\Runtime; final class RequestProtocolValidator {}"); $GLOBALS["ran_wp_release_updater_v1_broker"] = new class { public function protocol_version(): int { return 15; } }; $GLOBALS["ev"]=array(); function do_action(string $h,mixed ...$a): void { if ("ran_wp_release_updater_runtime_failed_v1"===$h) { $GLOBALS["ev"][]=$a[0]; } } $reg=require $data["copy"]."/bootstrap.php"; echo json_encode(array("diag"=>$reg->diagnostics(),"events"=>$GLOBALS["ev"]));',
 			array(
 				'plugins' => $plugins_dir,
@@ -550,8 +534,7 @@ PHP;
 
 		// 2. A sole copy without optional json-manifest.php activates cleanly, while damaged newest copies (missing lifecycle file, 0-byte manifest/lifecycle, symlink outside root, or unreadable lifecycle file) are skipped pre-election in favor of a healthy older copy.
 		$no_manifest = $this->full_copy( 'no-optional-manifest' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Confirm optional json-manifest.php may be omitted (as in GitHub-only consumers).
-		unlink( $no_manifest . '/json-manifest.php' );
+		RuntimeProbeHarness::remove_tree( $no_manifest . '/json-manifest.php' );
 		$no_manifest_act = $this->probe(
 			'require $data["copy"]."/bootstrap.php"; echo json_encode($GLOBALS["ran_wp_release_updater_v1_broker_p16"]->activate(array("php_version"=>PHP_VERSION,"runtime_protocol"=>16,"wordpress_version"=>"6.8.0")));',
 			array( 'copy' => $no_manifest )
@@ -561,9 +544,7 @@ PHP;
 
 		$older = $this->full_copy( 'older-healthy' );
 		$this->patch_manifest( $older . '/runtime-copy.json', array( 'package_version' => '1.0.0' ) );
-		$outside_file = $this->parent . '/outside-target.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create outside-root symlink target for pre-election containment test.
-		file_put_contents( $outside_file, "<?php\n// outside\n" );
+		$outside_file = RuntimeProbeHarness::write_file( $this->parent . '/outside-target.php', "<?php\n// outside\n" );
 		$damage_cases = array(
 			'missing_lifecycle' => array( 'src/Provider/ReleaseCustodyService.php', 'unlink', 'candidate_files_missing' ),
 			'empty_manifest'    => array( 'json-manifest.php', 'empty', 'candidate_unreadable' ),
@@ -622,22 +603,11 @@ PHP;
 
 		// 3. When no healthy candidate survives, Site Health and WP-CLI name the damaged copy slug and version.
 		$plugins_dir   = $this->parent . '/site-health-plugins';
-		$damaged_copy  = $plugins_dir . '/damaged-only-plugin/vendor/rocketsarenostalgic/wp-release-updater';
-		$broken_broker = $plugins_dir . '/broken-broker-plugin/vendor/rocketsarenostalgic/wp-release-updater';
-		$healthy_peer  = $plugins_dir . '/healthy-peer-plugin/vendor/rocketsarenostalgic/wp-release-updater';
-		foreach ( array( $damaged_copy, $broken_broker, $healthy_peer ) as $dest ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create bundled plugin copy root for Site Health tests.
-			mkdir( $dest, 0700, true );
-			foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' ) as $f ) {
-				copy( dirname( __DIR__, 2 ) . '/' . $f, $dest . '/' . $f );
-			}
-			$this->copy_directory( dirname( __DIR__, 2 ) . '/src', $dest . '/src' );
-			$this->write_manifest( $dest, $dest === $damaged_copy ? '2.4.0' : '1.2.0' );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Zero-byte lifecycle file on the lone damaged candidate.
-		file_put_contents( $damaged_copy . '/src/Provider/ReleaseCustodyService.php', '' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove RequestBroker.php on Copy A to trigger bootstrap conflict before healthy Copy B loads.
-		unlink( $broken_broker . '/src/Runtime/RequestBroker.php' );
+		$damaged_copy  = RuntimeProbeHarness::copy_full_runtime( $plugins_dir . '/damaged-only-plugin/vendor/rocketsarenostalgic/wp-release-updater', '2.4.0' );
+		$broken_broker = RuntimeProbeHarness::copy_full_runtime( $plugins_dir . '/broken-broker-plugin/vendor/rocketsarenostalgic/wp-release-updater', '1.2.0' );
+		$healthy_peer  = RuntimeProbeHarness::copy_full_runtime( $plugins_dir . '/healthy-peer-plugin/vendor/rocketsarenostalgic/wp-release-updater', '1.2.0' );
+		RuntimeProbeHarness::write_file( $damaged_copy . '/src/Provider/ReleaseCustodyService.php', '' );
+		RuntimeProbeHarness::remove_tree( $broken_broker . '/src/Runtime/RequestBroker.php' );
 
 		$lone_health = $this->probe(
 			'define("WP_PLUGIN_DIR",$data["plugins"]); define("WP_CLI",true); class WP_CLI { public static array $cmds=array(); public static array $logs=array(); public static function add_command(string $n,callable $c): void { self::$cmds[$n][]=$c; } public static function log(string $m): void { self::$logs[]=$m; } } $GLOBALS["hooks"]=array(); $GLOBALS["wp_version"]="6.8.0"; function is_admin(): bool { return true; } function doing_action(string $h=""): bool { unset($h); return false; } function did_action(string $h): int { unset($h); return 0; } function add_action(string $t,callable $c,int $p=10,int $a=1): void { unset($p,$a); $GLOBALS["hooks"][$t][]=$c; } function add_filter(string $t,callable $c,int $p=10,int $a=1): void { add_action($t,$c,$p,$a); } $reg=require $data["damaged"]."/bootstrap.php"; foreach ($GLOBALS["hooks"]["after_setup_theme"] ?? array() as $cb) { $cb(); } $tests=array(); foreach ($GLOBALS["hooks"]["site_status_tests"] ?? array() as $cb) { $tests=$cb($tests); } $check=isset($tests["direct"]["ran_wp_release_updater_status"]["test"]) ? ($tests["direct"]["ran_wp_release_updater_status"]["test"])() : null; foreach (WP_CLI::$cmds["ran-release-updater status"] ?? array() as $cb) { $cb(); } echo json_encode(array("diag"=>$reg->diagnostics(),"check"=>$check,"logs"=>WP_CLI::$logs));',
@@ -655,14 +625,10 @@ PHP;
 		self::assertStringContainsString( 'damaged-only-plugin 2.4.0', implode( "\n", $lone_health['logs'] ) );
 
 		// 3b. When multiple damaged copies fail registration, broker diagnostics always attribute the highest valid SemVer (including v-prefix and +build) regardless of load order; WP-CLI includes the version even when slug is null; and a foreign object mimicking protocol 16 + active state cannot suppress fallback conflict health.
-		$damaged_lo = $this->full_copy( 'damaged-lo' );
-		$damaged_hi = $this->full_copy( 'damaged-hi' );
-		$this->patch_manifest( $damaged_lo . '/runtime-copy.json', array( 'package_version' => '1.1.0' ) );
-		$this->patch_manifest( $damaged_hi . '/runtime-copy.json', array( 'package_version' => 'v2.4.0+build.7' ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Zero-byte lifecycle files on both damaged candidates.
-		file_put_contents( $damaged_lo . '/src/Provider/ReleaseCustodyService.php', '' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Zero-byte lifecycle files on both damaged candidates.
-		file_put_contents( $damaged_hi . '/src/Provider/ReleaseCustodyService.php', '' );
+		$damaged_lo = $this->full_copy( 'damaged-lo', '1.1.0' );
+		$damaged_hi = $this->full_copy( 'damaged-hi', 'v2.4.0+build.7' );
+		RuntimeProbeHarness::write_file( $damaged_lo . '/src/Provider/ReleaseCustodyService.php', '' );
+		RuntimeProbeHarness::write_file( $damaged_hi . '/src/Provider/ReleaseCustodyService.php', '' );
 		foreach ( array( array( $damaged_lo, $damaged_hi ), array( $damaged_hi, $damaged_lo ) ) as $pair_idx => $pair ) {
 			$cmp_res = $this->probe(
 				'define("WP_PLUGIN_DIR",$data["plugins"]); define("WP_CLI",true); class WP_CLI { public static array $cmds=array(); public static array $logs=array(); public static function add_command(string $n,callable $c): void { self::$cmds[$n][]=$c; } public static function log(string $m): void { self::$logs[]=$m; } } $GLOBALS["hooks"]=array(); $GLOBALS["wp_version"]="6.8.0"; function is_admin(): bool { return true; } function doing_action(string $h=""): bool { unset($h); return false; } function did_action(string $h): int { unset($h); return 0; } function add_action(string $t,callable $c,int $p=10,int $a=1): void { unset($p,$a); $GLOBALS["hooks"][$t][]=$c; } function add_filter(string $t,callable $c,int $p=10,int $a=1): void { add_action($t,$c,$p,$a); } $r1=require $data["a"]."/bootstrap.php"; require $data["b"]."/bootstrap.php"; foreach ($GLOBALS["hooks"]["after_setup_theme"] ?? array() as $cb) { $cb(); } foreach (WP_CLI::$cmds["ran-release-updater status"] ?? array() as $cb) { $cb(); } echo json_encode(array("diag"=>$r1->diagnostics(),"logs"=>WP_CLI::$logs));',
@@ -761,16 +727,12 @@ PHP;
 	private function mutate_candidate( string $target, string $scenario ): string {
 		$path = $target . '/runtime-copy.json';
 		if ( 'wrong_filename' === $scenario ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create non-canonical filename fixture.
-			file_put_contents( $target . '/other.json', '{}' );
-			return $target . '/other.json';
+			return RuntimeProbeHarness::write_file( $target . '/other.json', '{}' );
 		}
 		if ( 'missing' === $scenario || 'missing_runtime' === $scenario ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove fixture file.
-			unlink( 'missing' === $scenario ? $path : $target . '/runtime.php' );
+			RuntimeProbeHarness::remove_tree( 'missing' === $scenario ? $path : $target . '/runtime.php' );
 		} elseif ( 'bad_json' === $scenario || 'bad_keys' === $scenario ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write malformed manifest fixture.
-			file_put_contents( $path, 'bad_json' === $scenario ? '{' : '{"package_version":"1.0.0"}' );
+			RuntimeProbeHarness::write_file( $path, 'bad_json' === $scenario ? '{' : '{"package_version":"1.0.0"}' );
 		} else {
 			$patches = array(
 				'bad_runtime_file' => array( 'runtime_file' => 'other.php' ),
@@ -810,85 +772,23 @@ PHP;
 
 	/** @param array<string,mixed> $updates */
 	private function patch_manifest( string $path, array $updates ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Mutate isolated fixture manifest bytes.
-		file_put_contents( $path, json_encode( array_replace( json_decode( (string) file_get_contents( $path ), true, 512, JSON_THROW_ON_ERROR ), $updates ), JSON_THROW_ON_ERROR ) );
+		RuntimeProbeHarness::patch_manifest( $path, $updates );
 	}
 
 	private function copy( string $name, string $version = '0.1.0-beta.2' ): string {
-		$root = $this->parent . '/' . $name;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated minimal runtime copy directory.
-		mkdir( $root . '/src/Runtime', 0700, true );
-		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'src/Runtime/RequestBroker.php', 'src/Runtime/RequestProtocolValidator.php', 'src/Runtime/SelectedRuntimeState.php' ) as $file ) {
-			copy( dirname( __DIR__, 2 ) . '/' . $file, $root . '/' . $file );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write minimal runtime stub for selection tests.
-		file_put_contents( $root . '/runtime.php', "<?php\nreturn new class { public function boot(array \$e, array \$s): array { unset(\$e,\$s); return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$s): array { return array('submission_id'=>\$s['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$d): array { unset(\$d); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n" );
-		$this->write_manifest( $root, $version );
-		return $root;
+		$stub_runtime = "<?php\nreturn new class { public function boot(array \$e, array \$s): array { unset(\$e,\$s); return array('accepted'=>true,'code'=>'runtime_active','results'=>array()); } public function register_target(array \$s): array { return array('submission_id'=>\$s['submission_id'],'accepted'=>false,'code'=>'target_composition_failed','target_key'=>null,'target_handle'=>null); } public function release_source(array \$d): array { unset(\$d); return array('accepted'=>false,'code'=>'unsupported_provider','source_handle'=>null); } };\n";
+		return RuntimeProbeHarness::copy_minimal_runtime( $this->parent . '/' . $name, $version, $stub_runtime );
 	}
 
 	private function full_copy( string $name, string $version = '1.0.0-beta.32' ): string {
-		$root = $this->parent . '/' . $name;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create full runtime copy fixture directory.
-		mkdir( $root, 0700, true );
-		foreach ( array( 'bootstrap.php', 'json-manifest.php', 'runtime.php' ) as $f ) {
-			copy( dirname( __DIR__, 2 ) . '/' . $f, $root . '/' . $f );
-		}
-		$this->copy_directory( dirname( __DIR__, 2 ) . '/src', $root . '/src' );
-		$this->write_manifest( $root, $version );
-		return $root;
-	}
-
-	private function write_manifest( string $root, string $version ): void {
-		$manifest = array(
-			'package_version'  => $version,
-			'php_floor'        => '8.2.0',
-			'runtime_file'     => 'runtime.php',
-			'runtime_protocol' => 16,
-			'wordpress_floor'  => '6.5.0',
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write manifest for isolated fixture.
-		file_put_contents( $root . '/runtime-copy.json', json_encode( $manifest, JSON_THROW_ON_ERROR ) );
-	}
-
-	private function copy_directory( string $source, string $destination ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Copy nested fixture directories.
-		mkdir( $destination, 0700, true );
-		$entries = scandir( $source );
-		foreach ( is_array( $entries ) ? $entries : array() as $entry ) {
-			if ( '.' !== $entry && '..' !== $entry ) {
-				is_dir( $source . '/' . $entry ) ? $this->copy_directory( $source . '/' . $entry, $destination . '/' . $entry ) : copy( $source . '/' . $entry, $destination . '/' . $entry );
-			}
-		}
+		return RuntimeProbeHarness::copy_full_runtime( $this->parent . '/' . $name, $version );
 	}
 
 	/**
 	 * @param array<string,mixed> $data
-	 * @return array<string,mixed>
+	 * @return array<int|string,mixed>
 	 */
 	private function probe( string $body, array $data ): array {
-		$file = $this->parent . '/probe-' . bin2hex( random_bytes( 4 ) ) . '.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script.
-		file_put_contents( $file, '<?php $data = ' . var_export( $data, true ) . '; ' . $body );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the fixture in a separate PHP process with escaped arguments.
-		exec( escapeshellarg( PHP_BINARY ) . ' -n -d sys_temp_dir=' . escapeshellarg( $this->parent ) . ' ' . escapeshellarg( $file ), $output, $status );
-		self::assertSame( 0, $status, implode( "\n", $output ) );
-		return json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
-	}
-
-	private function remove( string $path ): void {
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		$entries = scandir( $path );
-		foreach ( is_array( $entries ) ? $entries : array() as $entry ) {
-			if ( '.' !== $entry && '..' !== $entry ) {
-				$child = $path . '/' . $entry;
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove native fixture entries directly during isolated teardown.
-				is_dir( $child ) && ! is_link( $child ) ? $this->remove( $child ) : unlink( $child );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove isolated fixture root during teardown.
-		rmdir( $path );
+		return RuntimeProbeHarness::run_probe( $this->parent, $body, $data );
 	}
 }

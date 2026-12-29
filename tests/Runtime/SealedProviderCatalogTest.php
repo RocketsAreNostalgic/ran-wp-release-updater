@@ -1,22 +1,32 @@
 <?php
+/**
+ * Sealed built-in provider catalog and synthetic-provider runtime election tests.
+ *
+ * @package RAN\WPReleaseUpdater\V1\Tests\Runtime
+ */
 
 declare(strict_types=1);
 
 namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 
 use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\Tests\Support\RuntimeProbeHarness;
 
+/**
+ * Verifies the sealed provider catalog boundary and load-order election of provider extensions.
+ */
 final class SealedProviderCatalogTest extends TestCase {
 
 	private string $root;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function setUp(): void {
-		$this->root = dirname( __DIR__, 2 )
-			. '/.workspaces/p0.2/php-tmp/sealed-catalog-'
-			. bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $this->root, 0700, true );
+		$this->root = RuntimeProbeHarness::create_workspace( 'sealed-catalog' );
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
+	protected function tearDown(): void {
+		RuntimeProbeHarness::remove_tree( $this->root );
 	}
 
 	public function test_runtime_ships_only_the_private_github_catalog_and_no_catalog_extension_seam(): void {
@@ -223,40 +233,14 @@ PHP;
 	}
 
 	private function plugin( string $name, string $uri ): string {
-		$directory = $this->root . '/installed-' . $name;
-		if ( ! is_dir( $directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-			mkdir( $directory, 0700, true );
-		}
-		$file = $directory . '/plugin.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $file, "<?php\n/*\nPlugin Name: {$name}\nVersion: 1.0.0\nUpdate URI: {$uri}\n*/\n" );
-		return $file;
+		return RuntimeProbeHarness::write_plugin( $this->root, 'installed-' . $name, $uri, '1.0.0', 'plugin.php' );
 	}
 
 	private function package( string $name, string $version, bool $synthetic ): string {
-		$source = dirname( __DIR__, 2 );
-		$root   = $this->root . '/' . $name;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-		mkdir( $root . '/src', 0700, true );
-		copy( $source . '/bootstrap.php', $root . '/bootstrap.php' );
-		copy( $source . '/json-manifest.php', $root . '/json-manifest.php' );
-		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $source . '/src', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
-			if ( ! $file->isFile() || 'php' !== $file->getExtension() ) {
-				continue;
-			}
-			$relative    = substr( $file->getPathname(), strlen( $source . '/src/' ) );
-			$destination = $root . '/src/' . $relative;
-			if ( ! is_dir( dirname( $destination ) ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated runtime and installed-package fixtures with the specified permissions.
-				mkdir( dirname( $destination ), 0700, true );
-			}
-			copy( $file->getPathname(), $destination );
-		}
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for isolated runtime and installed-package fixtures without requiring WordPress filesystem initialization.
-		$runtime = (string) file_get_contents( $source . '/runtime.php' );
+		$root = RuntimeProbeHarness::copy_full_runtime( $this->root . '/' . $name, $version );
 		if ( $synthetic ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read copied runtime.php to inject synthetic provider arm in fixture.
+			$runtime = (string) file_get_contents( $root . '/runtime.php' );
 			$needle  = "'github' => \\RAN\\WPReleaseUpdater\\V1\\Provider\\GitHub\\GitHubReleaseSource::provider_spec(),\n\t\t\t\tdefault  => null,";
 			$runtime = str_replace(
 				$needle,
@@ -265,19 +249,8 @@ PHP;
 				$count
 			);
 			self::assertSame( 1, $count, 'The synthetic fixture must extend builtin_provider().' );
+			RuntimeProbeHarness::write_file( $root . '/runtime.php', $runtime );
 		}
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $root . '/runtime.php', $runtime );
-		$manifest = array(
-			'package_version'  => $version,
-			'php_floor'        => '8.2.0',
-			'runtime_file'     => 'runtime.php',
-			'runtime_protocol' => 16,
-			'wordpress_floor'  => '6.5.0',
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test. Native JSON preserves protocol or fixture bytes without requiring WordPress helpers or their fallback behavior.
-		file_put_contents( $root . '/runtime-copy.json', json_encode( $manifest, JSON_THROW_ON_ERROR ) );
 		return $root;
 	}
 
@@ -325,14 +298,14 @@ PHP;
 
 	/**
 	 * @param array<string,mixed> $data
-	 * @return array<string,mixed>
+	 * @return array<int|string,mixed>
 	 */
 	private function probe( string $body, array $data ): array {
-		$file   = $this->root . '/probe-' . bin2hex( random_bytes( 4 ) ) . '.php';
-		$prefix = <<<'PHP'
-<?php
-define( 'WP_PLUGIN_DIR', __ROOT__ );
-require_once __FAKE_DATABASE__;
+		$data['root']          = $this->root;
+		$data['fake_database'] = dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php';
+		$preamble              = <<<'PHP'
+define( 'WP_PLUGIN_DIR', $data['root'] );
+require_once $data['fake_database'];
 function add_filter( string $hook, mixed $callback, int $priority, int $arguments ): void {
 	$GLOBALS['p0_2_hooks'][] = array( 'hook' => $hook, 'callback' => $callback );
 }
@@ -346,31 +319,20 @@ $GLOBALS['wpdb'] = new \RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase
 $GLOBALS['wp_version'] = '6.8.0';
 define( 'FS_METHOD', 'direct' );
 function get_filesystem_method(): string { return 'direct'; }
-$data = __DATA__;
 PHP;
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$prefix = str_replace( '__ROOT__', var_export( $this->root, true ), $prefix, $count );
-		self::assertSame( 1, $count );
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$prefix = str_replace( '__FAKE_DATABASE__', var_export( dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php', true ), $prefix, $count );
-		self::assertSame( 1, $count );
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture values as PHP literals for the isolated child script; this is not debug output.
-		$prefix = str_replace( '__DATA__', var_export( $data, true ), $prefix, $count );
-		self::assertSame( 1, $count );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for isolated runtime and installed-package fixtures; WordPress helpers would alter the boundary under test.
-		file_put_contents( $file, $prefix . "\n" . $body );
-
-		$temporary = dirname( __DIR__, 2 ) . '/.workspaces/p0.2/php-tmp';
-		$command   = 'TMPDIR=' . escapeshellarg( $temporary )
-			. ' TMP=' . escapeshellarg( $temporary )
-			. ' TEMP=' . escapeshellarg( $temporary )
-			. ' PHPRC=/dev/null PHP_INI_SCAN_DIR= '
-			. escapeshellarg( PHP_BINARY )
-			. ' -n -d sys_temp_dir=' . escapeshellarg( $temporary )
-			. ' ' . escapeshellarg( $file );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run the fixture in a separate PHP process with escaped arguments; assertions inspect its exit status and output.
-		exec( $command, $output, $status );
-		self::assertSame( 0, $status, implode( "\n", $output ) );
-		return json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
+		return RuntimeProbeHarness::run_probe(
+			$this->root,
+			$body,
+			$data,
+			$preamble,
+			array( '-n' ),
+			array(
+				'TMPDIR'           => $this->root,
+				'TMP'              => $this->root,
+				'TEMP'             => $this->root,
+				'PHPRC'            => '/dev/null',
+				'PHP_INI_SCAN_DIR' => '',
+			)
+		);
 	}
 }

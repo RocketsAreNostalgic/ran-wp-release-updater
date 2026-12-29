@@ -1,4 +1,9 @@
 <?php
+/**
+ * 30-plugin mixed-version, prefixed-copy, and protocol-15/16 coexistence tests.
+ *
+ * @package RAN\WPReleaseUpdater\V1\Tests\Runtime
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Runtime;
 
 use FilesystemIterator;
 use PHPUnit\Framework\TestCase;
+use RAN\WPReleaseUpdater\V1\Tests\Support\RuntimeProbeHarness;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -20,27 +26,12 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle method name.
 	protected function setUp(): void {
-		$this->root = dirname( __DIR__, 2 ) . '/.workspaces/p0.5/php-tmp/thirty-plugin-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp root for 30-plugin subprocess proofs.
-		mkdir( $this->root, 0700, true );
+		$this->root = RuntimeProbeHarness::create_workspace( 'thirty-plugin' );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle method name.
 	protected function tearDown(): void {
-		$workspace = dirname( __DIR__, 2 ) . '/.workspaces/p0.5/php-tmp/';
-		if ( ! str_starts_with( $this->root, $workspace . 'thirty-plugin-' ) || ! is_dir( $this->root ) ) {
-			return;
-		}
-		$files = new RecursiveIteratorIterator(
-			new RecursiveDirectoryIterator( $this->root, RecursiveDirectoryIterator::SKIP_DOTS ),
-			RecursiveIteratorIterator::CHILD_FIRST
-		);
-		foreach ( $files as $file ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up owned test fixture directory.
-			$file->isDir() && ! $file->isLink() ? rmdir( $file->getPathname() ) : unlink( $file->getPathname() );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up owned test fixture root.
-		rmdir( $this->root );
+		RuntimeProbeHarness::remove_tree( $this->root );
 	}
 
 	public function test_thirty_plugins_mixed_versions_oldest_first_and_newest_first_elect_same_winner(): void {
@@ -523,42 +514,14 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 		$map = json_decode( $json, true, 512, JSON_THROW_ON_ERROR );
 		self::assertIsArray( $map );
 		foreach ( $map as $rel => $b64 ) {
-			$target = $dest . '/' . $rel;
-			if ( ! is_dir( dirname( $target ) ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create fixture subdirectory.
-				mkdir( dirname( $target ), 0700, true );
-			}
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Extract exact frozen fixture bytes.
-			file_put_contents( $target, (string) base64_decode( (string) $b64, true ) );
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Extract exact frozen fixture bytes.
+			RuntimeProbeHarness::write_file( $dest . '/' . $rel, (string) base64_decode( (string) $b64, true ) );
 		}
 		return $dest;
 	}
 
 	private function copy_current_runtime( string $dest, string $package_version, string $php_floor ): string {
-		$repo  = dirname( __DIR__, 2 );
-		$files = array( 'bootstrap.php', 'json-manifest.php', 'runtime.php', 'runtime-copy.json' );
-		$it    = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $repo . '/src', FilesystemIterator::SKIP_DOTS ) );
-		foreach ( $it as $file ) {
-			if ( $file instanceof SplFileInfo && $file->isFile() && str_ends_with( $file->getFilename(), '.php' ) ) {
-				$files[] = str_replace( DIRECTORY_SEPARATOR, '/', substr( $file->getPathname(), strlen( $repo ) + 1 ) );
-			}
-		}
-		foreach ( $files as $rel ) {
-			$target = $dest . '/' . $rel;
-			if ( ! is_dir( dirname( $target ) ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create runtime copy subdirectory.
-				mkdir( dirname( $target ), 0700, true );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Copy exact shipped runtime bytes.
-			file_put_contents( $target, (string) file_get_contents( $repo . '/' . $rel ) );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read copied runtime-copy.json.
-		$manifest                    = json_decode( (string) file_get_contents( $dest . '/runtime-copy.json' ), true, 512, JSON_THROW_ON_ERROR );
-		$manifest['package_version'] = $package_version;
-		$manifest['php_floor']       = $php_floor;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write test manifest copy.
-		file_put_contents( $dest . '/runtime-copy.json', json_encode( $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n" );
-		return $dest;
+		return RuntimeProbeHarness::copy_full_runtime( $dest, $package_version, $php_floor );
 	}
 
 	private function create_prefixed_runtime( string $dest, string $prefix ): string {
@@ -579,8 +542,7 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 				'$1' . $prefix . '\\RAN\\WPReleaseUpdater\\V1',
 				$src
 			);
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write simulated prefixed PHP copy.
-			file_put_contents( $path, $src );
+			RuntimeProbeHarness::write_file( $path, $src );
 		}
 		return $dest;
 	}
@@ -652,15 +614,12 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 
 	/**
 	 * @param array<string,string> $vars
-	 * @return array<string,mixed>
+	 * @return array<int|string,mixed>
 	 */
 	private function run_subprocess( array $vars, string $body ): array {
-		$script = $this->root . '/case-' . bin2hex( random_bytes( 4 ) ) . '.php';
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture paths as PHP literals.
-		$assign = 'require_once ' . var_export( dirname( __DIR__ ) . '/Support/provider-dns-stub.php', true ) . ";\n";
-		foreach ( $vars as $name => $value ) {
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture paths as PHP literals.
-			$assign .= '$' . $name . ' = ' . var_export( $value, true ) . ";\n";
+		$assign = "require_once \$data['dns_stub'];\n\$TMP = \$data['tmp'];\nmkdir(\$TMP, 0700, true);\n";
+		foreach ( array_keys( $vars ) as $name ) {
+			$assign .= '$' . $name . " = \$data['vars']['" . $name . "'];\n";
 		}
 		$prelude = <<<'PHP'
 		$GLOBALS['wp_version']       = '6.8.0';
@@ -719,23 +678,16 @@ final class ThirtyPluginMixedVersionCoexistenceTest extends TestCase {
 			return (string) file_get_contents($path);
 		};
 		PHP;
-		$code    = "<?php\ndeclare(strict_types=1);\n"
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled temp root path as PHP literal.
-			. '$TMP = ' . var_export( $this->root . '/run-' . bin2hex( random_bytes( 4 ) ), true ) . ";\n"
-			. "mkdir(\$TMP, 0700, true);\n"
-			. $assign
-			. $prelude . "\n"
-			. $body . "\n";
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess script.
-		file_put_contents( $script, $code );
-		$cmd    = escapeshellarg( PHP_BINARY ) . ' -d display_errors=1 ' . escapeshellarg( $script );
-		$output = array();
-		$status = 0;
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Execute isolated PHP subprocess fixture.
-		exec( $cmd, $output, $status );
-		self::assertSame( 0, $status, implode( "\n", $output ) );
-		$decoded = json_decode( implode( "\n", $output ), true, 512, JSON_THROW_ON_ERROR );
-		self::assertIsArray( $decoded );
-		return $decoded;
+		return RuntimeProbeHarness::run_probe(
+			$this->root,
+			$body,
+			array(
+				'dns_stub' => dirname( __DIR__ ) . '/Support/provider-dns-stub.php',
+				'tmp'      => $this->root . '/run-' . bin2hex( random_bytes( 4 ) ),
+				'vars'     => $vars,
+			),
+			$assign . $prelude,
+			array( '-d', 'display_errors=1' )
+		);
 	}
 }
