@@ -1,4 +1,7 @@
 <?php
+/**
+ * Unit tests exercising native updater lifecycle boundaries with a fake release adapter.
+ */
 
 declare(strict_types=1);
 
@@ -7,7 +10,7 @@ namespace {
 	if ( ! class_exists( 'WP_Error' ) ) {
 		// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- Conditional WP_Error stubs model the same foreign class without redeclaring it when already loaded. This stub must occupy the WordPress global class identity used by production calls.
 		final class WP_Error {
-			public function __construct( public string $code, public string $message = '', public mixed $data = '' ) {}
+			public function __construct( public string $code = '', public string $message = '', public mixed $data = '' ) {}
 			public function get_error_code(): string {
 				return $this->code;
 			}
@@ -21,12 +24,16 @@ namespace {
 	}
 	if ( ! function_exists( 'add_filter' ) ) {
 		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
-		function add_filter( string $hook, mixed $callback, int $priority, int $arguments ): void {
-			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'filter', $hook, $callback, $priority, $arguments ); }
+		function add_filter( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): bool {
+			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'filter', $hook, $callback, $priority, $arguments );
+			return true;
+		}
 	}
 	if ( ! function_exists( 'add_action' ) ) {
-		function add_action( string $hook, mixed $callback, int $priority, int $arguments ): void {
-			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'action', $hook, $callback, $priority, $arguments ); }
+		function add_action( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): bool {
+			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'action', $hook, $callback, $priority, $arguments );
+			return true;
+		}
 	}
 	require_once dirname( __DIR__ ) . '/Support/WordPressTransientStubs.php';
 }

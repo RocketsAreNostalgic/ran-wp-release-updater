@@ -12,7 +12,7 @@ namespace {
 		// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
 		final class WP_Error {
 
-			public function __construct( public string $code, public string $message, public mixed $data = '' ) {
+			public function __construct( public string $code = '', public string $message = '', public mixed $data = '' ) {
 			}
 			public function get_error_code(): string {
 				return $this->code;
@@ -38,7 +38,7 @@ namespace {
 		 * @param array<string,mixed> $args
 		 * @return array<string,mixed>|WP_Error
 		 */
-		function wp_safe_remote_get( string $url, array $args ): array|WP_Error {
+		function wp_safe_remote_get( string $url, array $args = array() ): array|WP_Error {
 			$GLOBALS['ran_github_requests'][] = array( $url, $args );
 			$callback                         = $GLOBALS['ran_github_request_callback'] ?? null;
 			if ( is_callable( $callback ) ) {
@@ -106,7 +106,7 @@ namespace {
 	}
 
 	if ( ! function_exists( 'wp_tempnam' ) ) {
-		function wp_tempnam( string $filename ): string|false {
+		function wp_tempnam( string $filename = '' ): string|false {
 			unset( $filename );
 			$path = tempnam( $GLOBALS['ran_github_temp_directory'] ?? sys_get_temp_dir(), 'ran-github-test-' );
 			if ( is_string( $path ) ) {
@@ -126,14 +126,16 @@ namespace {
 		define( 'FS_METHOD', 'direct' ); }
 
 	if ( ! function_exists( 'add_filter' ) ) {
-		function add_filter( string $hook, mixed $callback, int $priority, int $arguments ): void {
+		function add_filter( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): bool {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'filter', $hook, $callback, $priority, $arguments );
+			return true;
 		}
 	}
 
 	if ( ! function_exists( 'add_action' ) ) {
-		function add_action( string $hook, mixed $callback, int $priority, int $arguments ): void {
+		function add_action( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): bool {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'action', $hook, $callback, $priority, $arguments );
+			return true;
 		}
 	}
 

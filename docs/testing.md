@@ -45,7 +45,7 @@ Use these while you work, then run `composer check` before you push:
 ### Good to know
 
 - **PHPStan finds new files by itself.** You don't need to list them anywhere. A test fails if one is missed.
-- **Checking the types in the tests is slow.** If you have memory to spare, set `PHPSTAN_TEST_PROCESSES` to `2` or `4` to check that many files at once. Each one can use up to 1 GB.
+- **Running test type analysis in parallel.** Set `PHPSTAN_TEST_PROCESSES` to `2` or `4` to analyze conflict-free test batches concurrently. Each process can use up to 1 GB.
 - **Never edit `src/Dependency/` here.** Those files are copies from `rocketsarenostalgic/updater-support`. Change them there, update the version here, and run `composer sync:updater-support`.
 
 ## What CI adds
