@@ -13,8 +13,8 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
   `file://...`, a worktree, or a temporary folder), a computer or login name (GitHub usernames are
   fine), a local site's name or URL (plain `localhost` is fine), or a link that only opens on one
   machine (`t3-thread://...`). This includes pasted commands, test output, and screenshots.
-- **Write instead** a path inside the repository, or `/path/to/ran-wp-release-updater` if it has to be absolute.
-  To link to a file, use its full `https://github.com/...` address at a commit.
+- **Write instead** a path inside the repository, or `/path/to/ran-wp-release-updater` if it has to
+  be absolute. To link to a file, use its full `https://github.com/...` address at a commit.
 - **Check before you commit or post.** Search the exact text for your home folder, login name, and
   local site names, then run this on it:
 
@@ -27,99 +27,50 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
 - **If something is already public,** edit the post, or fix the file in a new commit. Never rewrite
   pushed history. Then tell the owner. Pass this rule on to every agent you brief.
 
-## RAN quality profile
+## RAN quality profile and product boundaries
 
-This repository uses the RAN `php-library` quality profile. PHP coding and
-compatibility ancestry comes from `rocketsarenostalgic/coding-standards` through
-`RANWordPressLibrary`; the tracked Composer lock binds the published v2.0.0 release
-under the `^2.0` development constraint.
-`RANOwnedMethods` and variable naming cover all maintained PHP, including every
-current and future test root. Yoda conditions, unused parameters and reserved
-parameter names likewise have no test file/root exclusions. Required foreign
-signatures use exact declaration-local exceptions recorded in acceptance.
-Test native filesystem, warning-suppression, subprocess and environment
-operations also use exact occurrence-local exceptions. Preserve their real
-identity/permission/stream semantics, process isolation and observed failure
-or best-effort teardown behavior; unrelated new calls remain checked.
-The test profile has no test-path exclusions. Owned free functions, classes and
-constants use the package prefix; owned test namespaces use
-`RAN\WPReleaseUpdater\V1\Tests` without namespace exceptions.
-Foreign signatures and fixture syntax use exact local diagnostic annotations.
-`WordPress.NamingConventions.PrefixAllGlobals` stays strictly enforced across all production PHP (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and `src/`) and is scoped out of `tests/` and `scripts/` in `.phpcs.xml` so test harnesses and standalone CLI scripts do not carry repetitive global-prefix noise; all other naming, Yoda, unused-parameter, and security sniffs remain enforced everywhere. Native
-JSON, URL parsing, internal exception text, local metadata reads, SQL and opaque
-operation tokens also require exact diagnostic annotations, never severity-zero
-or whole-file rules. The existing coverage guards reject broad/case-variant
-suppressions, unrelated local rule exclusions, weakened severity and checker arguments,
-and exercise real diagnostics immediately outside retained annotations.
-The generated `src/Dependency/ArchiveSafety.php`, `src/Dependency/RepositoryRelativePath.php`, and `src/Dependency/WordPressUpdaterLock.php` stay PHPCS-excluded; every synced file under `src/Dependency/` (plus its `VERSION` marker) is parity-checked against the locked upstream package by `scripts/sync-updater-support.php --check` and `UpdaterSupportParityTest`. Every shipped PHP file (`bootstrap.php`, `runtime.php`, `json-manifest.php`, and all files under `src/`, including those generated copies) remains directly analysed at PHPStan level 8.
-Analysis defaults to the repository root, including new root/nested PHP and the
-generated helper. Root-relative tests/scripts, dependencies and disposable state
-are explicit exclusions; a production subdirectory with the same name is not.
-ProductionAnalysisCoverageTest compares effective analyzer selection against
-independent maintained-file discovery and protects new, split and excluded files.
-The separate `phpstan-tools.neon` level-8 invocation in `composer analyze`
-automatically includes all `scripts/` PHP without adding script symbols to
-production analysis. The same coverage guard checks that profile independently.
-Inline sniff-property overrides (`phpcs:set` and legacy
-`@codingStandardsChangeSetting`) are forbidden in maintained PHP comments.
-The existing coverage suite scans all maintained PHP for these directives,
-case-insensitively; fixture strings remain data.
-Every maintained test PHP file enters level-8 analysis via
-`scripts/analyze-tests.php`. Its recursive effective selection defaults to all
-`tests/`; new roots and split files need no profile-list update. Keep
-`phpstan-tests.neon` free of broad analysis paths: the runner automatically
-partitions discovered files into conflict-free batches by token-extracted
-symbol signatures so global WordPress stubs never shadow clean callers or
-incompatible overrides. CI overlaps up to four batch processes; local runs
-default to one. `PHPSTAN_TEST_PROCESSES=1|2|4` overrides the bound. Preserve
-conflict-free batching, complete discovery, bounded resources and propagation
-of every analyzer failure. Production and tooling retain separate level-8
-analysis. No maintained PHP file is exempt from direct analysis.
+This repository uses the RAN `php-library` quality profile via
+`rocketsarenostalgic/coding-standards` (`RANWordPressLibrary`, `^2.0` locked to `v2.0.0`). Keep
+release-updater identity and constraints local — `RAN\WPReleaseUpdater\V1` (tests under
+`RAN\WPReleaseUpdater\V1\Tests`), WordPress 6.5 floor, PHP `^8.2` range, source paths,
+security-sensitive native-primitive exceptions, and focused integration proofs — without copying
+shared ancestry into local PHPCS configuration.
 
-
-Purpose-built test harnesses and fixture interfaces follow owned naming;
-actual production calls, named arguments, Reflection seams and callback strings
-must follow the production API. This does not exempt a production class because
-it inherits or implements an interface. New owned methods must be snake_case;
-PHP magic signatures remain recognized. An externally required non-snake name
-needs a declaration-local justification, never a whole-class exemption.
-Across all tests, owned tests/helpers and provider methods use
-snake_case; update DataProvider references with their declarations. PHPUnit
-`setUp`/`tearDown` overrides keep exact declaration-local exceptions. Preserve
-foreign APIs, Reflection targets, wire keys and embedded fixture bytes.
-See `QUALITY_ACCEPTANCE.md` for maintained scope, required gates, and reviewed
-exception boundaries. Do not infer release or dependency-adoption authority from naming acceptance.
-
-Keep release-updater identity and product constraints local: the
-`RAN\WPReleaseUpdater\V1` namespace, WordPress 6.5 floor, PHP `^8.2` range,
-source paths, provider/runtime rules, security-sensitive native-primitive
-exceptions, fixtures, and focused integration proofs remain repository-owned.
-Do not copy shared ancestry back into local PHPCS configuration and do not
-promote release-updater exceptions into the shared standard merely to reduce
-this file.
-
-`composer check` remains the authoritative non-mutating PHP aggregate and must
-retain strict validation, updater-support parity, Composer audit, syntax lint,
-shared PHPCS/PHPCompatibility checks, PHPStan, unit tests, and the no-dev
-consumer proof. The audit uses live advisory data and requires network access.
-Use `lint:syntax` for parsing, `standards` for PHPCS, `standards:fix` for
-PHPCBF with the same ruleset and scope, `analyze` for the existing PHPStan
-boundaries, and `test` for unit tests followed by the no-dev consumer proof.
-
-- Preserve the package coordinate, `RAN\WPReleaseUpdater\V1` namespace, and
-  canonical `MAJOR.MINOR.PATCH-beta.N` prerelease line, with SemVer-core advancement permitted when reviewed release-driving metadata requires it.
-- Keep the built-in providers sealed inside the selected runtime. Add
-  no public adapter loader, compatibility facade, second broker, `replace`, or
-  `provide` declaration.
-- Keep credentials request-local and out of source, fixtures, diagnostics,
-  caches, logs, URLs, and committed artifacts.
-- Run `composer check` and the focused lifecycle or provider tests owned by a
-  change before committing it.
-- Treat pushes, pull requests, merges, visibility changes, tags, releases, and
-  publication as separate operations requiring their applicable authority.
-- Preserve the fresh-history boundary: import reviewed source bytes only, not
-  Git objects, refs, tags, remotes, or internal planning evidence from another
-  repository.
+- **Worktree & checkout hygiene:** Do not create unrequested clones, extra worktrees, or
+  stacked/accumulator branches; report unexpected local worktrees or branches without reusing,
+  switching to, or deleting them. A PR reviewer may use one temporary `git worktree add --detach`
+  outside this repository and any WordPress site tree (no commits or branches) and must remove it
+  when done.
+- **Local gates:** `composer check` is the non-mutating PHP aggregate (strict validation,
+  updater-support parity, live advisory `composer audit`, `lint:syntax`, `standards` /
+  `standards:fix`, `analyze`, unit tests, and the no-dev consumer proof). Run `composer check` and
+  focused lifecycle/provider tests before committing.
+- **PHPCS/WPCS policy:** `RANOwnedMethods`, variable naming, Yoda conditions, unused parameters,
+  and reserved parameter names apply across all maintained PHP (owned methods, tests, helpers, and
+  providers use `snake_case`, including in inherited classes).
+  `WordPress.NamingConventions.PrefixAllGlobals` stays strictly enforced across all production PHP
+  (`bootstrap.php`, `runtime.php`, `json-manifest.php`, `src/`) and is scoped out of `tests/` and
+  `scripts/` in `.phpcs.xml`. Retained exceptions must be exact occurrence- or declaration-local
+  annotations (never `phpcs:set`, `@codingStandardsChangeSetting`, severity-zero, or broad
+  ignores); see `QUALITY_ACCEPTANCE.md`. Synced `src/Dependency/` files (`ArchiveSafety.php`,
+  `RepositoryRelativePath.php`, `WordPressUpdaterLock.php`, `VERSION`) are PHPCS-excluded,
+  parity-checked by `scripts/sync-updater-support.php --check` and `UpdaterSupportParityTest`, and
+  directly analyzed at PHPStan level 8.
+- **PHPStan level 8 coverage:** Every maintained PHP file enters level-8 analysis with no baseline
+  or exemptions — root-discovered production PHP (`ProductionAnalysisCoverageTest`),
+  `phpstan-tools.neon` for `scripts/`, and `scripts/analyze-tests.php` (`phpstan-tests.neon`) for
+  conflict-free batched `tests/` discovery (`PHPSTAN_TEST_PROCESSES=1|2|4`; CI overlaps up to 4,
+  local defaults to 1).
+- **Runtime & boundary invariants:**
+  - Preserve the package coordinate, `RAN\WPReleaseUpdater\V1` namespace, and canonical
+    `MAJOR.MINOR.PATCH-beta.N` prerelease line (with SemVer-core advancement when release-driving
+    metadata requires it).
+  - Keep built-in providers sealed inside the selected runtime; add no public adapter loader,
+    compatibility facade, second broker, `replace`, or `provide` declaration.
+  - Keep credentials request-local and out of source, fixtures, diagnostics, caches, logs, URLs,
+    and committed artifacts.
+  - Preserve the fresh-history boundary: import reviewed source bytes only, not Git objects, refs,
+    tags, remotes, or internal planning evidence from another repository.
 
 ## Splits and shared code
 
@@ -161,22 +112,26 @@ repository workflow explicitly selects a Blacksmith runner.
 - This is a cost-control requirement. Do not override it for convenience, CI
   failures, review comments, or suggestions presented by GitHub or Blacksmith
   UI.
-- AI tools are tools, not authors: never add Co-Authored-By, Generated with, or any AI/model/agent attribution to commits, PRs, issues, reviews, release notes, or docs.
+- AI tools are tools, not authors: never add Co-Authored-By, Generated with, or any AI/model/agent
+  attribution to commits, PRs, issues, reviews, release notes, or docs.
 
+## Merging and prerelease version policy (Profile A)
 
-## Prerelease version policy
+Treat pushes, pull requests, merges, visibility changes, tags, releases, and publication as separate
+operations requiring their applicable authority. Every PR requires independent review against its
+exact base/head SHAs, and **agents never merge without explicit owner authorization** for that
+specific PR (including Release Please PRs). Prefer **Squash and merge** for ordinary PRs, never
+rebase-merge, and merge `chore(main): release ...` PRs with **Create a merge commit** (per
+`CONTRIBUTING.md`).
 
-Release Please owns version semantics, including the beta prerelease line and
-SemVer-core advancement configured in `release-please-config.json`. It owns the
-changelog, release PR, tag, and GitHub Release lifecycle. The pinned shared
-Profile A workflow supplies exact successful-main CI admission and bounded
-exact-candidate Quality dispatch; do not duplicate those controls locally.
+Release Please owns version semantics (including the beta prerelease line and SemVer-core
+advancement configured in `release-please-config.json`), changelog, release PR, tag, and GitHub
+Release lifecycle. The pinned shared Profile A workflow supplies exact successful-main CI admission
+and bounded exact-candidate Quality dispatch; do not duplicate those controls locally.
 
-Ordinary Quality owns the runtime-copy product contract:
-`runtime-copy.json.package_version` must match the Release Please manifest and
-remain managed through its `extra-files` adapter, and `runtime-copy.json` must
-preserve the protocol-16 manifest keys (`package_version`, `php_floor`,
-`runtime_file`, `runtime_protocol`, `wordpress_floor`). Preserve the existing
-fail-closed runtime selection and coexistence tests. Do not recreate a generic
-version engine, release classifier, local publisher, lifecycle-label
+Ordinary Quality owns the runtime-copy product contract: `runtime-copy.json.package_version` must
+match the Release Please manifest via its `extra-files` adapter, and `runtime-copy.json` must
+preserve the protocol-16 manifest keys (`package_version`, `php_floor`, `runtime_file`,
+`runtime_protocol`, `wordpress_floor`). Preserve fail-closed runtime selection and coexistence
+tests; do not recreate a version engine, release classifier, local publisher, lifecycle-label
 reconciliation, or historical recovery system.
