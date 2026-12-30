@@ -636,6 +636,44 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		self::assertStringContainsString( 'must be 1, 2 or 4', $result['output'] );
 	}
 
+	public function test_batched_runner_separates_phpdoc_conflicts_and_cross_file_foreign_references(): void {
+		$root = dirname( __DIR__, 2 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Exercise the real runner in a private fixture without modifying repository sources.
+		$runner = file_get_contents( $root . '/scripts/analyze-tests.php' );
+		self::assertIsString( $runner );
+		$this->write_fixture( 'scripts/analyze-tests.php', $runner );
+		$this->write_fixture( 'vendor/autoload.php', '<?php require ' . var_export( $root . '/vendor/autoload.php', true ) . ';' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode a trusted local dependency path as fixture PHP source.
+		$this->write_fixture( 'vendor/bin/phpstan', '<?php require ' . var_export( $root . '/vendor/bin/phpstan', true ) . ';' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode the locked analyzer path without copying or executing test fixtures.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Preserve the real profile and its production-only symbol scan in the private fixture.
+		$config = file_get_contents( $root . '/phpstan-tests.neon' );
+		self::assertIsString( $config );
+		$this->write_fixture( 'phpstan-tests.neon', str_replace( 'vendor/szepeviktor/phpstan-wordpress/extension.neon', $root . '/vendor/szepeviktor/phpstan-wordpress/extension.neon', $config ) );
+		$this->write_fixture( 'src/Empty.php', '<?php' );
+
+		$command     = array( PHP_BINARY, $this->fixture . '/scripts/analyze-tests.php' );
+		$environment = array_merge( getenv(), array( 'PHPSTAN_TEST_PROCESSES' => '1' ) );
+
+		// Case 1: identical native signatures with differing PHPDoc return contracts must land in separate batches.
+		$this->write_fixture( 'tests/DocIntProbe.php', "<?php\n/** @return list<int> */\nfunction probe(): array { return array( 1 ); }\n/** @param list<int> \$items */\nfunction consume_int_probe( array \$items ): int { return \$items[0] ?? 0; }\necho consume_int_probe( probe() );\n" );
+		$this->write_fixture( 'tests/DocStringProbe.php', "<?php\n/** @return list<string> */\nfunction probe(): array { return array( 'ok' ); }\n/** @param list<string> \$items */\nfunction consume_string_probe( array \$items ): string { return \$items[0] ?? ''; }\necho consume_string_probe( probe() );\n" );
+		$phpdoc_result = $this->run_command( $command, $this->fixture, $environment );
+		self::assertSame( 0, $phpdoc_result['exit'], $phpdoc_result['output'] );
+		self::assertStringContainsString( '2 files in 2 groups; 1 processes.', $phpdoc_result['output'] );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the first fixture pair before exercising the second pair in the same private fixture root.
+		unlink( $this->fixture . '/tests/DocIntProbe.php' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the first fixture pair before exercising the second pair in the same private fixture root.
+		unlink( $this->fixture . '/tests/DocStringProbe.php' );
+
+		// Case 2: a foreign-pool file declaring an unrelated stub and calling add_filter() must not be shadowed by an incompatible add_filter() stub.
+		$this->write_fixture( 'tests/ForeignFilterStub.php', "<?php\nfunction add_filter( string \$tag, callable \$cb, int \$priority, int \$args ): bool { \$GLOBALS['ran_probe'][] = array( \$tag, \$cb, \$priority, \$args ); return true; }\n" );
+		$this->write_fixture( 'tests/UnrelatedForeignCaller.php', "<?php\nfunction wp_probe(): void { \$GLOBALS['ran_probe'][] = 1; }\nadd_filter( 'hook', static fn ( mixed \$value ): mixed => \$value );\n" );
+		$shadow_result = $this->run_command( $command, $this->fixture, $environment );
+		self::assertSame( 0, $shadow_result['exit'], $shadow_result['output'] );
+		self::assertStringContainsString( '2 files in 2 groups; 1 processes.', $shadow_result['output'] );
+		self::assertStringNotContainsString( 'arguments.count', $shadow_result['output'] );
+	}
+
 	public function test_parallel_php_syntax_linter_reports_all_failures_in_sorted_order_and_validates_workers(): void {
 		$root = dirname( __DIR__, 2 );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Exercise the real parallel linter in a private fixture without modifying repository sources.
