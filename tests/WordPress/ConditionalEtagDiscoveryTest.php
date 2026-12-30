@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\WPReleaseUpdater\V1\Archive\PackageIdentityValidator;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
+use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 use RAN\WPReleaseUpdater\V1\Tests\Support\ControllableReleaseAdapter;
 use RAN\WPReleaseUpdater\V1\Tests\Support\FakeOptionDatabase;
 use RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection;
@@ -34,9 +35,22 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function setUp(): void {
+		foreach ( NativeUpdaterTestFixture::test_global_keys() as $key ) {
+			unset( $GLOBALS[ $key ] );
+		}
+		SelectedRuntimeState::reset_direct_filesystem_cache();
 		foreach ( NativeUpdaterTestFixture::default_transient_globals() as $key => $value ) {
 			$GLOBALS[ $key ] = $value;
 		}
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
+	protected function tearDown(): void {
+		foreach ( NativeUpdaterTestFixture::test_global_keys() as $key ) {
+			unset( $GLOBALS[ $key ] );
+		}
+		SelectedRuntimeState::reset_direct_filesystem_cache();
+		parent::tearDown();
 	}
 
 	public function test_filter_update_stages_etag_and_preserves_offer_on_304_not_modified(): void {
@@ -478,7 +492,7 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 		self::assertIsArray( $this->run_wordpress_plugin_check( $updater, '1.0.0' ) );
 		$this->stored_transient()->{$cond_prop}['peer/peer.php'] = $peer_etag;
 		$live = false;
-		set_site_transient( 'update_plugins', $this->empty_transient() );
+		set_site_transient( 'update_plugins', NativeUpdaterTestFixture::transient_object() );
 		$this->assert_evicted( 'unlive' );
 		self::assertSame( $peer_etag, $this->stored_transient()->{$cond_prop}['peer/peer.php'] ?? null );
 
@@ -497,7 +511,7 @@ final class ConditionalEtagDiscoveryTest extends TestCase {
 			)
 		);
 		$this->wire_transient_filters( $this->make_updater( $this->make_adapter( $descriptor ), '1.0.0', null, 'disabled' ) );
-		set_site_transient( 'update_plugins', $this->empty_transient() );
+		set_site_transient( 'update_plugins', NativeUpdaterTestFixture::transient_object() );
 		$this->assert_evicted( 'disabled' );
 		self::assertSame( $peer_etag, $this->stored_transient()->{$cond_prop}['peer/peer.php'] ?? null );
 
@@ -696,14 +710,10 @@ PHP;
 		$GLOBALS['ran_wp_release_updater_test_transient_filters'] = NativeUpdaterTestFixture::transient_filters( 'update_plugins', $updater );
 	}
 
-	private function empty_transient(): \stdClass {
-		return NativeUpdaterTestFixture::transient_object();
-	}
-
 	/** Mirrors wp_update_plugins(): save current transient, run update_plugins_{host}, then save fresh transient. */
 	private function run_wordpress_plugin_check( NativePackageUpdater $updater, string $installed_version ): mixed {
 		$current = get_site_transient( 'update_plugins' );
-		set_site_transient( 'update_plugins', is_object( $current ) ? $current : $this->empty_transient() );
+		set_site_transient( 'update_plugins', is_object( $current ) ? $current : NativeUpdaterTestFixture::transient_object() );
 		$offer = $updater->filter_update( false, $this->package_data( $installed_version ), self::IDENTITY, array() );
 		set_site_transient( 'update_plugins', NativeUpdaterTestFixture::transient_object( is_array( $offer ) ? array( self::IDENTITY => (object) $offer ) : array(), array( self::IDENTITY => $installed_version ) ) );
 		return $offer;

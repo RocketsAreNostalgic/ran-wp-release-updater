@@ -685,8 +685,12 @@ PHP
 		);
 
 		// 2. Elected runtime Site Health & WP-CLI trigger lazy header validation and show installed_version without warming handle->status().
-		$res = $this->run_modal_subprocess(
+		$res = $this->run_php_subprocess(
 			<<<'PHP'
+<?php
+declare(strict_types=1);
+define( 'WP_CLI', true );
+require $argv[1] . '/tests/Support/wordpress-kses-cli-stubs.php';
 $repo = $argv[1];
 $tmp  = rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-ls-' . bin2hex( random_bytes( 6 ) );
 mkdir( $tmp . '/plugins/basic-auth', 0700, true );
@@ -715,9 +719,6 @@ rmdir( $tmp . '/plugins/broken-hdr' );
 rmdir( $tmp . '/plugins' );
 rmdir( $tmp );
 PHP
-			,
-			"define( 'WP_CLI', true );",
-			false
 		);
 
 		self::assertNull( $res['before_h1'] );
@@ -754,20 +755,27 @@ PHP
 	}
 
 	/**
-	 * Executes an isolated subprocess script backed by tests/Support/wordpress-kses-cli-stubs.php and decodes its JSON stdout.
+	 * Executes a bootstrapped modal/chrome subprocess script backed by wordpress-kses-cli-stubs.php and tests/bootstrap.php.
 	 *
 	 * @return array<mixed>
 	 */
-	private function run_modal_subprocess( string $body, string $prelude = '', bool $load_test_bootstrap = true ): array {
-		$script    = sys_get_temp_dir() . '/ran-modal-sub-' . bin2hex( random_bytes( 6 ) ) . '.php';
-		$bootstrap = $load_test_bootstrap
-			? "require \$argv[1] . '/tests/bootstrap.php';\nrequire \$argv[1] . '/tests/WordPress/NativeUpdaterTestFixture.php';\n"
-			: '';
-		$code      = "<?php\ndeclare(strict_types=1);\n"
+	private function run_modal_subprocess( string $body, string $prelude = '' ): array {
+		$code = "<?php\ndeclare(strict_types=1);\n"
 			. ( '' !== $prelude ? $prelude . "\n" : '' )
 			. "require \$argv[1] . '/tests/Support/wordpress-kses-cli-stubs.php';\n"
-			. $bootstrap
+			. "require \$argv[1] . '/tests/bootstrap.php';\n"
+			. "require \$argv[1] . '/tests/WordPress/NativeUpdaterTestFixture.php';\n"
 			. $body . "\n";
+		return $this->run_php_subprocess( $code );
+	}
+
+	/**
+	 * Executes a complete isolated PHP script and decodes its JSON stdout.
+	 *
+	 * @return array<mixed>
+	 */
+	private function run_php_subprocess( string $code ): array {
+		$script = sys_get_temp_dir() . '/ran-modal-sub-' . bin2hex( random_bytes( 6 ) ) . '.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess proof script.
 		file_put_contents( $script, $code );
 		$out    = array();

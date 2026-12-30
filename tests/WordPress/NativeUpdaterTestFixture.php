@@ -23,6 +23,33 @@ final class NativeUpdaterTestFixture {
 	public const DEFAULT_URI      = 'https://updates.example.test/owner/package';
 
 	/**
+	 * All WordPress test-stub and broker global keys owned by the unit test harness.
+	 *
+	 * @return list<string>
+	 */
+	public static function test_global_keys(): array {
+		return array(
+			'ran_wp_release_updater_test_blog_id',
+			'ran_wp_release_updater_test_deleted_transients',
+			'ran_wp_release_updater_test_doing_action',
+			'ran_wp_release_updater_test_filesystem_method',
+			'ran_wp_release_updater_test_filesystem_method_calls',
+			'ran_wp_release_updater_test_filter_callbacks',
+			'ran_wp_release_updater_test_hooks',
+			'ran_wp_release_updater_test_observations',
+			'ran_wp_release_updater_test_observer_throws',
+			'ran_wp_release_updater_test_operation_failure_throws',
+			'ran_wp_release_updater_test_operation_failures',
+			'ran_wp_release_updater_test_removed_hooks',
+			'ran_wp_release_updater_test_set_transient_mode',
+			'ran_wp_release_updater_test_set_transients',
+			'ran_wp_release_updater_test_site_transients',
+			'ran_wp_release_updater_test_transient_filters',
+			'ran_wp_release_updater_v1_broker_p16',
+		);
+	}
+
+	/**
 	 * Default values for WordPress transient and filesystem test stub globals.
 	 *
 	 * @return array<string,mixed>

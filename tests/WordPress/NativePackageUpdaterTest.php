@@ -392,7 +392,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				},
 				native_mutation_complete: static function (): void {}
 			);
-			$this->download_and_prepare( $updater );
+			$offer           = $this->offer( $updater );
+			$archive         = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $archive );
+			$updater->filter_pre_unzip_file( null, $archive, '/tmp', array(), 0.0 );
+			$updater->filter_pre_install( true, $this->extra() );
 			$updater->filter_source_selection( $this->staged(), '/tmp', null, $this->extra() );
 			$updater->finalize_pending_install();
 			self::assertSame( 'uncertain', $this->retained_outcome( $updater )['outcome'] );
@@ -418,9 +422,15 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		public function test_marker_created_after_download_is_refused_before_install_and_source_handoff(): void {
 			foreach ( array( 'pre_install', 'source_selection' ) as $boundary ) {
 				list( $updater ) = $this->subject();
-				$archive         = $this->download_and_prepare( $updater, 'source_selection' === $boundary );
-				$marker          = $this->working_copy_marker();
-				$result          = 'pre_install' === $boundary
+				$offer           = $this->offer( $updater );
+				$archive         = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+				self::assertIsString( $archive );
+				self::assertNull( $updater->filter_pre_unzip_file( null, $archive, '/tmp', array(), 0.0 ) );
+				if ( 'source_selection' === $boundary ) {
+					self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
+				}
+				$marker = $this->working_copy_marker();
+				$result = 'pre_install' === $boundary
 					? $updater->filter_pre_install( true, $this->extra() )
 					: $updater->filter_source_selection( $this->staged(), '/tmp', null, $this->extra() );
 				self::assertInstanceOf( \WP_Error::class, $result );
@@ -430,16 +440,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				self::assertFileExists( $marker );
 				$updater->finalize_pending_install();
 				self::assertSame( 'target_is_working_copy', $updater->status()['failure_code'] );
-				$this->unlink_fixture( $marker, false );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove this test-owned marker between independent lifecycle attempts.
+				unlink( $marker );
 			}
 		}
 
 		public function test_marker_created_by_final_admission_is_checked_before_native_mutation(): void {
-			$control                = (object) array(
+			$control         = (object) array(
 				'create_marker' => false,
 				'began'         => false,
 			);
-			list( $updater )        = $this->subject(
+			list( $updater ) = $this->subject(
 				operation_guard: static fn(): bool => true,
 				native_mutation_begin: static function () use ( $control ): string {
 					$control->began = true;
@@ -453,7 +464,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					return true;
 				}
 			);
-			$archive                = $this->download_and_prepare( $updater );
+			$offer           = $this->offer( $updater );
+			$archive         = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $archive );
+			self::assertNull( $updater->filter_pre_unzip_file( null, $archive, '/tmp', array(), 0.0 ) );
+			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
 			$control->create_marker = true;
 			$result                 = $updater->filter_source_selection( $this->staged(), '/tmp', null, $this->extra() );
 			self::assertInstanceOf( \WP_Error::class, $result );
@@ -466,10 +481,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$marker        = $directory . '/.git';
 			$this->paths[] = $marker;
 			if ( ! is_dir( $directory ) ) {
-				$this->make_dir( $directory );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the actual installed-target fixture directory.
+				mkdir( $directory, 0700 );
 				$this->paths[] = $directory;
 			}
-			$this->write_fixture( $marker, 'gitdir: separate-metadata' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create a real Git working-copy marker rather than mocking detection.
+			file_put_contents( $marker, 'gitdir: separate-metadata' );
 			return $marker;
 		}
 
@@ -492,8 +509,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					++$observed->completions;
 				}
 			);
-			$archive                      = $this->download_and_prepare( $updater );
-			$result                       = $updater->filter_source_selection( $this->staged(), '/tmp', null, $this->extra() );
+			$offer                        = $this->offer( $updater );
+			$archive                      = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $archive );
+			self::assertNull( $updater->filter_pre_unzip_file( null, $archive, '/tmp', array(), 0.0 ) );
+			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
+			$result = $updater->filter_source_selection( $this->staged(), '/tmp', null, $this->extra() );
 			self::assertInstanceOf( \WP_Error::class, $result );
 			self::assertSame( 'ran_wp_release_updater_target_is_working_copy', $result->code );
 			self::assertSame( $result, $updater->capture_install_package_result( $result, $this->extra() ) );
@@ -507,11 +528,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		}
 		// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 		protected function setUp(): void {
+			foreach ( NativeUpdaterTestFixture::test_global_keys() as $key ) {
+				unset( $GLOBALS[ $key ] );
+			}
+			SelectedRuntimeState::reset_direct_filesystem_cache();
 			$this->temporary_directory = dirname( __DIR__, 2 ) . '/.workspaces/p0.2/php-tmp/native-package-updater-' . bin2hex( random_bytes( 6 ) );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for installed-package lifecycle fixtures with the specified permissions.
 			mkdir( $this->temporary_directory, 0700, true );
 			$GLOBALS['ran_wp_release_updater_test_observations']             = array();
 			$GLOBALS['ran_wp_release_updater_test_observer_throws']          = false;
+			$GLOBALS['ran_wp_release_updater_test_operation_failures']       = array();
 			$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] = false;
 			$GLOBALS['ran_wp_release_updater_test_hooks']                    = array();
 			$GLOBALS['ran_wp_release_updater_test_removed_hooks']            = array();
@@ -524,16 +550,19 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 		protected function tearDown(): void {
 			foreach ( $this->links as $link ) {
-				$this->unlink_fixture( $link );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown removes only the link entry before directory cleanup.
+				@unlink( $link );
 			}
 			foreach ( $this->paths as $path ) {
 				if ( is_file( $path ) ) {
-					$this->unlink_fixture( $path );
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown tolerates files already removed by the scenario.
+					@unlink( $path );
 				}
 				if ( is_dir( $path ) ) {
 					$entries = glob( $path . '/*' );
 					foreach ( is_array( $entries ) ? $entries : array() as $child_path ) {
-						$this->unlink_fixture( $child_path );
+						// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown removes remaining children before rmdir.
+						@unlink( $child_path );
 					}
 					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Best-effort fixture teardown tolerates directories already removed by the scenario.
 					@rmdir( $path );
@@ -541,6 +570,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Best-effort fixture teardown removes the per-test temporary root.
 			@rmdir( $this->temporary_directory );
+			foreach ( NativeUpdaterTestFixture::test_global_keys() as $key ) {
+				unset( $GLOBALS[ $key ] );
+			}
+			SelectedRuntimeState::reset_direct_filesystem_cache();
+			parent::tearDown();
 		}
 		public function test_observation_captures_actual_check(): void {
 			list( $updater, $adapter ) = $this->subject();
@@ -767,7 +801,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				},
 				native_mutation_complete: static function (): void {}
 			);
-			$this->download_and_prepare( $updater );
+			$offer           = $this->offer( $updater );
+			$archive         = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $archive );
+			self::assertNull( $updater->filter_pre_unzip_file( null, $archive, '/tmp', array(), 0.0 ) );
+			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
 			$admit = false;
 			self::assertInstanceOf( \WP_Error::class, $updater->filter_source_selection( $this->staged(), '/tmp', null, $this->extra() ) );
 			self::assertSame( 0, $begins );
@@ -786,7 +824,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 
 		public function test_complete_valid_older_listing_establishes_no_newer_candidate(): void {
 			list( $updater, $adapter, , $descriptor ) = $this->subject();
-			$candidate                                = $this->candidate( $descriptor );
+			$candidate                                = NativeUpdaterTestFixture::candidate( $descriptor );
 			$candidate['version']                     = '0.9.0';
 			$adapter->list_response                   = NativeUpdaterTestFixture::list_response( array( $candidate ) );
 			self::assertFalse( $this->check_update( $updater ) );
@@ -810,7 +848,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		#[TestWith( array( '1.0.0' ), 'same' )]
 		public function test_rejected_newer_candidate_is_not_reported_as_no_newer_candidate( string $version ): void {
 			list( $updater, $adapter, , $descriptor ) = $this->subject();
-			$candidate                                = $this->candidate( $descriptor );
+			$candidate                                = NativeUpdaterTestFixture::candidate( $descriptor );
 			$older                                    = $candidate;
 			$older['version']                         = $version;
 			$adapter->list_response                   = NativeUpdaterTestFixture::list_response( array( $candidate, $older ) );
@@ -856,7 +894,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 							)
 						);
 						$adapter      = new ControllableReleaseAdapter( $descriptor, $archive_path, $this->temporary_directory );
-						$updater      = NativePackageUpdater::from_configuration( $this->config( $mode, '1.0.0' ), $this->binding( $mode, 'stable' ), $adapter, new FakeOptionDatabase( 100 ), $this->policy() );
+						$updater      = NativePackageUpdater::from_configuration( $this->config( $mode, '1.0.0' ), $this->binding( $mode, 'stable' ), $adapter, new FakeOptionDatabase( 100 ), NativeUpdaterTestFixture::policy() );
 						self::assertInstanceOf( NativePackageUpdater::class, $updater );
 						$expected = 'automatic' === $mode && AutomaticEligibility::evaluate( $publication_immutable, $provenance_verified )['eligible'];
 						self::assertSame( $expected, $this->offer( $updater )['autoupdate'], $mode . ' immutable=' . ( $publication_immutable ? 'true' : 'false' ) . ' attested=' . ( $provenance_verified ? 'true' : 'false' ) );
@@ -916,22 +954,20 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertSame( array( 2, 2, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
 		}
 		public function test_runtime_displacement_and_restore_never_reuse_a_snapshot(): void {
-			$this->with_active_broker(
-				function ( SelectedRuntimeState $state, RequestBroker $broker ): void {
-					list( $updater, $adapter ) = $this->subject( 'manual', null, 'stable', false, $state, true );
-					$this->offer( $updater );
-					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
-					self::assertFalse( $this->check_update( $updater ) );
-					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
-					$this->offer( $updater );
-					self::assertSame( array( 2, 2, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
-				}
-			);
+			list( $state, $broker )                          = $this->active_broker_pair();
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			list( $updater, $adapter )                       = $this->subject( 'manual', null, 'stable', false, $state, true );
+			$this->offer( $updater );
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
+			self::assertFalse( $this->check_update( $updater ) );
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			$this->offer( $updater );
+			self::assertSame( array( 2, 2, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
 		}
 		public function test_matching_completion_invalidates_discovery_snapshot(): void {
 			list( $updater, $adapter ) = $this->subject( 'manual', null, 'stable', false, null, true );
 			$this->offer( $updater );
-			$this->observe_plugin_completion( $updater );
+			$updater->observe_completion( null, $this->plugin_completion_extra() );
 			self::assertNull( $updater->status()['offered_release_identity'] );
 			$this->offer( $updater );
 			self::assertSame( array( 2, 2, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ) );
@@ -1093,7 +1129,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 						'release_identity' => 'release:invalid',
 						'tag'              => 'v2.0.0',
 					),
-					$this->candidate( $descriptor ),
+					NativeUpdaterTestFixture::candidate( $descriptor ),
 				),
 			);
 			self::assertFalse( $this->check_update( $updater ) );
@@ -1103,7 +1139,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		public function test_descriptor_mismatch_stops_discovery_before_a_later_candidate(): void {
 			list( $updater, $adapter, , $first ) = $this->subject();
 			$second                              = $this->with_release_identity( $first, 'release:3', 'v2.0.1' );
-			$adapter->list_response              = array( 'candidates' => array( $this->candidate( $first ), $this->candidate( $second ) ) );
+			$adapter->list_response              = array( 'candidates' => array( NativeUpdaterTestFixture::candidate( $first ), NativeUpdaterTestFixture::candidate( $second ) ) );
 			$adapter->inspect_outcomes[ $first->release_identity() ]  = $second;
 			$adapter->inspect_outcomes[ $second->release_identity() ] = $second;
 			self::assertFalse( $this->check_update( $updater ) );
@@ -1114,7 +1150,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		public function test_operation_stopping_inspection_failures_do_not_reach_later_candidates( \Throwable $failure ): void {
 			list( $updater, $adapter, , $first ) = $this->subject();
 			$second                              = $this->with_release_identity( $first, 'release:3', 'v2.0.1' );
-			$adapter->list_response              = array( 'candidates' => array( $this->candidate( $first ), $this->candidate( $second ) ) );
+			$adapter->list_response              = array( 'candidates' => array( NativeUpdaterTestFixture::candidate( $first ), NativeUpdaterTestFixture::candidate( $second ) ) );
 			$adapter->inspect_outcomes[ $first->release_identity() ]  = $failure;
 			$adapter->inspect_outcomes[ $second->release_identity() ] = $second;
 			self::assertFalse( $this->check_update( $updater ) );
@@ -1143,7 +1179,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			// 1. Inspection mismatch stops before later candidates and surfaces reason repository_identity_changed.
 			list( $updater, $adapter, , $first ) = $this->subject();
 			$second                              = $this->with_release_identity( $first, 'release:3', 'v2.0.1' );
-			$adapter->list_response              = array( 'candidates' => array( $this->candidate( $first ), $this->candidate( $second ) ) );
+			$adapter->list_response              = array( 'candidates' => array( NativeUpdaterTestFixture::candidate( $first ), NativeUpdaterTestFixture::candidate( $second ) ) );
 			$adapter->inspect_outcomes[ $first->release_identity() ]  = new ReleaseFailure( 'repository_identity_changed' );
 			$adapter->inspect_outcomes[ $second->release_identity() ] = $second;
 			$GLOBALS['ran_wp_release_updater_test_observations']      = array();
@@ -1192,7 +1228,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		public function test_candidate_local_inspection_failures_allow_a_later_valid_candidate( ReleaseFailure $failure ): void {
 			list( $updater, $adapter, , $first ) = $this->subject();
 			$second                              = $this->with_release_identity( $first, 'release:3', 'v2.0.1' );
-			$adapter->list_response              = array( 'candidates' => array( $this->candidate( $first ), $this->candidate( $second ) ) );
+			$adapter->list_response              = array( 'candidates' => array( NativeUpdaterTestFixture::candidate( $first ), NativeUpdaterTestFixture::candidate( $second ) ) );
 			$adapter->inspect_outcomes[ $first->release_identity() ]  = $failure;
 			$adapter->inspect_outcomes[ $second->release_identity() ] = $second;
 
@@ -1256,8 +1292,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$after_open = new \ReflectionProperty( $validator, 'after_open' );
 			$after_open->setValue(
 				$validator,
-				function ( string $path ): void {
-					$this->write_fixture( $path, 'replacement bytes' );
+				static function ( string $path ): void {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for installed-package lifecycle fixtures; WordPress helpers would alter the boundary under test.
+					file_put_contents( $path, 'replacement bytes' );
 					throw new \RuntimeException( 'unexpected validation failure' );
 				}
 			);
@@ -1434,109 +1471,101 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertNotContains( 'secret', $updater->diagnostics() );
 		}
 		public function test_protocol_liveness_makes_every_public_callback_passive_before_adapter_or_database_work(): void {
-			$this->with_active_broker(
-				function ( SelectedRuntimeState $state, RequestBroker $broker ): void {
-					list( $updater, $adapter, $database ) = $this->subject( 'manual', null, 'stable', false, $state );
-					$updater->register();
-					self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
+			list( $state, $broker )                          = $this->active_broker_pair();
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			list( $updater, $adapter, $database )            = $this->subject( 'manual', null, 'stable', false, $state );
+			$updater->register();
+			self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 
-					foreach ( array( 'stale_global', 'wrong_protocol' ) as $failure ) {
-						$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = 'stale_global' === $failure
-							? new \stdClass()
-							: new class() {
-								public function protocol_version(): int {
-									return 1;
-								}
-							};
-						self::assertFalse( $this->check_update( $updater ), $failure );
-						self::assertSame( 'keep', $updater->filter_plugin_information( 'keep', 'plugin_information', (object) array( 'slug' => NativeTargetValidator::information_slug( 'plugin', 'package/package.php' ) ) ), $failure );
-						self::assertTrue(
-							$updater->filter_auto_update(
-								true,
-								(object) array(
-									'plugin'  => 'package/package.php',
-									'package' => 'ignored',
-								)
-							),
-							$failure
-						);
-						self::assertSame( array( 'hook_extra' => $this->extra() ), $updater->capture_package_options( array( 'hook_extra' => $this->extra() ) ), $failure );
-						self::assertSame( 'download', $updater->filter_pre_download( 'download', 'sentinel', null, $this->extra() ), $failure );
-						self::assertSame( 'unzip', $updater->filter_pre_unzip_file( 'unzip', 'sentinel', 'destination', array(), 0.0 ), $failure );
-						self::assertSame( 'source', $updater->filter_source_selection( 'source', 'remote', null, $this->extra() ), $failure );
-						self::assertSame( 'install', $updater->filter_pre_install( 'install', $this->extra() ), $failure );
-						self::assertSame( 'result', $updater->capture_install_package_result( 'result', $this->extra() ), $failure );
-						self::assertNull( $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0', false, $this->confirmation() ), $failure );
-						$this->observe_plugin_completion( $updater );
-						$updater->finalize_pending_install();
-						self::assertSame( array( 0, 0, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ), $failure );
-						self::assertSame( array(), $database->rows(), $failure );
-						self::assertSame( array(), $database->prepared_sql(), $failure );
-						$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
-					}
-				}
-			);
+			foreach ( array( 'stale_global', 'wrong_protocol' ) as $failure ) {
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = 'stale_global' === $failure
+					? new \stdClass()
+					: new class() {
+						public function protocol_version(): int {
+							return 1;
+						}
+					};
+				self::assertFalse( $this->check_update( $updater ), $failure );
+				self::assertSame( 'keep', $updater->filter_plugin_information( 'keep', 'plugin_information', (object) array( 'slug' => NativeTargetValidator::information_slug( 'plugin', 'package/package.php' ) ) ), $failure );
+				self::assertTrue(
+					$updater->filter_auto_update(
+						true,
+						(object) array(
+							'plugin'  => 'package/package.php',
+							'package' => 'ignored',
+						)
+					),
+					$failure
+				);
+				self::assertSame( array( 'hook_extra' => $this->extra() ), $updater->capture_package_options( array( 'hook_extra' => $this->extra() ) ), $failure );
+				self::assertSame( 'download', $updater->filter_pre_download( 'download', 'sentinel', null, $this->extra() ), $failure );
+				self::assertSame( 'unzip', $updater->filter_pre_unzip_file( 'unzip', 'sentinel', 'destination', array(), 0.0 ), $failure );
+				self::assertSame( 'source', $updater->filter_source_selection( 'source', 'remote', null, $this->extra() ), $failure );
+				self::assertSame( 'install', $updater->filter_pre_install( 'install', $this->extra() ), $failure );
+				self::assertSame( 'result', $updater->capture_install_package_result( 'result', $this->extra() ), $failure );
+				self::assertNull( $updater->filter_install_exact_release( null, 'plugin', 'package/package.php', 'release:2', 'v2.0.0', '2.0.0', false, $this->confirmation() ), $failure );
+				$updater->observe_completion( null, $this->plugin_completion_extra() );
+				$updater->finalize_pending_install();
+				self::assertSame( array( 0, 0, 0 ), array( $adapter->list_calls, $adapter->inspect_calls, $adapter->acquire_calls ), $failure );
+				self::assertSame( array(), $database->rows(), $failure );
+				self::assertSame( array(), $database->prepared_sql(), $failure );
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			}
 		}
 		public function test_liveness_loss_after_archive_admission_aborts_and_releases_the_persistent_lease(): void {
-			$this->with_active_broker(
-				function ( SelectedRuntimeState $state ): void {
-					list( $updater, , $database ) = $this->subject( 'manual', null, 'stable', false, $state );
-					$offer                        = $this->offer( $updater );
-					$owned_archive                = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
-					self::assertIsString( $owned_archive );
-					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
-					self::assertInstanceOf( \WP_Error::class, $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
-					self::assertFileDoesNotExist( $owned_archive );
-					self::assertSame( array(), $database->rows() );
-				}
-			);
+			list( $state, $broker )                          = $this->active_broker_pair();
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			list( $updater, , $database )                    = $this->subject( 'manual', null, 'stable', false, $state );
+			$offer         = $this->offer( $updater );
+			$owned_archive = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $owned_archive );
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
+			self::assertInstanceOf( \WP_Error::class, $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
+			self::assertFileDoesNotExist( $owned_archive );
+			self::assertSame( array(), $database->rows() );
 		}
 		#[TestWith( array( 'source-selection' ), 'source selection' )]
 		#[TestWith( array( 'pre-install' ), 'pre install' )]
 		#[TestWith( array( 'install-result' ), 'install result' )]
 		public function test_liveness_loss_aborts_every_matching_pending_lifecycle_callback( string $callback ): void {
-			$this->with_active_broker(
-				function ( SelectedRuntimeState $state ) use ( $callback ): void {
-					list( $updater, , $database ) = $this->subject( 'manual', null, 'stable', false, $state );
-					$offer                        = $this->offer( $updater );
-					$owned_archive                = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
-					self::assertIsString( $owned_archive );
-					self::assertNull( $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
-					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
-					$result = match ( $callback ) {
-						'source-selection' => $updater->filter_source_selection( 'source', '/tmp', null, $this->extra() ),
-						'pre-install'      => $updater->filter_pre_install( true, $this->extra() ),
-						'install-result'   => $updater->capture_install_package_result( array(), $this->extra() ),
-						default            => throw new \UnhandledMatchError(),
-					};
-					self::assertInstanceOf( \WP_Error::class, $result );
-					self::assertFileDoesNotExist( $owned_archive );
-					self::assertSame( array(), $database->rows() );
-				}
-			);
+			list( $state, $broker )                          = $this->active_broker_pair();
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			list( $updater, , $database )                    = $this->subject( 'manual', null, 'stable', false, $state );
+			$offer         = $this->offer( $updater );
+			$owned_archive = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $owned_archive );
+			self::assertNull( $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
+			$result = match ( $callback ) {
+				'source-selection' => $updater->filter_source_selection( 'source', '/tmp', null, $this->extra() ),
+				'pre-install'      => $updater->filter_pre_install( true, $this->extra() ),
+				'install-result'   => $updater->capture_install_package_result( array(), $this->extra() ),
+				default            => throw new \UnhandledMatchError(),
+			};
+			self::assertInstanceOf( \WP_Error::class, $result );
+			self::assertFileDoesNotExist( $owned_archive );
+			self::assertSame( array(), $database->rows() );
 		}
 		#[TestWith( array( 'finalize' ) )]
 		#[TestWith( array( 'refresh' ) )]
 		public function test_liveness_loss_finalization_and_refresh_clear_pending_archives_and_leases( string $path ): void {
-			$this->with_active_broker(
-				function ( SelectedRuntimeState $state ) use ( $path ): void {
-					list( $updater, , $database ) = $this->subject( 'manual', null, 'stable', false, $state );
-					$offer                        = $this->offer( $updater );
-					$owned_archive                = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
-					self::assertIsString( $owned_archive );
-					$status = $updater->status();
-					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
-					if ( 'finalize' === $path ) {
-						$updater->finalize_pending_install();
-						self::assertContains( 'runtime_liveness_lost', $updater->diagnostics() );
-					} else {
-						self::assertFalse( $updater->refresh() );
-						self::assertSame( $status, $updater->status() );
-					}
-					self::assertFileDoesNotExist( $owned_archive );
-					self::assertSame( array(), $database->rows() );
-				}
-			);
+			list( $state, $broker )                          = $this->active_broker_pair();
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			list( $updater, , $database )                    = $this->subject( 'manual', null, 'stable', false, $state );
+			$offer         = $this->offer( $updater );
+			$owned_archive = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $owned_archive );
+			$status = $updater->status();
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
+			if ( 'finalize' === $path ) {
+				$updater->finalize_pending_install();
+				self::assertContains( 'runtime_liveness_lost', $updater->diagnostics() );
+			} else {
+				self::assertFalse( $updater->refresh() );
+				self::assertSame( $status, $updater->status() );
+			}
+			self::assertFileDoesNotExist( $owned_archive );
+			self::assertSame( array(), $database->rows() );
 		}
 		#[TestWith( array( 'pre-unzip', 'archive_changed_before_extraction' ), 'pre unzip' )]
 		#[TestWith( array( 'source-selection', 'staged_package_identity_invalid' ), 'source selection' )]
@@ -1555,7 +1584,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				$staged_package = $this->staged();
 				self::assertSame( $staged_package, $updater->filter_source_selection( $staged_package, '/tmp', null, $this->extra() ) );
 				$updater->capture_install_package_result( array( 'destination' => $this->install_staged( $staged_package ) ), $this->extra() );
-				$this->observe_plugin_completion( $updater );
+				$updater->observe_completion( null, $this->plugin_completion_extra() );
 			}
 			( new \ReflectionProperty( $updater, 'descriptor' ) )->setValue( $updater, null );
 			if ( 'finalize' === $callback ) {
@@ -1610,15 +1639,20 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		}
 		public function test_installed_mutation_cannot_complete_against_the_archive_manifest(): void {
 			list( $updater ) = $this->subject();
-			$owned_archive   = $this->download_and_prepare( $updater, false );
-			$this->unlink_fixture( $owned_archive );
+			$offer           = $this->offer( $updater );
+			$owned_archive   = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $owned_archive );
+			self::assertNull( $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate Core consuming the acquired archive after extraction.
+			@unlink( $owned_archive );
 			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
 			$staged_package = $this->staged();
 			self::assertSame( $staged_package, $updater->filter_source_selection( $staged_package, '/tmp', null, $this->extra() ) );
 			$destination = $this->install_staged( $staged_package );
-			$this->write_fixture( $destination . '/package.php', 'changed' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Mutate the installed header directly to test post-install manifest drift detection.
+			file_put_contents( $destination . '/package.php', 'changed' );
 			$updater->capture_install_package_result( array( 'destination' => $destination ), $this->extra() );
-			$this->observe_plugin_completion( $updater );
+			$updater->observe_completion( null, $this->plugin_completion_extra() );
 			$updater->finalize_pending_install();
 			self::assertContains( 'outcome_uncertain', $updater->diagnostics() );
 		}
@@ -1626,11 +1660,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			list( $updater, $adapter, $database, , $binding ) = $this->subject();
 			$configuration                                    = $this->config( 'manual' );
 			$configuration['target_type']                     = 'theme';
-			self::assertNull( NativePackageUpdater::from_configuration( $configuration, $binding, $adapter, $database, $this->policy() ) );
+			self::assertNull( NativePackageUpdater::from_configuration( $configuration, $binding, $adapter, $database, NativeUpdaterTestFixture::policy() ) );
 		}
 		public function test_archive_policy_must_carry_the_exact_binding_template(): void {
 			list( , $adapter, $database, , $binding ) = $this->subject();
-			$policy                                   = $this->policy();
+			$policy                                   = NativeUpdaterTestFixture::policy();
 			$policy['theme_template']                 = 'parent-theme';
 			self::assertNull( NativePackageUpdater::from_configuration( $this->config( 'manual' ), $binding, $adapter, $database, $policy ) );
 			unset( $policy['theme_template'] );
@@ -1693,8 +1727,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$path                                 = tempnam( $this->temporary_directory, 'ran-unverified-download-' );
 			self::assertIsString( $path );
 			$this->paths[] = $path;
-			$this->chmod_fixture( $path, 0600 );
-			$this->write_fixture( $path, 'untrusted archive' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set real fixture permission bits for archive custody and permission-boundary checks.
+			chmod( $path, 0600 );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write untrusted archive fixture bytes directly to test pre-download refusal.
+			file_put_contents( $path, 'untrusted archive' );
 			$calls = 0;
 			$GLOBALS['ran_wp_release_updater_test_filter_callbacks']['ran_wp_release_updater_v1_core_artifact_handoff'] = static function () use ( &$calls ): mixed {
 				++$calls;
@@ -1885,10 +1921,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$database->mutate_on_read(
 				WordPressUpdaterLock::OPTION_NAME,
 				1,
-				function () use ( &$changed ): void {
+				static function () use ( &$changed ): void {
 					self::assertIsString( $changed );
-					self::assertTrue( $this->chmod_fixture( $changed, 0600 ) );
-					self::assertSame( 7, $this->write_fixture( $changed, 'changed' ) );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable permission bits before replacing owned bytes in the post-fence race test.
+					self::assertTrue( chmod( $changed, 0600 ) );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Replace exact owned fixture bytes after earlier identity observation.
+					self::assertSame( 7, file_put_contents( $changed, 'changed' ) );
 				}
 			);
 			$result = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
@@ -1907,7 +1945,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			self::assertIsString( $owned );
 			self::assertNull( $updater->filter_pre_unzip_file( null, $owned, '/tmp', array(), 0.0 ) );
 			$updater->capture_install_package_result( array( 'destination' => $this->installed_directory() ), $this->extra() );
-			$this->observe_plugin_completion( $updater );
+			$updater->observe_completion( null, $this->plugin_completion_extra() );
 			$updater->finalize_pending_install();
 			self::assertContains( 'outcome_uncertain', $updater->diagnostics() );
 			self::assertNotContains( 'update_completed', $updater->diagnostics() );
@@ -1916,7 +1954,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		public function test_failed_repeated_staging_clears_the_verified_marker(): void {
 			list( $updater ) = $this->subject();
 			$prepared        = $this->prepare_install( $updater );
-			$this->write_fixture( $prepared['stage'] . '/package.php', 'changed' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Alter staged fixture bytes after first verification to exercise repeated-callback refusal.
+			file_put_contents( $prepared['stage'] . '/package.php', 'changed' );
 			self::assertInstanceOf( \WP_Error::class, $updater->filter_source_selection( $prepared['stage'], '/tmp', null, $this->extra() ) );
 			$updater->finalize_pending_install();
 			self::assertNotContains( 'update_completed', $updater->diagnostics() );
@@ -1939,7 +1978,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 					++$completed;
 				}
 			);
-			$archive         = $this->download_and_prepare( $updater );
+			$offer           = $this->offer( $updater );
+			$archive         = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $archive );
+			self::assertNull( $updater->filter_pre_unzip_file( null, $archive, '/tmp', array(), 0.0 ) );
+			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
 			self::assertInstanceOf( \WP_Error::class, $updater->filter_source_selection( $this->staged(), '/tmp', null, $this->extra() ) );
 			$updater->finalize_pending_install();
 			self::assertSame( 0, $completed );
@@ -2015,14 +2058,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			);
 			$prepared        = $this->prepare_install( $updater, unlink_archive: false );
 			$directory       = dirname( $prepared['archive'] );
-			$this->chmod_fixture( $directory, 0500 );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove write bit on temp parent dir so TemporaryArtifact::discard() fails deterministically.
+			chmod( $directory, 0500 );
 			try {
 				$updater->finalize_pending_install();
 				self::assertSame( array( array( 'owner', 'plugin', 'package/package.php', 'uncertain' ) ), $outcomes );
 				self::assertNotContains( 'update_completed', $updater->diagnostics() );
 			} finally {
-				$this->chmod_fixture( $directory, 0700, true );
-				$this->unlink_fixture( $prepared['archive'] );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable mode before teardown.
+				@chmod( $directory, 0700 );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove fixture archive.
+				@unlink( $prepared['archive'] );
 			}
 		}
 
@@ -2059,7 +2105,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$begin                                    = static fn (): string => 'owner';
 			$complete                                 = static function (): void {};
 			foreach ( array( array( null, $begin, $complete ), array( $guard, $begin, null ), array( $guard, null, $complete ) ) as $callbacks ) {
-				self::assertNull( NativePackageUpdater::from_configuration( $this->config( 'manual' ), $binding, $adapter, $database, $this->policy(), operation_guard: $callbacks[0], native_mutation_begin: $callbacks[1], native_mutation_complete: $callbacks[2] ) );
+				self::assertNull( NativePackageUpdater::from_configuration( $this->config( 'manual' ), $binding, $adapter, $database, NativeUpdaterTestFixture::policy(), operation_guard: $callbacks[0], native_mutation_begin: $callbacks[1], native_mutation_complete: $callbacks[2] ) );
 			}
 		}
 
@@ -2164,7 +2210,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$status     = $updater->status();
 			// The check discovers a different descriptor object, so restoring the earlier one is observable.
 			$second                 = $this->with_release_identity( $descriptor, 'release:3', 'v2.0.1' );
-			$adapter->list_response = array( 'candidates' => array( $this->candidate( $second ) ) );
+			$adapter->list_response = array( 'candidates' => array( NativeUpdaterTestFixture::candidate( $second ) ) );
 			$adapter->inspect_outcomes[ $second->release_identity() ] = $second;
 			self::assertNotSame( $descriptor, $second );
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
@@ -2283,7 +2329,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			foreach ( $cases as $label => list( $entries, $expected_code ) ) {
 				$archive_path = $this->create_zip( $entries, 'ran-native-bad-' );
 				$adapter      = new ControllableReleaseAdapter( $this->descriptor( $archive_path, 'stable', false ), $archive_path, $this->temporary_directory );
-				$updater      = NativePackageUpdater::from_configuration( $this->config( 'manual' ), $this->binding( 'manual', 'stable' ), $adapter, new FakeOptionDatabase( 100 ), $this->policy() );
+				$updater      = NativePackageUpdater::from_configuration( $this->config( 'manual' ), $this->binding( 'manual', 'stable' ), $adapter, new FakeOptionDatabase( 100 ), NativeUpdaterTestFixture::policy() );
 				self::assertInstanceOf( NativePackageUpdater::class, $updater );
 				$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 
@@ -3177,7 +3223,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				'ran-candidate-headers-'
 			);
 			$adapter      = new ControllableReleaseAdapter( $this->descriptor( $archive_path ), $archive_path, $this->temporary_directory );
-			$updater      = NativePackageUpdater::from_configuration( $this->config( 'manual' ), $this->binding( 'manual' ), $adapter, new FakeOptionDatabase( 100 ), $this->policy() );
+			$updater      = NativePackageUpdater::from_configuration( $this->config( 'manual' ), $this->binding( 'manual' ), $adapter, new FakeOptionDatabase( 100 ), NativeUpdaterTestFixture::policy() );
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 
 			$slug = NativeTargetValidator::information_slug( 'plugin', 'package/package.php' );
@@ -3199,7 +3245,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		public function test_verified_install_advances_installed_version_baseline_for_same_request_operations(): void {
 			list( $updater, $adapter, , $descriptor ) = $this->subject();
 			$adapter->list_response                   = array(
-				'candidates'       => array( $this->candidate( $descriptor ) ),
+				'candidates'       => array( NativeUpdaterTestFixture::candidate( $descriptor ) ),
 				'not_modified'     => false,
 				'search_exhausted' => false,
 			);
@@ -3221,7 +3267,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			$descriptor                     = $this->descriptor( $archive_path );
 			$binding                        = $this->binding( 'manual' );
 			$adapter                        = new ControllableReleaseAdapter( $descriptor, $archive_path, $this->temporary_directory );
-			$updater                        = NativePackageUpdater::from_configuration( $config, $binding, $adapter, new FakeOptionDatabase( 100 ), $this->policy() );
+			$updater                        = NativePackageUpdater::from_configuration( $config, $binding, $adapter, new FakeOptionDatabase( 100 ), NativeUpdaterTestFixture::policy() );
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 
 			$GLOBALS['ran_wp_release_updater_test_hooks'] = array();
@@ -3374,8 +3420,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				}
 			);
 
-			$owned_archive = $this->download_and_prepare( $updater );
-			$result        = $updater->filter_source_selection( $this->staged(), '/tmp', null, $this->extra() );
+			$offer         = $this->offer( $updater );
+			$owned_archive = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $owned_archive );
+			self::assertNull( $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
+			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
+			$result = $updater->filter_source_selection( $this->staged(), '/tmp', null, $this->extra() );
 			self::assertInstanceOf( \WP_Error::class, $result );
 			self::assertSame( 'ran_wp_release_updater_runtime_liveness_lost', $result->get_error_code() );
 			self::assertSame( array( array( 'owner-lost-fence', 'plugin', 'package/package.php', 'uncertain' ) ), $completions );
@@ -3410,16 +3460,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		}
 
 		public function test_standalone_liveness_loss_fails_closed_for_updater_package_token(): void {
-			$this->with_active_broker(
-				function ( SelectedRuntimeState $state ): void {
-					list( $updater ) = $this->subject( selected_runtime_state: $state );
-					$offer           = $this->offer( $updater );
-					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
-					$reply = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
-					self::assertInstanceOf( \WP_Error::class, $reply );
-					self::assertSame( 'ran_wp_release_updater_runtime_liveness_lost', $reply->get_error_code() );
-				}
-			);
+			list( $state, $broker )                          = $this->active_broker_pair();
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
+			list( $updater )                                 = $this->subject( selected_runtime_state: $state );
+			$offer = $this->offer( $updater );
+			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
+			$reply = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertInstanceOf( \WP_Error::class, $reply );
+			self::assertSame( 'ran_wp_release_updater_runtime_liveness_lost', $reply->get_error_code() );
 		}
 
 		public function test_invalid_candidate_version_sets_candidate_invalid_validation_code(): void {
@@ -3431,7 +3479,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 
 		public function test_registered_wp_plugin_paths_symlink_refuses_ordinary_native_install(): void {
 			$real_dir = $this->temporary_directory . '/shared-plugin-repo';
-			self::assertTrue( $this->make_dir( $real_dir, true ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real target directory for symlinked plugin test.
+			self::assertTrue( mkdir( $real_dir, 0700, true ) );
 			$this->paths[] = $real_dir;
 
 			$symlink_dir = $this->temporary_directory . '/package';
@@ -3447,7 +3496,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 				$config                        = $this->config( 'manual' );
 				$config['installed_directory'] = $real_dir;
 				$adapter                       = new ControllableReleaseAdapter( $this->descriptor( $archive_path ), $archive_path, $this->temporary_directory );
-				$updater                       = NativePackageUpdater::from_configuration( $config, $this->binding( 'manual' ), $adapter, new FakeOptionDatabase( 100 ), $this->policy() );
+				$updater                       = NativePackageUpdater::from_configuration( $config, $this->binding( 'manual' ), $adapter, new FakeOptionDatabase( 100 ), NativeUpdaterTestFixture::policy() );
 				self::assertInstanceOf( NativePackageUpdater::class, $updater );
 				$offer  = $this->offer( $updater );
 				$result = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
@@ -3469,9 +3518,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 			list( $updater ) = $this->subject();
 			$prepared        = $this->prepare_install( $updater );
 			$cache_dir       = $prepared['destination'] . '/cache';
-			self::assertTrue( $this->make_dir( $cache_dir, true ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Simulate a post-update hook creating a cache directory before shutdown.
+			self::assertTrue( mkdir( $cache_dir, 0700, true ) );
 			$cache_file = $cache_dir . '/routes.php';
-			$this->write_fixture( $cache_file, "<?php return array('cached' => true);\n" );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate a post-update hook writing a cache file before shutdown.
+			file_put_contents( $cache_file, "<?php return array('cached' => true);\n" );
 			$this->paths[] = $cache_file;
 			$this->paths[] = $cache_dir;
 
@@ -3483,7 +3534,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 		public function test_installed_version_mismatch_fails_lightweight_installed_package_verification(): void {
 			list( $updater ) = $this->subject();
 			$prepared        = $this->prepare_install( $updater );
-			$this->write_fixture( $prepared['destination'] . '/package.php', $this->plugin_header( '1.0.0' ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate rolled-back or stale installed header version before shutdown.
+			file_put_contents( $prepared['destination'] . '/package.php', $this->plugin_header( '1.0.0' ) );
 			$updater->finalize_pending_install();
 			self::assertContains( 'outcome_uncertain', $updater->diagnostics() );
 			self::assertNotContains( 'update_completed', $updater->diagnostics() );
@@ -3492,15 +3544,24 @@ namespace RAN\WPReleaseUpdater\V1\Tests\WordPress {
 
 		public function test_staged_package_verification_checks_header_identity_without_tree_hashing(): void {
 			list( $updater ) = $this->subject();
-			$this->download_and_prepare( $updater );
+			$offer           = $this->offer( $updater );
+			$owned_archive   = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
+			self::assertIsString( $owned_archive );
+			self::assertNull( $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
+			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
 			$rejected = $updater->filter_source_selection( $this->staged( 'package.php', $this->plugin_header( '1.9.9' ) ), '/tmp', null, $this->extra() );
 			self::assertInstanceOf( \WP_Error::class, $rejected );
 			self::assertSame( 'ran_wp_release_updater_staged_package_identity_invalid', $rejected->get_error_code() );
 
-			$this->download_and_prepare( $updater );
+			$offer_two         = $this->offer( $updater );
+			$owned_archive_two = $updater->filter_pre_download( false, $offer_two['package'], null, $this->extra() );
+			self::assertIsString( $owned_archive_two );
+			self::assertNull( $updater->filter_pre_unzip_file( null, $owned_archive_two, '/tmp', array(), 0.0 ) );
+			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
 			$stage = $this->staged();
 			$extra = $stage . '/runtime-generated.txt';
-			$this->write_fixture( $extra, 'generated-during-staging' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Prove source selection checks package header/identity without walking the full directory tree.
+			file_put_contents( $extra, 'generated-during-staging' );
 			$this->paths[] = $extra;
 			self::assertSame( $stage, $updater->filter_source_selection( $stage, '/tmp', null, $this->extra() ) );
 			$updater->finalize_pending_install();
@@ -3819,7 +3880,7 @@ PHP
 					'descriptor' => $descriptor->to_array(),
 					'config'     => $this->config( 'manual' ),
 					'binding'    => $this->binding( 'manual' ),
-					'policy'     => $this->policy(),
+					'policy'     => NativeUpdaterTestFixture::policy(),
 				)
 			);
 
@@ -4058,7 +4119,7 @@ PHP
 		public function test_check_completed_emits_deduplicated_rejection_reasons_from_newest_rejected_candidate(): void {
 			list( $updater, $adapter, , $older )                     = $this->subject();
 			$newest_candidate                                        = NativeUpdaterTestFixture::candidate_entry( 'release:3', 'v3.0.0', '3.0.0' );
-			$adapter->list_response                                  = array( 'candidates' => array( $newest_candidate, $this->candidate( $older ) ) );
+			$adapter->list_response                                  = array( 'candidates' => array( $newest_candidate, NativeUpdaterTestFixture::candidate( $older ) ) );
 			$adapter->inspect_outcomes['release:3']                  = $this->rejected_pairs(
 				array(
 					array( 'header_duplicate', 'Version header duplicated' ),
@@ -4115,7 +4176,7 @@ PHP
 		public function test_check_completed_clears_rejection_reasons_when_older_candidate_admitted_or_later_check_succeeds(): void {
 			list( $updater, $adapter, , $older )                     = $this->subject();
 			$newest_candidate                                        = NativeUpdaterTestFixture::candidate_entry( 'release:3', 'v3.0.0', '3.0.0' );
-			$adapter->list_response                                  = array( 'candidates' => array( $newest_candidate, $this->candidate( $older ) ) );
+			$adapter->list_response                                  = array( 'candidates' => array( $newest_candidate, NativeUpdaterTestFixture::candidate( $older ) ) );
 			$adapter->inspect_outcomes['release:3']                  = $this->rejected_pairs( array( array( 'asset_too_large', '90000000 bytes' ), array( 'digest_missing', null ) ) );
 			$adapter->inspect_outcomes[ $older->release_identity() ] = $older;
 			$GLOBALS['ran_wp_release_updater_test_observations']     = array();
@@ -4126,7 +4187,7 @@ PHP
 			// Admitting an older candidate that is later ineligible never leaks the earlier candidate's rejection codes.
 			list( $ineligible_updater, $ineligible_adapter, , $base_older ) = $this->subject();
 			$ineligible_older                                  = NativeUpdaterTestFixture::with_facts( $base_older, assurance_overrides: array( 'exact_reacquisition_supported' => false ) );
-			$ineligible_adapter->list_response                 = array( 'candidates' => array( $newest_candidate, $this->candidate( $ineligible_older ) ) );
+			$ineligible_adapter->list_response                 = array( 'candidates' => array( $newest_candidate, NativeUpdaterTestFixture::candidate( $ineligible_older ) ) );
 			$ineligible_adapter->inspect_outcomes['release:3'] = ReleaseFailure::rejected( 'asset_too_large', 'too big' );
 			$ineligible_adapter->inspect_outcomes[ $ineligible_older->release_identity() ] = $ineligible_older;
 			$GLOBALS['ran_wp_release_updater_test_observations']                           = array();
@@ -4141,7 +4202,7 @@ PHP
 			self::assertFalse( $this->check_update( $updater ) );
 			$this->assert_completed_event( $GLOBALS['ran_wp_release_updater_test_observations'][1], 'rejected', 'candidate_rejected', null, null, array( 'no_package_zip' ) );
 
-			$adapter->list_response                              = array( 'candidates' => array( $this->candidate( $older ) ) );
+			$adapter->list_response                              = array( 'candidates' => array( NativeUpdaterTestFixture::candidate( $older ) ) );
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
 			$this->offer( $updater );
 			self::assertCount( 2, $GLOBALS['ran_wp_release_updater_test_observations'] );
@@ -4162,7 +4223,7 @@ PHP
 
 			// 2. Failed after an earlier rejected candidate in the same check (no stale leakage).
 			list( $failed_updater, $failed_adapter, , $older )              = $this->subject();
-			$failed_adapter->list_response                                  = array( 'candidates' => array( $newest_candidate, $this->candidate( $older ) ) );
+			$failed_adapter->list_response                                  = array( 'candidates' => array( $newest_candidate, NativeUpdaterTestFixture::candidate( $older ) ) );
 			$failed_adapter->inspect_outcomes['release:3']                  = ReleaseFailure::rejected( 'asset_too_large', 'oversized' );
 			$failed_adapter->inspect_outcomes[ $older->release_identity() ] = new \RuntimeException( 'provider outage' );
 			$GLOBALS['ran_wp_release_updater_test_observations']            = array();
@@ -4232,7 +4293,7 @@ PHP
 			$this->assert_completed_event( $GLOBALS['ran_wp_release_updater_test_observations'][1], 'rejected', 'candidate_rejected', '2.0.0', 'candidate_inspection_failed', array( 'asset_too_large', 'digest_missing' ) );
 
 			// 2. Listed 3.0.0 oversized + cached 2.0.0 missing digest: newer listed 3.0.0 wins coherently.
-			$adapter->list_response                 = array( 'candidates' => array( $this->candidate( $cached ) ) );
+			$adapter->list_response                 = array( 'candidates' => array( NativeUpdaterTestFixture::candidate( $cached ) ) );
 			$adapter->inspect_outcomes['release:2'] = $cached;
 			self::assertTrue( ( $updater->filter_refresh_target( null, 'plugin', 'package/package.php' ) )['offered'] ?? false );
 			$adapter->list_response                              = NativeUpdaterTestFixture::list_response( array( $newest_candidate ), false, true );
@@ -4245,7 +4306,7 @@ PHP
 			$this->assert_completed_event( $GLOBALS['ran_wp_release_updater_test_observations'][1], 'rejected', 'candidate_rejected', '3.0.0', 'candidate_inspection_failed', array( 'asset_too_large' ) );
 
 			// 3. Re-seed cached 2.0.0 and verify admitting it on exhausted search clears newest-listed rejection reasons.
-			$adapter->list_response                 = array( 'candidates' => array( $this->candidate( $cached ) ) );
+			$adapter->list_response                 = array( 'candidates' => array( NativeUpdaterTestFixture::candidate( $cached ) ) );
 			$adapter->inspect_outcomes['release:2'] = $cached;
 			$updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 			$adapter->list_response                              = NativeUpdaterTestFixture::list_response( array( $newest_candidate ), false, true );
@@ -4264,7 +4325,7 @@ PHP
 			$seeded_three                           = $updater->filter_refresh_target( null, 'plugin', 'package/package.php' );
 			self::assertIsArray( $seeded_three );
 			self::assertSame( array( true, '3.0.0' ), array( $seeded_three['offered'], $seeded_three['offered_version'] ) );
-			$adapter->list_response                              = NativeUpdaterTestFixture::list_response( array( $this->candidate( $cached ) ), false, true );
+			$adapter->list_response                              = NativeUpdaterTestFixture::list_response( array( NativeUpdaterTestFixture::candidate( $cached ) ), false, true );
 			$adapter->inspect_outcomes['release:2']              = ReleaseFailure::rejected( 'digest_missing' );
 			$adapter->inspect_outcomes['release:3']              = ReleaseFailure::rejected( 'asset_too_large', 'oversized' );
 			$GLOBALS['ran_wp_release_updater_test_observations'] = array();
@@ -4287,7 +4348,7 @@ PHP
 			$admission_adapter->list_response                 = array( 'candidates' => array( $newest_candidate ) );
 			$admission_adapter->inspect_outcomes['release:3'] = $admission_three;
 			$this->seed_refresh_transient( $admission_updater, last_checked: 1700000500 );
-			$admission_adapter->list_response                    = NativeUpdaterTestFixture::list_response( array( $this->candidate( $admission_base ) ), false, true );
+			$admission_adapter->list_response                    = NativeUpdaterTestFixture::list_response( array( NativeUpdaterTestFixture::candidate( $admission_base ) ), false, true );
 			$admission_adapter->inspect_outcomes['release:2']    = ReleaseFailure::rejected( 'digest_missing' );
 			$admission_adapter->inspect_outcomes['release:3']    = $admission_three;
 			$admission_adapter->on_inspect                       = static function () use ( $admission_state ): void {
@@ -4306,7 +4367,7 @@ PHP
 		public function test_check_completed_keeps_newest_rejected_candidate_coherent_across_reasonless_and_mixed_rejections(): void {
 			$newest_candidate                                = NativeUpdaterTestFixture::candidate_entry( 'release:3', 'v3.0.0', '3.0.0' );
 			list( $mixed_updater, $mixed_adapter, , $older ) = $this->subject( descriptor_admission: static fn (): bool => false );
-			$mixed_adapter->list_response                    = array( 'candidates' => array( $newest_candidate, $this->candidate( $older ) ) );
+			$mixed_adapter->list_response                    = array( 'candidates' => array( $newest_candidate, NativeUpdaterTestFixture::candidate( $older ) ) );
 			$mixed_adapter->inspect_outcomes['release:3']    = ReleaseFailure::rejected( 'asset_too_large', 'oversized' );
 			$mixed_adapter->inspect_outcomes[ $older->release_identity() ] = $older;
 
@@ -4371,9 +4432,9 @@ PHP
 			$three_candidate                   = NativeUpdaterTestFixture::candidate_entry( 'release:3', 'v3.0.0', '3.0.0' );
 
 			$scenarios = array(
-				'outer_rejects_3_inner_rejects_4'  => array( false, 'rejected', array( $three_candidate, $this->candidate( $two ) ), false, 'rejected', '4.0.0', null, 'candidate_inspection_failed', array( 'digest_missing' ), 'rejected', 'candidate_rejected', '3.0.0', null, 'candidate_inspection_failed', array( 'asset_too_large' ) ),
-				'outer_refuses_2_inner_succeeds_4' => array( false, 'succeeded', array( $this->candidate( $two ) ), false, 'succeeded', '4.0.0', '4.0.0', null, array(), 'rejected', 'candidate_rejected', '2.0.0', null, 'candidate_admission_rejected', array() ),
-				'outer_admits_2_inner_rejects_4'   => array( true, 'rejected', array( $three_candidate, $this->candidate( $two ) ), '2.0.0', 'rejected', '4.0.0', null, 'candidate_inspection_failed', array( 'digest_missing' ), 'succeeded', 'update_available', '2.0.0', '2.0.0', null, array() ),
+				'outer_rejects_3_inner_rejects_4'  => array( false, 'rejected', array( $three_candidate, NativeUpdaterTestFixture::candidate( $two ) ), false, 'rejected', '4.0.0', null, 'candidate_inspection_failed', array( 'digest_missing' ), 'rejected', 'candidate_rejected', '3.0.0', null, 'candidate_inspection_failed', array( 'asset_too_large' ) ),
+				'outer_refuses_2_inner_succeeds_4' => array( false, 'succeeded', array( NativeUpdaterTestFixture::candidate( $two ) ), false, 'succeeded', '4.0.0', '4.0.0', null, array(), 'rejected', 'candidate_rejected', '2.0.0', null, 'candidate_admission_rejected', array() ),
+				'outer_admits_2_inner_rejects_4'   => array( true, 'rejected', array( $three_candidate, NativeUpdaterTestFixture::candidate( $two ) ), '2.0.0', 'rejected', '4.0.0', null, 'candidate_inspection_failed', array( 'digest_missing' ), 'succeeded', 'update_available', '2.0.0', '2.0.0', null, array() ),
 			);
 			foreach ( $scenarios as $label => $spec ) {
 				$state->nested_run                                   = false;
@@ -4410,10 +4471,11 @@ PHP
 		public function test_empty_valid_zip_reaches_native_install_caller_with_archive_root_mismatch_and_archive_empty_reason(): void {
 			$empty_zip = $this->temporary_directory . '/empty-' . bin2hex( random_bytes( 4 ) ) . '.zip';
 			// Standard 22-byte ZIP End of Central Directory record (valid empty ZIP).
-			$this->write_fixture( $empty_zip, "PK\x05\x06" . str_repeat( "\x00", 18 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write an exact empty valid ZIP fixture to verify native install archive_empty reporting.
+			file_put_contents( $empty_zip, "PK\x05\x06" . str_repeat( "\x00", 18 ) );
 			$adapter  = new ControllableReleaseAdapter( $this->descriptor( $empty_zip, 'stable', false ), $empty_zip, $this->temporary_directory );
 			$database = new FakeOptionDatabase( 100 );
-			$updater  = NativePackageUpdater::from_configuration( $this->config( 'manual' ), $this->binding( 'manual', 'stable' ), $adapter, $database, $this->policy() );
+			$updater  = NativePackageUpdater::from_configuration( $this->config( 'manual' ), $this->binding( 'manual', 'stable' ), $adapter, $database, NativeUpdaterTestFixture::policy() );
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 
 			$offer = $this->offer( $updater );
@@ -4549,9 +4611,10 @@ PHP
 
 			// F40: corrupt non-ZIP archive surfaces zip_not_archive on native verification.
 			$bad_zip = $this->temporary_directory . '/not-zip-' . bin2hex( random_bytes( 4 ) ) . '.zip';
-			$this->write_fixture( $bad_zip, 'plain text not a zip' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write a corrupt archive fixture to test ZipArchive::open() reason export.
+			file_put_contents( $bad_zip, 'plain text not a zip' );
 			$bad_adapter = new ControllableReleaseAdapter( $this->descriptor( $bad_zip, 'stable', false ), $bad_zip, $this->temporary_directory );
-			$bad_updater = NativePackageUpdater::from_configuration( $this->config( 'manual' ), $this->binding( 'manual', 'stable' ), $bad_adapter, new FakeOptionDatabase( 100 ), $this->policy() );
+			$bad_updater = NativePackageUpdater::from_configuration( $this->config( 'manual' ), $this->binding( 'manual', 'stable' ), $bad_adapter, new FakeOptionDatabase( 100 ), NativeUpdaterTestFixture::policy() );
 			self::assertInstanceOf( NativePackageUpdater::class, $bad_updater );
 			$bad_offer = $this->offer( $bad_updater );
 			$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
@@ -4679,41 +4742,84 @@ PHP
 		/** @return array<string,array{ReleaseFailure,string,string,string,array<string,int|bool|null>}> */
 		public static function list_failure_cause_cases(): array {
 			return array(
-				'rate limited with timing' => self::list_failure_case( 'rate_limited', 'rate_limited', 'rate_limited', 3600, 429, 3600, 1700003600, 0, false ),
-				'secondary rate limit 403' => self::list_failure_case( 'rate_limited', 'rate_limited_secondary', 'rate_limited', 60, 403, 60, null, 50, false ),
-				'untimed rate limit'       => self::list_failure_case( 'rate_limited', 'rate_limited', 'rate_limited', null, 429, null, null, null, false ),
-				'401 bad token'            => self::list_failure_case( 'repository_access_unavailable', 'http_401', 'repository_access_unavailable', null, 401, null, null, null, true, false ),
-				'404 missing repo'         => self::list_failure_case( 'repository_access_unavailable', 'http_404', 'repository_access_unavailable', null, 404, null, null, null, false, false ),
+				'rate limited with timing' => self::list_failure_case(
+					'rate_limited',
+					'rate_limited',
+					'rate_limited',
+					3600,
+					array(
+						'http_status'        => 429,
+						'retry_after'        => 3600,
+						'reset_at'           => 1700003600,
+						'remaining'          => 0,
+						'credential_present' => false,
+					)
+				),
+				'secondary rate limit 403' => self::list_failure_case(
+					'rate_limited',
+					'rate_limited_secondary',
+					'rate_limited',
+					60,
+					array(
+						'http_status'        => 403,
+						'retry_after'        => 60,
+						'reset_at'           => null,
+						'remaining'          => 50,
+						'credential_present' => false,
+					)
+				),
+				'untimed rate limit'       => self::list_failure_case(
+					'rate_limited',
+					'rate_limited',
+					'rate_limited',
+					null,
+					array(
+						'http_status'        => 429,
+						'retry_after'        => null,
+						'reset_at'           => null,
+						'remaining'          => null,
+						'credential_present' => false,
+					)
+				),
+				'401 bad token'            => self::list_failure_case(
+					'repository_access_unavailable',
+					'http_401',
+					'repository_access_unavailable',
+					null,
+					array(
+						'http_status'        => 401,
+						'credential_present' => true,
+					)
+				),
+				'404 missing repo'         => self::list_failure_case(
+					'repository_access_unavailable',
+					'http_404',
+					'repository_access_unavailable',
+					null,
+					array(
+						'http_status'        => 404,
+						'credential_present' => false,
+					)
+				),
 				'credential unavailable'   => array( new ReleaseFailure( 'credential_unavailable', fault: array( 'reason' => 'credential_resolver_failed' ) ), 'credential_unavailable', 'credential_resolver_failed', 'credential_unavailable', array() ),
 				'runtime unavailable'      => array( new ReleaseFailure( 'runtime_unavailable' ), 'runtime_unavailable', 'runtime_unavailable', 'release_list_failed', array() ),
 				'transport timeout'        => array( new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'http_timeout' ) ), 'operation_failed', 'http_timeout', 'release_list_failed', array() ),
 			);
 		}
 
-		/** @return array{ReleaseFailure,string,string,string,array<string,int|bool|null>} */
+		/**
+		 * @param array<string,int|bool|null> $extra_fault
+		 * @return array{ReleaseFailure,string,string,string,array<string,int|bool|null>}
+		 */
 		private static function list_failure_case(
 			string $code,
 			string $fault_reason,
 			string $validation_code,
 			?int $retry_after_arg,
-			int $http_status,
-			?int $retry_after,
-			?int $reset_at,
-			?int $remaining,
-			bool $credential_present,
-			bool $include_rate_fields = true
+			array $extra_fault
 		): array {
-			$extra = array(
-				'http_status'        => $http_status,
-				'credential_present' => $credential_present,
-			);
-			if ( $include_rate_fields ) {
-				$extra['retry_after'] = $retry_after;
-				$extra['reset_at']    = $reset_at;
-				$extra['remaining']   = $remaining;
-			}
-			$fault = array_replace( array( 'reason' => $fault_reason ), $extra );
-			return array( new ReleaseFailure( $code, $retry_after_arg, fault: $fault ), $code, $fault_reason, $validation_code, $extra );
+			$fault = array_replace( array( 'reason' => $fault_reason ), $extra_fault );
+			return array( new ReleaseFailure( $code, $retry_after_arg, fault: $fault ), $code, $fault_reason, $validation_code, $extra_fault );
 		}
 
 		/** @param array<string,int|bool|null> $extra_fault_checks */
@@ -4802,7 +4908,8 @@ PHP
 
 		public function test_acquisition_discard_failure_keeps_primary_outcome_and_reports_cleanup_failed(): void {
 			$locked_dir = $this->temporary_directory . '/ran-discard-locked-' . bin2hex( random_bytes( 5 ) );
-			self::assertTrue( $this->make_dir( $locked_dir ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real private directory to force deterministic artifact discard failure.
+			self::assertTrue( mkdir( $locked_dir, 0700 ) );
 			$this->paths[]  = $locked_dir;
 			$locked_adapter = null;
 			try {
@@ -4851,7 +4958,8 @@ PHP
 				self::assertSame( array(), $database->rows() );
 
 				// Case 1c (M1): Exact installs preserve verified outcome when artifact cleanup succeeds on clear_pending().
-				$this->chmod_fixture( $locked_dir, 0700 );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit before exact-install artifact allocation.
+				chmod( $locked_dir, 0700 );
 				$exact = ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class ) )->newInstanceWithoutConstructor();
 				( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class, 'installed_version' ) )->setValue( $exact, '1.0.0' );
 				$exact->descriptor      = $descriptor;
@@ -4862,7 +4970,8 @@ PHP
 				self::assertIsArray( $exact->archive );
 				$owned_exact_path = $exact->archive['path'];
 				self::assertFalse( $exact->artifact_cleanup_failed );
-				$this->chmod_fixture( $locked_dir, 0700 );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit so clear_pending() discard_artifact succeeds while verifying prior artifact_cleanup_failed state.
+				chmod( $locked_dir, 0700 );
 				$exact->artifact_cleanup_failed = true;
 				$attempt_exact                  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
 				$attempt_exact->arm_exact( $exact );
@@ -4879,7 +4988,8 @@ PHP
 				self::assertFileDoesNotExist( $owned_exact_path );
 
 				// Case 2: Failed acquisition (ReleaseFailure with cleanup_status=failed) preserves the primary failure and emits cleanup_failed separately.
-				$this->chmod_fixture( $locked_dir, 0700 );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit before teardown and next scenario.
+				chmod( $locked_dir, 0700 );
 				list( $fail_updater, $fail_adapter, , $fail_descriptor ) = $this->subject();
 				$fail_offer = $this->offer( $fail_updater );
 				$fail_adapter->acquire_outcomes[ $fail_descriptor->release_identity() ] = new ReleaseFailure(
@@ -4909,9 +5019,11 @@ PHP
 				self::assert_value_excludes_string( $observed_failure_surfaces, 'ghp_1234567890abcdefghijklmnopqrstuvwx' );
 				self::assert_value_excludes_string( $observed_failure_surfaces, $locked_dir );
 			} finally {
-				$this->chmod_fixture( $locked_dir, 0700, true );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable directory mode before teardown.
+				@chmod( $locked_dir, 0700 );
 				foreach ( null !== $locked_adapter ? $locked_adapter->locked_files : array() as $path ) {
-					$this->unlink_fixture( $path );
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown.
+					@unlink( $path );
 				}
 			}
 		}
@@ -4922,7 +5034,8 @@ PHP
 			$prepared                       = $this->prepare_install( $dir_updater, unlink_archive: false );
 			$archive_path                   = $prepared['archive'];
 			$archive_dir                    = dirname( $archive_path );
-			$this->chmod_fixture( $archive_dir, 0500 );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove write bit on temp parent dir so TemporaryArtifact::discard() fails deterministically.
+			chmod( $archive_dir, 0500 );
 			try {
 				$GLOBALS['ran_wp_release_updater_test_operation_failures']       = array();
 				$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] = true;
@@ -4938,8 +5051,10 @@ PHP
 				$this->assert_cleanup_event( $GLOBALS['ran_wp_release_updater_test_operation_failures'][0][1], 'cleanup_failed', array( $archive_dir ) );
 			} finally {
 				$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] = false;
-				$this->chmod_fixture( $archive_dir, 0700, true );
-				$this->unlink_fixture( $archive_path );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable mode before teardown.
+				@chmod( $archive_dir, 0700 );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove fixture archive.
+				@unlink( $archive_path );
 			}
 
 			// Liveness-lost pre-download refusal preserves an incoming WP_Error unchanged when fail-closed.
@@ -5011,7 +5126,8 @@ PHP
 			if ( $extraction_observed ) {
 				self::assertNull( $second_updater->filter_pre_unzip_file( null, $second_archive, '/tmp', array(), 0.0 ) );
 			}
-			$this->unlink_fixture( $second_archive );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Core unpack_package() deletes the downloaded archive before returning WP_Error.
+			@unlink( $second_archive );
 
 			// Item 3 begins in the same bulk run: Item 2 must settle/fail closed so Item 3 proceeds without binding_fence_lost.
 			$dispatch_options( $third_extra );
@@ -5043,7 +5159,7 @@ PHP
 			if ( $extraction_observed ) {
 				self::assertNull( $last_updater->filter_pre_unzip_file( null, $last_archive, '/tmp', array(), 0.0 ) );
 			}
-			$this->observe_plugin_completion( $last_updater, 'delta/delta.php', true );
+			$last_updater->observe_completion( null, array_merge( $this->plugin_completion_extra( 'delta/delta.php' ), array( 'bulk' => true ) ) );
 			self::assertSame( array( 'uncertain', $expected_step ), array( $this->retained_outcome( $last_updater )['outcome'], $this->retained_outcome( $last_updater )['last_observed_step'] ) );
 			self::assertSame( array(), $last_db->rows() );
 		}
@@ -5062,7 +5178,8 @@ PHP
 			$first_archive = $first_updater->filter_pre_download( false, $first_offer['package'], null, $first_extra );
 			self::assertIsString( $first_archive );
 			self::assertNull( $first_updater->filter_pre_unzip_file( null, $first_archive, '/tmp', array(), 0.0 ) );
-			$this->unlink_fixture( $first_archive );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate Core consuming the extracted archive.
+			@unlink( $first_archive );
 			$first_stage = $this->staged_for_slug( 'alpha' );
 			self::assertSame( $first_stage, $first_updater->filter_source_selection( $first_stage, '/tmp', null, $first_extra ) );
 
@@ -5073,7 +5190,7 @@ PHP
 			);
 			$first_updater->capture_package_options( $next_options );
 			$second_updater->capture_package_options( $next_options );
-			$this->observe_plugin_completion( $first_updater, 'alpha/alpha.php', true );
+			$first_updater->observe_completion( null, array_merge( $this->plugin_completion_extra( 'alpha/alpha.php' ), array( 'bulk' => true ) ) );
 			self::assertArrayHasKey( WordPressUpdaterLock::OPTION_NAME, $database->rows() );
 			self::assertNull( $first_updater->status()['last_native_outcome'] );
 			$blocked = $second_updater->filter_pre_download( false, $second_offer['package'], null, $second_extra );
@@ -5242,17 +5359,20 @@ PHP
 			$uri         = 'https://updates.example.test/owner/' . $slug;
 			$parent_path = $this->temporary_directory . '/ran-bulk-stage-' . $slug . '-' . bin2hex( random_bytes( 4 ) );
 			$staged_path = $parent_path . '/' . $slug;
-			$this->make_dir( $staged_path, true );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real staging directory for bulk fixture.
+			mkdir( $staged_path, 0700, true );
 			$this->paths[] = $staged_path;
 			$this->paths[] = $parent_path;
-			$this->write_fixture( $staged_path . '/' . $slug . '.php', $this->plugin_header( '2.0.0', $uri, 'Package ' . $slug ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write staged plugin header bytes.
+			file_put_contents( $staged_path . '/' . $slug . '.php', $this->plugin_header( '2.0.0', $uri, 'Package ' . $slug ) );
 			return $staged_path;
 		}
 
 		private function install_staged_for_slug( string $stage, string $slug ): string {
 			$destination = $this->temporary_directory . '/' . $slug;
 			if ( ! is_dir( $destination ) ) {
-				self::assertTrue( $this->make_dir( $destination ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create installed target directory for bulk fixture.
+				self::assertTrue( mkdir( $destination, 0700 ) );
 				$this->paths[] = $destination;
 			}
 			self::assertTrue( copy( $stage . '/' . $slug . '.php', $destination . '/' . $slug . '.php' ) );
@@ -5273,7 +5393,7 @@ PHP
 			$binding      = $this->binding( $mode, $channel );
 			$adapter      = new ControllableReleaseAdapter( $descriptor, $archive_path, $this->temporary_directory );
 			$database   ??= new FakeOptionDatabase( 100 );
-			$updater      = NativePackageUpdater::from_configuration( $this->config( $mode, $installed_version ), $binding, $adapter, $database, $this->policy(), $validator, $selected_runtime_state, $native_discovery_reuse, $operation_guard, $native_mutation_begin, $native_mutation_complete, $descriptor_admission );
+			$updater      = NativePackageUpdater::from_configuration( $this->config( $mode, $installed_version ), $binding, $adapter, $database, NativeUpdaterTestFixture::policy(), $validator, $selected_runtime_state, $native_discovery_reuse, $operation_guard, $native_mutation_begin, $native_mutation_complete, $descriptor_admission );
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 			return array( $updater, $adapter, $database, $descriptor, $binding );
 		}
@@ -5288,7 +5408,8 @@ PHP
 			$archive = $updater->filter_pre_download( false, $package, null, $extra );
 			self::assertIsString( $archive, 'Bulk item ' . $slug . ' must acquire owned archive cleanly.' );
 			self::assertNull( $updater->filter_pre_unzip_file( null, $archive, '/tmp', array(), 0.0 ) );
-			$this->unlink_fixture( $archive );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate Core consuming the extracted archive.
+			@unlink( $archive );
 			$stage = $this->staged_for_slug( $slug );
 			self::assertSame( $stage, $updater->filter_source_selection( $stage, '/tmp', null, $extra ) );
 			self::assertTrue( $updater->filter_pre_install( true, $extra ) );
@@ -5322,14 +5443,15 @@ PHP
 			self::assertIsString( $owned_archive );
 			self::assertNull( $updater->filter_pre_unzip_file( null, $owned_archive, '/tmp', array(), 0.0 ) );
 			if ( $unlink_archive ) {
-				$this->unlink_fixture( $owned_archive );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate Core consuming the acquired archive after extraction.
+				@unlink( $owned_archive );
 			}
 			self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
 			$staged_package = $this->staged();
 			self::assertSame( $staged_package, $updater->filter_source_selection( $staged_package, '/tmp', null, $this->extra() ) );
 			$destination = $this->reported_destination( $this->install_staged( $staged_package ), $reported_route );
 			$updater->capture_install_package_result( array( 'destination' => $destination ), $this->extra() );
-			$this->observe_plugin_completion( $updater );
+			$updater->observe_completion( null, $this->plugin_completion_extra() );
 			return array(
 				'archive'     => $owned_archive,
 				'stage'       => $staged_package,
@@ -5414,16 +5536,6 @@ PHP
 		private function plugin_header( string $version = '2.0.0', ?string $uri = null, string $name = 'Package', string $extra = '' ): string {
 			return "<?php\n/*\nPlugin Name: {$name}\nVersion: {$version}\n{$extra}Update URI: " . ( $uri ?? $this->uri() ) . "\n*/";
 		}
-		private function download_and_prepare( NativePackageUpdater $updater, bool $pre_install = true ): string {
-			$offer   = $this->offer( $updater );
-			$archive = $updater->filter_pre_download( false, $offer['package'], null, $this->extra() );
-			self::assertIsString( $archive );
-			self::assertNull( $updater->filter_pre_unzip_file( null, $archive, '/tmp', array(), 0.0 ) );
-			if ( $pre_install ) {
-				self::assertTrue( $updater->filter_pre_install( true, $this->extra() ) );
-			}
-			return $archive;
-		}
 		/** @param list<array{0:string,1:?string}> $pairs */
 		private function rejected_pairs( array $pairs ): ReleaseFailure {
 			return ReleaseFailure::rejected_all(
@@ -5449,10 +5561,12 @@ PHP
 		private function staged( string $header = 'package.php', ?string $contents = null ): string {
 			$parent_path = $this->temporary_directory . '/ran-native-stage-' . bin2hex( random_bytes( 5 ) );
 			$staged_path = $parent_path . '/package';
-			$this->make_dir( $staged_path, true );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for installed-package lifecycle fixtures with the specified permissions.
+			mkdir( $staged_path, 0700, true );
 			$this->paths[] = $staged_path;
 			$this->paths[] = $parent_path;
-			$this->write_fixture( $staged_path . '/' . $header, $contents ?? $this->plugin_header() );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact bytes for installed-package lifecycle fixtures without filesystem abstraction.
+			file_put_contents( $staged_path . '/' . $header, $contents ?? $this->plugin_header() );
 			return $staged_path;
 		}
 		private function installed_directory(): string {
@@ -5470,13 +5584,15 @@ PHP
 				return $root . '/' . basename( $installed );
 			}
 			$destination = $root . '/' . basename( $installed );
-			self::assertTrue( $this->make_dir( $root ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real reported-destination root directory for destination-resolution fixtures.
+			self::assertTrue( mkdir( $root, 0700 ) );
 			if ( 'symlinked_leaf' === $route ) {
 				self::assertTrue( symlink( $installed, $destination ) );
 				$this->links[] = $destination;
 			} else {
 				self::assertSame( 'alternate_directory', $route );
-				self::assertTrue( $this->make_dir( $destination ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create alternate same-slug directory fixture to test destination refusal.
+				self::assertTrue( mkdir( $destination, 0700 ) );
 				self::assertTrue( copy( $installed . '/' . $header, $destination . '/' . $header ) );
 				$this->paths[] = $destination;
 			}
@@ -5492,26 +5608,11 @@ PHP
 				$this->paths[] = $backup . '/.git';
 				$this->paths[] = $backup;
 			}
-			self::assertTrue( $this->make_dir( $destination ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the actual registered destination for installed-manifest verification.
+			self::assertTrue( mkdir( $destination, 0700 ) );
 			$this->paths[] = $destination;
 			self::assertTrue( copy( $stage . '/' . $header, $destination . '/' . $header ) );
 			return $destination;
-		}
-		private function make_dir( string $path, bool $recursive = false ): bool {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directories for isolated filesystem fixture tests.
-			return mkdir( $path, 0700, $recursive );
-		}
-		private function write_fixture( string $path, string $bytes ): int|false {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact fixture bytes without WordPress filesystem abstraction.
-			return file_put_contents( $path, $bytes );
-		}
-		private function chmod_fixture( string $path, int $mode, bool $silent = false ): bool {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set exact fixture permissions for archive custody and teardown checks.
-			return $silent ? @chmod( $path, $mode ) : chmod( $path, $mode );
-		}
-		private function unlink_fixture( string $path, bool $silent = true ): bool {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove fixture files or links directly during lifecycle and teardown checks.
-			return $silent ? @unlink( $path ) : unlink( $path );
 		}
 		/** @return array<string,mixed> */
 		private function config( string $mode, string $installed_version = '1.0.0' ): array {
@@ -5522,10 +5623,6 @@ PHP
 				),
 				array( 'Version' => $installed_version )
 			);
-		}
-		/** @return array<string,int|string> */
-		private function policy(): array {
-			return NativeUpdaterTestFixture::policy();
 		}
 		/** @return array<string,mixed> */
 		private function binding( string $mode, string $channel = 'stable' ): array {
@@ -5545,10 +5642,6 @@ PHP
 					'prerelease'      => $prerelease,
 				)
 			);
-		}
-		/** @return array{release_identity:string,tag:string,version:string} */
-		private function candidate( IdentityDescriptor $descriptor ): array {
-			return NativeUpdaterTestFixture::candidate( $descriptor );
 		}
 		private function with_release_identity( IdentityDescriptor $descriptor, string $release_identity, string $tag, ?string $version = null ): IdentityDescriptor {
 			$overrides = array(
@@ -5573,34 +5666,21 @@ PHP
 		private function check_update( NativePackageUpdater $updater, string $version = '1.0.0', ?string $uri = null, string $identity = 'package/package.php', mixed $initial = false ): mixed {
 			return $updater->filter_update( $initial, NativeUpdaterTestFixture::package_data( $version, $uri ?? $this->uri() ), $identity, array() );
 		}
-		private function observe_plugin_completion( NativePackageUpdater $updater, string $identity = 'package/package.php', bool $bulk = false ): void {
-			$extra = array(
+		/** @return array{action:string,type:string,plugins:list<string>} */
+		private function plugin_completion_extra( string $identity = 'package/package.php' ): array {
+			return array(
 				'action'  => 'update',
 				'type'    => 'plugin',
 				'plugins' => array( $identity ),
 			);
-			if ( $bulk ) {
-				$extra['bulk'] = true;
-			}
-			$updater->observe_completion( null, $extra );
 		}
-		/** @param callable(SelectedRuntimeState,RequestBroker):void $callback */
-		private function with_active_broker( callable $callback ): void {
+		/** @return array{SelectedRuntimeState,RequestBroker} */
+		private function active_broker_pair(): array {
 			$state  = new SelectedRuntimeState();
 			$broker = new RequestBroker( false, $state );
 			$state->bind( $broker );
 			( new \ReflectionProperty( $broker, 'state' ) )->setValue( $broker, 'active' );
-			$previous                                        = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
-			$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $broker;
-			try {
-				$callback( $state, $broker );
-			} finally {
-				if ( null === $previous ) {
-					unset( $GLOBALS['ran_wp_release_updater_v1_broker_p16'] );
-				} else {
-					$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = $previous;
-				}
-			}
+			return array( $state, $broker );
 		}
 		/** @return array{NativePackageUpdater,ControllableReleaseAdapter} */
 		private function lazy_header_subject( callable $header_loader, string $mode = 'manual' ): array {
@@ -5609,7 +5689,7 @@ PHP
 			$archive_path      = $this->archive();
 			$descriptor        = $this->descriptor( $archive_path );
 			$adapter           = new ControllableReleaseAdapter( $descriptor, $archive_path, $this->temporary_directory );
-			$updater           = NativePackageUpdater::from_configuration( $config, $this->binding( $mode ), $adapter, new FakeOptionDatabase( 100 ), $this->policy(), header_loader: $header_loader );
+			$updater           = NativePackageUpdater::from_configuration( $config, $this->binding( $mode ), $adapter, new FakeOptionDatabase( 100 ), NativeUpdaterTestFixture::policy(), header_loader: $header_loader );
 			self::assertInstanceOf( NativePackageUpdater::class, $updater );
 			return array( $updater, $adapter );
 		}
@@ -5676,14 +5756,15 @@ PHP
 				. "require \$argv[2] . '/tests/Support/wordpress-kses-cli-stubs.php';\n"
 				. "require \$argv[2] . '/tests/bootstrap.php';\n"
 				. $body . "\n";
-			$this->write_fixture( $script_file, $code );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated subprocess proof script.
+			file_put_contents( $script_file, $code );
 			$arg = $root;
 			if ( null !== $payload ) {
 				$payload_file = tempnam( $this->temporary_directory, 'ran-native-data-' );
 				self::assertIsString( $payload_file );
 				$this->paths[] = $payload_file;
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Encode controlled subprocess fixture payload.
-				$this->write_fixture( $payload_file, json_encode( $payload, JSON_THROW_ON_ERROR ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Write controlled subprocess fixture payload.
+				file_put_contents( $payload_file, json_encode( $payload, JSON_THROW_ON_ERROR ) );
 				$arg = $payload_file;
 			}
 			$output = array();
@@ -5725,7 +5806,8 @@ PHP
 			// 1. Direct symlinked plugin and theme target directories fail closed with target_is_working_copy / target_is_symlink.
 			foreach ( array( 'plugin', 'theme' ) as $type ) {
 				$real_target = $this->temporary_directory . '/symlink-real-' . $type;
-				self::assertTrue( $this->make_dir( $real_target, true ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real backing directory for direct symlink refusal test.
+				self::assertTrue( mkdir( $real_target, 0700, true ) );
 				$this->paths[] = $real_target;
 				$link_target   = $this->temporary_directory . '/symlink-link-' . $type;
 				self::assertTrue( symlink( $real_target, $link_target ) );
@@ -5924,7 +6006,7 @@ PHP
 				'facts'   => $facts,
 				'config'  => $this->config( 'automatic' ),
 				'binding' => $this->binding( 'automatic' ),
-				'policy'  => $this->policy(),
+				'policy'  => NativeUpdaterTestFixture::policy(),
 			);
 			foreach ( array(
 				'constant' => 'define("DISALLOW_FILE_MODS", true); $GLOBALS["ran_fm_mode"] = "const";',
@@ -6133,7 +6215,7 @@ PHP
 					'facts'   => $descriptor->to_array(),
 					'config'  => $this->config( 'manual' ),
 					'binding' => $this->binding( 'manual' ),
-					'policy'  => $this->policy(),
+					'policy'  => NativeUpdaterTestFixture::policy(),
 				)
 			);
 			$expected_ms  = array(
