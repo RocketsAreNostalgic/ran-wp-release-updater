@@ -1,5 +1,9 @@
 <?php
 
+/**
+ * GitHub release source, custody adapter, and prospective release inspection tests.
+ */
+
 declare(strict_types=1);
 
 // phpcs:ignore Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden, Universal.Namespaces.DisallowDeclarationWithoutName.Forbidden -- Keep global WordPress stubs and namespaced test code in the same isolated fixture. WordPress stubs must be declared in the global namespace used by production calls.
@@ -203,36 +207,57 @@ namespace RAN\WPReleaseUpdater\V1\Dependency {
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- This fixture colocates foreign global stubs and namespaced test or injected provider seams. Keep global WordPress stubs and namespaced test code in the same isolated fixture.
 namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
+	use PHPUnit\Framework\Attributes\DataProvider;
+	use PHPUnit\Framework\Attributes\TestWith;
 	use PHPUnit\Framework\TestCase;
 	use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
-	use RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock;
 	use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+	use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
 	use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
+	use RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection;
 	use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive;
 	use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
 	use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyAdapter;
 	use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
 	use RAN\WPReleaseUpdater\V1\Provider\ReleaseDownloadTransport;
-	use RAN\WPReleaseUpdater\V1\Contract\ProspectiveReleaseInspection;
-	use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
+	use RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource;
+	use RAN\WPReleaseUpdater\V1\Runtime\RequestBroker;
+	use RAN\WPReleaseUpdater\V1\Tests\Support\AssertsReleaseFailures;
+	use RAN\WPReleaseUpdater\V1\WordPress\WordPressUpdaterLock;
 	use RuntimeException;
 
 	// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Keep the conditional WordPress stub and its test class in the same self-contained fixture.
 	final class GitHubReleaseSourceTest extends TestCase {
+		use AssertsReleaseFailures;
+
+		private bool $had_wp_version       = false;
+		private mixed $previous_wp_version = null;
 
 		// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 		protected function setUp(): void {
-			$GLOBALS['ran_github_requests']         = array();
-			$GLOBALS['ran_github_responses']        = array();
-			$GLOBALS['ran_github_temp_paths']       = array();
-			$GLOBALS['ran_github_validate_urls']    = true;
-			$GLOBALS['ran_github_request_callback'] = null;
-			$GLOBALS['ran_github_chmod_failures']   = 0;
-			$GLOBALS['ran_github_lstat_failure_at'] = 0;
-			$GLOBALS['ran_github_unlink_failures']  = 0;
-			$GLOBALS['ran_github_unlink_warnings']  = 0;
-			$GLOBALS['ran_github_temp_directory']   = null;
-			$GLOBALS['ran_github_tempnam_callback'] = null;
+			$this->had_wp_version                                      = array_key_exists( 'wp_version', $GLOBALS );
+			$this->previous_wp_version                                 = $GLOBALS['wp_version'] ?? null;
+			$GLOBALS['ran_github_requests']                            = array();
+			$GLOBALS['ran_github_responses']                           = array();
+			$GLOBALS['ran_github_temp_paths']                          = array();
+			$GLOBALS['ran_github_validate_urls']                       = true;
+			$GLOBALS['ran_github_request_callback']                    = null;
+			$GLOBALS['ran_github_chmod_failures']                      = 0;
+			$GLOBALS['ran_github_lstat_failure_at']                    = 0;
+			$GLOBALS['ran_github_unlink_failures']                     = 0;
+			$GLOBALS['ran_github_unlink_warnings']                     = 0;
+			$GLOBALS['ran_github_temp_directory']                      = null;
+			$GLOBALS['ran_github_tempnam_callback']                    = null;
+			$GLOBALS['ran_wp_release_updater_test_hooks']              = array();
+			$GLOBALS['ran_wp_release_updater_test_observations']       = array();
+			$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
+			$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'] = false;
+			$GLOBALS['ran_wp_release_updater_test_observer_throws']          = false;
+			$GLOBALS['ran_wp_release_updater_test_blog_id']                  = 1;
+			unset(
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'],
+				$GLOBALS['ran_wp_release_updater_conflict_health_registered']
+			);
 		}
 
 		// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
@@ -242,6 +267,33 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort fixture teardown tolerates paths already removed by the scenario. Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
 					@unlink( $path );
 				}
+			}
+			unset(
+				$GLOBALS['ran_github_requests'],
+				$GLOBALS['ran_github_responses'],
+				$GLOBALS['ran_github_temp_paths'],
+				$GLOBALS['ran_github_validate_urls'],
+				$GLOBALS['ran_github_request_callback'],
+				$GLOBALS['ran_github_chmod_failures'],
+				$GLOBALS['ran_github_lstat_failure_at'],
+				$GLOBALS['ran_github_unlink_failures'],
+				$GLOBALS['ran_github_unlink_warnings'],
+				$GLOBALS['ran_github_temp_directory'],
+				$GLOBALS['ran_github_tempnam_callback'],
+				$GLOBALS['ran_wp_release_updater_v1_broker_p16'],
+				$GLOBALS['ran_wp_release_updater_conflict_health_registered'],
+				$GLOBALS['ran_wp_release_updater_test_hooks'],
+				$GLOBALS['ran_wp_release_updater_test_observations'],
+				$GLOBALS['ran_wp_release_updater_test_operation_failures'],
+				$GLOBALS['ran_wp_release_updater_test_operation_failure_throws'],
+				$GLOBALS['ran_wp_release_updater_test_observer_throws'],
+				$GLOBALS['ran_wp_release_updater_test_blog_id']
+			);
+			if ( $this->had_wp_version ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the pre-test WordPress version global after isolated fixture execution.
+				$GLOBALS['wp_version'] = $this->previous_wp_version;
+			} else {
+				unset( $GLOBALS['wp_version'] );
 			}
 			parent::tearDown();
 		}
@@ -285,23 +337,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 			$calls         = 0;
 			$binding       = $this->binding();
-			$configuration = array(
-				'installed_directory'        => dirname( __DIR__, 2 ) . '/.workspaces/absent-target',
-				'headers'                    => array(
-					'Author'      => 'Test',
-					'Description' => 'Test',
-					'Name'        => 'Repository',
-					'PluginURI'   => 'https://github.com/owner/repository',
-					'RequiresPHP' => '8.2',
-					'RequiresWP'  => '6.8',
-					'UpdateURI'   => 'https://github.com/owner/repository',
-					'Version'     => '1.0.0',
-				),
-				'installed_package_identity' => 'repository/repository.php',
-				'policy'                     => 'automatic',
-				'target_type'                => 'plugin',
-				'update_uri'                 => 'https://github.com/owner/repository',
-			);
+			$configuration = $this->native_configuration();
 			$updater       = $this->register_from_configuration(
 				$configuration,
 				$binding,
@@ -340,31 +376,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertCount( 17, $GLOBALS['ran_wp_release_updater_test_hooks'] );
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_release_source_lists_empty_and_maps_credential_failure_without_http(): void {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed the controlled WordPress global state observed by this fixture and its native callbacks.
-			$GLOBALS['wp_version'] = '6.8.0';
-			$registrar             = require dirname( __DIR__, 2 ) . '/bootstrap.php';
-			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
-			self::assertIsObject( $broker );
-			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
-			self::assertSame(
-				'runtime_active',
-				$broker->activate(
-					array(
-						'php_version'       => PHP_VERSION,
-						'runtime_protocol'  => 16,
-						'wordpress_version' => '6.8.0',
-					)
-				)['code']
-			);
-			$source              = $registrar->releases( 'plugin', 'owner/repository', '99', 'github' );
-			$invalid_conditional = $source->list( array( 'etag' => 'invalid' ) );
+			$source              = $this->prospective_source( null, 'plugin' );
+			$invalid_conditional = $this->prospective_operation( $source, 'list', array( array( 'etag' => 'invalid' ) ) );
 			self::assertSame( 'invalid_configuration', $invalid_conditional['code'] );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ) );
-			$result                          = $source->list();
+			$result                          = $this->prospective_operation( $source, 'list', array() );
 			self::assertSame(
 				array(
 					'ok'             => true,
@@ -379,11 +397,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 			self::assertSame( array(), $result['value']['candidates'] );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 304, null, array( 'etag' => '"same"' ) ) );
-			$not_modified                    = $source->list( array( 'etag' => '"old"' ) );
+			$not_modified                    = $this->prospective_operation( $source, 'list', array( array( 'etag' => '"old"' ) ) );
 			self::assertSame( 'releases_not_modified', $not_modified['code'] );
 			self::assertTrue( $not_modified['value']['not_modified'] );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 429, null, array( 'retry-after' => '12' ) ) );
-			$limited                         = $source->list();
+			$limited                         = $this->prospective_operation( $source, 'list', array() );
 			self::assertSame(
 				array(
 					'ok'             => false,
@@ -405,70 +423,47 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$limited
 			);
 			$GLOBALS['ran_github_responses'] = array( new \WP_Error( 'http_request_failed', 'cURL error 6: Could not resolve host: api.github.com' ) );
-			$dns_failure                     = $source->list();
+			$dns_failure                     = $this->prospective_operation( $source, 'list', array() );
 			self::assertSame( 'operation_failed', $dns_failure['code'] );
 			self::assertSame( 'dns_failed', $dns_failure['fault']['reason'] ?? null );
 			self::assertNull( $dns_failure['fault']['detail'] );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 403, null, array( 'retry-after' => '8' ) ) );
-			self::assertSame( 8, $source->list()['retry_after'] );
+			self::assertSame( 8, $this->prospective_operation( $source, 'list', array() )['retry_after'] );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 404, null ) );
-			self::assertSame( 'repository_access_unavailable', $source->list()['code'] );
+			self::assertSame( 'repository_access_unavailable', $this->prospective_operation( $source, 'list', array() )['code'] );
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 404, null ),
 			);
-			self::assertSame( 'release_unavailable', $source->inspect( '7', 'v1.2.3' )['code'] );
+			self::assertSame( 'release_unavailable', $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) )['code'] );
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, $this->release( 7, 'v1.2.3' ) ),
 				$this->response( 404, null ),
 			);
-			self::assertSame( 'release_unavailable', $source->inspect( '7', 'v1.2.3' )['code'] );
+			self::assertSame( 'release_unavailable', $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) )['code'] );
 			$calls   = 0;
-			$private = $registrar->releases(
-				'plugin',
-				'owner/repository',
-				'99',
-				'github',
-				'stable',
+			$private = $this->prospective_source(
 				static function () use ( &$calls ): string {
 					++$calls;
 					throw new RuntimeException( 'resolver' );
-				}
+				},
+				'plugin'
 			);
-			self::assertSame( 'invalid_release', $private->inspect( "bad\nrelease", 'v1.2.3' )['code'] );
-			self::assertSame( 'invalid_release', $private->acquire( '7', 'v1.2.3', 'v1:' . str_repeat( '0', 64 ) )['code'] );
+			self::assertSame( 'invalid_release', $this->prospective_operation( $private, 'inspect', array( "bad\nrelease", 'v1.2.3' ) )['code'] );
+			self::assertSame( 'invalid_release', $this->prospective_operation( $private, 'acquire', array( '7', 'v1.2.3', 'v1:' . str_repeat( '0', 64 ) ) )['code'] );
 			self::assertSame( 0, $calls );
-			$failure = $private->list();
+			$failure = $this->prospective_operation( $private, 'list', array() );
 			self::assertSame( 'credential_unavailable', $failure['code'] );
 			self::assertSame( 1, $calls );
 			self::assertCount( 11, $GLOBALS['ran_github_requests'] );
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_release_source_maps_asset_and_prospective_archive_failures(): void {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seed the controlled WordPress global state observed by this fixture and its native callbacks.
-			$GLOBALS['wp_version'] = '6.8.0';
-			$registrar             = require dirname( __DIR__, 2 ) . '/bootstrap.php';
-			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
-			self::assertIsObject( $broker );
-			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
-			self::assertSame(
-				'runtime_active',
-				$broker->activate(
-					array(
-						'php_version'       => PHP_VERSION,
-						'runtime_protocol'  => 16,
-						'wordpress_version' => '6.8.0',
-					)
-				)['code']
-			);
-			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
-			$archive                         = $this->prospective_archive( $header );
-			$source                          = $registrar->releases( 'plugin', 'owner/repository', '99', 'github' );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
+			$source                          = $this->prospective_source( null, 'plugin' );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
-			$inspection                      = $source->inspect( '7', 'v1.2.3' );
+			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame( 'release_inspected', $inspection['code'] );
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
@@ -476,15 +471,15 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 				$this->response( 404, null ),
 			);
-			self::assertSame( 'release_unavailable', $source->acquire( '7', 'v1.2.3', $inspection['value']['fingerprint'] )['code'] );
+			self::assertSame( 'release_unavailable', $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $inspection['value']['fingerprint'] ) )['code'] );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
-			$inspection                      = $source->inspect( '7', 'v1.2.3' );
+			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
-			$changed                         = $source->acquire( '7', 'v1.2.3', 'v2:' . str_repeat( '0', 64 ) );
+			$changed                         = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', 'v2:' . str_repeat( '0', 64 ) ) );
 			self::assertSame( 'release_changed', $changed['code'] );
 			self::assertSame( 'complete', $changed['cleanup_status'] );
 			self::assert_all_temporary_paths_absent();
-			$theme                           = $registrar->releases( 'theme', 'owner/repository', '99', 'github' );
+			$theme                           = $this->prospective_source( null, 'theme' );
 			$invalid                         = 'not-a-zip';
 			$release                         = $this->release( 7, 'v1.2.3' );
 			$release['assets'][0]['digest']  = 'sha256:' . hash( 'sha256', $invalid );
@@ -495,7 +490,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 				$this->response( 200, null, array(), $invalid ),
 			);
-			$broken                          = $theme->inspect( '7', 'v1.2.3' );
+			$broken                          = $this->prospective_operation( $theme, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertSame( 'package_incompatible', $broken['code'] );
 			self::assertSame( 'complete', $broken['cleanup_status'] );
 			self::assert_all_temporary_paths_absent();
@@ -504,39 +499,33 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_public_service_keeps_repository_and_exact_release_failures_distinct(): void {
 			$service                         = $this->public_service();
 			$GLOBALS['ran_github_responses'] = array( $this->response( 404, null ) );
-			try {
-				$service->inspect( '7', 'v1.2.3' );
-				self::fail( 'The repository access failure must be structured.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'repository_access_unavailable', $failure->release_code );
-				self::assertSame( 'not_applicable', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				static fn () => $service->inspect( '7', 'v1.2.3' ),
+				'repository_access_unavailable',
+				'not_applicable'
+			);
 
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 404, null ),
 			);
-			try {
-				$service->inspect( '7', 'v1.2.3' );
-				self::fail( 'The exact release failure must be structured.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'release_unavailable', $failure->release_code );
-				self::assertSame( 'not_applicable', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				static fn () => $service->inspect( '7', 'v1.2.3' ),
+				'release_unavailable',
+				'not_applicable'
+			);
 		}
 
 		public function test_public_service_rejects_malformed_conditional_before_http(): void {
-			try {
-				$this->public_service()->list( array( 'etag' => 'invalid' ) );
-				self::fail( 'Malformed conditional state must fail before provider work.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'invalid_configuration', $failure->release_code );
-			}
+			self::assert_release_failure(
+				fn () => $this->public_service()->list( array( 'etag' => 'invalid' ) ),
+				'invalid_configuration'
+			);
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 		}
 
 		public function test_public_service_cleans_rate_limited_and_invalid_stream_failures(): void {
-			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$service                         = $this->public_service();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $service->inspect( '7', 'v1.2.3' );
@@ -547,29 +536,20 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
 				$this->response( 429, null, array( 'retry-after' => '30' ) ),
 			);
-			try {
-				$service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] );
-				self::fail( 'A streamed rate limit must be structured.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'rate_limited', $failure->release_code );
-				self::assertSame( 30, $failure->retry_after );
-				self::assertSame( 'complete', $failure->cleanup_status );
-			}
+			$limited                         = self::assert_release_failure(
+				static fn () => $service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] ),
+				'rate_limited',
+				'complete'
+			);
+			self::assertSame( 30, $limited->retry_after );
 			$this->assert_all_temporary_paths_absent();
 
-			$GLOBALS['ran_github_responses'] = array(
-				$this->response( 200, array( 'id' => 99 ) ),
-				$this->response( 200, $this->release( 7, 'v1.2.3' ) ),
-				$this->raw_response( 200, str_repeat( 'a', 40 ) ),
-				$this->response( 200, null, array(), 'invalid bytes' ),
+			$GLOBALS['ran_github_responses'] = $this->invalid_stream_responses();
+			self::assert_release_failure(
+				static fn () => $service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] ),
+				'package_incompatible',
+				'complete'
 			);
-			try {
-				$service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] );
-				self::fail( 'Invalid streamed bytes must be structured.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'package_incompatible', $failure->release_code );
-				self::assertSame( 'complete', $failure->cleanup_status );
-			}
 			$this->assert_all_temporary_paths_absent();
 		}
 
@@ -578,7 +558,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				static fn () => false,
 				static fn () => 1,
 				static function (): bool {
-									throw new \RuntimeException( 'Unavailable.' ); },
+					throw new \RuntimeException( 'Unavailable.' );
+				},
 			) as $guard ) {
 				$calls   = 0;
 				$service = GitHubReleaseSource::create_service(
@@ -589,12 +570,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					},
 					operation_guard: $guard
 				);
-				try {
-					$service->list();
-					self::fail( 'Guard must refuse.' );
-				} catch ( ReleaseFailure $failure ) {
-					self::assertSame( 'runtime_unavailable', $failure->release_code );
-				}
+				self::assert_release_failure( static fn () => $service->list(), 'runtime_unavailable' );
 				self::assertSame( 0, $calls );
 			}
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
@@ -612,12 +588,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$available = false;
 			};
 			$GLOBALS['ran_github_responses']        = array( $this->response( 200, array() ) );
-			try {
-				$service->list();
-				self::fail( 'Changed guard must refuse.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'runtime_unavailable', $failure->release_code );
-			}
+			self::assert_release_failure( static fn () => $service->list(), 'runtime_unavailable' );
 			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 		}
 
@@ -635,12 +606,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 			self::assertStringContainsString( '/releases', $GLOBALS['ran_github_requests'][0][0] );
 			$available = false;
-			try {
-				$adapter->inspect( '7', 'v1.2.3' );
-				self::fail( 'Revocation must prevent inspection HTTP.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'runtime_unavailable', $failure->release_code );
-			}
+			self::assert_release_failure( static fn () => $adapter->inspect( '7', 'v1.2.3' ), 'runtime_unavailable' );
 			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 
 			$available                       = true;
@@ -650,12 +616,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 4, $count );
 			self::assertStringContainsString( '/commits/', $GLOBALS['ran_github_requests'][3][0] );
 			$available = false;
-			try {
-				$adapter->acquire( $descriptor );
-				self::fail( 'Revocation must prevent acquisition HTTP.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'runtime_unavailable', $failure->release_code );
-			}
+			self::assert_release_failure( static fn () => $adapter->acquire( $descriptor ), 'runtime_unavailable' );
 			self::assertCount( $count, $GLOBALS['ran_github_requests'] );
 		}
 
@@ -663,17 +624,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$calls   = 0;
 			$service = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
-				static function (): string {
-					return 'private-token'; },
+				static fn (): string => 'private-token',
 				static function () use ( &$calls ): ?string {
-					return ++$calls >= 3 ? 'runtime_unavailable' : null; }
+					return ++$calls >= 3 ? 'runtime_unavailable' : null;
+				}
 			);
-			try {
-				$service->list();
-				self::fail( 'A revoked runtime must stop before HTTP.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'runtime_unavailable', $failure->release_code );
-			}
+			self::assert_release_failure( static fn () => $service->list(), 'runtime_unavailable' );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 		}
 
@@ -688,16 +644,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					$state->current = 23;
 					return 'fixture-token';
 				},
-				operation_guard: static function () use ( $origin, $state ): bool {
-					return $origin === $state->current;
-				}
+				operation_guard: static fn (): bool => $origin === $state->current
 			);
-			try {
-				$service->list();
-				self::fail( 'Changed origin must refuse before transport.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'runtime_unavailable', $failure->release_code );
-			}
+			self::assert_release_failure( static fn () => $service->list(), 'runtime_unavailable' );
 			self::assertSame( 1, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 		}
@@ -740,12 +689,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				},
 				liveness_guard: static fn (): ?string => $revoked->live ? null : 'runtime_unavailable'
 			);
-			try {
-				$liveness_service->list();
-				self::fail( 'Liveness loss during credential resolution must stop before transport.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'runtime_unavailable', $failure->release_code );
-			}
+			self::assert_release_failure( static fn () => $liveness_service->list(), 'runtime_unavailable' );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 		}
 
@@ -756,18 +700,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$service                                = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				null,
-				static fn(): ?string => $state->revoked ? 'runtime_unavailable' : null
+				static fn (): ?string => $state->revoked ? 'runtime_unavailable' : null
 			);
 			$GLOBALS['ran_github_request_callback'] = static function () use ( $state ): void {
 				$state->revoked = true;
 			};
 			$GLOBALS['ran_github_responses']        = array( $this->response( 200, array() ) );
-			try {
-				$service->list();
-				self::fail( 'A revoked runtime must stop after the current HTTP return.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'runtime_unavailable', $failure->release_code );
-			}
+			self::assert_release_failure( static fn () => $service->list(), 'runtime_unavailable' );
 			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 		}
 
@@ -778,55 +717,46 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$service                                = $this->create_adapter(
 				$this->binding(),
 				null,
-				static fn(): bool => true,
-				static fn(): ?string => $state->revoked ? 'runtime_unavailable' : null
+				static fn (): bool => true,
+				static fn (): ?string => $state->revoked ? 'runtime_unavailable' : null
 			);
 			$GLOBALS['ran_github_request_callback'] = static function () use ( $state ): void {
 				$state->revoked = true;
 			};
 			$GLOBALS['ran_github_responses']        = array( $this->response( 200, array() ) );
-			try {
-				$service->list_releases();
-				self::fail( 'A revoked runtime must stop after the current HTTP return.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'runtime_unavailable', $failure->release_code );
-			}
+			self::assert_release_failure( static fn () => $service->list_releases(), 'runtime_unavailable' );
 			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 		}
 
 		public function test_public_service_retries_cleanup_once_and_reports_both_outcomes(): void {
-			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$service                         = $this->public_service();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $service->inspect( '7', 'v1.2.3' );
 
 			$GLOBALS['ran_github_unlink_failures'] = 1;
 			$GLOBALS['ran_github_responses']       = $this->invalid_stream_responses();
-			try {
-				$service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] );
-				self::fail( 'Invalid bytes must fail after cleanup retry.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'package_incompatible', $failure->release_code );
-				self::assertSame( 'complete', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				static fn () => $service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] ),
+				'package_incompatible',
+				'complete'
+			);
 			self::assertSame( 0, $GLOBALS['ran_github_unlink_failures'] );
 			$this->assert_all_temporary_paths_absent();
 
 			$GLOBALS['ran_github_unlink_failures'] = 2;
 			$GLOBALS['ran_github_responses']       = $this->invalid_stream_responses();
-			try {
-				$service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] );
-				self::fail( 'Invalid bytes must expose an unreleased owned file.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'package_incompatible', $failure->release_code );
-				self::assertSame( 'failed', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				static fn () => $service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] ),
+				'package_incompatible',
+				'failed'
+			);
 			self::assertSame( 0, $GLOBALS['ran_github_unlink_failures'] );
 			self::assertFileExists( $GLOBALS['ran_github_temp_paths'][ count( $GLOBALS['ran_github_temp_paths'] ) - 1 ] );
 		}
 
 		public function test_public_service_reports_temporary_allocation_cleanup_for_inspect_and_acquire(): void {
-			$archive = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive = $this->prospective_archive( $this->rejection_header() );
 
 			$service                                = $this->public_service();
 			$GLOBALS['ran_github_unlink_failures']  = 0;
@@ -834,25 +764,21 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$inspection                             = $service->inspect( '7', 'v1.2.3' );
 			$GLOBALS['ran_github_lstat_failure_at'] = 2;
 			$GLOBALS['ran_github_responses']        = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
-			try {
-				$service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] );
-				self::fail( 'An identity allocation failure must be structured.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'operation_failed', $failure->release_code );
-				self::assertSame( 'complete', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				static fn () => $service->acquire( '7', 'v1.2.3', $inspection['fingerprint'] ),
+				'operation_failed',
+				'complete'
+			);
 			$this->assert_all_temporary_paths_absent();
 
 			$service                                = $this->public_service();
 			$GLOBALS['ran_github_lstat_failure_at'] = 1;
 			$GLOBALS['ran_github_responses']        = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
-			try {
-				$service->inspect( '7', 'v1.2.3' );
-				self::fail( 'An unproven temporary file must be structured.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'operation_failed', $failure->release_code );
-				self::assertSame( 'failed', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				static fn () => $service->inspect( '7', 'v1.2.3' ),
+				'operation_failed',
+				'failed'
+			);
 			self::assertFileExists( $GLOBALS['ran_github_temp_paths'][ count( $GLOBALS['ran_github_temp_paths'] ) - 1 ] );
 		}
 
@@ -863,14 +789,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->service_configuration( $this->binding() ),
 				static function () use ( &$first_calls ): string {
 					++$first_calls;
-					return 'first-token'; },
+					return 'first-token';
+				},
 				static fn (): ?string => null
 			);
 			$second                          = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
 				static function () use ( &$second_calls ): string {
 					++$second_calls;
-					return 'second-token'; },
+					return 'second-token';
+				},
 				static fn (): ?string => null
 			);
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array() ), $this->response( 200, array() ) );
@@ -888,17 +816,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->service_configuration( $this->binding() ),
 				null,
 				static function () use ( &$checks ): ?string {
-					return ++$checks >= 13 ? 'runtime_unavailable' : null; }
+					return ++$checks >= 13 ? 'runtime_unavailable' : null;
+				}
 			);
-			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
-			try {
-				$service->inspect( '7', 'v1.2.3' );
-				self::fail( 'Runtime loss after package inspection must suppress the inspection.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'runtime_unavailable', $failure->release_code );
-				self::assertSame( 'complete', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				static fn () => $service->inspect( '7', 'v1.2.3' ),
+				'runtime_unavailable',
+				'complete'
+			);
 			$this->assert_all_temporary_paths_absent();
 		}
 
@@ -925,12 +852,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->binding(),
 				static fn (): string => 'bad token'
 			);
-			$this->expectException( ReleaseFailure::class );
-			try {
-				$invalid->list_releases();
-			} finally {
-				self::assertCount( 1, $GLOBALS['ran_github_requests'] );
-			}
+			self::assert_release_failure( static fn () => $invalid->list_releases(), 'credential_unavailable' );
+			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 		}
 
 		public function test_null_credential_result_uses_anonymous_request(): void {
@@ -1003,12 +926,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					self::addToAssertionCount( 1 );
 				}
 			}
-			try {
-				$service->inspect( 'not-a-release', 'v1.2.3' );
-				self::fail( 'Invalid prospective release identity unexpectedly reached the request chain.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'invalid_release', $failure->release_code );
-			}
+			self::assert_release_failure( static fn () => $service->inspect( 'not-a-release', 'v1.2.3' ), 'invalid_release' );
 
 			self::assertSame( 0, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
@@ -1040,12 +958,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 
 			$service = GitHubReleaseSource::create_service( $configuration, $resolver );
-			try {
-				$service->inspect( '0', 'v1.2.3' );
-				self::fail( 'GitHub release zero unexpectedly reached provider work.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'invalid_release', $failure->release_code );
-			}
+			self::assert_release_failure( static fn () => $service->inspect( '0', 'v1.2.3' ), 'invalid_release' );
 			self::assertSame( 0, $calls );
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 			self::assertSame( array(), $GLOBALS['ran_github_temp_paths'] );
@@ -1169,8 +1082,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_listing_diagnostics_cross_the_handle_and_missing_digests_remain_inspection_failures(): void {
 			$source                = $this->prospective_source( null, 'plugin' );
 			$draft                 = $this->release( 6, 'v2.0.0' );
@@ -1345,9 +1256,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'hostile_tag_provider' )]
+		#[DataProvider( 'hostile_tag_provider' )]
 		public function test_public_rejection_detail_never_echoes_hostile_publisher_text( string $tag, ?string $detail ): void {
 			$source                          = $this->prospective_source( null, 'plugin' );
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $this->response( 200, $this->release( 7, $tag ) ) );
@@ -1364,8 +1273,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_rejection_detail_drops_a_hostile_update_uri(): void {
 			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://user:pw@github.com/owner/repository?token=abc\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
 			$source                          = $this->prospective_source( null, 'plugin' );
@@ -1383,10 +1290,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_acquire_carries_the_rejection_reason(): void {
-			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
+			$header                          = $this->rejection_header();
 			$initial                         = $this->prospective_archive( $header );
 			$hostile                         = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
 			$source                          = $this->prospective_source( null, 'plugin' );
@@ -1409,9 +1314,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'prospective_package_type_provider' )]
+		#[TestWith( array( 'plugin' ), 'plugin' )]
+		#[TestWith( array( 'theme' ), 'theme' )]
 		public function test_one_shot_acquisition_runs_the_full_proof_and_returns_a_fresh_fingerprint( string $package_type ): void {
 			$calls                           = 0;
 			$header                          = ( 'plugin' === $package_type ? 'Plugin Name: Repository' : 'Theme Name: Repository' )
@@ -1473,10 +1377,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_one_shot_acquisition_defaults_the_fingerprint_to_null(): void {
-			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$source                          = $this->prospective_source();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$owned                           = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3' ) );
@@ -1485,8 +1387,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_one_shot_acquisition_is_refused_without_terminal_state_by_an_older_selected_runtime(): void {
 			$source   = $this->prospective_source();
 			$older    = new class() {
@@ -1514,7 +1414,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( 0, $older->calls );
 			self::assertFalse( ( new \ReflectionProperty( $source, 'terminal' ) )->getValue( $source ) );
 			$selected->setValue( $source, $current );
-			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$owned                           = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
 			self::assertSame( 'release_acquired', $owned['code'] );
@@ -1522,10 +1422,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_one_shot_cleanup_of_a_vanished_stream_file_keeps_the_rate_limit_under_a_throwing_handler(): void {
-			$archive                                = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                                = $this->prospective_archive( $this->rejection_header() );
 			$release                                = $this->release( 7, 'v1.2.3' );
 			$release['assets'][0]['digest']         = 'sha256:' . hash( 'sha256', $archive );
 			$release['assets'][0]['size']           = strlen( $archive );
@@ -1543,20 +1441,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				}
 			};
 
-			$warnings = 0;
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
-			set_error_handler(
-				static function ( int $severity, string $message, string $file, int $line ) use ( &$warnings ): bool {
-					++$warnings;
-					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
-					throw new \ErrorException( $message, 0, $severity, $file, $line );
-				}
-			);
-			try {
-				$limited = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
-			} finally {
-				restore_error_handler();
-			}
+			$run      = $this->run_with_throwing_error_handler( fn (): array => $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) ) );
+			$limited  = $run['result'];
+			$warnings = $run['warnings'];
+			self::assertIsArray( $limited );
 			// The shared file custody probes intercept their own warnings, so the host handler is never reached.
 			self::assertSame( 0, $warnings );
 			self::assertFalse( $limited['ok'] );
@@ -1587,18 +1475,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				if ( file_exists( $path ) ) {
 					self::markTestSkipped( 'This process bypasses directory permissions.' );
 				}
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
-				set_error_handler(
-					static function ( int $severity, string $message, string $file, int $line ): bool {
-						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
-						throw new \ErrorException( $message, 0, $severity, $file, $line );
-					}
-				);
-				try {
-					$hidden = ReleaseDownloadTransport::remove_temp_file( $path, $identity );
-				} finally {
-					restore_error_handler();
-				}
+				$hidden = $this->run_with_throwing_error_handler( static fn (): bool => ReleaseDownloadTransport::remove_temp_file( $path, $identity ) )['result'];
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the real parent directory permissions after the inaccessible-parent scenario.
 				chmod( $directory, 0700 );
 				clearstatcache();
@@ -1617,8 +1494,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_one_shot_allocation_reports_failed_cleanup_when_the_temporary_directory_becomes_inaccessible(): void {
 			if ( 'Windows' === PHP_OS_FAMILY ) {
 				self::markTestSkipped( 'POSIX directory search permission is required.' );
@@ -1647,21 +1522,14 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the temporary directory inaccessible immediately after the file is created.
 					chmod( $directory, 0000 );
 				};
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
-				set_error_handler(
-					static function ( int $severity, string $message, string $file, int $line ): bool {
-						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
-						throw new \ErrorException( $message, 0, $severity, $file, $line );
-					}
-				);
 				try {
-					$result = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
+					$result = $this->run_with_throwing_error_handler( fn (): array => $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) ) )['result'];
 				} finally {
-					restore_error_handler();
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore the temporary directory after the inaccessible-allocation scenario.
 					chmod( $directory, 0700 );
 				}
 				clearstatcache();
+				self::assertIsArray( $result );
 				self::assertFalse( $result['ok'] );
 				self::assertSame( 'operation_failed', $result['code'] );
 				self::assertSame( 'failed', $result['cleanup_status'] );
@@ -1679,19 +1547,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			}
 		}
 
-		/** @return array<string,array{int,string,bool}> */
-		public static function throwing_cleanup_provider(): array {
-			return array(
-				'retry removes'    => array( 1, 'complete', false ),
-				'both fail closed' => array( 2, 'failed', true ),
-			);
-		}
-
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'throwing_cleanup_provider' )]
+		#[TestWith( array( 1, 'complete', false ), 'retry removes' )]
+		#[TestWith( array( 2, 'failed', true ), 'both fail closed' )]
 		public function test_one_shot_cleanup_survives_a_throwing_host_error_handler_and_keeps_the_rejection( int $warnings, string $cleanup, bool $remains ): void {
-			$archive                               = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                               = $this->prospective_archive( $this->rejection_header() );
 			$release                               = $this->release( 7, 'v1.2.3' );
 			$release['assets'][0]['digest']        = 'sha256:' . hash( 'sha256', $archive );
 			$release['assets'][0]['size']          = strlen( $archive ) + 5;
@@ -1703,18 +1562,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, null, array(), $archive ),
 			);
 			$GLOBALS['ran_github_unlink_warnings'] = $warnings;
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
-			set_error_handler(
-				static function ( int $severity, string $message, string $file, int $line ): bool {
-					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
-					throw new \ErrorException( $message, 0, $severity, $file, $line );
-				}
-			);
-			try {
-				$rejected = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) );
-			} finally {
-				restore_error_handler();
-			}
+			$rejected                              = $this->run_with_throwing_error_handler( fn (): array => $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', null ) ) )['result'];
+			self::assertIsArray( $rejected );
 			self::assertFalse( $rejected['ok'] );
 			self::assertSame( 'package_incompatible', $rejected['code'] );
 			self::assertSame( $cleanup, $rejected['cleanup_status'] );
@@ -1732,19 +1581,10 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( $remains, file_exists( $GLOBALS['ran_github_temp_paths'][0] ) );
 		}
 
-		/** @return array<string,array{string,array<string,mixed>,string,?string}> */
-		public static function one_shot_release_rejection_provider(): array {
-			return array(
-				'draft'            => array( 'v1.2.3', array( 'draft' => true ), 'release_draft', null ),
-				'tag mismatch'     => array( 'v1.2.4', array(), 'tag_mismatch', 'found v1.2.3, expected v1.2.4' ),
-				'channel mismatch' => array( 'v1.2.3', array( 'prerelease' => true ), 'prerelease_not_allowed', 'v1.2.3' ),
-			);
-		}
-
 		/** @param array<string,mixed> $release_changes */
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'one_shot_release_rejection_provider' )]
+		#[TestWith( array( 'v1.2.3', array( 'draft' => true ), 'release_draft', null ), 'draft' )]
+		#[TestWith( array( 'v1.2.4', array(), 'tag_mismatch', 'found v1.2.3, expected v1.2.4' ), 'tag mismatch' )]
+		#[TestWith( array( 'v1.2.3', array( 'prerelease' => true ), 'prerelease_not_allowed', 'v1.2.3' ), 'channel mismatch' )]
 		public function test_one_shot_acquisition_rejects_release_facts_before_download( string $expected_tag, array $release_changes, string $reason, ?string $detail ): void {
 			$source                          = $this->prospective_source( null, 'plugin' );
 			$GLOBALS['ran_github_responses'] = array(
@@ -1769,10 +1609,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( array(), $GLOBALS['ran_github_temp_paths'] );
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_one_shot_acquisition_discards_an_invalid_package_and_reports_the_reason(): void {
-			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
+			$header                          = $this->rejection_header();
 			$hostile                         = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
 			$source                          = $this->prospective_source( null, 'plugin' );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $hostile );
@@ -1793,7 +1631,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_one_shot_acquisition_discards_the_artifact_when_the_final_liveness_check_fails(): void {
-			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$checks                          = 0;
 			$counted                         = GitHubReleaseSource::create_service(
 				$this->service_configuration( $this->binding() ),
@@ -1818,13 +1656,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				}
 			);
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
-			try {
-				$service->acquire( '7', 'v1.2.3', null );
-				self::fail( 'Runtime loss after the one-shot proof must withhold the artifact.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'runtime_unavailable', $failure->release_code );
-				self::assertSame( 'complete', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				static fn () => $service->acquire( '7', 'v1.2.3', null ),
+				'runtime_unavailable',
+				'complete'
+			);
 			self::assertSame( $total, $checks );
 			self::assertCount( 8, $GLOBALS['ran_github_requests'] );
 			$this->assert_all_temporary_paths_absent();
@@ -1844,21 +1680,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 		}
 
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'malformed_fingerprint_provider' )]
+		#[DataProvider( 'malformed_fingerprint_provider' )]
 		public function test_service_rejects_a_non_null_malformed_fingerprint_before_network_access( string $fingerprint ): void {
-			try {
-				$this->public_service()->acquire( '7', 'v1.2.3', $fingerprint );
-				self::fail( 'A malformed non-null fingerprint must never mean one-shot acquisition.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'invalid_release', $failure->release_code );
-				self::assertSame( 'not_applicable', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				fn () => $this->public_service()->acquire( '7', 'v1.2.3', $fingerprint ),
+				'invalid_release',
+				'not_applicable'
+			);
 			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 			self::assertSame( array(), $GLOBALS['ran_github_temp_paths'] );
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_and_selected_sources_reject_non_null_malformed_fingerprints_before_credentials(): void {
 			$calls       = 0;
 			$source      = $this->prospective_source(
@@ -1871,9 +1703,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$declaration = ( new \ReflectionProperty( $source, 'declaration' ) )->getValue( $source );
 			self::assertIsArray( $declaration );
 			$broker = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
-			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
+			self::assertInstanceOf( RequestBroker::class, $broker );
 			$selected = $broker->release_source( $declaration )['source_handle'];
-			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseSource::class, $selected );
+			self::assertInstanceOf( ReleaseSource::class, $selected );
 			foreach ( self::malformed_fingerprint_provider() as $row ) {
 				foreach ( array( $source, $selected ) as $handle ) {
 					$rejected = $this->prospective_operation( $handle, 'acquire', array( '7', 'v1.2.3', $row[0] ) );
@@ -1891,15 +1723,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_service_still_requires_a_non_null_fingerprint_to_match(): void {
-			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
-			try {
-				$this->public_service()->acquire( '7', 'v1.2.3', 'v2:' . str_repeat( '0', 64 ) );
-				self::fail( 'A well-formed but different fingerprint must reject.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'release_changed', $failure->release_code );
-				self::assertSame( 'complete', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				fn () => $this->public_service()->acquire( '7', 'v1.2.3', 'v2:' . str_repeat( '0', 64 ) ),
+				'release_changed',
+				'complete'
+			);
 			$this->assert_all_temporary_paths_absent();
 		}
 
@@ -1964,13 +1794,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $this->release( 1, 'v1.0.0' ), 'invalid-member' ) ),
 			);
-			try {
-				( $this->create_adapter( $this->binding() ) )->list_releases();
-				self::fail( 'A malformed release-list member must reject the complete response.' );
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'operation_failed', $exception->release_code );
-				self::assertCount( 1, $GLOBALS['ran_github_requests'] );
-			}
+			self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->list_releases(), 'operation_failed' );
+			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
 
 			$oversized                       = $this->response( 200, null );
 			$oversized['body']               = str_repeat( 'x', 1048577 );
@@ -2070,23 +1895,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_response_containers_distinguish_operation_and_candidate_failures(): void {
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, (object) array() ) );
-			try {
-				( $this->create_adapter( $this->binding() ) )->list_releases();
-				self::fail( 'A JSON object is not a release listing.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'operation_failed', $failure->release_code );
-			}
+			self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->list_releases(), 'operation_failed' );
 
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, (object) array() ),
 			);
-			try {
-				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
-				self::fail( 'An empty release object is not a usable candidate.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'package_incompatible', $failure->release_code );
-			}
+			self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->inspect( '7', 'v1.2.3' ), 'package_incompatible' );
 		}
 
 		public function test_listing_uses_two_bounded_pages_and_returns_at_most_eight_candidates(): void {
@@ -2164,46 +1979,25 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 					array( 'retry-after' => '999999' )
 				),
 			);
-			try {
-				$adapter->list_releases();
-				self::fail( 'Expected rate_limited ReleaseFailure.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'rate_limited', $failure->release_code );
-				self::assertSame( 86400, $failure->retry_after );
-				self::assertSame(
-					array(
-						'reason'             => 'rate_limited',
-						'detail'             => null,
-						'http_status'        => 429,
-						'retry_after'        => 86400,
-						'reset_at'           => null,
-						'remaining'          => null,
-						'credential_present' => false,
-					),
-					$failure->fault
-				);
-			}
+			$failure                         = self::assert_release_failure( static fn () => $adapter->list_releases(), 'rate_limited' );
+			self::assertSame( 86400, $failure->retry_after );
+			self::assertSame(
+				array(
+					'reason'             => 'rate_limited',
+					'detail'             => null,
+					'http_status'        => 429,
+					'retry_after'        => 86400,
+					'reset_at'           => null,
+					'remaining'          => null,
+					'credential_present' => false,
+				),
+				$failure->fault
+			);
 		}
 
 		public function test_secondary_rate_limit_on_unauthenticated_listing_surfaces_on_check_completed_v1(): void {
 			$binding       = $this->binding();
-			$configuration = array(
-				'installed_directory'        => dirname( __DIR__, 2 ) . '/.workspaces/absent-target',
-				'headers'                    => array(
-					'Author'      => 'Test',
-					'Description' => 'Test',
-					'Name'        => 'Repository',
-					'PluginURI'   => 'https://github.com/owner/repository',
-					'RequiresPHP' => '8.2',
-					'RequiresWP'  => '6.8',
-					'UpdateURI'   => 'https://github.com/owner/repository',
-					'Version'     => '1.0.0',
-				),
-				'installed_package_identity' => 'repository/repository.php',
-				'policy'                     => 'automatic',
-				'target_type'                => 'plugin',
-				'update_uri'                 => 'https://github.com/owner/repository',
-			);
+			$configuration = $this->native_configuration();
 			$updater       = $this->register_from_configuration(
 				$configuration,
 				$binding,
@@ -2270,29 +2064,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 		}
 
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'read_unavailable_status_provider' )]
+		#[TestWith( array( 401 ), 'unauthorized' )]
+		#[TestWith( array( 403 ), 'forbidden' )]
+		#[TestWith( array( 404 ), 'not found' )]
 		public function test_authenticated_authorization_failures_are_not_rate_limits( int $status ): void {
 			$GLOBALS['ran_github_responses'] = array( $this->response( $status, null ) );
-			$this->expectException( ReleaseFailure::class );
-			( $this->create_adapter( $this->binding() ) )->list_releases();
-		}
-
-		/** @return iterable<string,array{0:int}> */
-		public static function read_unavailable_status_provider(): iterable {
-			yield 'unauthorized' => array( 401 );
-			yield 'forbidden' => array( 403 );
-			yield 'not found' => array( 404 );
+			self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->list_releases(), 'repository_access_unavailable' );
 		}
 
 		public function test_transport_and_credential_failures_signal_unavailable_read(): void {
 			$GLOBALS['ran_github_responses'] = array( new \WP_Error( 'transport', 'not connected' ) );
-			$this->expectException( ReleaseFailure::class );
-			try {
-				( $this->create_adapter( $this->binding() ) )->list_releases();
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'operation_failed', $exception->release_code );
-				throw $exception;
-			}
+			self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->list_releases(), 'operation_failed' );
 		}
 
 		public function test_invalid_credential_signals_unavailable_read_before_http(): void {
@@ -2300,13 +2082,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->binding(),
 				static fn (): string => 'bad token'
 			);
-
-			$this->expectException( ReleaseFailure::class );
-			try {
-				$adapter->list_releases();
-			} finally {
-				self::assertSame( array(), $GLOBALS['ran_github_requests'] );
-			}
+			self::assert_release_failure( static fn () => $adapter->list_releases(), 'credential_unavailable' );
+			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 		}
 
 		public function test_non_string_credential_result_signals_unavailable_read_before_http(): void {
@@ -2314,38 +2091,24 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->binding(),
 				static fn (): int => 42
 			);
-
-			$this->expectException( ReleaseFailure::class );
-			try {
-				$adapter->list_releases();
-			} finally {
-				self::assertSame( array(), $GLOBALS['ran_github_requests'] );
-			}
+			self::assert_release_failure( static fn () => $adapter->list_releases(), 'credential_unavailable' );
+			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 		}
 
 		public function test_unavailable_credential_signals_unavailable_read_before_http(): void {
 			$adapter = $this->create_adapter(
 				$this->binding(),
 				static function (): string {
-					throw new RuntimeException( 'credential source failed' ); }
+					throw new RuntimeException( 'credential source failed' );
+				}
 			);
-
-			$this->expectException( ReleaseFailure::class );
-			try {
-				$adapter->list_releases();
-			} finally {
-				self::assertSame( array(), $GLOBALS['ran_github_requests'] );
-			}
+			self::assert_release_failure( static fn () => $adapter->list_releases(), 'credential_unavailable' );
+			self::assertSame( array(), $GLOBALS['ran_github_requests'] );
 		}
 
 		public function test_server_errors_remain_generic_runtime_failures(): void {
 			$GLOBALS['ran_github_responses'] = array( $this->response( 500, null ) );
-			$this->expectException( ReleaseFailure::class );
-			try {
-				( $this->create_adapter( $this->binding() ) )->list_releases();
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'operation_failed', $exception->release_code );
-				throw $exception; }
+			self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->list_releases(), 'operation_failed' );
 		}
 
 		public function test_inspection_binds_exact_numeric_repository_release_commit_and_asset(): void {
@@ -2389,16 +2152,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertCount( 3, $GLOBALS['ran_github_requests'] );
 		}
 
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'invalid_sha_response_provider' )]
+		#[DataProvider( 'invalid_sha_response_provider' )]
 		public function test_commit_sha_response_rejects_invalid_bytes( string $body ): void {
 			$GLOBALS['ran_github_responses']    = $this->inspection_responses( 7, 'v1.2.3', false, true );
 			$GLOBALS['ran_github_responses'][2] = $this->raw_response( 200, $body );
-			try {
-				( $this->create_adapter( $this->binding() ) )->inspect( '7' );
-				self::fail( 'Invalid SHA response must fail.' );
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'operation_failed', $exception->release_code );
-			}
+			self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->inspect( '7' ), 'operation_failed' );
 		}
 
 		/** @return iterable<string,array{string}> */
@@ -2412,28 +2170,20 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		/** @param array<string,string> $headers */
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'commit_failure_provider' )]
+		#[TestWith( array( 401, 'repository_access_unavailable', array(), null ), 'unauthorized' )]
+		#[TestWith( array( 403, 'repository_access_unavailable', array(), null ), 'forbidden' )]
+		#[TestWith( array( 404, 'release_unavailable', array(), null ), 'missing' )]
+		#[TestWith( array( 429, 'rate_limited', array( 'retry-after' => '30' ), 30 ), 'rate limited' )]
 		public function test_commit_response_preserves_status_mapping( int $status, string $failure, array $headers, ?int $retry ): void {
 			$GLOBALS['ran_github_responses']    = $this->inspection_responses( 7, 'v1.2.3', false, true );
 			$GLOBALS['ran_github_responses'][2] = $this->response( $status, array( 'message' => str_repeat( 'Error details ', 10 ) ), $headers );
-			try {
-				( $this->create_adapter( $this->binding() ) )->inspect( '7' );
-				self::fail( 'Failed commit response must fail inspection.' );
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( $failure, $exception->release_code );
-				self::assertSame( $retry, $exception->retry_after );
-			}
+			$exception                          = self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->inspect( '7' ), $failure );
+			self::assertSame( $retry, $exception->retry_after );
 		}
 
-		/** @return iterable<string,array{int,string,array<string,string>,?int}> */
-		public static function commit_failure_provider(): iterable {
-			yield 'unauthorized' => array( 401, 'repository_access_unavailable', array(), null );
-			yield 'forbidden' => array( 403, 'repository_access_unavailable', array(), null );
-			yield 'missing' => array( 404, 'release_unavailable', array(), null );
-			yield 'rate limited' => array( 429, 'rate_limited', array( 'retry-after' => '30' ), 30 );
-		}
-
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'installed_inspection_failure_provider' )]
+		#[TestWith( array( 'repository_access_denied', 'repository_access_unavailable', 1 ), 'repository access denied' )]
+		#[TestWith( array( 'concrete_release_unavailable', 'release_unavailable', 2 ), 'concrete release unavailable' )]
+		#[TestWith( array( 'concrete_commit_server_failure', 'operation_failed', 3 ), 'concrete commit server failure' )]
 		public function test_installed_inspection_maps_endpoint_failures_to_neutral_failures(
 			string $scenario,
 			string $expected_code,
@@ -2453,37 +2203,21 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				default => throw new \UnhandledMatchError(),
 			};
 
-			try {
-				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
-				self::fail( 'Installed inspection failures must be neutral typed failures.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( $expected_code, $failure->release_code );
-				self::assertSame( 'not_applicable', $failure->cleanup_status );
-			}
-
+			self::assert_release_failure(
+				fn () => $this->create_adapter( $this->binding() )->inspect( '7', 'v1.2.3' ),
+				$expected_code,
+				'not_applicable'
+			);
 			self::assertCount( $expected_requests, $GLOBALS['ran_github_requests'] );
 		}
 
-		/** @return iterable<string,array{0:string,1:string,2:int}> */
-		public static function installed_inspection_failure_provider(): iterable {
-			yield 'repository access denied' => array(
-				'repository_access_denied',
-				'repository_access_unavailable',
-				1,
-			);
-			yield 'concrete release unavailable' => array(
-				'concrete_release_unavailable',
-				'release_unavailable',
-				2,
-			);
-			yield 'concrete commit server failure' => array(
-				'concrete_commit_server_failure',
-				'operation_failed',
-				3,
-			);
-		}
-
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'invalid_zip_metadata_provider' )]
+		#[TestWith( array( 'missing_zip' ), 'missing_zip' )]
+		#[TestWith( array( 'multiple_zip' ), 'multiple_zip' )]
+		#[TestWith( array( 'invalid_id' ), 'invalid_id' )]
+		#[TestWith( array( 'invalid_size' ), 'invalid_size' )]
+		#[TestWith( array( 'missing_digest' ), 'missing_digest' )]
+		#[TestWith( array( 'over_limit' ), 'over_limit' )]
+		#[TestWith( array( 'not_uploaded' ), 'not_uploaded' )]
 		public function test_installed_inspection_rejects_invalid_zip_metadata_before_commit_lookup( string $scenario ): void {
 			$release = $this->release( 7, 'v1.2.3' );
 			switch ( $scenario ) {
@@ -2514,13 +2248,11 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, $release ),
 			);
 
-			try {
-				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
-				self::fail( 'Invalid ZIP metadata must reject the candidate before commit lookup.' );
-			} catch ( ReleaseFailure $failure ) {
-				self::assertSame( 'package_incompatible', $failure->release_code );
-				self::assertSame( 'not_applicable', $failure->cleanup_status );
-			}
+			self::assert_release_failure(
+				fn () => $this->create_adapter( $this->binding() )->inspect( '7', 'v1.2.3' ),
+				'package_incompatible',
+				'not_applicable'
+			);
 
 			self::assertSame(
 				array(
@@ -2531,25 +2263,13 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			);
 		}
 
-		/** @return iterable<string,array{0:string}> */
-		public static function invalid_zip_metadata_provider(): iterable {
-			foreach ( array( 'missing_zip', 'multiple_zip', 'invalid_id', 'invalid_size', 'missing_digest', 'over_limit', 'not_uploaded' ) as $scenario ) {
-				yield $scenario => array( $scenario );
-			}
-		}
-
 		public function test_inspection_treats_missing_concrete_release_as_generic_candidate_failure(): void {
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 404, null ),
 			);
 
-			try {
-				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
-				self::fail( 'A missing concrete release must fail without credential fallback.' );
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'release_unavailable', $exception->release_code );
-			}
+			self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->inspect( '7', 'v1.2.3' ), 'release_unavailable' );
 
 			self::assertSame(
 				array(
@@ -2567,12 +2287,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 404, null ),
 			);
 
-			try {
-				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
-				self::fail( 'A missing concrete commit must fail without credential fallback.' );
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'release_unavailable', $exception->release_code );
-			}
+			self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->inspect( '7', 'v1.2.3' ), 'release_unavailable' );
 
 			self::assertSame(
 				array(
@@ -2589,20 +2304,17 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, array( 'id' => 100 ) ),
 			);
 
-			try {
-				( $this->create_adapter( $this->binding() ) )->inspect( '7' );
-				self::fail( 'Expected repository identity mismatch failure.' );
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'repository_identity_changed', $exception->release_code );
-				self::assertNull( $exception->rejection_reason );
-				self::assertNull( $exception->rejection_detail );
-			} finally {
-				self::assertCount( 1, $GLOBALS['ran_github_requests'] );
-				self::assertSame(
-					'https://api.github.com/repos/owner/repository',
-					$GLOBALS['ran_github_requests'][0][0]
-				);
-			}
+			$exception = self::assert_release_failure(
+				fn () => $this->create_adapter( $this->binding() )->inspect( '7' ),
+				'repository_identity_changed'
+			);
+			self::assertNull( $exception->rejection_reason );
+			self::assertNull( $exception->rejection_detail );
+			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
+			self::assertSame(
+				'https://api.github.com/repos/owner/repository',
+				$GLOBALS['ran_github_requests'][0][0]
+			);
 		}
 
 		public function test_acquisition_rejects_locator_that_does_not_match_stable_repository_identity(): void {
@@ -2615,24 +2327,19 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 200, array( 'id' => 100 ) ),
 			);
 
-			try {
-				$adapter->acquire( $descriptor );
-				self::fail( 'Expected repository identity mismatch failure on acquire.' );
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'repository_identity_changed', $exception->release_code );
-				self::assertSame( 'not_applicable', $exception->cleanup_status );
-				self::assertNull( $exception->retry_after );
-			} finally {
-				self::assertCount( 1, $GLOBALS['ran_github_requests'] );
-				self::assertSame(
-					'https://api.github.com/repos/owner/repository',
-					$GLOBALS['ran_github_requests'][0][0]
-				);
-			}
+			$exception = self::assert_release_failure(
+				static fn () => $adapter->acquire( $descriptor ),
+				'repository_identity_changed',
+				'not_applicable'
+			);
+			self::assertNull( $exception->retry_after );
+			self::assertCount( 1, $GLOBALS['ran_github_requests'] );
+			self::assertSame(
+				'https://api.github.com/repos/owner/repository',
+				$GLOBALS['ran_github_requests'][0][0]
+			);
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_release_source_surfaces_repository_identity_changed_on_inspect_and_acquire(): void {
 			$source = $this->prospective_source( null, 'plugin' );
 
@@ -2642,86 +2349,44 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$ok                              = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
 			self::assertTrue( $ok['ok'] );
 			self::assertSame( 'release_inspected', $ok['code'] );
-			$fingerprint = $ok['value']['fingerprint'];
-
-			// Live repository ID mismatch emits repository_identity_changed on inspect.
-			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 100 ) ) );
-			$inspect_mismatch                = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
-			self::assertSame(
-				array(
-					'ok'             => false,
-					'code'           => 'repository_identity_changed',
-					'value'          => null,
-					'retry_after'    => null,
-					'cleanup_status' => 'not_applicable',
-					'rejections'     => null,
-					'fault'          => array(
-						'reason'             => 'repository_identity_changed',
-						'detail'             => null,
-						'http_status'        => null,
-						'retry_after'        => null,
-						'reset_at'           => null,
-						'remaining'          => null,
-						'credential_present' => null,
-					),
+			$fingerprint       = $ok['value']['fingerprint'];
+			$expected_mismatch = array(
+				'ok'             => false,
+				'code'           => 'repository_identity_changed',
+				'value'          => null,
+				'retry_after'    => null,
+				'cleanup_status' => 'not_applicable',
+				'rejections'     => null,
+				'fault'          => array(
+					'reason'             => 'repository_identity_changed',
+					'detail'             => null,
+					'http_status'        => null,
+					'retry_after'        => null,
+					'reset_at'           => null,
+					'remaining'          => null,
+					'credential_present' => null,
 				),
-				$inspect_mismatch
 			);
 
-			// Live repository ID mismatch emits repository_identity_changed on acquire.
+			// Live repository ID mismatch emits repository_identity_changed on inspect and acquire.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 100 ) ) );
-			$acquire_mismatch                = $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $fingerprint ) );
-			self::assertSame(
-				array(
-					'ok'             => false,
-					'code'           => 'repository_identity_changed',
-					'value'          => null,
-					'retry_after'    => null,
-					'cleanup_status' => 'not_applicable',
-					'rejections'     => null,
-					'fault'          => array(
-						'reason'             => 'repository_identity_changed',
-						'detail'             => null,
-						'http_status'        => null,
-						'retry_after'        => null,
-						'reset_at'           => null,
-						'remaining'          => null,
-						'credential_present' => null,
-					),
-				),
-				$acquire_mismatch
-			);
+			self::assertSame( $expected_mismatch, $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) ) );
+
+			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 100 ) ) );
+			self::assertSame( $expected_mismatch, $this->prospective_operation( $source, 'acquire', array( '7', 'v1.2.3', $fingerprint ) ) );
 
 			// Unrelated malformed repository ID and HTTP 500 remain operation_failed.
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => null ) ) );
-			$malformed                       = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
-			self::assertSame( 'operation_failed', $malformed['code'] );
+			self::assertSame( 'operation_failed', $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) )['code'] );
 
 			$GLOBALS['ran_github_responses'] = array( $this->response( 500, null ) );
-			$server_error                    = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
-			self::assertSame( 'operation_failed', $server_error['code'] );
+			self::assertSame( 'operation_failed', $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) )['code'] );
 		}
 
 		public function test_native_check_surfaces_repository_identity_changed_from_github_id_mismatch(): void {
 			require_once dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php';
 			$binding       = $this->binding();
-			$configuration = array(
-				'installed_directory'        => dirname( __DIR__, 2 ) . '/.workspaces/absent-target',
-				'headers'                    => array(
-					'Author'      => 'Test',
-					'Description' => 'Test',
-					'Name'        => 'Repository',
-					'PluginURI'   => 'https://github.com/owner/repository',
-					'RequiresPHP' => '8.2',
-					'RequiresWP'  => '6.8',
-					'UpdateURI'   => 'https://github.com/owner/repository',
-					'Version'     => '1.0.0',
-				),
-				'installed_package_identity' => 'repository/repository.php',
-				'policy'                     => 'automatic',
-				'target_type'                => 'plugin',
-				'update_uri'                 => 'https://github.com/owner/repository',
-			);
+			$configuration = $this->native_configuration();
 			$updater       = $this->register_from_configuration(
 				$configuration,
 				$binding,
@@ -2768,23 +2433,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		public function test_native_check_emits_multi_rejection_reasons_from_github_release_service_without_details(): void {
 			require_once dirname( __DIR__ ) . '/Support/FakeOptionDatabase.php';
 			$binding       = $this->binding();
-			$configuration = array(
-				'installed_directory'        => dirname( __DIR__, 2 ) . '/.workspaces/absent-target',
-				'headers'                    => array(
-					'Author'      => 'Test',
-					'Description' => 'Test',
-					'Name'        => 'Repository',
-					'PluginURI'   => 'https://github.com/owner/repository',
-					'RequiresPHP' => '8.2',
-					'RequiresWP'  => '6.8',
-					'UpdateURI'   => 'https://github.com/owner/repository',
-					'Version'     => '1.0.0',
-				),
-				'installed_package_identity' => 'repository/repository.php',
-				'policy'                     => 'automatic',
-				'target_type'                => 'plugin',
-				'update_uri'                 => 'https://github.com/owner/repository',
-			);
+			$configuration = $this->native_configuration();
 			$updater       = $this->register_from_configuration(
 				$configuration,
 				$binding,
@@ -2983,181 +2632,51 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( $limit, ( $this->create_adapter( $this->binding( maximum_artifact_bytes: $limit ) ) )->inspect( '7' )->to_array()['artifact_size'] );
 		}
 
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'invalid_inspection_provider' )]
+		#[TestWith( array( 'repository_identity_changed', 'repo', 'id', 100 ), 'repository transfer' )]
+		#[TestWith( array( 'operation_failed', 'repo', 'id', '99' ), 'quoted repository identity' )]
+		#[TestWith( array( 'package_incompatible', 'release', 'id', 9 ), 'release changed' )]
+		#[TestWith( array( 'package_incompatible', 'release', 'id', '7' ), 'quoted release identity' )]
+		#[TestWith( array( 'package_incompatible', 'release', 'id', 7.0 ), 'floating release identity' )]
+		#[TestWith( array( 'package_incompatible', 'release', 'id', 0 ), 'zero release identity' )]
+		#[TestWith( array( 'package_incompatible', 'release', 'id', -7 ), 'negative release identity' )]
+		#[TestWith( array( 'package_incompatible', 'release', 'html_url', 'https://github.com/other/repository/releases/tag/v1.2.3' ), 'wrong release page' )]
+		#[TestWith( array( 'package_incompatible', 'release', 'tag_name', 'v1.2.4' ), 'changed tag' )]
+		#[TestWith( array( 'package_incompatible', 'duplicate_asset', '', null ), 'ambiguous zip' )]
+		#[TestWith( array( 'package_incompatible', 'asset', 'digest', null ), 'missing digest' )]
+		#[TestWith( array( 'package_incompatible', 'asset', 'id', '8' ), 'quoted artifact identity' )]
+		#[TestWith( array( 'package_incompatible', 'asset', 'id', 8.0 ), 'floating artifact identity' )]
+		#[TestWith( array( 'package_incompatible', 'asset', 'id', 0 ), 'zero artifact identity' )]
+		#[TestWith( array( 'package_incompatible', 'asset', 'id', -8 ), 'negative artifact identity' )]
+		#[TestWith( array( 'package_incompatible', 'asset', 'size', '8' ), 'quoted artifact size' )]
+		#[TestWith( array( 'package_incompatible', 'asset', 'size', 8.0 ), 'floating artifact size' )]
+		#[TestWith( array( 'package_incompatible', 'asset', 'size', 0 ), 'zero artifact size' )]
+		#[TestWith( array( 'package_incompatible', 'asset', 'size', -8 ), 'negative artifact size' )]
+		#[TestWith( array( 'package_incompatible', 'asset', 'size', 52_428_801 ), 'oversized artifact' )]
+		#[TestWith( array( 'operation_failed', 'commit', 'sha', 'short' ), 'changed commit' )]
 		public function test_inspection_rejects_changed_or_ambiguous_identity(
-			string $failure,
-			callable $mutate
+			string $expected_code,
+			string $target,
+			string $key,
+			mixed $value
 		): void {
 			$release    = $this->release( 7, 'v1.2.3', false, true );
 			$repository = array( 'id' => 99 );
 			$commit     = array( 'sha' => str_repeat( 'a', 40 ) );
-			$mutate( $repository, $release, $commit );
+			match ( $target ) {
+				'repo'            => $repository[ $key ]           = $value,
+				'release'         => $release[ $key ]              = $value,
+				'asset'           => $release['assets'][0][ $key ] = $value,
+				'duplicate_asset' => $release['assets'][]          = $release['assets'][0],
+				'commit'          => $commit[ $key ]               = $value,
+				default           => throw new \UnhandledMatchError(),
+			};
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, $repository ),
 				$this->response( 200, $release ),
 				$this->raw_response( 200, $commit['sha'] ),
 			);
 
-			try {
-				( $this->create_adapter( $this->binding() ) )->inspect( '7', 'v1.2.3' );
-				self::fail( 'Invalid provider metadata must not produce a usable descriptor.' );
-			} catch ( ReleaseFailure $exception ) {
-				$expected_code = match ( true ) {
-					'repository identity changed' === $failure => 'repository_identity_changed',
-					str_contains( $failure, 'repository identity' ) || str_contains( $failure, 'commit identity' ) => 'operation_failed',
-					default => 'package_incompatible',
-				};
-				self::assertSame( $expected_code, $exception->release_code );
-			}
-		}
-
-		/** @return iterable<string,array{0:string,1:callable}> */
-		public static function invalid_inspection_provider(): iterable {
-			yield 'repository transfer' => array(
-				'repository identity changed',
-				static function ( array &$repository ): void {
-					$repository['id'] = 100;
-				},
-			);
-			yield 'quoted repository identity' => array(
-				'repository identity malformed',
-				static function ( array &$repository ): void {
-					$repository['id'] = '99';
-				},
-			);
-			yield 'release changed' => array(
-				'release identity is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['id'] = 9;
-				},
-			);
-			yield 'quoted release identity' => array(
-				'release identity is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['id'] = '7';
-				},
-			);
-			yield 'floating release identity' => array(
-				'release identity is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['id'] = 7.0;
-				},
-			);
-			yield 'zero release identity' => array(
-				'release identity is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['id'] = 0;
-				},
-			);
-			yield 'negative release identity' => array(
-				'release identity is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['id'] = -7;
-				},
-			);
-			yield 'wrong release page' => array(
-				'release contract is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['html_url'] = 'https://github.com/other/repository/releases/tag/v1.2.3';
-				},
-			);
-			yield 'changed tag' => array(
-				'release contract is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['tag_name'] = 'v1.2.4';
-				},
-			);
-			yield 'ambiguous zip' => array(
-				'exactly one uploaded ZIP',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][] = $release['assets'][0];
-				},
-			);
-			yield 'missing digest' => array(
-				'ZIP artifact is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][0]['digest'] = null;
-				},
-			);
-			yield 'quoted artifact identity' => array(
-				'ZIP artifact is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][0]['id'] = '8';
-				},
-			);
-			yield 'floating artifact identity' => array(
-				'ZIP artifact is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][0]['id'] = 8.0;
-				},
-			);
-			yield 'zero artifact identity' => array(
-				'ZIP artifact is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][0]['id'] = 0;
-				},
-			);
-			yield 'negative artifact identity' => array(
-				'ZIP artifact is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][0]['id'] = -8;
-				},
-			);
-			yield 'quoted artifact size' => array(
-				'ZIP artifact is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][0]['size'] = '8';
-				},
-			);
-			yield 'floating artifact size' => array(
-				'ZIP artifact is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][0]['size'] = 8.0;
-				},
-			);
-			yield 'zero artifact size' => array(
-				'ZIP artifact is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][0]['size'] = 0;
-				},
-			);
-			yield 'negative artifact size' => array(
-				'ZIP artifact is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][0]['size'] = -8;
-				},
-			);
-			yield 'oversized artifact' => array(
-				'ZIP artifact is invalid',
-				static function ( array &$repository, array &$release ): void {
-					unset( $repository );
-					$release['assets'][0]['size'] = 52_428_800 + 1;
-				},
-			);
-			yield 'changed commit' => array(
-				'commit identity is invalid',
-				static function ( array &$repository, array &$release, array &$commit ): void {
-					unset( $repository, $release );
-					$commit['sha'] = 'short';
-				},
-			);
+			self::assert_release_failure( fn () => $this->create_adapter( $this->binding() )->inspect( '7', 'v1.2.3' ), $expected_code );
 		}
 
 		public function test_private_credential_is_stripped_on_asset_redirect_and_custody_transfers_once(): void {
@@ -3210,11 +2729,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 
 		public function test_prospective_inspection_keeps_release_and_descriptor_facts_then_discards(): void {
 			$calls                           = 0;
-			$archive                         = $this->prospective_archive(
-				"<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\n"
-				. "Update URI: https://github.com/owner/repository\n"
-				. "Requires PHP: 8.2\nRequires at least: 6.8\n*/"
-			);
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$service                         = $this->service(
 				$this->binding(),
 				static function () use ( &$calls ): string {
@@ -3284,11 +2799,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 		}
 
 		public function test_public_plugin_prospective_flow_sends_no_authorization(): void {
-			$archive                         = $this->prospective_archive(
-				"<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\n"
-				. "Update URI: https://github.com/owner/repository\n"
-				. "Requires PHP: 8.2\nRequires at least: 6.8\n*/"
-			);
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 
 			$inspection = $this->service( $this->binding() )->inspect( '7', 'v1.2.3' );
@@ -3316,22 +2827,12 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$archive
 			);
 
-			$this->expectException( ReleaseFailure::class );
-			try {
-				$service->inspect( '7', 'v1.2.3' );
-			} finally {
-				$this->assert_all_temporary_paths_absent();
-			}
+			self::assert_release_failure( static fn () => $service->inspect( '7', 'v1.2.3' ), 'package_incompatible', 'complete' );
+			$this->assert_all_temporary_paths_absent();
 		}
 
-		/** @return list<array{string}> */
-		public static function prospective_package_type_provider(): array {
-			return array( array( 'plugin' ), array( 'theme' ) );
-		}
-
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'prospective_package_type_provider' )]
+		#[TestWith( array( 'plugin' ), 'plugin' )]
+		#[TestWith( array( 'theme' ), 'theme' )]
 		public function test_prospective_acquisition_repeats_proof_and_retains_public_custody( string $package_type ): void {
 			$calls                           = 0;
 			$token                           = 'inspection-token';
@@ -3392,8 +2893,6 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_acquisition_rejects_malformed_fingerprint_before_credential_or_http(): void {
 			$calls    = 0;
 			$source   = $this->prospective_source(
@@ -3411,12 +2910,9 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertSame( array(), $GLOBALS['ran_github_temp_paths'] );
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_acquisition_discards_a_changed_archive_proof(): void {
 			$calls                           = 0;
-			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\n"
-				. "Update URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
+			$header                          = $this->rejection_header();
 			$initial                         = $this->prospective_archive( $header );
 			$changed                         = $this->prospective_archive( $header, array( 'repository/payload.php' => '<?php return true;' ) );
 			$source                          = $this->prospective_source(
@@ -3438,10 +2934,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_acquisition_discards_changed_release_facts(): void {
-			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$source                          = $this->prospective_source();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
@@ -3457,10 +2951,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_acquisition_discards_a_changed_hostile_archive(): void {
-			$header                          = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/";
+			$header                          = $this->rejection_header();
 			$initial                         = $this->prospective_archive( $header );
 			$hostile                         = $this->prospective_archive( $header, array( 'repository/other.php' => str_replace( 'Repository', 'Other', $header ) ) );
 			$source                          = $this->prospective_source();
@@ -3476,10 +2968,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_inspection_fingerprint_binds_runtime_package_and_public_reacquisition(): void {
-			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$source                          = $this->prospective_source();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
@@ -3500,10 +2990,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_prospective_inspection_uses_exact_keys_and_immutable_public_facts(): void {
-			$archive                         = $this->prospective_archive( "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/repository\nRequires PHP: 8.2\nRequires at least: 6.8\n*/" );
+			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$source                          = $this->prospective_source();
 			$GLOBALS['ran_github_responses'] = $this->prospective_inspection_responses( 7, 'v1.2.3', $archive );
 			$inspection                      = $this->prospective_operation( $source, 'inspect', array( '7', 'v1.2.3' ) );
@@ -3536,7 +3024,16 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 			self::assertCount( $requests, $GLOBALS['ran_github_requests'] );
 			$this->assert_all_temporary_paths_absent();
 		}
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'unsafe_redirect_provider' )]
+
+		#[TestWith( array( 'https://example.invalid/file' ), 'external host' )]
+		#[TestWith( array( 'https://user@release-assets.githubusercontent.com/file' ), 'userinfo' )]
+		#[TestWith( array( 'https://127.0.0.1/file' ), 'ip host' )]
+		#[TestWith( array( 'https://release-assets.githubusercontent.com/file#fragment' ), 'fragment' )]
+		#[TestWith( array( 'https://release-assets.githubusercontent.com/file?expires=1' ), 'expired epoch' )]
+		#[TestWith( array( 'https://release-assets.githubusercontent.com/file?expires=4102444800&expires=4102444801' ), 'duplicate expiry' )]
+		#[TestWith( array( 'https://release-assets.githubusercontent.com/file?expires=4102444800&se=2099-01-01T00:00:00Z' ), 'mixed expiry families' )]
+		#[TestWith( array( 'https://release-assets.githubusercontent.com/file?se=2099-02-30T00:00:00Z' ), 'invalid Azure calendar date' )]
+		#[TestWith( array( 'https://release-assets.githubusercontent.com/file?X-Amz-Date=20990230T000000Z&X-Amz-Expires=60' ), 'invalid AWS calendar date' )]
 		public function test_unsafe_expired_and_excess_redirects_fail_closed( string $location ): void {
 			$adapter                         = $this->create_adapter( $this->binding() );
 			$GLOBALS['ran_github_responses'] = $this->inspection_responses( 7, 'v1.2.3' );
@@ -3546,35 +3043,8 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				$this->response( 302, null, array( 'location' => $location ) ),
 			);
 
-			$this->expectException( RuntimeException::class );
-			try {
-				$adapter->acquire( $descriptor );
-			} finally {
-				$this->assert_all_temporary_paths_absent();
-			}
-		}
-
-		/** @return iterable<string,array{0:string}> */
-		public static function unsafe_redirect_provider(): iterable {
-			yield 'external host' => array( 'https://example.invalid/file' );
-			yield 'userinfo' => array( 'https://user@release-assets.githubusercontent.com/file' );
-			yield 'ip host' => array( 'https://127.0.0.1/file' );
-			yield 'fragment' => array( 'https://release-assets.githubusercontent.com/file#fragment' );
-			yield 'expired epoch' => array(
-				'https://release-assets.githubusercontent.com/file?expires=1',
-			);
-			yield 'duplicate expiry' => array(
-				'https://release-assets.githubusercontent.com/file?expires=4102444800&expires=4102444801',
-			);
-			yield 'mixed expiry families' => array(
-				'https://release-assets.githubusercontent.com/file?expires=4102444800&se=2099-01-01T00:00:00Z',
-			);
-			yield 'invalid Azure calendar date' => array(
-				'https://release-assets.githubusercontent.com/file?se=2099-02-30T00:00:00Z',
-			);
-			yield 'invalid AWS calendar date' => array(
-				'https://release-assets.githubusercontent.com/file?X-Amz-Date=20990230T000000Z&X-Amz-Expires=60',
-			);
+			self::assert_release_failure( static fn () => $adapter->acquire( $descriptor ), 'operation_failed', 'complete' );
+			$this->assert_all_temporary_paths_absent();
 		}
 
 		public function test_second_redirect_and_downloaded_digest_mismatch_clean_owned_file(): void {
@@ -3595,23 +3065,15 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				),
 			);
 
-			try {
-				$adapter->acquire( $descriptor );
-				self::fail( 'A second redirect must fail.' );
-			} catch ( RuntimeException ) {
-				$this->assert_all_temporary_paths_absent();
-			}
+			self::assert_release_failure( static fn () => $adapter->acquire( $descriptor ), 'operation_failed', 'complete' );
+			$this->assert_all_temporary_paths_absent();
 
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( 'id' => 99 ) ),
 				$this->response( 200, null, array(), 'changed!' ),
 			);
-			try {
-				$adapter->acquire( $descriptor );
-				self::fail( 'Changed downloaded bytes must fail.' );
-			} catch ( RuntimeException ) {
-				$this->assert_all_temporary_paths_absent();
-			}
+			self::assert_release_failure( static fn () => $adapter->acquire( $descriptor ), 'package_incompatible', 'complete' );
+			$this->assert_all_temporary_paths_absent();
 		}
 
 		public function test_stream_redirect_fails_closed_when_stream_target_cannot_be_reset(): void {
@@ -3635,10 +3097,7 @@ namespace RAN\WPReleaseUpdater\V1\Tests\Provider {
 				}
 			};
 			try {
-				$adapter->acquire( $descriptor );
-				self::fail( 'An unresettable stream target must fail closed during redirect handling.' );
-			} catch ( ReleaseFailure $error ) {
-				self::assertSame( 'operation_failed', $error->release_code );
+				self::assert_release_failure( static fn () => $adapter->acquire( $descriptor ), 'operation_failed' );
 				$this->assert_all_temporary_paths_absent();
 			} finally {
 				$GLOBALS['ran_github_request_callback'] = null;
@@ -3738,12 +3197,8 @@ PHP;
 				$this->response( 429, null, array( 'retry-after' => '30' ) ),
 			);
 
-			$this->expectException( ReleaseFailure::class );
-			try {
-				$adapter->acquire( $descriptor );
-			} finally {
-				$this->assert_all_temporary_paths_absent();
-			}
+			self::assert_release_failure( static fn () => $adapter->acquire( $descriptor ), 'rate_limited', 'complete' );
+			$this->assert_all_temporary_paths_absent();
 		}
 
 		public function test_acquisition_asset_not_found_is_generic_and_cleans_owned_file(): void {
@@ -3755,13 +3210,8 @@ PHP;
 				$this->response( 404, null ),
 			);
 
-			try {
-				$adapter->acquire( $descriptor );
-				self::fail( 'A missing release asset must fail.' );
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'release_unavailable', $exception->release_code );
-				$this->assert_all_temporary_paths_absent();
-			}
+			self::assert_release_failure( static fn () => $adapter->acquire( $descriptor ), 'release_unavailable', 'complete' );
+			$this->assert_all_temporary_paths_absent();
 
 			self::assertSame(
 				array(
@@ -3783,12 +3233,8 @@ PHP;
 				$oversized,
 			);
 
-			$this->expectException( ReleaseFailure::class );
-			try {
-				$adapter->acquire( $descriptor );
-			} finally {
-				$this->assert_all_temporary_paths_absent();
-			}
+			self::assert_release_failure( static fn () => $adapter->acquire( $descriptor ), 'package_incompatible', 'complete' );
+			$this->assert_all_temporary_paths_absent();
 		}
 
 		public function test_custom_limit_bounds_the_download_and_rejects_an_over_custom_actual_size(): void {
@@ -3799,14 +3245,9 @@ PHP;
 			$oversized                       = $this->response( 200, null );
 			$oversized['file_size']          = $limit + 1;
 			$GLOBALS['ran_github_responses'] = array( $this->response( 200, array( 'id' => 99 ) ), $oversized );
-			try {
-				$adapter->acquire( $descriptor );
-				self::fail( 'An over-custom downloaded size was accepted.' );
-			} catch ( ReleaseFailure $exception ) {
-				self::assertSame( 'package_incompatible', $exception->release_code );
-				self::assertSame( $limit + 1, $GLOBALS['ran_github_requests'][4][1]['limit_response_size'] );
-			} finally {
-				$this->assert_all_temporary_paths_absent(); }
+			self::assert_release_failure( static fn () => $adapter->acquire( $descriptor ), 'package_incompatible', 'complete' );
+			self::assertSame( $limit + 1, $GLOBALS['ran_github_requests'][4][1]['limit_response_size'] );
+			$this->assert_all_temporary_paths_absent();
 		}
 
 		public function test_maximum_integer_limit_does_not_overflow_the_download_response_limit(): void {
@@ -3852,16 +3293,25 @@ PHP;
 
 		/** @return array<string,array{string}> */
 		public static function rejection_reason_provider(): array {
-			$cases = array();
-			foreach ( array_keys( \RAN\WPReleaseUpdater\V1\Contract\ReleaseRejection::REASONS ) as $reason ) {
-				$cases[ $reason ] = array( $reason );
+			// Representative ArchiveScanner pass-through checks (archive_unreadable + archive_path_unsafe)
+			// remain here; exhaustive ZIP defect sub-cases live in ring-fenced PackageIdentityValidatorTest.
+			$archive_sub_cases = array(
+				'archive_encrypted',
+				'archive_entry_limit',
+				'archive_size_limit',
+				'archive_path_duplicate',
+				'archive_root_mismatch',
+			);
+			$cases             = array();
+			foreach ( array_keys( ReleaseRejection::REASONS ) as $reason ) {
+				if ( ! in_array( $reason, $archive_sub_cases, true ) ) {
+					$cases[ $reason ] = array( $reason );
+				}
 			}
 			return $cases;
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-		#[\PHPUnit\Framework\Attributes\DataProvider( 'rejection_reason_provider' )]
+		#[DataProvider( 'rejection_reason_provider' )]
 		public function test_public_inspection_reports_each_exact_rejection_reason( string $name ): void {
 			$case                            = $this->rejection_case( $name );
 			$source                          = $this->prospective_source( null, $case['type'] );
@@ -3886,8 +3336,6 @@ PHP;
 			}
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_theme_inspection_reports_package_type_mismatch_for_plugin_zip_with_plain_style_css(): void {
 			$archive                         = $this->prospective_archive(
 				$this->rejection_header(),
@@ -3912,8 +3360,6 @@ PHP;
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_inspection_and_acquisition_report_all_independent_header_rejections_in_check_order(): void {
 			$header   = "<?php\n/*\nPlugin Name: Repository\nVersion: 1.2.0\n"
 				. "Update URI: https://github.com/owner/other\nRequires PHP: 9.0\nRequires at least: 7.9\n*/";
@@ -3963,8 +3409,6 @@ PHP;
 			$this->assert_all_temporary_paths_absent();
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_inspection_reports_all_independent_listing_asset_rejections_in_check_order(): void {
 			$source = $this->prospective_source( null, 'plugin' );
 			$cases  = array(
@@ -4075,8 +3519,6 @@ PHP;
 			}
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_public_inspection_stops_at_blocking_failures_without_downstream_checks(): void {
 			$source = $this->prospective_source( null, 'plugin' );
 
@@ -4127,8 +3569,6 @@ PHP;
 			self::assertCount( 2, $GLOBALS['ran_github_requests'] );
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_rejection_key_is_always_present_on_default_source(): void {
 			$case                            = $this->rejection_case( 'multiple_package_zips' );
 			$source                          = $this->prospective_source();
@@ -4140,8 +3580,6 @@ PHP;
 			self::assertSame( 'multiple_package_zips', $result['rejections'][0]['reason'] ?? null );
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_opted_in_success_and_unrelated_failure_carry_a_null_rejection(): void {
 			$archive                         = $this->prospective_archive( $this->rejection_header() );
 			$source                          = $this->prospective_source( null, 'plugin' );
@@ -4156,8 +3594,6 @@ PHP;
 			self::assertNull( $missing['rejections'] );
 		}
 
-		#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-		#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 		public function test_shared_failure_text_corpus_reaches_the_public_opted_in_source_only_when_safe(): void {
 			$corpus  = \RAN\WPReleaseUpdater\V1\Tests\Contract\ReleaseRejectionSharedScreenerTest::corpus();
 			$source  = $this->prospective_source( null, 'plugin' );
@@ -4276,31 +3712,9 @@ PHP;
 				case 'archive_unreadable':
 					$raw = 'this is not a ZIP archive';
 					break;
-				case 'archive_encrypted':
-					$raw = $this->prospective_encrypted_archive( $header );
-					break;
-				case 'archive_entry_limit':
-					for ( $index = 1; $index <= \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanner::MAX_ENTRIES; ++$index ) {
-						$extra[ 'repository/entry-' . $index ] = '';
-					}
-					break;
 				case 'archive_path_unsafe':
 					$extra  = array( 'repository/../evil.php' => '<?php' );
 					$detail = 'path_dot_segment';
-					break;
-				case 'archive_path_duplicate':
-					$extra = array(
-						'repository/Same.php' => '<?php',
-						'repository/same.php' => '<?php',
-					);
-					break;
-				case 'archive_root_mismatch':
-					$extra  = array( 'other/readme.txt' => 'x' );
-					$detail = 'archive_root_multiple';
-					break;
-				case 'archive_size_limit':
-					$extra  = array( 'repository/zeros.bin' => str_repeat( "\0", 300000 ) );
-					$detail = 'entry_compression_ratio';
 					break;
 				case 'no_package_header':
 					$header = "<?php\n// No plugin header here.";
@@ -4414,7 +3828,7 @@ PHP;
 			$registrar             = require dirname( __DIR__, 2 ) . '/bootstrap.php';
 			$source                = $registrar->releases( $package_type, 'owner/repository', '99', 'github', 'stable', $credentials, 52428800 );
 			$broker                = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
-			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, $broker );
+			self::assertInstanceOf( RequestBroker::class, $broker );
 			if ( 'active' !== $broker->diagnostics()['state'] ) {
 				self::assertSame(
 					'runtime_active',
@@ -4428,6 +3842,65 @@ PHP;
 				);
 			}
 			return $source;
+		}
+
+		/** @return array<string,mixed> */
+		private function native_configuration(): array {
+			return array(
+				'installed_directory'        => dirname( __DIR__, 2 ) . '/.workspaces/absent-target',
+				'headers'                    => array(
+					'Author'      => 'Test',
+					'Description' => 'Test',
+					'Name'        => 'Repository',
+					'PluginURI'   => 'https://github.com/owner/repository',
+					'RequiresPHP' => '8.2',
+					'RequiresWP'  => '6.8',
+					'UpdateURI'   => 'https://github.com/owner/repository',
+					'Version'     => '1.0.0',
+				),
+				'installed_package_identity' => 'repository/repository.php',
+				'policy'                     => 'automatic',
+				'target_type'                => 'plugin',
+				'update_uri'                 => 'https://github.com/owner/repository',
+			);
+		}
+
+		/**
+		 * @param callable():mixed $operation
+		 * @return array{result:mixed,warnings:int}
+		 */
+		private function run_with_throwing_error_handler( callable $operation ): array {
+			$warnings = 0;
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Install a host handler that ignores @-suppression and converts every warning, as some hosts do.
+			set_error_handler(
+				static function ( int $severity, string $message, string $file, int $line ) use ( &$warnings ): bool {
+					++$warnings;
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The host handler fixture rethrows the native warning text as internal failure data, not HTML output.
+					throw new \ErrorException( $message, 0, $severity, $file, $line );
+				}
+			);
+			try {
+				$result = $operation();
+			} finally {
+				restore_error_handler();
+			}
+			return array(
+				'result'   => $result,
+				'warnings' => $warnings,
+			);
+		}
+
+		private function github_source( string $discovery_commit_policy = 'none' ): GitHubReleaseSource {
+			return new GitHubReleaseSource(
+				'owner/repository',
+				'99',
+				'https://github.com/owner/repository',
+				'stable',
+				1048576,
+				null,
+				defer_discovery_details: true,
+				discovery_commit_policy: $discovery_commit_policy
+			);
 		}
 		/**
 		 * @param list<mixed> $arguments
@@ -4519,14 +3992,13 @@ PHP;
 			);
 		}
 
-		/** @param array<string,string> $additional_entries */
-		private function prospective_archive( string $header, array $additional_entries = array() ): string {
+		/** @param array<string,string> $entries */
+		private function prospective_archive_entries( array $entries ): string {
 			$path = tempnam( sys_get_temp_dir(), 'ran-github-prospective-' );
 			self::assertIsString( $path );
 			$zip = new \ZipArchive();
 			self::assertTrue( $zip->open( $path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
-			self::assertTrue( $zip->addFromString( 'repository/repository.php', $header ) );
-			foreach ( $additional_entries as $name => $contents ) {
+			foreach ( $entries as $name => $contents ) {
 				self::assertTrue( $zip->addFromString( $name, $contents ) );
 			}
 			$zip->close();
@@ -4538,36 +4010,13 @@ PHP;
 			return $archive;
 		}
 
-		private function prospective_encrypted_archive( string $header ): string {
-			$path = tempnam( sys_get_temp_dir(), 'ran-github-prospective-' );
-			self::assertIsString( $path );
-			$zip = new \ZipArchive();
-			self::assertTrue( $zip->open( $path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
-			self::assertTrue( $zip->addFromString( 'repository/repository.php', $header ) );
-			self::assertTrue( $zip->addFromString( 'repository/secret.txt', 'classified' ) );
-			self::assertTrue( $zip->setEncryptionName( 'repository/secret.txt', \ZipArchive::EM_AES_256, 'password' ) );
-			$zip->close();
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for provider response and archive fixtures without requiring WordPress filesystem initialization.
-			$archive = file_get_contents( $path );
-			self::assertIsString( $archive );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
-			self::assertTrue( unlink( $path ) );
-			return $archive;
+		/** @param array<string,string> $additional_entries */
+		private function prospective_archive( string $header, array $additional_entries = array() ): string {
+			return $this->prospective_archive_entries( array( 'repository/repository.php' => $header ) + $additional_entries );
 		}
 
 		private function prospective_theme_archive( string $header ): string {
-			$path = tempnam( sys_get_temp_dir(), 'ran-github-prospective-' );
-			self::assertIsString( $path );
-			$zip = new \ZipArchive();
-			self::assertTrue( $zip->open( $path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
-			self::assertTrue( $zip->addFromString( 'repository/style.css', $header ) );
-			$zip->close();
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for provider response and archive fixtures without requiring WordPress filesystem initialization.
-			$archive = file_get_contents( $path );
-			self::assertIsString( $archive );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove native fixture entries directly, preserving the surrounding ownership and link-handling checks.
-			self::assertTrue( unlink( $path ) );
-			return $archive;
+			return $this->prospective_archive_entries( array( 'repository/style.css' => $header ) );
 		}
 
 		/** @return array<string,mixed> */
@@ -4718,16 +4167,7 @@ PHP;
 
 		public function test_deferred_cold_discovery_uses_two_requests_for_manual_and_fetches_commit_for_strict_immutable_automatic(): void {
 			$release                         = $this->release( 7, 'v2.0.0', false, true );
-			$source                          = new GitHubReleaseSource(
-				'owner/repository',
-				'99',
-				'https://github.com/owner/repository',
-				'stable',
-				1048576,
-				null,
-				defer_discovery_details: true,
-				discovery_commit_policy: 'none'
-			);
+			$source                          = $this->github_source( 'none' );
 			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $release ) ),
@@ -4748,16 +4188,7 @@ PHP;
 			self::assertStringEndsWith( '/repos/owner/repository', $GLOBALS['ran_github_requests'][1][0] );
 
 			// Strict immutable automatic policy fetches /commits/{tag} during discovery (3 calls total).
-			$auto_source                     = new GitHubReleaseSource(
-				'owner/repository',
-				'99',
-				'https://github.com/owner/repository',
-				'stable',
-				1048576,
-				null,
-				defer_discovery_details: true,
-				discovery_commit_policy: 'immutable'
-			);
+			$auto_source                     = $this->github_source( 'immutable' );
 			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $release ) ),
@@ -4779,16 +4210,7 @@ PHP;
 
 			// Policy 'always' (used when descriptor_admission is set) fetches /commits/{tag} even for mutable releases.
 			$mutable                         = $this->release( 8, 'v2.1.0', false, true, false );
-			$admission_source                = new GitHubReleaseSource(
-				'owner/repository',
-				'99',
-				'https://github.com/owner/repository',
-				'stable',
-				1048576,
-				null,
-				defer_discovery_details: true,
-				discovery_commit_policy: 'always'
-			);
+			$admission_source                = $this->github_source( 'always' );
 			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $mutable ) ),
@@ -4812,16 +4234,7 @@ PHP;
 		public function test_aborted_discovery_does_not_leak_cached_listing_into_subsequent_fresh_inspect(): void {
 			$release_a                       = $this->release( 7, 'v2.0.0', false, true );
 			$release_b                       = $this->release( 8, 'v1.9.0', false, true );
-			$source                          = new GitHubReleaseSource(
-				'owner/repository',
-				'99',
-				'https://github.com/owner/repository',
-				'stable',
-				1048576,
-				null,
-				defer_discovery_details: true,
-				discovery_commit_policy: 'none'
-			);
+			$source                          = $this->github_source( 'none' );
 			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $release_a, $release_b ) ),
@@ -4852,16 +4265,7 @@ PHP;
 		public function test_successful_discovery_does_not_leak_cached_sibling_into_default_inspect(): void {
 			$release_a                       = $this->release( 7, 'v2.0.0', false, true );
 			$release_b                       = $this->release( 8, 'v1.9.0', false, true );
-			$source                          = new GitHubReleaseSource(
-				'owner/repository',
-				'99',
-				'https://github.com/owner/repository',
-				'stable',
-				1048576,
-				null,
-				defer_discovery_details: true,
-				discovery_commit_policy: 'none'
-			);
+			$source                          = $this->github_source( 'none' );
 			$GLOBALS['ran_github_requests']  = array();
 			$GLOBALS['ran_github_responses'] = array(
 				$this->response( 200, array( $release_a, $release_b ) ),
