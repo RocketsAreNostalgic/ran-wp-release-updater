@@ -602,7 +602,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			$environment = array_merge( getenv(), array( 'PHPSTAN_TEST_PROCESSES' => $workers ) );
 			$result      = $this->run_command( $command, $this->fixture, $environment );
 			self::assertSame( 1, $result['exit'], $result['output'] );
-			self::assertStringContainsString( '5 isolated files; ' . $workers . ' processes.', $result['output'] );
+			self::assertStringContainsString( '5 files in 2 groups; ' . $workers . ' processes.', $result['output'] );
 			self::assertStringContainsString( 'Third.php', $result['output'] );
 			self::assertStringContainsString( 'ZLast.php', $result['output'] );
 			self::assertStringContainsString( 'method.nonObject', $result['output'] );
@@ -611,6 +611,8 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		}
 		$this->write_fixture( 'tests/NewRoot/Nested/Third.php', '<?php function ran_new_probe(): int { return 1; }' );
 		$this->write_fixture( 'tests/ZLast.php', '<?php function ran_last_probe(): int { return 1; }' );
+		$this->write_fixture( 'tests/CleanWordPressCaller.php', '<?php add_filter("ran_test", static fn(): bool => true);' );
+		$this->write_fixture( 'tests/ForeignFilterStub.php', '<?php function add_filter(string $hook, mixed $callback, int $priority, int $accepted): void { $GLOBALS["ran_probe"][] = array($hook, $callback, $priority, $accepted); }' );
 		foreach ( array(
 			'false' => '1',
 			'true'  => '4',
@@ -627,11 +629,45 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				)
 			);
 			self::assertSame( 0, $result['exit'], $result['output'] );
-			self::assertStringContainsString( '5 isolated files; ' . $workers . ' processes.', $result['output'] );
+			self::assertStringContainsString( '7 files in 3 groups; ' . $workers . ' processes.', $result['output'] );
 		}
 		$result = $this->run_command( $command, $this->fixture, array_merge( getenv(), array( 'PHPSTAN_TEST_PROCESSES' => '3' ) ) );
 		self::assertSame( 2, $result['exit'] );
 		self::assertStringContainsString( 'must be 1, 2 or 4', $result['output'] );
+	}
+
+	public function test_parallel_php_syntax_linter_reports_all_failures_in_sorted_order_and_validates_workers(): void {
+		$root = dirname( __DIR__, 2 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Exercise the real parallel linter in a private fixture without modifying repository sources.
+		$linter = file_get_contents( $root . '/scripts/lint-php.php' );
+		self::assertIsString( $linter );
+		$this->write_fixture( 'scripts/lint-php.php', $linter );
+		$this->write_fixture( 'src/Alpha.php', '<?php $alpha = 1;' );
+		$this->write_fixture( 'tests/Beta.php', '<?php $beta = 2;' );
+		$this->write_fixture( 'tests/Gamma.php', '<?php $gamma = 3;' );
+
+		$command = array( PHP_BINARY, $this->fixture . '/scripts/lint-php.php' );
+		foreach ( array( '1', '4' ) as $workers ) {
+			$result = $this->run_command( $command, $this->fixture, array_merge( getenv(), array( 'PHP_LINT_PROCESSES' => $workers ) ) );
+			self::assertSame( 0, $result['exit'], $result['output'] );
+			self::assertStringContainsString( 'PASS PHP syntax lint (4 files)', $result['output'] );
+		}
+
+		$this->write_fixture( 'src/Alpha.php', '<?php function broken_alpha( {' );
+		$this->write_fixture( 'tests/Gamma.php', '<?php function broken_gamma( {' );
+		$failed = $this->run_command( $command, $this->fixture, array_merge( getenv(), array( 'PHP_LINT_PROCESSES' => '4' ) ) );
+		self::assertNotSame( 0, $failed['exit'] );
+		$alpha_pos = strpos( $failed['output'], 'Alpha.php' );
+		$gamma_pos = strpos( $failed['output'], 'Gamma.php' );
+		self::assertIsInt( $alpha_pos, $failed['output'] );
+		self::assertIsInt( $gamma_pos, $failed['output'] );
+		self::assertLessThan( $gamma_pos, $alpha_pos );
+
+		foreach ( array( '0', '17', 'abc' ) as $invalid ) {
+			$rejected = $this->run_command( $command, $this->fixture, array_merge( getenv(), array( 'PHP_LINT_PROCESSES' => $invalid ) ) );
+			self::assertSame( 2, $rejected['exit'] );
+			self::assertStringContainsString( 'between 1 and 16', $rejected['output'] );
+		}
 	}
 
 	public function test_exact_negative_contract_annotations_do_not_hide_the_next_occurrence(): void {

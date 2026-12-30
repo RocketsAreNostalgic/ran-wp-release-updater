@@ -1,4 +1,7 @@
 <?php
+/**
+ * Unit tests for WordPressUpdaterLock CAS acquisition, renewal, release, and cache invalidation.
+ */
 
 declare(strict_types=1);
 
@@ -28,7 +31,8 @@ namespace {
 		}
 	}
 	if ( ! function_exists( 'get_main_site_id' ) ) {
-		function get_main_site_id(): int {
+		function get_main_site_id( ?int $network_id = null ): int {
+			unset( $network_id );
 			return is_int( $GLOBALS['ran_wp_release_updater_test_main_site_id'] ?? null ) ? $GLOBALS['ran_wp_release_updater_test_main_site_id'] : 1;
 		}
 	}

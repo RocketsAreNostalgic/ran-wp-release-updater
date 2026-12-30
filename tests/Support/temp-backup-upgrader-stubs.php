@@ -1,13 +1,14 @@
 <?php
+/**
+ * Isolated WordPress upgrader and hook stubs loaded inside separate-process unit tests.
+ */
 
 declare(strict_types=1);
-
-// Isolated WordPress upgrader and hook stubs loaded only inside separate-process unit tests.
 
 if ( ! class_exists( 'WP_Error' ) ) {
 	// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- Mirror WordPress global error class for isolated unit tests.
 	final class WP_Error {
-		public function __construct( public string $code, public string $message = '', public mixed $data = '' ) {}
+		public function __construct( public string $code = '', public string $message = '', public mixed $data = '' ) {}
 		public function get_error_code(): string {
 			return $this->code;
 		}
@@ -60,7 +61,7 @@ if ( ! class_exists( 'Theme_Upgrader' ) ) {
 }
 if ( ! function_exists( 'add_filter' ) ) {
 	// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- Mirror WordPress global filter registration with callback deduplication.
-	function add_filter( string $hook, mixed $callback, int $priority = 10, int $arguments = 1 ): bool {
+	function add_filter( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): bool {
 		unset( $arguments );
 		$existing = $GLOBALS['ran_wp_release_updater_test_tbd_hooks'][ $hook ][ $priority ] ?? array();
 		if ( ! in_array( $callback, $existing, true ) ) {
@@ -70,7 +71,7 @@ if ( ! function_exists( 'add_filter' ) ) {
 	}
 }
 if ( ! function_exists( 'add_action' ) ) {
-	function add_action( string $hook, mixed $callback, int $priority = 10, int $arguments = 1 ): bool {
+	function add_action( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): bool {
 		return add_filter( $hook, $callback, $priority, $arguments );
 	}
 }
@@ -113,8 +114,8 @@ if ( ! function_exists( 'do_action' ) ) {
 	}
 }
 if ( ! function_exists( 'doing_action' ) ) {
-	function doing_action( string $hook ): bool {
-		return ( $GLOBALS['ran_wp_release_updater_test_tbd_doing'] ?? null ) === $hook;
+	function doing_action( ?string $hook = null ): bool {
+		return null !== $hook && ( $GLOBALS['ran_wp_release_updater_test_tbd_doing'] ?? null ) === $hook;
 	}
 }
 if ( ! function_exists( 'get_filesystem_method' ) ) {

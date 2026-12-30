@@ -1,4 +1,8 @@
 <?php
+/**
+ * Executable public-consumer proof exercising provider-neutral release inspection and acquisition.
+ */
+
 declare(strict_types=1);
 
 require_once dirname( __DIR__ ) . '/Support/provider-dns-stub.php';
@@ -47,7 +51,18 @@ register_shutdown_function(
 );
 define( 'WP_PLUGIN_DIR', $root . '/plugins' );
 // phpcs:ignore Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
-final class WP_Error {}
+final class WP_Error {
+	public function __construct( public string $code = '', public string $message = '', public mixed $data = '' ) {}
+	public function get_error_code(): string {
+		return $this->code;
+	}
+	public function get_error_message(): string {
+		return $this->message;
+	}
+	public function get_error_data(): mixed {
+		return $this->data;
+	}
+}
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
 function is_wp_error( mixed $value ): bool {
 	return $value instanceof WP_Error; }
@@ -62,19 +77,23 @@ function WP_Filesystem(): bool {
 	return true;
 }
 // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress requires this positional stub signature; this consumer proof intentionally ignores these inputs. WordPress calls this global stub by its exact foreign function name.
-function add_action( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): void {
-	$GLOBALS['rs_hooks'][] = compact( 'hook', 'callback', 'priority' ); }
+function add_action( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): bool {
+	$GLOBALS['rs_hooks'][] = compact( 'hook', 'callback', 'priority' );
+	return true;
+}
 // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress requires this positional stub signature; this consumer proof intentionally ignores these inputs. WordPress calls this global stub by its exact foreign function name.
-function add_filter( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): void {
-	$GLOBALS['rs_hooks'][] = compact( 'hook', 'callback', 'priority' ); }
+function add_filter( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): bool {
+	$GLOBALS['rs_hooks'][] = compact( 'hook', 'callback', 'priority' );
+	return true;
+}
 // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- WordPress requires this positional stub signature; this consumer proof intentionally ignores these inputs. WordPress calls this global stub by its exact foreign function name.
-function doing_action( string $hook ): bool {
+function doing_action( ?string $hook = null ): bool {
 	return false; }
 // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- WordPress requires this positional stub signature; this consumer proof intentionally ignores these inputs. WordPress calls this global stub by its exact foreign function name.
 function did_action( string $hook ): int {
 	return 0; }
 // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- WordPress requires this positional stub signature; this consumer proof intentionally ignores these inputs. WordPress calls this global stub by its exact foreign function name.
-function wp_tempnam( string $name ): string|false {
+function wp_tempnam( string $name = '' ): string|false {
 	$path = tempnam( $GLOBALS['rs_root'], 'rs-' );
 	if ( is_string( $path ) ) {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set real fixture permission bits for archive custody and permission-boundary checks.
@@ -85,7 +104,7 @@ function wp_tempnam( string $name ): string|false {
  * @param array<string,mixed> $args
  * @return array<string,mixed>
  */
-function wp_safe_remote_get( string $url, array $args ): array {
+function wp_safe_remote_get( string $url, array $args = array() ): array {
 	$GLOBALS['rs_requests'][] = array(
 		'url'    => $url,
 		'stream' => (bool) ( $args['stream'] ?? false ),

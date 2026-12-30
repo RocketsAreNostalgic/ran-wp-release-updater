@@ -2,7 +2,7 @@ includes:
 	- vendor/szepeviktor/phpstan-wordpress/extension.neon
 
 parameters:
-	# Deliberately no paths: the runner supplies exactly one discovered test file.
+	# Deliberately no paths: the runner supplies conflict-free discovered test batches.
 	level: 8
 	treatPhpDocTypesAsCertain: false
 	# Fixtures mutate updater state through callbacks and global harness registries.

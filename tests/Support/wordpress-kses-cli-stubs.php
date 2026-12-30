@@ -29,7 +29,7 @@ if ( defined( 'WP_CLI' ) && WP_CLI && ! class_exists( 'WP_CLI' ) ) {
 if ( ! class_exists( 'WP_Error' ) ) {
 	// phpcs:ignore Generic.Classes.DuplicateClassName.Found, Generic.Files.OneObjectStructurePerFile.MultipleFound -- Mirror WordPress global error class inside isolated subprocess proofs.
 	final class WP_Error {
-		public function __construct( public string $code, public string $message = '', public mixed $data = '' ) {}
+		public function __construct( public string $code = '', public string $message = '', public mixed $data = '' ) {}
 		public function get_error_code(): string {
 			return $this->code;
 		}
@@ -108,7 +108,7 @@ function force_balance_tags( string $text ): string {
 	return $text;
 }
 
-function add_filter( string $hook, mixed $callback, int $priority = 10, int $accepted_args = 1 ): bool {
+function add_filter( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
 	$GLOBALS['ran_test_filters'][ $hook ][ $priority ][] = array(
 		'callback' => $callback,
 		'args'     => $accepted_args,
@@ -117,7 +117,7 @@ function add_filter( string $hook, mixed $callback, int $priority = 10, int $acc
 	return true;
 }
 
-function add_action( string $hook, mixed $callback, int $priority = 10, int $accepted_args = 1 ): bool {
+function add_action( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
 	return add_filter( $hook, $callback, $priority, $accepted_args );
 }
 

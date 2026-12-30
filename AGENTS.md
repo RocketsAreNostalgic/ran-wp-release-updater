@@ -64,16 +64,17 @@ Inline sniff-property overrides (`phpcs:set` and legacy
 `@codingStandardsChangeSetting`) are forbidden in maintained PHP comments.
 The existing coverage suite scans all maintained PHP for these directives,
 case-insensitively; fixture strings remain data.
-Every maintained test PHP file now enters a separate level-8 invocation via
+Every maintained test PHP file enters level-8 analysis via
 `scripts/analyze-tests.php`. Its recursive effective selection defaults to all
 `tests/`; new roots and split files need no profile-list update. Keep
-`phpstan-tests.neon` free of broad analysis paths: the runner supplies one file
-per invocation to prevent unrelated executable fixture symbols leaking in.
-CI overlaps up to four such invocations; local runs default to one.
-`PHPSTAN_TEST_PROCESSES=1|2|4` overrides the bound. Preserve separate processes,
-complete discovery, bounded resources and propagation of every analyzer failure.
-Production and tooling retain separate level-8 analysis. No maintained PHP
-file is exempt from direct analysis.
+`phpstan-tests.neon` free of broad analysis paths: the runner automatically
+partitions discovered files into conflict-free batches by token-extracted
+symbol signatures so global WordPress stubs never shadow clean callers or
+incompatible overrides. CI overlaps up to four batch processes; local runs
+default to one. `PHPSTAN_TEST_PROCESSES=1|2|4` overrides the bound. Preserve
+conflict-free batching, complete discovery, bounded resources and propagation
+of every analyzer failure. Production and tooling retain separate level-8
+analysis. No maintained PHP file is exempt from direct analysis.
 
 
 Purpose-built test harnesses and fixture interfaces follow owned naming;

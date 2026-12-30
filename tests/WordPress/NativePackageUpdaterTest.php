@@ -10,7 +10,7 @@ namespace {
 	if ( ! class_exists( 'WP_Error' ) ) {
 		// phpcs:ignore Generic.Classes.DuplicateClassName.Found -- This stub must occupy the WordPress global class identity used by production calls. The same foreign stub name is reused behind conditional or isolated-process load boundaries.
 		final class WP_Error {
-			public function __construct( public string $code, public string $message = '', public mixed $data = '' ) {}
+			public function __construct( public string $code = '', public string $message = '', public mixed $data = '' ) {}
 			public function get_error_code(): string {
 				return $this->code;
 			}
@@ -40,13 +40,15 @@ namespace {
 	}
 	if ( ! function_exists( 'add_filter' ) ) {
 		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The self-contained fixture combines foreign functions/classes with the test harness that exercises them. WordPress calls this global stub by its exact foreign function name.
-		function add_filter( string $hook, mixed $callback, int $priority, int $arguments ): void {
+		function add_filter( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): bool {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'filter', $hook, $callback, $priority, $arguments );
+			return true;
 		}
 	}
 	if ( ! function_exists( 'add_action' ) ) {
-		function add_action( string $hook, mixed $callback, int $priority, int $arguments ): void {
+		function add_action( string $hook, callable $callback, int $priority = 10, int $arguments = 1 ): bool {
 			$GLOBALS['ran_wp_release_updater_test_hooks'][] = array( 'action', $hook, $callback, $priority, $arguments );
+			return true;
 		}
 	}
 	if ( ! function_exists( 'remove_action' ) ) {
@@ -83,8 +85,8 @@ namespace {
 		}
 	}
 	if ( ! function_exists( 'doing_action' ) ) {
-		function doing_action( string $hook ): bool {
-			return ( $GLOBALS['ran_wp_release_updater_test_doing_action'] ?? null ) === $hook;
+		function doing_action( ?string $hook = null ): bool {
+			return null !== $hook && ( $GLOBALS['ran_wp_release_updater_test_doing_action'] ?? null ) === $hook;
 		}
 	}
 }
