@@ -77,11 +77,9 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 
 	$emit_runtime_failure = $failure_observer instanceof Closure
 		? static function ( string $stage, string $code, string $reason, ?string $detail = null, ?string $target_type = null, ?int $submission_id = null ) use ( $failure_observer ): void {
-			$screened = null === $detail ? null : (
-				class_exists( \RAN\WPReleaseUpdater\V1\Dependency\FailureText::class, false )
-					? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 )
-					: ( class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false ) ? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_runtime_detail( $detail ) : null )
-			);
+			$screened = class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class, false )
+				? \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::screen_runtime_detail( $detail )
+				: ( class_exists( \RAN\WPReleaseUpdater\V1\Dependency\FailureText::class, false ) ? \RAN\WPReleaseUpdater\V1\Dependency\FailureText::strict( $detail, 120 ) : null );
 			$failure_observer( $stage, $code, $reason, $screened, $target_type, $submission_id );
 		}
 		: null;
@@ -90,7 +88,7 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			throw new RuntimeException( 'A lifecycle file is missing or unreadable in the selected runtime root.', 102 );
 		}
 		$real = realpath( $file );
-		if ( ! is_string( $real ) || ! is_file( $real ) || ! is_readable( $real ) || 0 >= (int) filesize( $real ) || ! str_starts_with( str_replace( '\\', '/', $real ), $norm_runtime_root . '/' ) ) {
+		if ( ! is_string( $real ) || ! str_starts_with( str_replace( '\\', '/', $real ), $norm_runtime_root . '/' ) ) {
 			throw new RuntimeException( 'A lifecycle symbol was loaded outside the selected runtime root.', 102 );
 		}
 		return $real;
@@ -187,15 +185,10 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 		}
 	}
 
-	$broker_key = implode( '\\', array( 'RAN', 'WPReleaseUpdater', 'V1', 'Runtime', 'RequestBroker' ) ) === \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class
-		? 'ran_wp_release_updater_v1_broker_p16'
-		: 'ran_wp_release_updater_v1_broker_p16_' . hash( 'sha256', \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class );
-
 	return new class(
-		$GLOBALS[ $broker_key ] ?? null,
+		class_exists( \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::class, false ) ? ( $GLOBALS[ \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::global_key() ] ?? null ) : null,
 		$selected_state,
 		$emit_runtime_failure,
-		$broker_key,
 		$runtime_root,
 	) {
 		private ?\RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeKernel $kernel = null;
@@ -205,7 +198,6 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 			private mixed $broker,
 			private mixed $selected_runtime_state,
 			private ?Closure $emit_failure,
-			private string $broker_key,
 			private string $runtime_root
 		) {
 			try {
@@ -218,16 +210,15 @@ return ( static function ( mixed $selected_state, mixed $failure_observer, mixed
 
 		/** @phpstan-impure */
 		private function live(): bool {
-			if (
-				! $this->broker instanceof \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker
-				|| ( $GLOBALS[ $this->broker_key ] ?? null ) !== $this->broker
-				|| \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::PROTOCOL_VERSION !== $this->broker->protocol_version()
-				|| ( $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState && ! $this->selected_runtime_state->broker_is_live() )
-			) {
+			if ( ! $this->broker instanceof \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker ) {
 				return false;
 			}
-			$diagnostics = $this->broker->diagnostics();
-			return in_array( $diagnostics['state'] ?? null, array( 'activating', 'active' ), true );
+			if ( $this->selected_runtime_state instanceof \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState ) {
+				return $this->selected_runtime_state->broker_is_live();
+			}
+			return ( $GLOBALS[ \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::global_key() ] ?? null ) === $this->broker
+				&& \RAN\WPReleaseUpdater\V1\Runtime\RequestBroker::PROTOCOL_VERSION === $this->broker->protocol_version()
+				&& in_array( $this->broker->diagnostics()['state'] ?? null, array( 'activating', 'active' ), true );
 		}
 
 		private function kernel(): \RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeKernel {
