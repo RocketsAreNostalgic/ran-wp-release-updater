@@ -17,14 +17,13 @@ use RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator;
 $ran_wp_release_updater_bootstrap = static function (): object {
 	$protocol = 16;
 
-	$v16_validator   = static fn (): bool => class_exists( RequestProtocolValidator::class, false )
-		&& defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' )
-		&& constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) === $protocol;
+	$class_protocol  = static fn ( string $cls ): mixed => class_exists( $cls, false ) && defined( $cls . '::PROTOCOL_VERSION' ) ? constant( $cls . '::PROTOCOL_VERSION' ) : null;
+	$v16_validator   = static fn (): bool => $class_protocol( RequestProtocolValidator::class ) === $protocol;
 	$has_cred_prefix = static fn ( string $value ): bool => 1 === preg_match( '/gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|(?<![a-z0-9])sk-|shp(?:at|ca|pa|ss)_|dop_v1_/i', $value )
 		|| 1 === preg_match( '/AKIA|ASIA|AROA|AIDA|ABIA|ACCA|AGPA|ANPA|ANVA|APKA|eyJ|AT(?:BB|CTT3|ATT3)|AIza|ya29\./', $value );
 	$safe_slug       = static fn ( ?string $candidate ): ?string => $v16_validator()
 		? RequestProtocolValidator::screen_copy_slug( $candidate )
-		: ( is_string( $candidate ) && '' !== $candidate && ! str_contains( $candidate, '..' ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $candidate ) && ! $has_cred_prefix( $candidate ) ? $candidate : null );
+		: ( is_string( $candidate ) && ! str_contains( $candidate, '..' ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $candidate ) && ! $has_cred_prefix( $candidate ) ? $candidate : null );
 	$safe_version    = static fn ( ?string $candidate ): ?string => $v16_validator()
 		? RequestProtocolValidator::screen_copy_version( $candidate )
 		: ( is_string( $candidate ) && 64 >= strlen( $candidate )
@@ -130,7 +129,8 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			return null;
 		}
 	};
-	$broker_health   = static function ( string $code, bool $crit, ?string $slug, ?string $ver ) use ( $broker_key, $protocol, $read_protocol, $safe_slug, $safe_version ): ?array {
+	$safe_code       = static fn ( mixed $v, string $fallback ): string => is_string( $v ) && 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $v ) ? $v : $fallback;
+	$broker_health   = static function ( string $code, bool $crit, ?string $slug, ?string $ver ) use ( $broker_key, $protocol, $read_protocol, $safe_code, $safe_slug, $safe_version ): ?array {
 		$cur = $GLOBALS[ $broker_key ] ?? null;
 		if ( $cur instanceof RequestBroker && $protocol === $read_protocol( $cur ) ) {
 			try {
@@ -145,7 +145,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			if ( 'inactive' === $state || 'conflict' === $state ) {
 				$entries = is_array( $diag['diagnostics'] ?? null ) ? $diag['diagnostics'] : array();
 				$last    = array() !== $entries ? $entries[ count( $entries ) - 1 ] : null;
-				$code    = is_array( $last ) && is_string( $last['code'] ?? null ) && 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $last['code'] ) ? $last['code'] : $code;
+				$code    = $safe_code( is_array( $last ) ? ( $last['code'] ?? null ) : null, $code );
 				$crit    = 'conflict' === $state || 'protocol_conflict_inactive' === $code;
 				$slug    = $safe_slug( is_string( $diag['failing_copy_slug'] ?? null ) ? $diag['failing_copy_slug'] : null );
 				$ver     = $safe_version( is_string( $diag['failing_copy_version'] ?? null ) ? $diag['failing_copy_version'] : null );
@@ -158,9 +158,9 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 			'ver'      => $ver,
 		);
 	};
-	$register_health = static function ( string $code, bool $critical, ?string $copy_slug = null, ?string $copy_ver = null ) use ( $broker_health, $safe_slug, $safe_version ): void {
-		$safe_code = 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $code ) ? $code : 'runtime_inactive';
-		$resolve   = static fn (): ?array => $broker_health( $safe_code, $critical, $safe_slug( $copy_slug ), $safe_version( $copy_ver ) );
+	$register_health = static function ( string $code, bool $critical, ?string $copy_slug = null, ?string $copy_ver = null ) use ( $broker_health, $safe_code, $safe_slug, $safe_version ): void {
+		$code    = $safe_code( $code, 'runtime_inactive' );
+		$resolve = static fn (): ?array => $broker_health( $code, $critical, $safe_slug( $copy_slug ), $safe_version( $copy_ver ) );
 		if ( null === $resolve() || true === ( $GLOBALS['ran_wp_release_updater_conflict_health_registered'] ?? false ) ) {
 			return;
 		}
@@ -223,25 +223,20 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 	$broker          = null;
 	$conflict_slug   = null;
 	$conflict_ver    = null;
-	$preloaded_v     = class_exists( RequestProtocolValidator::class, false );
-	$preloaded_b     = class_exists( RequestBroker::class, false );
-	$validator_bad   = $preloaded_v && ! $v16_validator();
-	$broker_bad      = $preloaded_b && ( ! defined( RequestBroker::class . '::PROTOCOL_VERSION' ) || constant( RequestBroker::class . '::PROTOCOL_VERSION' ) !== $protocol );
+	$v_proto         = $class_protocol( RequestProtocolValidator::class );
+	$b_proto         = $class_protocol( RequestBroker::class );
+	$validator_bad   = class_exists( RequestProtocolValidator::class, false ) && $v_proto !== $protocol;
+	$broker_bad      = class_exists( RequestBroker::class, false ) && $b_proto !== $protocol;
 	$foreign_legacy  = null === $existing && isset( $GLOBALS[ $legacy_key ] );
-	$loaded_protocol = ( $preloaded_v && defined( RequestProtocolValidator::class . '::PROTOCOL_VERSION' ) )
-		? constant( RequestProtocolValidator::class . '::PROTOCOL_VERSION' )
-		: ( ( $preloaded_b && defined( RequestBroker::class . '::PROTOCOL_VERSION' ) ) ? constant( RequestBroker::class . '::PROTOCOL_VERSION' ) : null );
-	if ( ! is_int( $loaded_protocol ) ) {
-		$loaded_protocol = $read_protocol( $GLOBALS[ $legacy_key ] ?? null );
-	}
-	$fail_conflict = static function ( string $reason, ?int $reported = null ) use ( $protocol, $slug_from_dir, $read_copy_ver, $emit_failure, $register_health, &$conflict_slug, &$conflict_ver ): void {
+	$loaded_protocol = is_int( $v_proto ) ? $v_proto : ( is_int( $b_proto ) ? $b_proto : $read_protocol( $GLOBALS[ $legacy_key ] ?? null ) );
+	$fail_conflict   = static function ( string $reason, ?int $reported = null ) use ( $protocol, $slug_from_dir, $read_copy_ver, $emit_failure, $register_health, &$conflict_slug, &$conflict_ver ): void {
 		$conflict_slug = $slug_from_dir( __DIR__ );
 		$conflict_ver  = $read_copy_ver();
 		$detail        = is_int( $reported ) && $reported !== $protocol ? 'protocol ' . $reported . ', expected ' . $protocol : null;
 		$emit_failure( 'bootstrap', 'protocol_conflict_inactive', $reason, $detail, null, null, $conflict_slug, $conflict_ver );
 		$register_health( 'protocol_conflict_inactive', true, $conflict_slug, $conflict_ver );
 	};
-	$load_fail     = null;
+	$load_fail       = null;
 	if ( ! $validator_bad && ! $broker_bad && ! $foreign_legacy && null === $existing ) {
 		$check_path = __DIR__ . '/src/Runtime/RequestBroker.php';
 		$load_fail  = ! is_file( $check_path ) ? 'candidate_files_missing' : ( ! is_readable( $check_path ) || 0 === filesize( $check_path ) ? 'candidate_unreadable' : null );
@@ -257,7 +252,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				$load_fail = 'candidate_unreadable';
 			}
 		}
-		if ( null === $load_fail && class_exists( RequestBroker::class, false ) && defined( RequestBroker::class . '::PROTOCOL_VERSION' ) && constant( RequestBroker::class . '::PROTOCOL_VERSION' ) === $protocol ) {
+		if ( null === $load_fail && $class_protocol( RequestBroker::class ) === $protocol ) {
 			$can_schedule = false;
 			$missed       = false;
 			if ( function_exists( 'doing_action' ) && function_exists( 'did_action' ) && function_exists( 'add_action' ) ) {
@@ -287,10 +282,9 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 							)
 						);
 						if ( true !== ( $res['loaded'] ?? false ) ) {
-							$diag     = $broker->diagnostics();
 							$code     = is_string( $res['code'] ?? null ) ? $res['code'] : 'runtime_selection_inactive';
 							$critical = 'conflict' === ( $res['state'] ?? null ) || 'protocol_conflict_inactive' === $code;
-							$register_health( $code, $critical, is_string( $diag['failing_copy_slug'] ?? null ) ? $diag['failing_copy_slug'] : null, is_string( $diag['failing_copy_version'] ?? null ) ? $diag['failing_copy_version'] : null );
+							$register_health( $code, $critical );
 						}
 					},
 					PHP_INT_MAX,
@@ -457,7 +451,7 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 				 * @return array<string,mixed>
 				 */
 				private function call_release( string $method, string $release_id, string $expected_tag, array $extra = array() ): array {
-					$valid = static fn ( string $v ): bool => '' !== $v && 191 >= strlen( $v ) && 1 === preg_match( '//u', $v ) && 1 === preg_match( '/\A[^\p{C}\p{Z}\s]+\z/u', $v );
+					$valid = static fn ( string $v ): bool => 191 >= strlen( $v ) && 1 === preg_match( '/\A[^\p{C}\p{Z}\s]+\z/u', $v );
 					return $this->call( $method, array( $release_id, $expected_tag, ...$extra ), $valid( $release_id ) && $valid( $expected_tag ) ? null : 'invalid_release' );
 				}
 				/**
@@ -557,21 +551,10 @@ $ran_wp_release_updater_bootstrap = static function (): object {
 		 * @param array<string,string> $banners
 		 */
 		private function target( string $type, string $file, ?string $repository, ?string $repository_id, ?string $provider, string $channel, string $policy, #[SensitiveParameter] ?callable $credentials, mixed $maximum_artifact_bytes, bool $show_check_link = true, array $icons = array(), array $banners = array() ): object {
-			$extra = array();
-			if ( $this->allow_mutable ) {
-				$extra['allow_mutable_automatic_updates'] = true;
-			}
-			if ( 'plugin' === $type ) {
-				if ( ! $show_check_link ) {
-					$extra['show_check_link'] = false;
-				}
-				if ( array() !== $icons ) {
-					$extra['icons'] = $icons;
-				}
-				if ( array() !== $banners ) {
-					$extra['banners'] = $banners;
-				}
-			}
+			$extra       = ( $this->allow_mutable ? array( 'allow_mutable_automatic_updates' => true ) : array() )
+				+ ( 'plugin' === $type && ! $show_check_link ? array( 'show_check_link' => false ) : array() )
+				+ ( 'plugin' === $type && array() !== $icons ? array( 'icons' => $icons ) : array() )
+				+ ( 'plugin' === $type && array() !== $banners ? array( 'banners' => $banners ) : array() );
 			$declaration = $this->append_optional(
 				array(
 					'target_type'            => $type,
