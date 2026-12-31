@@ -214,20 +214,22 @@ final class NativeOfferProjection {
 		return is_object( $entry ) ? ( $entry->package ?? null ) : ( is_array( $entry ) ? ( $entry['package'] ?? null ) : null );
 	}
 
+	/** @return array<string,mixed>|null */
+	private static function sidecar_map( ?object $transient, string $property ): ?array {
+		return null !== $transient && self::supports_metadata_cache( $transient ) && is_array( $transient->$property ?? null )
+			? $transient->$property
+			: null;
+	}
+
 	/** Returns true when this target's key exists in the metadata-advisory sidecar map (including corrupted null entries). */
 	public static function has_metadata_entry( object $transient, string $installed_identity ): bool {
-		$property = self::CACHE_PROPERTY;
-		return self::supports_metadata_cache( $transient )
-			&& is_array( $transient->$property ?? null )
-			&& array_key_exists( $installed_identity, $transient->$property );
+		$map = self::sidecar_map( $transient, self::CACHE_PROPERTY );
+		return null !== $map && array_key_exists( $installed_identity, $map );
 	}
 
 	/** Returns this target's raw metadata-advisory sidecar entry when present on a supporting transient. */
 	public static function metadata_entry( object $transient, string $installed_identity ): mixed {
-		$property = self::CACHE_PROPERTY;
-		return self::supports_metadata_cache( $transient ) && is_array( $transient->$property ?? null )
-			? ( $transient->{$property}[ $installed_identity ] ?? null )
-			: null;
+		return self::sidecar_map( $transient, self::CACHE_PROPERTY )[ $installed_identity ] ?? null;
 	}
 
 	public function reset_for_refresh(): void {
@@ -266,14 +268,11 @@ final class NativeOfferProjection {
 	 */
 	public function stored_conditional( string $target_type, string $binding_hash, string $normalized_installed, string $runtime_version, mixed $transient = null ): ?array {
 		$transient = '' !== $runtime_version ? self::read_transient( $target_type, $transient ) : null;
-		$property  = self::CONDITIONAL_PROPERTY;
-		$entry     = null !== $transient && self::supports_metadata_cache( $transient ) && is_array( $transient->$property ?? null )
-			? ( $transient->{$property}[ $this->installed_identity ] ?? null )
-			: null;
+		$entry     = self::sidecar_map( $transient, self::CONDITIONAL_PROPERTY )[ $this->installed_identity ] ?? null;
 		if ( ! is_array( $entry ) ) {
 			return null;
 		}
-		if ( ! is_string( $entry['runtime_version'] ?? null ) || '' === $entry['runtime_version'] || ! hash_equals( $runtime_version, $entry['runtime_version'] ) ) {
+		if ( ! is_string( $entry['runtime_version'] ?? null ) || ! hash_equals( $runtime_version, $entry['runtime_version'] ) ) {
 			$this->evict_stored_etag( $target_type );
 			return null;
 		}
@@ -457,12 +456,8 @@ final class NativeOfferProjection {
 		if ( null !== $this->pending_etag ) {
 			return true;
 		}
-		$entries = array(
-			self::cached_entry( $transient, $this->installed_identity ),
-			is_array( $transient->no_update ?? null ) ? ( $transient->no_update[ $this->installed_identity ] ?? null ) : null,
-		);
-		foreach ( $entries as $entry ) {
-			$package = self::entry_package( $entry );
+		foreach ( array( 'response', 'no_update' ) as $prop ) {
+			$package = is_array( $transient->$prop ?? null ) ? self::entry_package( $transient->{$prop}[ $this->installed_identity ] ?? null ) : null;
 			if ( is_string( $package ) && str_starts_with( $package, self::METADATA_TOKEN_PREFIX ) ) {
 				return true;
 			}
@@ -490,10 +485,6 @@ final class NativeOfferProjection {
 				}
 			}
 		}
-		if ( ! is_array( $transient->response ?? null ) ) {
-			$this->apply_non_offer_etag( $transient, $can_store_metadata );
-			return true;
-		}
 		$package = self::entry_package( $entry );
 		if ( is_string( $package ) && str_starts_with( $package, self::METADATA_TOKEN_PREFIX ) ) {
 			$this->unset_target_entry( $transient, 'response' );
@@ -503,19 +494,15 @@ final class NativeOfferProjection {
 			$this->unset_target_entry( $transient, 'response' );
 			$this->unset_target_entry( $transient, 'checked' );
 		}
-		$this->apply_non_offer_etag( $transient, $can_store_metadata );
+		if ( null !== $this->pending_etag && ( null !== $this->pending_etag['offer_fingerprint'] || ! $can_store_metadata ) ) {
+			$this->clear_pending_etag( true );
+		}
+		$this->apply_etag_sidecar( $transient );
 		if ( null !== $entry ) {
 			$this->forget_metadata( $transient );
 			return false;
 		}
 		return true;
-	}
-
-	private function apply_non_offer_etag( object $transient, bool $can_store_metadata ): void {
-		if ( null !== $this->pending_etag && ( null !== $this->pending_etag['offer_fingerprint'] || ! $can_store_metadata ) ) {
-			$this->clear_pending_etag( true );
-		}
-		$this->apply_etag_sidecar( $transient );
 	}
 
 	/** @param TargetBinding $target_binding */
@@ -670,7 +657,6 @@ final class NativeOfferProjection {
 		} else {
 			$this->forget_metadata( $transient );
 			$this->clear_pending_etag( true );
-			$this->forget_etag( $transient );
 		}
 		$this->apply_etag_sidecar( $transient );
 		return false;
@@ -733,7 +719,7 @@ final class NativeOfferProjection {
 		if ( null === $safe_code ) {
 			return;
 		}
-		$safe_reason = null !== $reason ? self::safe_diagnostic_code( $reason ) : null;
+		$safe_reason = self::safe_diagnostic_code( $reason );
 		try {
 			$old = self::read_raw_check_entry( $target_type, $installed_identity );
 		} catch ( \Throwable ) {
@@ -763,11 +749,11 @@ final class NativeOfferProjection {
 				return null;
 			}
 			return array(
-				'installed_version'         => is_string( $entry['installed_version'] ?? null ) ? self::safe_version( $entry['installed_version'] ) : null,
-				'offered_version'           => is_string( $entry['offered_version'] ?? null ) ? self::safe_version( $entry['offered_version'] ) : null,
-				'failure_code'              => is_string( $entry['failure_code'] ?? null ) ? self::safe_diagnostic_code( $entry['failure_code'] ) : null,
-				'failure_reason'            => is_string( $entry['failure_reason'] ?? null ) ? self::safe_diagnostic_code( $entry['failure_reason'] ) : null,
-				'candidate_validation_code' => is_string( $entry['candidate_validation_code'] ?? null ) ? self::safe_diagnostic_code( $entry['candidate_validation_code'] ) : null,
+				'installed_version'         => self::safe_version( $entry['installed_version'] ?? null ),
+				'offered_version'           => self::safe_version( $entry['offered_version'] ?? null ),
+				'failure_code'              => self::safe_diagnostic_code( $entry['failure_code'] ?? null ),
+				'failure_reason'            => self::safe_diagnostic_code( $entry['failure_reason'] ?? null ),
+				'candidate_validation_code' => self::safe_diagnostic_code( $entry['candidate_validation_code'] ?? null ),
 			);
 		} catch ( \Throwable ) {
 			return null;
@@ -775,15 +761,15 @@ final class NativeOfferProjection {
 	}
 
 	/** @internal Screens a local package or runtime SemVer version without prose keyword filtering. */
-	public static function safe_version( ?string $value ): ?string {
+	public static function safe_version( mixed $value ): ?string {
 		$parts = is_string( $value ) && '' !== $value && 64 >= strlen( $value ) && ! RequestProtocolValidator::has_credential_prefix( $value )
 			? explode( '+', str_starts_with( $value, 'v' ) ? substr( $value, 1 ) : $value, 2 ) : null;
 		return null !== $parts && null !== ReleaseVersion::normalize_header( $parts[0] ) && ( ! isset( $parts[1] ) || 1 === preg_match( '/\A[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*\z/D', $parts[1] ) ) ? $value : null;
 	}
 
 	/** @internal Validates closed snake_case diagnostic codes without stripping documented codes such as credential_unavailable. */
-	public static function safe_diagnostic_code( string $value ): ?string {
-		return 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $value ) ? $value : null;
+	public static function safe_diagnostic_code( mixed $value ): ?string {
+		return is_string( $value ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $value ) ? $value : null;
 	}
 
 	/** @return array{installed_version:?string,offered_version:?string,failure_code:?string,failure_reason:?string,candidate_validation_code:?string,checked_at:int} */
@@ -804,34 +790,22 @@ final class NativeOfferProjection {
 	 * @return array{installed_version:?string,offered_version:?string,failure_code:?string,failure_reason:?string,candidate_validation_code:?string,checked_at:int}
 	 */
 	private static function build_check_outcome_entry( array $old, array $facts, string $effective_reason ): array {
-		$installed = is_string( $facts['installed_version'] )
-			? self::safe_version( $facts['installed_version'] )
-			: ( is_string( $old['installed_version'] ?? null ) ? self::safe_version( $old['installed_version'] ) : null );
+		$installed = self::safe_version( $facts['installed_version'] ?? ( $old['installed_version'] ?? null ) );
 		if ( 'not_modified' === $effective_reason ) {
-			$offered = is_string( $facts['offered_version'] )
-				? self::safe_version( $facts['offered_version'] )
-				: ( is_string( $old['offered_version'] ?? null ) ? self::safe_version( $old['offered_version'] ) : null );
-			return self::check_entry( $installed, $offered );
+			return self::check_entry( $installed, self::safe_version( $facts['offered_version'] ?? ( $old['offered_version'] ?? null ) ) );
 		}
-		$val_code = is_string( $facts['candidate_validation_code'] )
-			? self::safe_diagnostic_code( $facts['candidate_validation_code'] )
-			: ( 'rejected' === $facts['status'] ? self::safe_diagnostic_code( $effective_reason ) : null );
 		return self::check_entry(
 			$installed,
-			is_string( $facts['offered_version'] ) ? self::safe_version( $facts['offered_version'] ) : null,
+			self::safe_version( $facts['offered_version'] ),
 			'failed' === $facts['status'] ? self::safe_diagnostic_code( $effective_reason ) : null,
 			null,
-			$val_code
+			self::safe_diagnostic_code( $facts['candidate_validation_code'] ?? ( 'rejected' === $facts['status'] ? $effective_reason : null ) )
 		);
 	}
 
 	/** @return array<mixed> */
 	private static function read_raw_check_entry( string $target_type, string $installed_identity, mixed $transient = null ): array {
-		$transient = self::read_transient( $target_type, $transient );
-		$property  = self::LAST_CHECK_PROPERTY;
-		$entry     = null !== $transient && self::supports_metadata_cache( $transient ) && is_array( $transient->$property ?? null )
-			? ( $transient->{$property}[ $installed_identity ] ?? null )
-			: null;
+		$entry = self::sidecar_map( self::read_transient( $target_type, $transient ), self::LAST_CHECK_PROPERTY )[ $installed_identity ] ?? null;
 		return is_array( $entry ) ? $entry : array();
 	}
 
@@ -923,14 +897,8 @@ final class NativeOfferProjection {
 		$map      = is_array( $transient->$property ?? null ) ? $transient->$property : array();
 		$old      = is_array( $map[ $installed_identity ] ?? null ) ? $map[ $installed_identity ] : array();
 		if ( $throttle && is_int( $old['checked_at'] ?? null ) && 300 > abs( $entry['checked_at'] - $old['checked_at'] ) ) {
-			$unchanged = true;
-			foreach ( array( 'installed_version', 'offered_version', 'failure_code', 'failure_reason', 'candidate_validation_code' ) as $key ) {
-				if ( ( $old[ $key ] ?? null ) !== ( $entry[ $key ] ?? null ) ) {
-					$unchanged = false;
-					break;
-				}
-			}
-			if ( $unchanged ) {
+			$defaults = array_fill_keys( array( 'installed_version', 'offered_version', 'failure_code', 'failure_reason', 'candidate_validation_code' ), null );
+			if ( array_replace( $defaults, array_intersect_key( $old, $defaults ) ) === array_replace( $defaults, array_intersect_key( $entry, $defaults ) ) ) {
 				return false;
 			}
 		}
@@ -950,10 +918,8 @@ final class NativeOfferProjection {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local runtime-copy.json version for ETag sidecar binding and diagnostics.
 			$raw      = is_file( $path ) ? file_get_contents( $path ) : false;
 			$decoded  = is_string( $raw ) ? json_decode( $raw, true ) : null;
-			$ver      = is_array( $decoded ) && is_string( $decoded['package_version'] ?? null ) && class_exists( RequestProtocolValidator::class, false )
-				? RequestProtocolValidator::screen_copy_version( $decoded['package_version'] )
-				: null;
-			$packaged = $ver ?? 'unknown';
+			$raw_ver  = is_array( $decoded ) && is_string( $decoded['package_version'] ?? null ) ? $decoded['package_version'] : null;
+			$packaged = RequestProtocolValidator::screen_copy_version( $raw_ver ) ?? 'unknown';
 		}
 		return $packaged;
 	}
