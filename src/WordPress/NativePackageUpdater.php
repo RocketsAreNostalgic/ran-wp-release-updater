@@ -233,7 +233,7 @@ final class NativePackageUpdater {
 		if ( ! is_object( $transient ) || ! is_array( $transient->response ?? null ) || ! array_key_exists( $this->installed_identity, $transient->response ) ) {
 			$entry  = is_object( $transient ) ? NativeOfferProjection::metadata_entry( $transient, $this->installed_identity ) : null;
 			$cached = null !== $entry && SelectedRuntimeState::direct_filesystem_available() ? $this->valid_metadata_offer( $entry ) : null;
-			return is_object( $transient ) && null !== $cached ? $this->offer_projection()->project_metadata_entry( $transient, $this->sample_pre_existing_maintenance( $cached ) ) : $transient;
+			return is_object( $transient ) && null !== $cached ? $this->offer_projection()->project_metadata_entry( $transient, $this->attempt->sample_pre_existing_maintenance( $cached ) ) : $transient;
 		}
 		if ( $this->policy_blocked() ) {
 			unset( $transient->response[ $this->installed_identity ] );
@@ -246,7 +246,7 @@ final class NativePackageUpdater {
 				return $transient;
 			}
 		}
-		return $this->sample_pre_existing_maintenance( $transient );
+		return $this->attempt->sample_pre_existing_maintenance( $transient );
 	}
 
 	/** Keep metadata advisories and orphaned exact-install entries out of storage. */
@@ -341,16 +341,12 @@ final class NativePackageUpdater {
 				$unwinding_observer = true;
 				throw $error;
 			}
-			$code = $exact->restore_failed ? 'backup_restore_pending' : 'unexpected_failure';
+			$code = false === $exact->restore_state() ? 'backup_restore_pending' : 'unexpected_failure';
 		} finally {
-			if ( $unwinding_observer ) {
-				if ( null === $exact->finalization ) {
-					$this->clear_pending( true, true, true );
-				}
-				$this->disarm_exact_install();
-			} elseif ( ! $this->attempt->active || ( $exact->restore_executed && ! $exact->restore_failed ) ) {
-				if ( $exact->lease_claimed && null === $exact->finalization ) {
-					$this->clear_pending( true, $exact->restore_executed && ! $exact->restore_failed );
+			$restored = true === $exact->restore_state();
+			if ( $unwinding_observer || ! $this->attempt->is_active() || $restored ) {
+				if ( $this->attempt->needs_exact_exit_clear( $unwinding_observer ) ) {
+					$this->clear_pending( true, $unwinding_observer || $restored, $unwinding_observer );
 				}
 				$this->disarm_exact_install();
 			}
@@ -472,7 +468,7 @@ final class NativePackageUpdater {
 			&& NativeTargetValidator::newer_than_installed( $descriptor, NativeTargetValidator::loaded_headers( $this->headers )['Version'] )
 			&& NativeTargetValidator::automatic_eligible( $descriptor, $this->policy, $this->target_binding )
 			&& $this->live()
-			? $this->sample_pre_existing_maintenance( true ) : false;
+			? $this->attempt->sample_pre_existing_maintenance( true ) : false;
 	}
 
 	public function capture_package_options( mixed $options ): mixed {
@@ -493,7 +489,7 @@ final class NativePackageUpdater {
 		}
 		if ( is_array( $extra ) && $this->matches_operation( $extra ) ) {
 			$this->begin_operation();
-			$this->attempt->queued_multi_run = $is_multi;
+			$this->attempt->queue_multi_run( $is_multi );
 		}
 		return $options;
 	}
@@ -527,10 +523,9 @@ final class NativePackageUpdater {
 			return $this->failure( 'unverified_pre_download_result', false );
 		}
 		$this->clear_pending();
-		$this->attempt->preserved_error = null;
-		$this->attempt->backup_upgrader = $upgrader instanceof \WP_Upgrader ? $upgrader : null;
-		$working_copy_reason            = $this->target_directory_refusal_reason();
-		$working_copy                   = null !== $working_copy_reason;
+		$this->attempt->prepare_pre_download( $upgrader );
+		$working_copy_reason = $this->target_directory_refusal_reason();
+		$working_copy        = null !== $working_copy_reason;
 		if ( ! $this->ensure_headers_loaded() ) {
 			return $reply instanceof \WP_Error ? $reply : $this->failure( $working_copy ? 'target_is_working_copy' : ( $this->header_failure_code ?? 'unverified_pre_download' ), false, $working_copy ? $working_copy_reason : null );
 		}
@@ -546,7 +541,7 @@ final class NativePackageUpdater {
 		if ( null !== $pre_reason || ! $token instanceof IdentityDescriptor ) {
 			return $reply instanceof \WP_Error ? $reply : $this->failure( $working_copy ? 'target_is_working_copy' : 'unverified_pre_download', false, $working_copy ? $working_copy_reason : $pre_reason );
 		}
-		if ( ! $this->acquire_mutation_lock( $multi_run ) ) {
+		if ( ! $this->attempt->acquire_lock( null === $this->native_mutation_begin ? $this->updater_lock : null, $multi_run ) ) {
 			return $reply instanceof \WP_Error ? $reply : $this->failure( 'binding_fence_lost', false, $this->updater_lock->last_failure_reason() );
 		}
 		$this->attempt->start( $token );
@@ -560,19 +555,15 @@ final class NativePackageUpdater {
 
 	/** @param array<string,mixed> $hook_extra */
 	private function exact_pre_download( ExactInstallInvocation $exact, mixed $reply, string $package, mixed $upgrader, array $hook_extra ): mixed {
-		if ( $exact->upgrader !== $upgrader || $exact->download_consumed ) {
+		$staged = $exact->consume_download( $upgrader, $package );
+		if ( false === $staged ) {
 			return $this->failure( 'unverified_pre_download', false );
 		}
-		$this->attempt->preserved_error = null;
-		// @phpstan-ignore instanceof.alwaysTrue (Guard against minimal upgrader stubs that do not extend WP_Upgrader.)
-		$this->attempt->backup_upgrader          = $exact->upgrader instanceof \WP_Upgrader ? $exact->upgrader : null;
-		$this->attempt->pre_existing_maintenance = false;
-		$exact->download_consumed                = true;
-		$token                                   = $exact->descriptor;
-		$owned                                   = $exact->archive;
-		if ( null === $token || null === $owned || null === $exact->archive_identity || ! hash_equals( $exact->token, $package ) || ! $this->matches_operation( $hook_extra ) ) {
+		$this->attempt->prepare_pre_download( $exact->upgrader );
+		if ( null === $staged || ! $this->matches_operation( $hook_extra ) ) {
 			return $this->exact_download_failure( $exact, 'unverified_pre_download' );
 		}
+		list( $token, $owned ) = $staged;
 		$this->attempt->start( $token );
 		if ( $reply instanceof \WP_Error ) {
 			$this->attempt->observe_wordpress_error( $reply );
@@ -634,30 +625,25 @@ final class NativePackageUpdater {
 			}
 		}
 		/** @var OwnedCopy $owned */
-		$identity = $is_exact ? $exact->archive_identity : $owned['identity'];
-		$proof    = null;
+		$proof = null;
 		if ( ! $this->verify_mutation_lock() || ! $this->live() ) {
 			$fail_code   = 'binding_fence_lost';
 			$fail_reason = $this->updater_lock->last_failure_reason();
 		} else {
-			$proof       = null !== $identity && InstallAttempt::same_stat_identity( $owned['path'], $fresh, $identity, $owned['size'] )
+			$proof       = InstallAttempt::same_stat_identity( $owned['path'], $fresh, $owned['identity'], $owned['size'] )
 				? $owned['proof']->archive_proof( $fresh, $owned['sha256'], $owned['size'] )
 				: null;
 			$fail_code   = 'acquisition_identity_invalid';
 			$fail_reason = null;
 		}
-		if ( null === $proof || null === $identity ) {
+		if ( null === $proof ) {
 			if ( ! $is_exact ) {
 				$this->discard_artifact_or_report( $owned['artifact'] );
 			}
 			return $this->fail_download_admission( $exact, $fail_code, $fail_reason );
 		}
-		$this->attempt->begin( $owned['artifact'], $owned['path'], $identity, $proof, multi_run: $multi_run );
-		if ( $is_exact ) {
-			$exact->archive                  = null;
-			$exact->archive_identity         = null;
-			$this->attempt->queued_multi_run = false;
-		} else {
+		$this->attempt->begin( $owned['artifact'], $owned['path'], $owned['identity'], $proof, multi_run: $multi_run );
+		if ( ! $is_exact ) {
 			$this->schedule_finalization();
 		}
 		return $owned['path'];
@@ -673,11 +659,10 @@ final class NativePackageUpdater {
 	/** @param array{artifact_identity:string,artifact_sha256:string,installed_version:string} $confirmation */
 	private function run_exact_install( ExactInstallInvocation $exact, string $release_identity, string $tag, string $expected_version, bool $older_intended, array $confirmation ): string {
 		$this->begin_operation();
-		if ( ! $this->acquire_mutation_lock( false ) ) {
+		if ( ! $this->attempt->acquire_lock( null === $this->native_mutation_begin ? $this->updater_lock : null, false ) ) {
 			$this->failure( 'binding_fence_lost', false, $this->updater_lock->last_failure_reason() );
 			return 'binding_fence_lost';
 		}
-		$exact->lease_claimed = true;
 		$this->schedule_finalization();
 		if ( defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active() ) {
 			return 'maintenance_active';
@@ -701,17 +686,17 @@ final class NativePackageUpdater {
 			$this->failure( 'binding_fence_lost', false, $this->updater_lock->last_failure_reason() );
 			return 'binding_fence_lost';
 		}
-		$failure = $this->acquire_validated_archive( $descriptor, $exact->archive, $exact );
-		if ( null !== $failure || null === $exact->archive ) {
+		$owned   = null;
+		$failure = $this->acquire_validated_archive( $descriptor, $owned, $exact );
+		if ( null !== $failure || null === $owned ) {
 			return $failure ?? 'acquisition_identity_invalid';
 		}
-		if ( null === $descriptor->to_array()['artifact_sha256'] && ! hash_equals( $confirmation['artifact_sha256'], $exact->archive['sha256'] ) ) {
+		if ( null === $descriptor->to_array()['artifact_sha256'] && ! hash_equals( $confirmation['artifact_sha256'], $owned['sha256'] ) ) {
 			if ( ! $exact->discard_archive() ) {
 				$this->report_cleanup_failure( 'cleanup_failed' );
 			}
 			return 'confirmation_changed';
 		}
-		$exact->archive_identity = $exact->archive['identity'];
 		if ( ! $this->live() || ! $this->descriptor_admitted( $descriptor ) || ! $this->verify_mutation_lock() ) {
 			$this->failure( 'binding_fence_lost', false, $this->updater_lock->last_failure_reason() );
 			return 'binding_fence_lost';
@@ -737,28 +722,25 @@ final class NativePackageUpdater {
 				remove_action( 'shutdown', array( $this, 'recover_aborted_temp_backup' ), 9 );
 			}
 		}
-		if ( null === $exact->finalization && ( $exact->restore_pending() || $exact->restore_failed ) ) {
-			return 'backup_restore_pending';
-		}
-		if ( ! $exact->download_consumed || ! is_array( $result ) || $result !== $exact->upgrader->result || ! $this->attempt->completion_observed || $result !== $this->attempt->install_result ) {
-			return $exact->download_failure ?? 'unverified_install_result';
+		$post_failure = $exact->post_run_failure( $result, $this->attempt->completed_with_result( $result ) );
+		if ( null !== $post_failure ) {
+			return $post_failure;
 		}
 		try {
-			$installed_verified = $this->verify_installed_package( $descriptor );
+			if ( ! $this->verify_installed_package( $descriptor ) ) {
+				return 'unverified_install_result';
+			}
 		} catch ( \Throwable ) {
-			$installed_verified = false;
-		}
-		if ( ! $installed_verified ) {
 			return 'unverified_install_result';
 		}
-		$exact->ready_to_commit = true;
+		$this->attempt->mark_exact_ready_to_commit();
 		$this->finalize_pending_install();
 		return 'update_completed';
 	}
 
 	public function filter_pre_unzip_file( mixed $pre = null, mixed $file = '', mixed $destination = '', mixed $needed_dirs = array(), mixed $required_space = 0.0 ): mixed {
 		unset( $destination, $needed_dirs, $required_space );
-		if ( ! $this->attempt->active || ! is_string( $file ) || ! is_string( $this->attempt->archive() ) || ! hash_equals( $this->attempt->archive(), $file ) ) {
+		if ( ! $this->attempt->owns_archive_path( $file ) ) {
 			return $pre;
 		}
 		if ( null !== $pre ) {
@@ -802,7 +784,7 @@ final class NativePackageUpdater {
 			return $this->preserve_incoming_error( $source );
 		}
 		if ( ! $this->live() ) {
-			return null === $this->operation_guard && ! $this->attempt->active ? $source : $this->fail_pending( 'runtime_liveness_lost' );
+			return null === $this->operation_guard && ! $this->attempt->is_active() ? $source : $this->fail_pending( 'runtime_liveness_lost' );
 		}
 		$current = $this->descriptor;
 		if ( ! $this->admitted_for_stage( $current ) || ! is_string( $source ) || ! $this->matches_staged_metadata( $source, (string) $current->to_array()['version'] ) ) {
@@ -818,20 +800,17 @@ final class NativePackageUpdater {
 		if ( ! $this->attempt->verify_staging() ) {
 			return $this->fail_pending( 'staged_package_identity_invalid' );
 		}
-		$had_native_owner = null !== $this->attempt->native_owner;
+		$had_native_owner = $this->attempt->has_native_owner();
 		if ( ! $this->begin_native_mutation() ) {
-			return $this->fail_pending( 'runtime_liveness_lost', ! $had_native_owner && ( null !== $this->attempt->native_owner || null !== $this->attempt->exact() ) );
+			return $this->fail_pending( 'runtime_liveness_lost', ! $had_native_owner && ( $this->attempt->has_native_owner() || null !== $this->attempt->exact() ) );
 		}
 		$exact = $this->attempt->exact();
 		if ( null !== $exact && $this->bound_installed_version() !== $exact->installed_version ) {
-			$exact->download_failure = 'confirmation_changed';
 			return $this->fail_pending( 'confirmation_changed', true );
 		}
 		$working_copy_reason = $this->target_directory_refusal_reason();
 		if ( null !== $working_copy_reason ) {
-			if ( null !== $exact ) {
-				$exact->download_failure = 'target_is_working_copy';
-			}
+			$exact?->record_failure( 'target_is_working_copy' );
 			// Record outcome before clear_pending() runs native_mutation_complete, then call failure() after so status['failure_code'] stays target_is_working_copy.
 			$this->diagnose( 'target_is_working_copy', null, true );
 			$this->clear_pending( true, true );
@@ -850,7 +829,7 @@ final class NativePackageUpdater {
 			return $this->preserve_incoming_error( $response );
 		}
 		if ( ! $this->live() ) {
-			return null === $this->operation_guard && ! $this->attempt->active ? $response : $this->fail_pending( 'runtime_liveness_lost' );
+			return null === $this->operation_guard && ! $this->attempt->is_active() ? $response : $this->fail_pending( 'runtime_liveness_lost' );
 		}
 		$working_copy_reason = $this->target_directory_refusal_reason();
 		if ( null !== $working_copy_reason ) {
@@ -864,14 +843,13 @@ final class NativePackageUpdater {
 		}
 		$exact = $this->attempt->exact();
 		if ( null !== $exact && $this->bound_installed_version() !== $exact->installed_version ) {
-			$exact->download_failure = 'confirmation_changed';
 			return $this->fail_pending( 'confirmation_changed' );
 		}
 		return $response;
 	}
 
 	public function capture_install_package_result( mixed $result = null, mixed $hook_extra = array() ): mixed {
-		if ( ! is_array( $hook_extra ) || ! $this->matches_operation( $hook_extra ) || null !== $this->attempt->exact()?->finalization ) {
+		if ( ! is_array( $hook_extra ) || ! $this->matches_operation( $hook_extra ) || true === $this->attempt->exact()?->is_finalized() ) {
 			return $result;
 		}
 		$this->attempt->note_temp_backup( $hook_extra );
@@ -888,13 +866,13 @@ final class NativePackageUpdater {
 			$this->clear_pending();
 			return $result;
 		}
-		if ( null === $this->attempt->native_owner && ! $this->live() ) {
-			return $this->attempt->active ? $this->fail_and_disarm( 'runtime_liveness_lost', null, $hook_extra ) : $result;
+		if ( ! $this->attempt->has_native_owner() && ! $this->live() ) {
+			return $this->attempt->is_active() ? $this->fail_and_disarm( 'runtime_liveness_lost', null, $hook_extra ) : $result;
 		}
-		if ( null !== $this->attempt->native_owner && ( $result instanceof \WP_Error || false === $result ) ) {
+		if ( $this->attempt->has_native_owner() && ( $result instanceof \WP_Error || false === $result ) ) {
 			$this->attempt->capture_install_result( $result );
 		}
-		if ( ! $this->attempt->active || $result instanceof \WP_Error || false === $result ) {
+		if ( ! $this->attempt->is_active() || $result instanceof \WP_Error || false === $result ) {
 			if ( $result instanceof \WP_Error ) {
 				$wordpress_code = RequestProtocolValidator::screen_wordpress_code( (string) $result->get_error_code() );
 				try {
@@ -915,10 +893,7 @@ final class NativePackageUpdater {
 		if ( ! $this->attempt->capture_install_result( $result ) ) {
 			return $this->fail_and_disarm( 'unverified_install_result', null, $hook_extra );
 		}
-		$settle_token = $this->attempt->lock_token_to_settle();
-		if ( null !== $settle_token ) {
-			$this->updater_lock->mark_multi_run_settled( $settle_token );
-		}
+		$this->attempt->settle_multi_run_lock( $this->updater_lock );
 		return $result;
 	}
 
@@ -951,7 +926,7 @@ final class NativePackageUpdater {
 				return;
 			}
 		}
-		if ( ( null !== $this->attempt->native_owner || $this->live() ) && NativeTargetValidator::matches_completion( $hook_extra, $this->target_type, $this->installed_identity ) ) {
+		if ( ( $this->attempt->has_native_owner() || $this->live() ) && NativeTargetValidator::matches_completion( $hook_extra, $this->target_type, $this->installed_identity ) ) {
 			$this->clear_discovery_snapshot();
 			if ( true === ( $hook_extra['bulk'] ?? false ) && $this->settle_unobserved_bulk_unpack_failure() ) {
 				return;
@@ -967,7 +942,7 @@ final class NativePackageUpdater {
 		if ( null === $this->attempt->exact() ) {
 			$this->prune_disarmed_temp_restores();
 		}
-		if ( $this->attempt->can_observe_automatic_result() && ( null !== $this->attempt->native_owner || $this->live() ) ) {
+		if ( $this->attempt->can_observe_automatic_result() && ( $this->attempt->has_native_owner() || $this->live() ) ) {
 			$field   = 'plugin' === $this->target_type ? 'plugin' : 'theme';
 			$entries = $results[ $this->target_type ] ?? array();
 			foreach ( is_array( $entries ) ? $entries : array() as $entry ) {
@@ -983,11 +958,10 @@ final class NativePackageUpdater {
 
 	/** Finalization is deliberately after Core rollback and backup cleanup. */
 	public function finalize_pending_install(): void {
-		$this->attempt->preserved_error = null;
-		$exact                          = $this->attempt->exact();
-		$shutdown                       = null !== $exact && doing_action( 'shutdown' );
-		$entry                          = $this->attempt->enter_finalization( $shutdown );
-		if ( 'entered' !== $entry ) {
+		$exact    = $this->attempt->exact();
+		$shutdown = null !== $exact && doing_action( 'shutdown' );
+		$entry    = $this->attempt->enter_finalization( $shutdown );
+		if ( 'entered' !== $entry && 'entered_unready' !== $entry ) {
 			if ( 'interrupted' === $entry && $shutdown ) {
 				// The synchronous finalizer was interrupted. There is no second commit or host acknowledgement.
 				$this->clear_pending();
@@ -996,17 +970,17 @@ final class NativePackageUpdater {
 			return;
 		}
 		try {
-			if ( null === $this->attempt->native_owner && ! $this->live() ) {
-				if ( $this->attempt->active ) {
+			if ( ! $this->attempt->has_native_owner() && ! $this->live() ) {
+				if ( $this->attempt->is_active() ) {
 					$this->diagnose( 'runtime_liveness_lost', null, true );
 				}
 				return;
 			}
-			if ( ! $this->attempt->active ) {
+			if ( ! $this->attempt->is_active() ) {
 				return;
 			}
 			$descriptor = $this->descriptor;
-			if ( ( null !== $exact && ! $exact->ready_to_commit ) || ! $descriptor instanceof IdentityDescriptor ) {
+			if ( 'entered_unready' === $entry || ! $descriptor instanceof IdentityDescriptor ) {
 				$this->diagnose( 'outcome_uncertain', null );
 				return;
 			}
@@ -1014,7 +988,7 @@ final class NativePackageUpdater {
 				$this->diagnose( 'descriptor_admission_rejected', null, true );
 				return;
 			}
-			if ( ! $this->attempt->install_result_captured || ( ! $this->attempt->completion_observed && ! $this->attempt->multi_run ) || ! $this->verify_installed_package( $descriptor ) ) {
+			if ( ! $this->verify_installed_package( $descriptor ) ) {
 				$this->diagnose( 'outcome_uncertain', null );
 				return;
 			}
@@ -1041,63 +1015,14 @@ final class NativePackageUpdater {
 		}
 	}
 
-	/**
-	 * Recovers an aborted upgrade at shutdown:9 if a fatal error interrupted download, staging, or file replacement.
-	 *
-	 * Restores any moved Core temp backup that bypassed shutdown:10 scheduling, deletes the consumed backup on confirmed
-	 * restoration, and clears `.maintenance` on confirmed restoration or pre-move abort when maintenance was not already
-	 * active before the update, no sibling restore remains pending, and the live target directory exists. On failed
-	 * restoration, detaches the backup from deletion and retains `auto_updater.lock`.
-	 */
+	/** Recovers an aborted upgrade at shutdown:9 if a fatal error interrupted download, staging, or file replacement. */
 	public function recover_aborted_temp_backup(): void {
-		$aborted = $this->attempt->take_aborted_temp_backup();
-		if ( null === $aborted ) {
-			return;
-		}
-		$restored = $aborted['staging_verified'] && ( null !== $aborted['backup'] || null !== $this->attempt->exact() ) ? WordPressUpgraderSupport::restore_unscheduled_temp_backups( $aborted['upgrader'], $aborted['backup'], $this->installed_directory ) : null;
-		if ( false === $restored ) {
-			WordPressUpgraderSupport::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], false );
-			$this->attempt->crash_restore_failed = true;
-			$exact                               = $this->attempt->exact();
-			if ( null !== $exact ) {
-				$exact->restore_failed = true;
-			}
-			return;
-		}
-		if ( true === $restored ) {
-			WordPressUpgraderSupport::detach_temp_backup_entry( $aborted['upgrader'], $aborted['backup'], true );
-		}
-		$sibling_restore_pending = function_exists( 'has_action' ) && false !== has_action( 'shutdown', array( $aborted['upgrader'], 'restore_temp_backup' ) );
-		$clear_maintenance       = ! $aborted['had_maintenance'] && ( true === $restored || true === $this->attempt->exact()?->entered_maintenance || WordPressUpgraderSupport::restored_directory_exists( $this->installed_directory ) );
-		if ( $clear_maintenance && ! $sibling_restore_pending && defined( 'ABSPATH' ) && is_file( ABSPATH . '.maintenance' ) ) {
-			try {
-				$aborted['upgrader']->maintenance_mode( false );
-			} catch ( \Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Best-effort .maintenance cleanup during fatal shutdown.
-			}
-		}
+		$this->attempt->recover_aborted_temp_backup( $this->installed_directory );
 	}
 
-	/**
-	 * Verifies Core's shutdown:10 temp-backup restoration at shutdown:11 before shutdown:100 deletes the backup.
-	 *
-	 * Detaches any surviving backup entry from `$upgrader->temp_backups` and retains `auto_updater.lock` when
-	 * restoration failed or left the target directory missing or symlinked.
-	 */
+	/** Verifies Core's shutdown:10 temp-backup restoration at shutdown:11 before shutdown:100 deletes the backup. */
 	public function verify_deferred_temp_backup_restore(): void {
-		$check = $this->attempt->take_deferred_restore_check();
-		if ( null === $check ) {
-			return;
-		}
-		$b    = $check['backup'];
-		$root = defined( 'WP_CONTENT_DIR' ) ? constant( 'WP_CONTENT_DIR' ) : null;
-		$path = $check['expect_restore'] && is_string( $root ) && '' !== trim( $root ) && is_array( $b ) && is_string( $b['dir'] ?? null ) && is_string( $b['slug'] ?? null ) && 1 === preg_match( '/\A(?!\.\.?\z)[^\/\\\\\x00]+\z/', $b['dir'] ) && 1 === preg_match( '/\A(?!\.\.?\z)[^\/\\\\\x00]+\z/', $b['slug'] ) ? rtrim( $root, '/\\' ) . '/upgrade-temp-backup/' . $b['dir'] . '/' . $b['slug'] : null;
-		if ( null !== $path ) {
-			clearstatcache( true, $path );
-		}
-		if ( ! WordPressUpgraderSupport::restored_directory_exists( $this->installed_directory ) || ( null !== $path && ( is_dir( $path ) || is_link( $path ) ) ) ) {
-			WordPressUpgraderSupport::detach_temp_backup_entry( $check['upgrader'], $b, false );
-			$this->attempt->crash_restore_failed = true;
-		}
+		$this->attempt->verify_deferred_temp_backup_restore( $this->installed_directory );
 	}
 
 	/** Returns the distinct closed failure reason from the last operation failure, or null when none applies. */
@@ -1137,7 +1062,7 @@ final class NativePackageUpdater {
 			return false;
 		}
 		$this->offer_projection()->reset_for_refresh();
-		$this->attempt->preserved_error = null;
+		$this->attempt->reset_refresh_state();
 		if ( ! $this->live() ) {
 			$this->clear_pending();
 			return false;
@@ -1146,7 +1071,7 @@ final class NativePackageUpdater {
 		$this->status = self::EMPTY_STATUS;
 		++$this->refresh_epoch;
 		$this->clear_discovery_snapshot();
-		$this->attempt->queued_multi_run = false;
+		$this->attempt->queue_multi_run( false );
 		$this->clear_pending();
 		// Evict only this target's cached offer, checked entry, metadata, and ETag without clearing peer plugins.
 		$this->offer_projection()->evict_for_refresh( $this->target_type );
@@ -1155,10 +1080,9 @@ final class NativePackageUpdater {
 
 	private function reset_refresh_state( bool $remove_raw_host_hooks ): void {
 		$this->offer_projection()->reset_for_refresh();
-		$this->attempt->preserved_error          = null;
-		$this->attempt->pre_existing_maintenance = null;
-		$this->diagnostics                       = array();
-		$this->last_failure_reason               = null;
+		$this->attempt->reset_refresh_state();
+		$this->diagnostics         = array();
+		$this->last_failure_reason = null;
 		if ( null !== $this->header_loader ) {
 			$this->headers             = null;
 			$this->header_failure_code = null;
@@ -1900,7 +1824,7 @@ final class NativePackageUpdater {
 
 	/** @param CheckFault|null $fault */
 	private function exact_download_failure( ExactInstallInvocation $exact, string $code, ?string $reason = null, ?string $detail = null, ?array $fault = null ): mixed {
-		$exact->download_failure = $code;
+		$exact->record_failure( $code );
 		return $this->failure( $code, true, $reason, $detail, null, $fault );
 	}
 
@@ -1924,7 +1848,7 @@ final class NativePackageUpdater {
 			$reason = 'operation_failed';
 			return 'acquisition_failed';
 		}
-		if ( $this->attempt->descriptor !== $token || ! $this->verify_mutation_lock() ) {
+		if ( ! $this->attempt->has_descriptor( $token ) || ! $this->verify_mutation_lock() ) {
 			$reason = $this->updater_lock->last_failure_reason() ?? 'binding_fence_lost';
 			return 'binding_fence_lost';
 		}
@@ -1939,8 +1863,8 @@ final class NativePackageUpdater {
 			$reason = $reject[0];
 			return $reject[1];
 		}
-		$this->descriptor          = $fresh;
-		$this->attempt->descriptor = $fresh;
+		$this->descriptor = $fresh;
+		$this->attempt->replace_descriptor( $fresh );
 		return $fresh;
 	}
 
@@ -1979,9 +1903,7 @@ final class NativePackageUpdater {
 			}
 			if ( $error instanceof ReleaseFailure ) {
 				if ( 'failed' === $error->cleanup_status ) {
-					if ( null !== $exact ) {
-						$exact->artifact_cleanup_failed = true;
-					}
+					$exact?->mark_artifact_cleanup_failed();
 					if ( null !== $artifact ) {
 						InstallAttempt::discard_artifact( $artifact );
 						$artifact = null;
@@ -1997,9 +1919,11 @@ final class NativePackageUpdater {
 				}
 			}
 		}
-		if ( null === $owned && null !== $artifact && ! InstallAttempt::discard_artifact( $artifact ) ) {
-			if ( ! $inspected && null !== $exact ) {
-				$exact->artifact_cleanup_failed = true;
+		if ( null !== $owned ) {
+			$exact?->stage_archive( $owned );
+		} elseif ( null !== $artifact && ! InstallAttempt::discard_artifact( $artifact ) ) {
+			if ( ! $inspected ) {
+				$exact?->mark_artifact_cleanup_failed();
 			}
 			if ( ! $cleanup_reported ) {
 				$this->report_cleanup_failure( 'cleanup_failed' );
@@ -2057,9 +1981,8 @@ final class NativePackageUpdater {
 
 	/** @param array<string,mixed> $hook_extra */
 	private function maybe_disarm_pre_move_temp_backup( mixed $result, array $hook_extra ): void {
-		if ( $this->attempt->record_disarmed_temp_backup( $result, $hook_extra ) && function_exists( 'add_action' ) ) {
+		if ( $this->attempt->record_disarmed_temp_backup( $result, $hook_extra ) ) {
 			add_action( 'shutdown', array( $this, 'prune_disarmed_temp_restores' ), 9, 0 );
-			$this->attempt->temp_backup_disarm_scheduled = true;
 		}
 	}
 
@@ -2097,10 +2020,8 @@ final class NativePackageUpdater {
 	}
 
 	private function verify_installed_package( IdentityDescriptor $descriptor ): bool {
-		$destination = is_array( $this->attempt->install_result ) ? ( $this->attempt->install_result['destination'] ?? null ) : null;
-		return is_string( $destination )
-			&& $this->attempt->staging_verified()
-			&& $this->attempt->matches_descriptor( $descriptor )
+		$destination = $this->attempt->verified_install_destination( $descriptor );
+		return null !== $destination
 			&& $this->verify_mutation_lock()
 			&& $this->installed_destination_matches( $destination )
 			&& $this->matches_staged_metadata( $destination, (string) $descriptor->to_array()['version'], true )
@@ -2147,7 +2068,7 @@ final class NativePackageUpdater {
 
 	/** @phpstan-impure The updater lock row in wp_options may change between reads. */
 	private function verify_mutation_lock(): bool {
-		return null !== $this->native_mutation_begin || ( null !== $this->attempt->lock_token && $this->updater_lock->verify( $this->attempt->lock_token ) );
+		return null !== $this->native_mutation_begin || $this->attempt->verify_lock( $this->updater_lock );
 	}
 
 	private function begin_native_mutation(): bool {
@@ -2221,34 +2142,6 @@ final class NativePackageUpdater {
 		}
 	}
 
-	/**
-	 * @template T
-	 * @param T $value
-	 * @return T
-	 */
-	private function sample_pre_existing_maintenance( mixed $value ): mixed {
-		if ( null === $this->attempt->pre_existing_maintenance && ! $this->attempt->active && null === $this->attempt->descriptor && null === $this->attempt->exact() ) {
-			$this->attempt->pre_existing_maintenance = defined( 'ABSPATH' ) && WordPressUpgraderSupport::is_maintenance_active();
-		}
-		return $value;
-	}
-
-	private function acquire_mutation_lock( bool $multi_run ): bool {
-		if ( ! $this->attempt->can_acquire_lock() ) {
-			return false;
-		}
-		if ( null !== $this->native_mutation_begin ) {
-			return true;
-		}
-		$auto  = function_exists( 'doing_action' ) && doing_action( 'wp_maybe_auto_update' );
-		$token = $auto ? $this->updater_lock->current_token() : ( $multi_run ? $this->updater_lock->acquire_multi_run() : $this->updater_lock->acquire() );
-		if ( null === $token ) {
-			return false;
-		}
-		$this->attempt->bind_lock( $token, ! $auto, ! $auto && $multi_run );
-		return true;
-	}
-
 	private function release_updater_lock( string $token, bool $multi ): bool {
 		return $multi ? $this->updater_lock->release_multi_run( $token ) : $this->updater_lock->release( $token );
 	}
@@ -2270,7 +2163,6 @@ final class NativePackageUpdater {
 			$this->schedule_finalization();
 		}
 		$this->clear_discovery_snapshot();
-		$this->attempt->disarm_theme_error_bridge();
 		$clean            = null === $s['artifact'] || InstallAttempt::discard_artifact( $s['artifact'] );
 		$cleanup_failures = $clean ? array() : array( 'cleanup_failed' );
 		$exact            = $s['exact'];
@@ -2278,18 +2170,12 @@ final class NativePackageUpdater {
 		if ( null !== $exact ) {
 			if ( ! $clean && ! $shutdown && null !== $s['artifact'] ) {
 				$artifact = $s['artifact'];
-				add_action(
-					'shutdown',
-					static function () use ( $artifact ): void {
-						InstallAttempt::discard_artifact( $artifact );
-					},
-					PHP_INT_MAX,
-					0
-				);
+				$retry    = static function () use ( $artifact ): void {
+					InstallAttempt::discard_artifact( $artifact );
+				};
+				add_action( 'shutdown', $retry, PHP_INT_MAX, 0 );
 			}
-			$clean                   = $clean && ( 'verified_success' === $candidate || ! $exact->artifact_cleanup_failed );
-			$exact->archive          = null;
-			$exact->archive_identity = null;
+			$clean = $exact->archive_cleanup_clean( $clean, $candidate );
 		}
 		$outcome          = $clean ? $candidate : 'uncertain';
 		$host             = 'not_applicable';
@@ -2347,14 +2233,7 @@ final class NativePackageUpdater {
 			}
 			$this->last_native_outcome = $record;
 		}
-		if ( null !== $exact ) {
-			$exact->finalization = array(
-				'commit'          => 'verified_success' === $candidate ? 'completed' : ( $exact->ready_to_commit ? 'failed' : 'not_attempted' ),
-				'host_completion' => $host,
-				'lease'           => $lease,
-				'archive_cleanup' => $clean ? 'clean' : 'failed',
-			);
-		}
+		$exact?->record_finalization( $candidate, $s['exact_ready_to_commit'], $host, $lease, $clean );
 		if ( null !== $s['owner'] || 'verified_success' === $candidate ) {
 			$this->diagnose( 'verified_success' === $outcome ? 'update_completed' : 'outcome_uncertain', null );
 		}
@@ -2376,7 +2255,7 @@ final class NativePackageUpdater {
 	private function preserve_incoming_error( \WP_Error $error ): \WP_Error {
 		$this->attempt->observe_wordpress_error( $error );
 		$this->clear_pending();
-		$this->attempt->preserved_error = $error;
+		$this->attempt->preserve_error( $error );
 		return $error;
 	}
 
@@ -2384,8 +2263,7 @@ final class NativePackageUpdater {
 	private function admitted_for_stage( ?IdentityDescriptor $current ): bool {
 		return ReleaseDownloadTransport::file_mod_allowed( 'ran_wp_release_updater_install' )
 			&& SelectedRuntimeState::direct_filesystem_available()
-			&& $this->attempt->active
-			&& $this->attempt->extraction_admitted
+			&& $this->attempt->is_extraction_admitted()
 			&& $this->verify_mutation_lock()
 			&& $current instanceof IdentityDescriptor
 			&& $this->descriptor_admitted( $current )
@@ -2398,10 +2276,7 @@ final class NativePackageUpdater {
 
 	/** @param CheckFault|null $fault */
 	private function fail_pending( string $code, bool $force = false, ?string $reason = null, ?string $detail = null, ?string $stage = null, ?array $fault = null ): mixed {
-		$exact = $this->attempt->exact();
-		if ( null !== $exact && null === $exact->download_failure ) {
-			$exact->download_failure = $code;
-		}
+		$this->attempt->exact()?->record_failure( $code );
 		$unwinding_observer = false;
 		try {
 			return $this->failure( $code, true, $reason, $detail, $stage, $fault );

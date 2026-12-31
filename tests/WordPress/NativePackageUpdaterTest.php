@@ -3682,8 +3682,8 @@ foreach ( array( 'plugin', 'theme' ) as $type ) {
 		$summary[ $type . ':' . $scenario ] = array(
 			'restore_pending'  => $invocation->restore_pending(),
 			'delete_pending'   => false !== has_action( 'shutdown', array( $invocation->upgrader, 'delete_temp_backup' ) ),
-			'restore_executed' => $invocation->restore_executed,
-			'restore_failed'   => $invocation->restore_failed,
+			'restore_executed' => ( new \ReflectionProperty( $invocation, 'restore_executed' ) )->getValue( $invocation ),
+			'restore_failed'   => false === $invocation->restore_state(),
 			'restore_calls'    => $invocation->upgrader->restore_calls,
 			'delete_calls'     => $invocation->upgrader->delete_calls,
 			'maint_off'        => $invocation->upgrader->maint_off,
@@ -4964,19 +4964,21 @@ PHP
 				chmod( $locked_dir, 0700 );
 				$exact = ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class ) )->newInstanceWithoutConstructor();
 				( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class, 'installed_version' ) )->setValue( $exact, '1.0.0' );
-				$exact->descriptor      = $descriptor;
-				$exact->ready_to_commit = true;
+				( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class, 'descriptor' ) )->setValue( $exact, $descriptor );
 				$GLOBALS['ran_wp_release_updater_test_operation_failures'] = array();
-				$acquire_failure = ( new \ReflectionMethod( NativePackageUpdater::class, 'acquire_validated_archive' ) )->invokeArgs( $updater, array( $descriptor, &$exact->archive, $exact ) );
+				$owned_exact     = null;
+				$acquire_failure = ( new \ReflectionMethod( NativePackageUpdater::class, 'acquire_validated_archive' ) )->invokeArgs( $updater, array( $descriptor, &$owned_exact, $exact ) );
 				self::assertNull( $acquire_failure );
-				self::assertIsArray( $exact->archive );
-				$owned_exact_path = $exact->archive['path'];
-				self::assertFalse( $exact->artifact_cleanup_failed );
+				$staged_archive = ( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class, 'archive' ) )->getValue( $exact );
+				self::assertIsArray( $staged_archive );
+				$owned_exact_path = $staged_archive['path'];
+				self::assertFalse( ( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::class, 'artifact_cleanup_failed' ) )->getValue( $exact ) );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable bit so clear_pending() discard_artifact succeeds while verifying prior artifact_cleanup_failed state.
 				chmod( $locked_dir, 0700 );
-				$exact->artifact_cleanup_failed = true;
-				$attempt_exact                  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
+				$exact->mark_artifact_cleanup_failed();
+				$attempt_exact = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
 				$attempt_exact->arm_exact( $exact );
+				$attempt_exact->mark_exact_ready_to_commit();
 				( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, 'native_outcome' ) )->setValue( $attempt_exact, 'verified_success' );
 				( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, 'finalizing' ) )->setValue( $attempt_exact, true );
 				( new \ReflectionMethod( NativePackageUpdater::class, 'clear_pending' ) )->invoke( $updater );
@@ -6036,7 +6038,8 @@ if ( 'helper' === $GLOBALS['ran_fm_mode'] ) {
 	$GLOBALS['ran_allow_fm'] = false; $pre_err = $updater->filter_pre_install( true, $extra );
 	$exact_token = \RAN\WPReleaseUpdater\V1\WordPress\NativeOfferProjection::EXACT_TOKEN_PREFIX . str_repeat( 'a', 64 );
 	$inv = \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::create( 'plugin', $exact_token, '1.0.0' );
-	$inv->descriptor = $desc; $inv->archive = array( 'path' => $in['archive'] ); $inv->archive_identity = array( 'size' => 1 );
+	( new ReflectionProperty( $inv, 'descriptor' ) )->setValue( $inv, $desc );
+	( new ReflectionProperty( $inv, 'archive' ) )->setValue( $inv, array( 'path' => $in['archive'] ) );
 	( new ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'attempt' ) )->getValue( $updater )->arm_exact( $inv );
 	$ex_dl = $updater->filter_pre_download( false, $exact_token, $inv->upgrader, $extra );
 	$out['mid'] = array( $unzip_err instanceof WP_Error ? array( $unzip_err->code, $unzip_err->data['reason'] ?? null ) : null, $pre_err instanceof WP_Error ? $pre_err->code : null, $ex_dl instanceof WP_Error ? array( $ex_dl->code, $ex_dl->data['reason'] ?? null ) : null );
@@ -6067,7 +6070,7 @@ PHP
 			$updater->observe_automatic_results( null );
 			$updater->observe_automatic_results( 'malformed' );
 			$updater->observe_automatic_results( 42 );
-			self::assertTrue( $attempt->active, 'Non-array automatic_updates_complete payload must not prematurely finalize an active install.' );
+			self::assertTrue( $attempt->is_active(), 'Non-array automatic_updates_complete payload must not prematurely finalize an active install.' );
 			self::assertTrue( $attempt->can_finalize_auto_update() );
 
 			// 2. Subprocess proving: (a) active/malformed/expired .maintenance preflight & races; (b) operator .maintenance non-clobber; (c) Multisite theme maintenance lifecycle; (d) output buffer unwinding.
@@ -6172,7 +6175,7 @@ $ss_theme  = $run_inv( 'theme', false, 'ms_theme_ok' );
 $ms_plugin = $run_inv( 'plugin', true, 'ms_plugin_ok' );
 $attempt   = ( new \ReflectionProperty( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, 'attempt' ) )->getValue( $updater );
 $crash_inv = \RAN\WPReleaseUpdater\V1\WordPress\ExactInstallInvocation::create( 'theme', 'tok', '1.0.0' );
-$crash_inv->entered_maintenance = true;
+( new ReflectionProperty( $crash_inv, 'entered_maintenance' ) )->setValue( $crash_inv, true );
 $write_m( '<?php $upgrading = ' . time() . ';' );
 $attempt->arm_exact( $crash_inv );
 $attempt->set_backup_context( $crash_inv->upgrader, array( 'slug' => 'demo-theme', 'dir' => 'themes' ) );
@@ -6306,19 +6309,19 @@ PHP
 
 		public function test_hook_guard_ordering_short_calls_and_routine_exhausted_search_recheck(): void {
 			// 1. Early-refused filter_pre_download() leaves preserved_error and backup_upgrader untouched; 1-arg filter calls are safe.
-			list( $disabled )         = $this->subject( 'disabled' );
-			$attempt                  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $disabled );
-			$sentinel_error           = new \WP_Error( 'prior_err', 'Prior' );
-			$attempt->preserved_error = $sentinel_error;
+			list( $disabled ) = $this->subject( 'disabled' );
+			$attempt          = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $disabled );
+			$sentinel_error   = new \WP_Error( 'prior_err', 'Prior' );
+			$attempt->preserve_error( $sentinel_error );
 			$disabled->filter_pre_download( false, 'ran-wp-release-updater:v1:tok', null, $this->extra() );
-			self::assertSame( $sentinel_error, $attempt->preserved_error );
+			self::assertTrue( $attempt->matches_preserved_error( $sentinel_error ) );
 			self::assertNull( $disabled->filter_install_exact_release( null ) );
 			self::assertNull( $disabled->filter_check_releases( null ) );
 			self::assertNull( $disabled->filter_refresh_target( null ) );
 
-			list( $manual )                  = $this->subject( 'manual' );
-			$manual_attempt                  = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $manual );
-			$manual_attempt->preserved_error = $sentinel_error;
+			list( $manual ) = $this->subject( 'manual' );
+			$manual_attempt = ( new \ReflectionProperty( NativePackageUpdater::class, 'attempt' ) )->getValue( $manual );
+			$manual_attempt->preserve_error( $sentinel_error );
 			$manual->filter_pre_download(
 				false,
 				'ran-wp-release-updater:v1:tok',
@@ -6328,7 +6331,7 @@ PHP
 					'action' => 'install',
 				)
 			);
-			self::assertSame( $sentinel_error, $manual_attempt->preserved_error );
+			self::assertTrue( $manual_attempt->matches_preserved_error( $sentinel_error ) );
 
 			// 2. Routine filter_update() re-checks a cached offer when search_exhausted is true (keep valid, evict 404, preserve transient).
 			list( $updater, $adapter ) = $this->subject( 'manual' );

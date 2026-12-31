@@ -20,22 +20,18 @@ use RAN\WPReleaseUpdater\V1\Dependency\WordPressUpgraderSupport;
  */
 final class ExactInstallInvocation {
 
-	public ?IdentityDescriptor $descriptor = null;
+	private ?IdentityDescriptor $descriptor = null;
 	/** @var OwnedCopy|null */
-	public ?array $archive = null;
-	/** @var ArchiveIdentity|null */
-	public ?array $archive_identity      = null;
-	public bool $download_consumed       = false;
-	public bool $lease_claimed           = false;
-	public bool $wordpress_started       = false;
-	public bool $ready_to_commit         = false;
-	public bool $artifact_cleanup_failed = false;
-	public bool $restore_executed        = false;
-	public bool $restore_failed          = false;
-	public bool $entered_maintenance     = false;
-	public ?string $download_failure     = null;
+	private ?array $archive               = null;
+	private bool $download_consumed       = false;
+	private bool $wordpress_started       = false;
+	private bool $artifact_cleanup_failed = false;
+	private bool $restore_executed        = false;
+	private bool $restore_failed          = false;
+	private bool $entered_maintenance     = false;
+	private ?string $download_failure     = null;
 	/** @var Finalization|null */
-	public ?array $finalization = null;
+	private ?array $finalization = null;
 
 	private function __construct(
 		public readonly \Plugin_Upgrader|\Theme_Upgrader $upgrader,
@@ -104,14 +100,12 @@ final class ExactInstallInvocation {
 
 	/** Discards any held pre-acquired archive, recording cleanup failure on the invocation and returning false when discard fails. */
 	public function discard_archive(): bool {
-		if ( null === $this->archive ) {
+		$artifact = $this->take_pending_artifact();
+		if ( null === $artifact ) {
 			return true;
 		}
-		$clean         = InstallAttempt::discard_artifact( $this->archive['artifact'] );
-		$this->archive = null;
-		if ( ! $clean ) {
-			$this->artifact_cleanup_failed = true;
-		}
+		$clean                         = InstallAttempt::discard_artifact( $artifact );
+		$this->artifact_cleanup_failed = $this->artifact_cleanup_failed || ! $clean;
 		return $clean;
 	}
 
@@ -233,18 +227,13 @@ final class ExactInstallInvocation {
 			if ( ! $backup_move_skipped ) {
 				// @phpstan-ignore instanceof.alwaysTrue (Guard against minimal upgrader stubs that do not extend WP_Upgrader.)
 				if ( $threw && ! $restore_scheduled && $upgrader instanceof \WP_Upgrader ) {
-					$restored = WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, null, $installed_directory );
-					if ( false === $restored ) {
-						$this->restore_failed = true;
-					} elseif ( true === $restored ) {
-						$this->restore_executed = true;
-					}
+					$restored               = WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, null, $installed_directory );
+					$this->restore_failed   = $this->restore_failed || false === $restored;
+					$this->restore_executed = $this->restore_executed || true === $restored;
 				} elseif ( $restore_scheduled ) {
 					$this->restore_executed = true;
 					try {
-						if ( true !== $upgrader->restore_temp_backup() || ! WordPressUpgraderSupport::restored_directory_exists( $installed_directory ) ) {
-							$this->restore_failed = true;
-						}
+						$this->restore_failed = $this->restore_failed || true !== $upgrader->restore_temp_backup() || ! WordPressUpgraderSupport::restored_directory_exists( $installed_directory );
 					} catch ( \Throwable ) {
 						$this->restore_failed = true;
 					}
@@ -275,6 +264,89 @@ final class ExactInstallInvocation {
 			WordPressUpgraderSupport::cleanup_upgrader_hooks( $upgrader, $theme_cache_args );
 			WordPressUpgraderSupport::clean_output_buffers( $level );
 		}
+	}
+
+	/**
+	 * Stages the pre-acquired validated archive copy until pre-download handoff or cleanup.
+	 *
+	 * @param OwnedCopy $owned
+	 */
+	public function stage_archive( array $owned ): void {
+		$this->archive = $owned;
+	}
+
+	/** Releases staged archive ownership and returns any pending TemporaryArtifact for custody transfer or discard. */
+	public function take_pending_artifact(): ?TemporaryArtifact {
+		$artifact      = $this->archive['artifact'] ?? null;
+		$this->archive = null;
+		return $artifact;
+	}
+
+	/**
+	 * Consumes the single-use exact download token for its owning upgrader.
+	 *
+	 * Returns false when the caller is not the owning upgrader or the token was already consumed,
+	 * null when staged custody inputs are missing or the token mismatches, or the staged pair.
+	 *
+	 * @return array{0:IdentityDescriptor,1:OwnedCopy}|false|null
+	 */
+	public function consume_download( mixed $upgrader, string $package ): array|false|null {
+		if ( $this->upgrader !== $upgrader || $this->download_consumed ) {
+			return false;
+		}
+		$this->download_consumed = true;
+		return null === $this->descriptor || null === $this->archive || ! hash_equals( $this->token, $package )
+			? null : array( $this->descriptor, $this->archive );
+	}
+
+	/** Records the first exact-install failure code without letting later fallback errors overwrite it. */
+	public function record_failure( string $code ): void {
+		$this->download_failure ??= $code;
+	}
+
+	public function mark_artifact_cleanup_failed(): void {
+		$this->artifact_cleanup_failed = true;
+	}
+
+	public function mark_restore_failed(): void {
+		$this->restore_failed = true;
+	}
+
+	/** Returns false when rollback failed, true when rollback succeeded, or null when no rollback ran. */
+	public function restore_state(): ?bool {
+		return $this->restore_failed ? false : ( $this->restore_executed ? true : null );
+	}
+
+	public function entered_maintenance(): bool {
+		return $this->entered_maintenance;
+	}
+
+	public function is_finalized(): bool {
+		return null !== $this->finalization;
+	}
+
+	/** Evaluates post-run rollback and result-matching invariants, returning the failure code or null when ready to verify. */
+	public function post_run_failure( mixed $result, bool $attempt_completed ): ?string {
+		if ( null === $this->finalization && ( $this->restore_pending() || $this->restore_failed ) ) {
+			return 'backup_restore_pending';
+		}
+		return $this->download_consumed && is_array( $result ) && $result === $this->upgrader->result && $attempt_completed
+			? null : ( $this->download_failure ?? 'unverified_install_result' );
+	}
+
+	/** Combines archive discard status with prior pre-acquisition cleanup failures for non-verified outcomes. */
+	public function archive_cleanup_clean( bool $discard_clean, string $candidate ): bool {
+		return $discard_clean && ( 'verified_success' === $candidate || ! $this->artifact_cleanup_failed );
+	}
+
+	/** Records the closed finalization evidence once archive, lease, and host completion have settled. */
+	public function record_finalization( string $candidate, bool $ready_to_commit, string $host, string $lease, bool $clean ): void {
+		$this->finalization = array(
+			'commit'          => 'verified_success' === $candidate ? 'completed' : ( $ready_to_commit ? 'failed' : 'not_attempted' ),
+			'host_completion' => $host,
+			'lease'           => $lease,
+			'archive_cleanup' => $clean ? 'clean' : 'failed',
+		);
 	}
 
 	/** @phpstan-impure The Core hook graph can change during filesystem cleanup. */
