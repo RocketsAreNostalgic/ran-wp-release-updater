@@ -73,17 +73,23 @@ final class RequestProtocolValidator {
 			return null;
 		}
 		$norm       = static fn ( string $p ): string => rtrim( str_replace( '\\', '/', $p ), '/' );
+		$variants   = static function ( mixed $p ) use ( $norm ): array {
+			if ( ! is_string( $p ) || '' === $p || str_contains( $p, "\0" ) ) {
+				return array();
+			}
+			$real = realpath( $p );
+			return array_unique( array_filter( array( $norm( $p ), is_string( $real ) ? $norm( $real ) : '' ) ) );
+		};
 		$candidates = array();
 		$real       = realpath( $path );
 		if ( is_string( $real ) ) {
 			$norm_real    = $norm( $real );
 			$candidates[] = $norm_real;
 			foreach ( is_array( $GLOBALS['wp_plugin_paths'] ?? null ) ? $GLOBALS['wp_plugin_paths'] : array() as $alias => $target ) {
-				if ( ! is_string( $alias ) || ! is_string( $target ) || '' === $alias || '' === $target ) {
+				if ( ! is_string( $alias ) || '' === $alias ) {
 					continue;
 				}
-				$rt = str_contains( $target, "\0" ) ? false : realpath( $target );
-				foreach ( array_unique( array_filter( array( $norm( $target ), is_string( $rt ) ? $norm( $rt ) : '' ) ) ) as $nt ) {
+				foreach ( $variants( $target ) as $nt ) {
 					if ( $norm_real === $nt || str_starts_with( $norm_real, $nt . '/' ) ) {
 						$candidates[] = $norm( $alias ) . substr( $norm_real, strlen( $nt ) );
 						break;
@@ -109,14 +115,8 @@ final class RequestProtocolValidator {
 		}
 		$sorted = array();
 		foreach ( $roots as $root ) {
-			if ( ! is_string( $root ) || '' === $root ) {
-				continue;
-			}
-			$rr = str_contains( $root, "\0" ) ? false : realpath( $root );
-			foreach ( array( $norm( $root ), is_string( $rr ) ? $norm( $rr ) : '' ) as $nr ) {
-				if ( '' !== $nr ) {
-					$sorted[ $nr ] = true;
-				}
+			foreach ( $variants( $root ) as $nr ) {
+				$sorted[ $nr ] = true;
 			}
 		}
 		$list = array_keys( $sorted );
@@ -133,11 +133,11 @@ final class RequestProtocolValidator {
 	}
 
 	public static function screen_copy_slug( ?string $slug ): ?string {
-		return null !== $slug && '' !== $slug && ! str_contains( $slug, '..' ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $slug ) && ! self::has_credential_prefix( $slug ) ? $slug : null;
+		return null !== $slug && ! str_contains( $slug, '..' ) && 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $slug ) && ! self::has_credential_prefix( $slug ) ? $slug : null;
 	}
 
 	public static function screen_copy_version( ?string $version ): ?string {
-		return null !== $version && '' !== $version && 64 >= strlen( $version )
+		return null !== $version && 64 >= strlen( $version )
 			&& 1 === preg_match( '/\Av?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D', $version )
 			&& ! self::has_credential_prefix( $version ) && ! self::has_secret_word( $version )
 			&& ( ! class_exists( FailureText::class, false ) || FailureText::strict( $version, 64 ) === $version )
@@ -162,25 +162,17 @@ final class RequestProtocolValidator {
 	/** @param array<string,mixed> $value */
 	public static function declaration_code( array $value ): ?string {
 		$keys = array( 'target_type', 'installed_file', 'provider_code', 'repository_locator', 'repository_identity', 'channel', 'update_policy', 'credential_resolver', 'maximum_artifact_bytes', 'operation_guard', 'native_mutation_begin', 'native_mutation_complete', 'descriptor_admission' );
-		if ( array_key_exists( 'allow_mutable_automatic_updates', $value ) ) {
-			if ( ! is_bool( $value['allow_mutable_automatic_updates'] ) ) {
+		foreach ( array( 'allow_mutable_automatic_updates', 'show_check_link', 'icons', 'banners' ) as $opt ) {
+			if ( ! array_key_exists( $opt, $value ) ) {
+				continue;
+			}
+			$ok = 'allow_mutable_automatic_updates' === $opt
+				? is_bool( $value[ $opt ] )
+				: ( 'plugin' === ( $value['target_type'] ?? null ) && ( 'show_check_link' === $opt ? is_bool( $value[ $opt ] ) : self::valid_asset_map( $value[ $opt ] ) ) );
+			if ( ! $ok ) {
 				return 'declaration_invalid';
 			}
-			$keys[] = 'allow_mutable_automatic_updates';
-		}
-		if ( array_key_exists( 'show_check_link', $value ) ) {
-			if ( 'plugin' !== ( $value['target_type'] ?? null ) || ! is_bool( $value['show_check_link'] ) ) {
-				return 'declaration_invalid';
-			}
-			$keys[] = 'show_check_link';
-		}
-		foreach ( array( 'icons', 'banners' ) as $asset_key ) {
-			if ( array_key_exists( $asset_key, $value ) ) {
-				if ( 'plugin' !== ( $value['target_type'] ?? null ) || ! self::valid_asset_map( $value[ $asset_key ] ) ) {
-					return 'declaration_invalid';
-				}
-				$keys[] = $asset_key;
-			}
+			$keys[] = $opt;
 		}
 		$has_custom = self::validate_optional_source( $value, $keys );
 		if ( null === $has_custom || array_keys( $value ) !== $keys || ! in_array( $value['target_type'], array( 'plugin', 'theme' ), true ) ) {
@@ -230,7 +222,7 @@ final class RequestProtocolValidator {
 	}
 
 	public static function opaque( mixed $value, int $limit ): bool {
-		return is_string( $value ) && '' !== $value && strlen( $value ) <= $limit && 1 === preg_match( '//u', $value ) && 1 === preg_match( '/\A[^\p{C}\p{Z}\s]+\z/u', $value );
+		return is_string( $value ) && strlen( $value ) <= $limit && 1 === preg_match( '/\A[^\p{C}\p{Z}\s]+\z/u', $value );
 	}
 
 	/**
@@ -319,22 +311,24 @@ final class RequestProtocolValidator {
 	private static function valid_manifest_spec( array $spec ): bool {
 		$url     = $spec['manifest_url'] ?? null;
 		$origins = $spec['allowed_download_origins'] ?? null;
-		if ( ! is_string( $url ) || '' === $url || 2048 < strlen( $url ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $url ) || str_contains( $url, '\\' ) || ! is_array( $origins ) || ! array_is_list( $origins ) || ! self::valid_uri( $spec['web_origin'] ?? null, false ) || ( null !== ( $spec['credentials'] ?? null ) && ! is_callable( $spec['credentials'] ) ) ) {
+		if ( ! is_string( $url ) || '' === $url || 2048 < strlen( $url ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $url ) || str_contains( $url, '\\' ) || ! is_array( $origins ) || ! array_is_list( $origins ) || ( null !== ( $spec['credentials'] ?? null ) && ! is_callable( $spec['credentials'] ) ) ) {
 			return false;
+		}
+		$seen = array();
+		foreach ( array( $spec['web_origin'] ?? null, ...$origins ) as $origin ) {
+			if ( ! is_string( $origin ) || ! self::valid_uri( $origin, false ) ) {
+				return false;
+			}
+			$seen[ strtolower( $origin ) ] = true;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Verify manifest URL origin and path structure post-election.
 		$parts = parse_url( $url );
-		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || ! is_string( $parts['host'] ?? null ) || ! is_string( $parts['path'] ?? null ) || '' === $parts['path'] || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) || isset( $parts['fragment'] ) || strtolower( $parts['host'] ) !== substr( strtolower( (string) $spec['web_origin'] ), 8 ) ) {
-			return false;
-		}
-		$seen = array( strtolower( (string) $spec['web_origin'] ) => true );
-		foreach ( $origins as $origin ) {
-			if ( ! self::valid_uri( $origin, false ) ) {
-				return false;
-			}
-			$seen[ strtolower( (string) $origin ) ] = true;
-		}
-		return 8 >= count( $seen );
+		return 8 >= count( $seen )
+			&& is_array( $parts )
+			&& 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) )
+			&& is_string( $parts['host'] ?? null ) && is_string( $parts['path'] ?? null ) && '' !== $parts['path']
+			&& ! isset( $parts['user'] ) && ! isset( $parts['pass'] ) && ! isset( $parts['port'] ) && ! isset( $parts['fragment'] )
+			&& 'https://' . strtolower( $parts['host'] ) === strtolower( (string) $spec['web_origin'] );
 	}
 
 	private static function valid_asset_map( mixed $value ): bool {
@@ -355,17 +349,14 @@ final class RequestProtocolValidator {
 	 */
 	private static function valid_uri( mixed $value, bool $require_path ): bool {
 		$pattern = $require_path ? '#\Ahttps://(?<host>[A-Za-z0-9.-]+)/(?<path>[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?)\z#Di' : '#\Ahttps://(?<host>[A-Za-z0-9.-]+)\z#Di';
-		if ( ! is_string( $value ) || '' === $value || ( $require_path ? 500 : 261 ) < strlen( $value ) || 1 === preg_match( '/[\x00-\x1F\x7F-\xFF]/D', $value ) || str_contains( $value, '\\' ) || 1 !== preg_match( $pattern, $value, $m ) ) {
+		if ( ! is_string( $value ) || ( $require_path ? 500 : 261 ) < strlen( $value ) || 1 !== preg_match( $pattern, $value, $m ) ) {
 			return false;
 		}
 		$host = strtolower( $m['host'] );
-		if ( 253 < strlen( $host ) || str_ends_with( $host, '.' ) || ! str_contains( $host, '.' ) || 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z/Di', $host ) ) {
+		if ( 253 < strlen( $host )
+			|| 1 === preg_match( '/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}\z|(?:\A|\.)xn--/D', $host )
+			|| 1 !== preg_match( '/\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $host ) ) {
 			return false;
-		}
-		foreach ( explode( '.', $host ) as $label ) {
-			if ( str_starts_with( $label, 'xn--' ) || 1 !== preg_match( '/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label ) ) {
-				return false;
-			}
 		}
 		return ! $require_path || array() === array_intersect( array( '.', '..' ), explode( '/', rtrim( $m['path'] ?? '', '/' ) ) );
 	}
