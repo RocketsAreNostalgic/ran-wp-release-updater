@@ -122,7 +122,7 @@ final class SelectedRuntimeKernel {
 			if ( null === $d ) {
 				return $this->failure( $id, 'declaration_invalid', $raw_d );
 			}
-			if ( ! ( isset( $d['source'] ) && is_array( $d['source'] ) ) && null === ( $this->builtin_provider )( $d['provider_code'] ?? '' ) ) {
+			if ( ! is_array( $d['source'] ?? null ) && null === ( $this->builtin_provider )( $d['provider_code'] ?? '' ) ) {
 				return $this->failure( $id, 'unsupported_provider', $raw_d );
 			}
 			if ( is_object( $this->selected_runtime_state ) && is_callable( array( $this->selected_runtime_state, 'operation_started' ) ) && true === $this->selected_runtime_state->operation_started( $type ) ) {
@@ -179,20 +179,18 @@ final class SelectedRuntimeKernel {
 		$target_type = self::target_type( $declaration );
 		$state       = $this->selected_runtime_state;
 		if ( ! $this->is_live() || ! $state instanceof SelectedRuntimeState ) {
-			$this->emit( 'release_source', 'runtime_unavailable', 'runtime_not_live', null, $target_type );
-			return self::release_failure( 'runtime_unavailable' );
+			return $this->release_failure( 'runtime_unavailable', 'runtime_not_live', null, $target_type );
 		}
 		$readiness = $state->release_readiness_code();
 		if ( null !== $readiness ) {
-			$this->emit( 'release_source', $readiness, $readiness, null, $target_type );
-			return self::release_failure( $readiness );
+			return $this->release_failure( $readiness, $readiness, null, $target_type );
 		}
 		$has_custom_source = false;
 		$early             = null;
 		$source            = null;
 		try {
 			$declaration       = $this->materialize_source( $declaration );
-			$has_custom_source = null !== $declaration && isset( $declaration['source'] ) && is_array( $declaration['source'] );
+			$has_custom_source = null !== $declaration && is_array( $declaration['source'] ?? null );
 			if ( null === $declaration ) {
 				$early = array( 'invalid_configuration', 'release_declaration_invalid', 'source' );
 			} else {
@@ -211,16 +209,13 @@ final class SelectedRuntimeKernel {
 			$field = $has_custom_source
 				? ReleaseCustodyService::resolve_declaration_uris( $declaration )['invalid_field']
 				: ( null !== $spec ? ( $spec['invalid_field'] )( $declaration ) : null );
-			$this->emit( 'release_source', 'invalid_configuration', 'release_declaration_invalid', is_string( $field ) ? $field : null, $target_type );
-			return self::release_failure( 'invalid_configuration' );
+			return $this->release_failure( 'invalid_configuration', 'release_declaration_invalid', is_string( $field ) ? $field : null, $target_type );
 		} catch ( Throwable $error ) {
 			$version_reason = $this->is_live() ? self::runtime_version_error() : null;
-			$this->emit( 'release_source', 'runtime_unavailable', $version_reason ?? 'release_source_composition_threw', null === $version_reason ? RequestProtocolValidator::screen_exception_class( $error ) : null, $target_type );
-			return self::release_failure( 'runtime_unavailable' );
+			return $this->release_failure( 'runtime_unavailable', $version_reason ?? 'release_source_composition_threw', null === $version_reason ? RequestProtocolValidator::screen_exception_class( $error ) : null, $target_type );
 		}
 		if ( null !== $early ) {
-			$this->emit( 'release_source', $early[0], $early[1], $early[2], $target_type );
-			return self::release_failure( $early[0] );
+			return $this->release_failure( $early[0], $early[1], $early[2], $target_type );
 		}
 		return array(
 			'accepted'      => true,
@@ -241,7 +236,7 @@ final class SelectedRuntimeKernel {
 	 * @return array{error:string}|array{uri:string,web_origin:string,provider_code:string,source_identity:string,list_releases:Closure,resolve_release:Closure,native_discovery_reuse:bool}
 	 */
 	private function describe_source( array $declaration, ?Closure $liveness_guard, bool $for_target ): array {
-		if ( isset( $declaration['source'] ) && is_array( $declaration['source'] ) ) {
+		if ( is_array( $declaration['source'] ?? null ) ) {
 			return ReleaseCustodyService::describe_custom_source( $declaration );
 		}
 		$spec = ( $this->builtin_provider )( $declaration['provider_code'] ?? '' );
@@ -322,7 +317,8 @@ final class SelectedRuntimeKernel {
 	}
 
 	/** @return array{accepted:false,code:string,source_handle:null} */
-	private static function release_failure( string $code ): array {
+	private function release_failure( string $code, string $reason, ?string $detail, ?string $target_type ): array {
+		$this->emit( 'release_source', $code, $reason, $detail, $target_type );
 		return array(
 			'accepted'      => false,
 			'code'          => $code,
@@ -371,18 +367,21 @@ final class SelectedRuntimeKernel {
 			return $spec;
 		}
 		unset( $spec['package_root'] );
-		$web_origin = is_string( $spec['web_origin'] ?? null ) ? strtolower( $spec['web_origin'] ) : '';
-		$origins    = '' !== $web_origin ? array( $web_origin => true ) : array();
+		$web_origin = is_string( $spec['web_origin'] ?? null ) ? CanonicalUpdateUri::canonicalize_origin( $spec['web_origin'] ) : null;
+		if ( null === $web_origin ) {
+			return $spec;
+		}
+		$origins = array( $web_origin => true );
 		foreach ( is_array( $spec['allowed_download_origins'] ?? null ) ? $spec['allowed_download_origins'] : array() as $origin ) {
-			if ( ! is_string( $origin ) || '' === $origin ) {
+			$canonical = is_string( $origin ) ? CanonicalUpdateUri::canonicalize_origin( $origin ) : null;
+			if ( null === $canonical ) {
 				return $spec;
 			}
-			$origins[ strtolower( $origin ) ] = true;
+			$origins[ $canonical ] = true;
 		}
-		$list = array_keys( $origins );
-		sort( $list, SORT_STRING );
 		$spec['web_origin']               = $web_origin;
-		$spec['allowed_download_origins'] = $list;
+		$spec['allowed_download_origins'] = array_keys( $origins );
+		sort( $spec['allowed_download_origins'], SORT_STRING );
 		return $spec;
 	}
 
@@ -592,8 +591,7 @@ final class SelectedRuntimeKernel {
 		);
 		foreach ( $this->targets as $entry ) {
 			$declaration  = $entry['declaration'];
-			$handle       = $entry['handle'];
-			$status       = is_callable( array( $handle, 'status' ) ) ? $handle->status() : array();
+			$status       = is_callable( array( $entry['handle'], 'status' ) ) ? $entry['handle']->status() : array();
 			$status       = is_array( $status ) ? $status : array();
 			$state        = is_string( $status['state'] ?? null ) ? $status['state'] : 'inactive';
 			$native       = 'active' === $state && isset( $entry['native'] ) ? $entry['native']->status( true ) : ( is_array( $status['native'] ?? null ) ? $status['native'] : array() );
