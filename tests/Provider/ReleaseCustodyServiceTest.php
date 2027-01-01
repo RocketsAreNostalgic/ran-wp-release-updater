@@ -1451,6 +1451,58 @@ final class ReleaseCustodyServiceTest extends TestCase {
 		}
 	}
 
+	public function test_verify_downloaded_file_rejects_hardlinked_archive_and_preserves_size_details(): void {
+		$path = $this->tmp_dir . '/verified-archive.zip';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated download verification fixture bytes.
+		self::assertSame( 10, file_put_contents( $path, '0123456789' ) );
+		$expected_sha256 = hash( 'sha256', '0123456789' );
+
+		list( $stat, $sha256 ) = ReleaseDownloadTransport::verify_downloaded_file( $path, 16, 10, $expected_sha256 );
+		self::assertSame( 1, $stat['nlink'] );
+		self::assertSame( 10, $stat['size'] );
+		self::assertSame( $expected_sha256, $sha256 );
+
+		try {
+			ReleaseDownloadTransport::verify_downloaded_file( $path, 8, null, null );
+			self::fail( 'Expected byte-ceiling rejection.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'package_incompatible', $failure->release_code );
+			self::assertSame( 'asset_too_large', $failure->rejection_reason );
+			self::assertSame( '10 bytes, limit 8', $failure->rejection_detail );
+		}
+
+		try {
+			ReleaseDownloadTransport::verify_downloaded_file( $path, 16, 12, null );
+			self::fail( 'Expected size mismatch rejection.' );
+		} catch ( ReleaseFailure $failure ) {
+			self::assertSame( 'package_incompatible', $failure->release_code );
+			self::assertSame( 'download_size_mismatch', $failure->rejection_reason );
+			self::assertSame( 'downloaded 10 bytes, expected 12', $failure->rejection_detail );
+		}
+
+		if ( 'Windows' === PHP_OS_FAMILY || ! function_exists( 'link' ) ) {
+			return;
+		}
+		$hardlink = $this->tmp_dir . '/verified-archive-hardlink.zip';
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Skip hardlink assertion only when the host filesystem disallows hard links.
+		if ( ! @link( $path, $hardlink ) ) {
+			self::markTestSkipped( 'Host filesystem does not allow hard links.' );
+		}
+		try {
+			try {
+				ReleaseDownloadTransport::verify_downloaded_file( $path, 16, 10, $expected_sha256 );
+				self::fail( 'Expected hardlinked archive rejection.' );
+			} catch ( ReleaseFailure $failure ) {
+				self::assertSame( 'package_incompatible', $failure->release_code );
+				self::assertNull( $failure->rejection_reason );
+				self::assertSame( array(), $failure->rejections );
+			}
+		} finally {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated test hardlink fixture.
+			@unlink( $hardlink );
+		}
+	}
+
 	/**
 	 * @param array<string,mixed> $overrides
 	 * @param array<string,mixed> $download_overrides

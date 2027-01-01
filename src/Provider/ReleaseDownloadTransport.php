@@ -265,18 +265,19 @@ final class ReleaseDownloadTransport {
 		?int $expected_size,
 		?string $expected_sha256
 	): array {
+		$stat = TemporaryArchive::read_stat( $path );
+		if ( null === $stat || 1 !== $stat['nlink'] ) {
+			throw new ReleaseFailure( 'package_incompatible' );
+		}
 		try {
-			$result = TemporaryArchive::fingerprint( $path, $maximum_artifact_bytes, $expected_sha256, $expected_size );
+			$result = TemporaryArchive::fingerprint( $path, $maximum_artifact_bytes, $expected_sha256, $expected_size, $stat );
 			return array( $result['stat'], $result['sha256'] );
 		} catch ( TemporaryArchiveException $error ) {
 			$reason = $error->reason();
-			$size   = 'archive_size_exceeded' === $reason || 'archive_size_mismatch' === $reason
-				? ( TemporaryArchive::read_stat( $path )['size'] ?? null )
-				: null;
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
 			throw match ( $reason ) {
-				'archive_size_exceeded' => ReleaseFailure::rejected( 'asset_too_large', null !== $size ? $size . ' bytes, limit ' . $maximum_artifact_bytes : null ),
-				'archive_size_mismatch' => ReleaseFailure::rejected( 'download_size_mismatch', null !== $size && null !== $expected_size ? 'downloaded ' . $size . ' bytes, expected ' . $expected_size : null ),
+				'archive_size_exceeded' => ReleaseFailure::rejected( 'asset_too_large', $stat['size'] . ' bytes, limit ' . $maximum_artifact_bytes ),
+				'archive_size_mismatch' => ReleaseFailure::rejected( 'download_size_mismatch', null !== $expected_size ? 'downloaded ' . $stat['size'] . ' bytes, expected ' . $expected_size : null ),
 				'digest_mismatch'       => ReleaseFailure::rejected( 'download_digest_mismatch' ),
 				default                 => new ReleaseFailure( 'package_incompatible' ),
 			};
