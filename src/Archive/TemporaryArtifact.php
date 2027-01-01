@@ -44,6 +44,7 @@ final class TemporaryArtifact {
 		if (
 			1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $this->sha256 )
 			|| null === $observed
+			|| 1 !== $observed['nlink']
 			|| $observed !== $identity
 			|| $observed['size'] < 1
 		) {
@@ -211,7 +212,6 @@ final class TemporaryArtifact {
 	}
 
 	private function is_unchanged(): bool {
-		$identity = TemporaryArchive::read_stat( $this->path );
-		return null !== $identity && $identity === $this->identity;
+		return null !== TemporaryArchive::verify_stat( $this->path, $this->identity );
 	}
 }

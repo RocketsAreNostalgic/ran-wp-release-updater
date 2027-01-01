@@ -7,8 +7,8 @@ namespace RAN\WPReleaseUpdater\V1\Provider;
 use Closure;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\CanonicalUpdateUri;
-use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive;
+use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchiveException;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RuntimeException;
 
@@ -265,26 +265,24 @@ final class ReleaseDownloadTransport {
 		?int $expected_size,
 		?string $expected_sha256
 	): array {
-		$identity = TemporaryArchive::read_stat( $path );
-		if ( null === $identity || $identity['size'] < 1 ) {
+		try {
+			$result = TemporaryArchive::fingerprint( $path, $maximum_artifact_bytes, $expected_sha256, $expected_size );
+			return array( $result['stat'], $result['sha256'] );
+		} catch ( TemporaryArchiveException $error ) {
+			$reason = $error->reason();
+			$size   = 'archive_size_exceeded' === $reason || 'archive_size_mismatch' === $reason
+				? ( TemporaryArchive::read_stat( $path )['size'] ?? null )
+				: null;
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
+			throw match ( $reason ) {
+				'archive_size_exceeded' => ReleaseFailure::rejected( 'asset_too_large', null !== $size ? $size . ' bytes, limit ' . $maximum_artifact_bytes : null ),
+				'archive_size_mismatch' => ReleaseFailure::rejected( 'download_size_mismatch', null !== $size && null !== $expected_size ? 'downloaded ' . $size . ' bytes, expected ' . $expected_size : null ),
+				'digest_mismatch'       => ReleaseFailure::rejected( 'download_digest_mismatch' ),
+				default                 => new ReleaseFailure( 'package_incompatible' ),
+			};
+		} catch ( \InvalidArgumentException ) {
 			throw new ReleaseFailure( 'package_incompatible' );
 		}
-		if ( $identity['size'] > $maximum_artifact_bytes ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
-			throw ReleaseFailure::rejected( 'asset_too_large', $identity['size'] . ' bytes, limit ' . $maximum_artifact_bytes );
-		}
-		if ( null !== $expected_size && $identity['size'] !== $expected_size ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure data; never HTML.
-			throw ReleaseFailure::rejected( 'download_size_mismatch', 'downloaded ' . $identity['size'] . ' bytes, expected ' . $expected_size );
-		}
-		$sha256 = hash_file( 'sha256', $path );
-		if ( ! is_string( $sha256 ) ) {
-			throw new ReleaseFailure( 'package_incompatible' );
-		}
-		if ( null !== $expected_sha256 && ! hash_equals( $expected_sha256, $sha256 ) ) {
-			throw ReleaseFailure::rejected( 'download_digest_mismatch' );
-		}
-		return array( $identity, $sha256 );
 	}
 
 	/**
@@ -637,31 +635,19 @@ final class ReleaseDownloadTransport {
 	public static function remove_temp_file( string $path, array $identity, bool $exact = false ): bool {
 		unset( self::$active_temp_files[ $path ] );
 		for ( $attempt = 0; $attempt < 2; ++$attempt ) {
-			$current = TemporaryArchive::read_stat( $path );
-			if ( ! is_array( $current ) ) {
-				return TemporaryArchive::is_absent( $path );
-			}
-			$matches = $exact
-				? ( $current === $identity )
-				: (
-					$current['dev'] === $identity['dev']
-					&& $current['ino'] === $identity['ino']
-					&& ( 0 !== $identity['ino'] || $current['ctime'] === $identity['ctime'] )
-				);
-			if ( ! $matches ) {
+			$current = $exact ? TemporaryArchive::verify_stat( $path, $identity ) : TemporaryArchive::read_stat( $path );
+			if (
+				! is_array( $current )
+				|| ( ! $exact && ( $current['dev'] !== $identity['dev'] || $current['ino'] !== $identity['ino'] || ( 0 === $identity['ino'] && $current['ctime'] !== $identity['ctime'] ) ) )
+			) {
 				return TemporaryArchive::is_absent( $path );
 			}
 			$expected_sha256 = null;
 			if ( 0 === $current['ino'] && $current['size'] > 0 ) {
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped warning handler keeps remove_temp_file() non-throwing on zero-inode filesystems.
-				set_error_handler( static fn (): bool => true );
 				try {
-					$hashed          = hash_file( 'sha256', $path );
-					$expected_sha256 = is_string( $hashed ) ? $hashed : null;
+					$expected_sha256 = TemporaryArchive::fingerprint( $path, $current['size'], null, $current['size'], $current )['sha256'];
 				} catch ( \Throwable ) {
 					$expected_sha256 = null;
-				} finally {
-					restore_error_handler();
 				}
 			}
 			if ( TemporaryArchive::delete_owned( $path, $current, $expected_sha256 ) ) {
@@ -765,7 +751,7 @@ final class ReleaseDownloadTransport {
 			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Probe existing guard entry before reading or rewriting.
 			if ( false !== @lstat( $target ) ) {
-				$stat = RegularFileStat::read( $target );
+				$stat = TemporaryArchive::read_stat( $target );
 				if ( null === $stat ) {
 					throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 				}
@@ -780,7 +766,7 @@ final class ReleaseDownloadTransport {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write static web-access deny guard into private temp directory.
 			$written = @file_put_contents( $target, $contents );
 			clearstatcache( true, $target );
-			$final_stat = RegularFileStat::read( $target );
+			$final_stat = TemporaryArchive::read_stat( $target );
 			if ( strlen( $contents ) !== $written || is_link( $target ) || null === $final_stat || strlen( $contents ) !== $final_stat['size'] ) {
 				throw new ReleaseFailure( 'operation_failed', fault: array( 'reason' => 'temp_unwritable' ) );
 			}
@@ -808,7 +794,7 @@ final class ReleaseDownloadTransport {
 
 	/** Clears any 3xx redirect response bytes written to the stream target before following Location. */
 	public static function reset_stream_target( string $filename ): void {
-		$stat = RegularFileStat::read( $filename );
+		$stat = TemporaryArchive::read_stat( $filename );
 		if ( null === $stat ) {
 			throw new RuntimeException( 'The stream target cannot be reset.' );
 		}

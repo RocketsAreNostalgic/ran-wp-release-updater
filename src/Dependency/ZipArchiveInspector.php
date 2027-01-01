@@ -119,17 +119,21 @@ final class ZipArchiveInspector {
 	 * destination filesystem equivalences) and rejects loose top-level files by default.
 	 *
 	 * @return array{ok:true,root:string,expanded:int,entries:non-empty-list<array{index:int,name:string,path:string,directory:bool,size:int,compressed_size:int,crc:int}>}|array{ok:false,code:string,detail:string}
-	 * @throws InvalidArgumentException When $maximum_expanded_bytes < 1 or $expected_root is empty.
+	 * @throws InvalidArgumentException When $maximum_expanded_bytes < 1, $maximum_entry_bytes < 1, or $expected_root is empty.
 	 */
 	public static function scan_inventory(
 		ZipArchive $zip,
 		int $maximum_expanded_bytes,
 		?string $expected_root = null,
 		bool $allow_utf8 = false,
-		bool $allow_loose_root_file = false
+		bool $allow_loose_root_file = false,
+		int $maximum_entry_bytes = ArchiveSafety::DEFAULT_MAX_ENTRY_BYTES
 	): array {
 		if ( $maximum_expanded_bytes < 1 ) {
 			throw new InvalidArgumentException( 'The maximum expanded archive size must be positive.' );
+		}
+		if ( $maximum_entry_bytes < 1 ) {
+			throw new InvalidArgumentException( 'The maximum archive entry size must be positive.' );
 		}
 		if ( null !== $expected_root && '' === $expected_root ) {
 			throw new InvalidArgumentException( 'The expected archive root must be non-empty.' );
@@ -174,13 +178,13 @@ final class ZipArchiveInspector {
 			if ( ! is_int( $stat['crc'] ?? null ) ) {
 				return self::scan_failure( 'entry_invalid', 'entry_policy_metadata_invalid' );
 			}
-			$policy_failure = ArchiveSafety::entry_policy_failure( $stat, $directory, $maximum_expanded_bytes - $expanded );
+			$policy_failure = ArchiveSafety::entry_policy_failure( $stat, $directory, $maximum_expanded_bytes - $expanded, $maximum_entry_bytes );
 			if ( null !== $policy_failure ) {
 				$category = match ( $policy_failure ) {
-					'entry_encrypted'                                 => 'entry_encrypted',
-					'archive_expanded_limit', 'entry_compression_ratio' => 'expanded_limit',
-					'entry_directory_payload'                         => 'entry_size',
-					default                                           => 'entry_invalid',
+					'entry_encrypted'                                                      => 'entry_encrypted',
+					'archive_expanded_limit', 'entry_compression_ratio', 'entry_size_limit' => 'expanded_limit',
+					'entry_directory_payload'                                              => 'entry_size',
+					default                                                                => 'entry_invalid',
 				};
 				return self::scan_failure( $category, $policy_failure );
 			}
