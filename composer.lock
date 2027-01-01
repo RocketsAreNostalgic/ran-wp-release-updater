@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "b6bef1ce077bbb753c798c8a8e68bd73",
+    "content-hash": "34491080aba94fc0f0d799df7824c19f",
     "packages": [],
     "packages-dev": [
         {
@@ -1372,16 +1372,16 @@
         },
         {
             "name": "rocketsarenostalgic/updater-support",
-            "version": "v1.0.0-beta.23",
+            "version": "v1.0.0-beta.24",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "ac684965aced07cc5e2d4c27a591fbc7d70bd22f"
+                "reference": "7e128048e56abe6afc06973449e97370995ccf2b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/ac684965aced07cc5e2d4c27a591fbc7d70bd22f",
-                "reference": "ac684965aced07cc5e2d4c27a591fbc7d70bd22f",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/7e128048e56abe6afc06973449e97370995ccf2b",
+                "reference": "7e128048e56abe6afc06973449e97370995ccf2b",
                 "shasum": ""
             },
             "require": {
@@ -1428,9 +1428,6 @@
                 "test:unit": [
                     "@php vendor/bin/phpunit --bootstrap vendor/autoload.php --do-not-cache-result --fail-on-warning tests/Unit"
                 ],
-                "test:package-directory": [
-                    "php tests/package-directory.php"
-                ],
                 "test:working-copy": [
                     "php tests/working-copy.php"
                 ],
@@ -1460,7 +1457,6 @@
                     "@test:analysis-coverage",
                     "@test:contract",
                     "@test:unit",
-                    "@test:package-directory",
                     "@test:working-copy",
                     "@test:failure-text",
                     "@test:failure-text-mutation",
@@ -1500,7 +1496,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-27T21:38:08+00:00"
+            "time": "2027-01-01T21:39:20+00:00"
         },
         {
             "name": "sebastian/cli-parser",

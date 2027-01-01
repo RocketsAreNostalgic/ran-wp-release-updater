@@ -9,8 +9,9 @@ use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RAN\WPReleaseUpdater\V1\Dependency\ArchiveSafety;
 use RAN\WPReleaseUpdater\V1\Dependency\PackageDirectory;
-use RAN\WPReleaseUpdater\V1\Dependency\RegularFileStat;
 use RAN\WPReleaseUpdater\V1\Dependency\RuntimeVersion;
+use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive;
+use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchiveException;
 use RAN\WPReleaseUpdater\V1\Dependency\WordPressHeaders;
 use RAN\WPReleaseUpdater\V1\Dependency\ZipArchiveInspector;
 
@@ -321,8 +322,8 @@ final class PackageIdentityValidator {
 		bool $digest_verified,
 		\Closure $on_header
 	): ?array {
-		$identity = is_readable( $archive_path ) ? self::read_archive_identity( $archive_path, $facts['artifact_size'] ) : null;
-		if ( null === $identity ) {
+		$identity = is_readable( $archive_path ) ? TemporaryArchive::read_stat( $archive_path ) : null;
+		if ( null === $identity || 1 !== $identity['nlink'] || $identity['size'] !== $facts['artifact_size'] ) {
 			return array( 'stat', null, null );
 		}
 		$open_failure = null;
@@ -384,7 +385,7 @@ final class PackageIdentityValidator {
 		} finally {
 			$zip->close();
 		}
-		if ( self::read_archive_identity( $archive_path, $facts['artifact_size'] ) !== $identity ) {
+		if ( null === TemporaryArchive::verify_stat( $archive_path, $identity, $facts['artifact_size'] ) ) {
 			return array( 'toctou', null, null );
 		}
 		return $failure;
@@ -454,7 +455,7 @@ final class PackageIdentityValidator {
 	 * @return array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int}|null
 	 */
 	public static function read_archive_identity( string $path, int $expected_size ): ?array {
-		$stat = RegularFileStat::read( $path );
+		$stat = TemporaryArchive::read_stat( $path );
 		if ( null === $stat || $stat['size'] !== $expected_size ) {
 			return null;
 		}
@@ -464,18 +465,19 @@ final class PackageIdentityValidator {
 
 	/**
 	 * @phpstan-impure
-	 * @param array<string,mixed> $facts
-	 * @param array{dev:int,ino:int,mode:int,mtime:int,ctime:int,size:int} $identity
+	 * @param array<string,mixed>                                                                    $facts
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $identity
 	 */
 	private function matches_opened_archive( string $path, array $facts, array $identity, bool $digest_verified ): bool {
-		if ( ! $digest_verified || 0 === $identity['ino'] ) {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Hash local bytes; failure rejects quietly.
-			$digest = @hash_file( 'sha256', $path );
-			if ( ! is_string( $digest ) || ! hash_equals( $facts['artifact_sha256'], $digest ) ) {
-				return false;
-			}
+		if ( $digest_verified && 0 !== $identity['ino'] ) {
+			return null !== TemporaryArchive::verify_stat( $path, $identity, $facts['artifact_size'] );
 		}
-		return self::read_archive_identity( $path, $facts['artifact_size'] ) === $identity;
+		try {
+			TemporaryArchive::fingerprint( $path, $facts['artifact_size'], $facts['artifact_sha256'], $facts['artifact_size'], $identity );
+			return true;
+		} catch ( TemporaryArchiveException | \InvalidArgumentException ) {
+			return false;
+		}
 	}
 
 	/** @param array{code:string,header?:string} $parsed */

@@ -59,9 +59,10 @@ final class PackageIdentityValidatorTest extends TestCase {
 		);
 		$fixture          = <<<'PHP'
 <?php
-namespace RAN\WPReleaseUpdater\V1\Archive {
-    function hash_file(string $algorithm, string $filename, bool $binary = false): string|false {
-        if ($filename === $GLOBALS['ran_owned_race_path'] && !$GLOBALS['ran_owned_race_fired']) {
+namespace RAN\WPReleaseUpdater\V1\Dependency {
+    function hash_update_stream(\HashContext $context, $stream, int $length = -1): int {
+        $filename = $GLOBALS['ran_owned_race_path'];
+        if (!$GLOBALS['ran_owned_race_fired'] && is_file($filename)) {
             $GLOBALS['ran_owned_race_fired'] = true;
             $stat = lstat($filename);
             $bytes = file_get_contents($filename);
@@ -69,7 +70,7 @@ namespace RAN\WPReleaseUpdater\V1\Archive {
             file_put_contents($filename, $bytes);
             chmod($filename, $stat['mode'] & 0777);
         }
-        return \hash_file($algorithm, $filename, $binary);
+        return \hash_update_stream($context, $stream, $length);
     }
 }
 namespace {
@@ -1302,10 +1303,11 @@ PHP;
 		);
 
 		foreach ( array(
-			'ntfs device'        => array( 'example-plugin/dev.txt', 0x0040 ),
-			'ntfs reparse point' => array( 'example-plugin/reparse.txt', 0x0400 ),
-			'ntfs junction dir'  => array( 'example-plugin/junction/', 0x0410 ),
-		) as $label => [$entry_name, $ntfs_attr] ) {
+			'ntfs device'        => array( 10, 'example-plugin/dev.txt', 0x0040 ),
+			'ntfs reparse point' => array( 10, 'example-plugin/reparse.txt', 0x0400 ),
+			'ntfs junction dir'  => array( 10, 'example-plugin/junction/', 0x0410 ),
+			'dos reparse point'  => array( \ZipArchive::OPSYS_DOS, 'example-plugin/dos-reparse.txt', 0x0400 ),
+		) as $label => [$origin_os, $entry_name, $ntfs_attr] ) {
 			$ntfs_special = $this->archive(
 				array(
 					'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
@@ -1313,7 +1315,7 @@ PHP;
 				),
 				array(),
 				array(
-					$entry_name => array( 10, $ntfs_attr ),
+					$entry_name => array( $origin_os, $ntfs_attr ),
 				)
 			);
 			self::assertSame(
@@ -2049,13 +2051,19 @@ PHP;
 		);
 		$fixture = <<<'PHP'
 <?php
-namespace RAN\WPReleaseUpdater\V1\Archive {
-    function hash_file(string $algorithm, string $filename, bool $binary = false): string|false {
-        ++$GLOBALS['ran_hash_file_calls'];
-        return \hash_file($algorithm, $filename, $binary);
-    }
-}
 namespace RAN\WPReleaseUpdater\V1\Dependency {
+    function hash_update_stream(\HashContext $context, $stream, int $length = -1): int {
+        ++$GLOBALS['ran_hash_file_calls'];
+        return \hash_update_stream($context, $stream, $length);
+    }
+    function fstat($stream): array|false {
+        $stat = \fstat($stream);
+        if (is_array($stat) && ! empty($GLOBALS['ran_force_zero_inode'])) {
+            $stat['ino'] = 0;
+            $stat[1]     = 0;
+        }
+        return $stat;
+    }
     function lstat(string $filename): array|false {
         $stat = \lstat($filename);
         if (is_array($stat) && ! empty($GLOBALS['ran_force_zero_inode'])) {
@@ -2157,6 +2165,45 @@ PHP;
 		self::assertSame( 1, $result['calls_prosp_zero'] );
 		self::assertSame( 'archive_file_identity_mismatch', $result['mutated_code'] );
 		self::assertSame( $expected_verified_calls, $result['calls_mutated'] );
+	}
+
+	public function test_archive_scanner_enforces_per_entry_64_mib_size_cap(): void {
+		$archive = $this->archive(
+			array(
+				'example-plugin/example-plugin.php' => $this->header( 'Plugin Name', 'Example Plugin' ),
+				'example-plugin/huge.bin'           => 'payload',
+			)
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Patch local ZIP central-directory entry sizes to test 64 MiB per-entry cap without allocating 64 MiB.
+		$bytes = file_get_contents( $archive );
+		self::assertIsString( $bytes );
+		$cd_marker = "PK\x01\x02";
+		$offset    = strpos( $bytes, $cd_marker );
+		$patched   = false;
+		$oversized = \RAN\WPReleaseUpdater\V1\Dependency\ArchiveSafety::DEFAULT_MAX_ENTRY_BYTES + 1;
+		while ( false !== $offset ) {
+			$name_len = unpack( 'v', substr( $bytes, $offset + 28, 2 ) );
+			self::assertIsArray( $name_len );
+			if ( 'example-plugin/huge.bin' === substr( $bytes, $offset + 46, (int) $name_len[1] ) ) {
+				$bytes   = substr_replace( $bytes, pack( 'VV', $oversized, $oversized ), $offset + 20, 8 );
+				$patched = true;
+				break;
+			}
+			$offset = strpos( $bytes, $cd_marker, $offset + 4 );
+		}
+		self::assertTrue( $patched );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write patched ZIP fixture bytes directly.
+		file_put_contents( $archive, $bytes );
+		$probe = new \ZipArchive();
+		self::assertTrue( $probe->open( $archive ) );
+		try {
+			$scan = \RAN\WPReleaseUpdater\V1\Archive\ArchiveScanner::scan( $probe );
+			self::assertFalse( $scan->is_valid() );
+			self::assertSame( 'archive_size_limit', $scan->failure_code() );
+			self::assertSame( 'entry_size_limit', $scan->failure_reason() );
+		} finally {
+			$probe->close();
+		}
 	}
 
 	public function test_archive_scanner_200_mib_limit_and_root_git_entry_refusal(): void {

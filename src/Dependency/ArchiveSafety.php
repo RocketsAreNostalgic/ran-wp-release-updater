@@ -14,6 +14,7 @@ final class ArchiveSafety {
 	public const MAX_ENTRIES                         = 10000;
 	public const DEFAULT_MAX_COMPRESSION_RATIO       = 100;
 	public const DEFAULT_COMPRESSION_RATIO_MIN_BYTES = 131072;
+	public const DEFAULT_MAX_ENTRY_BYTES             = 67108864;
 	public const VCS_MARKERS                         = array( '.git', '.svn', '.hg', '.bzr' );
 
 	private const EXPANDED_SIZE_MULTIPLIER = 4;
@@ -69,6 +70,7 @@ final class ArchiveSafety {
 		'entry_policy_metadata_invalid',
 		'entry_encrypted',
 		...self::ENTRY_SIZE_FAILURES,
+		'entry_size_limit',
 		'archive_expanded_limit',
 	);
 
@@ -258,7 +260,7 @@ final class ArchiveSafety {
 		if ( 0 !== ( $flags & 0x08 ) ) {
 			return 'entry_volume_label';
 		}
-		if ( 10 === $origin_os && 0 !== ( $attributes & ( 0x0040 | 0x0400 ) ) ) {
+		if ( 0 !== ( $attributes & ( 0x0040 | 0x0400 ) ) ) {
 			return 'entry_type_special';
 		}
 		return 0 === $flags || ( 0 !== ( $flags & 0x10 ) ) === $directory ? null : 'entry_type_mismatch';
@@ -336,18 +338,26 @@ final class ArchiveSafety {
 	}
 
 	/**
-	 * Apply the shared ZIP metadata, size and encryption policy to one entry.
+	 * Apply the shared ZIP metadata, size, per-entry ceiling, and encryption policy to one entry.
 	 *
 	 * Pass the size budget left after admitted entries, starting from
 	 * maximum_expanded_bytes(). Subtract the entry size after admission.
 	 * Validate names, type metadata and actual decompressed bytes separately.
 	 *
 	 * @param array<string,mixed> $stat Entry metadata from ZipArchive::statIndex().
-	 * @throws InvalidArgumentException When $remaining_expanded_bytes is negative.
+	 * @throws InvalidArgumentException When $remaining_expanded_bytes is negative or $max_entry_bytes is less than 1.
 	 */
-	public static function entry_policy_failure( array $stat, bool $directory, int $remaining_expanded_bytes ): ?string {
+	public static function entry_policy_failure(
+		array $stat,
+		bool $directory,
+		int $remaining_expanded_bytes,
+		int $max_entry_bytes = self::DEFAULT_MAX_ENTRY_BYTES
+	): ?string {
 		if ( $remaining_expanded_bytes < 0 ) {
 			throw new InvalidArgumentException( 'The remaining expanded archive budget must be non-negative.' );
+		}
+		if ( $max_entry_bytes < 1 ) {
+			throw new InvalidArgumentException( 'The maximum archive entry size must be positive.' );
 		}
 		if (
 			! is_int( $stat['size'] ?? null )
@@ -364,6 +374,9 @@ final class ArchiveSafety {
 		$failure = self::entry_size_failure( $stat['size'], $stat['comp_size'], $directory );
 		if ( null !== $failure ) {
 			return $failure;
+		}
+		if ( ! $directory && $stat['size'] > $max_entry_bytes ) {
+			return 'entry_size_limit';
 		}
 
 		return $stat['size'] > $remaining_expanded_bytes ? 'archive_expanded_limit' : null;

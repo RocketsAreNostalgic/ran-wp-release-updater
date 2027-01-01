@@ -44,13 +44,7 @@ final class TemporaryArchive {
 		?string $expected_sha256 = null,
 		?int $expected_bytes = null
 	): mixed {
-		if (
-			$maximum_artifact_bytes < 1
-			|| ( null !== $expected_bytes && ( $expected_bytes < 1 || $expected_bytes > $maximum_artifact_bytes ) )
-			|| ( null !== $expected_sha256 && ! self::is_sha256( $expected_sha256 ) )
-		) {
-			throw new InvalidArgumentException( 'The temporary archive bounds or digest are invalid.' );
-		}
+		self::assert_bounds_and_digest( $maximum_artifact_bytes, $expected_sha256, $expected_bytes );
 
 		$temporary = $allocate();
 		$allocated = false === $temporary ? null : RegularFileStat::read( $temporary );
@@ -68,13 +62,7 @@ final class TemporaryArchive {
 			if ( null === $written || $written['dev'] !== $allocated['dev'] || $written['ino'] !== $allocated['ino'] ) {
 				throw new TemporaryArchiveException( 'archive_identity_changed' );
 			}
-			self::assert_size_bounds( $written['size'], $maximum_artifact_bytes, $expected_bytes );
-
-			$digest   = self::digest( $path, $written );
-			$verified = RegularFileStat::read( $path );
-			if ( $verified !== $written ) {
-				throw new TemporaryArchiveException( 'archive_identity_changed' );
-			}
+			$digest       = self::verify_written_file( $path, $written, $maximum_artifact_bytes, $expected_bytes );
 			$owned        = $written;
 			$owned_sha256 = $digest;
 			if ( null !== $expected_sha256 && ! hash_equals( $expected_sha256, $digest ) ) {
@@ -101,6 +89,132 @@ final class TemporaryArchive {
 	}
 
 	/**
+	 * Exclusively create (`0600`), acquire in place, verify, and hold a local temporary archive.
+	 *
+	 * Keeps the exclusively created handle open across `$acquire` so the path cannot be unlinked and
+	 * replaced unnoticed (including on zero-inode filesystems), enforces bounds and SHA-256 checks
+	 * after closing the handle, and returns the held archive's resolved path, 9-field stat snapshot,
+	 * and lowercase SHA-256 digest. The caller owns cleanup via `delete_owned()`. On any error,
+	 * makes a best-effort attempt to remove only the owned file without masking the primary failure.
+	 * Callers needing private `0700` directory ownership checks must prepare `$directory` first.
+	 *
+	 * @param callable(string, int): void $acquire Writes the archive in place within the supplied byte ceiling.
+	 * @return array{path:string,stat:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int},sha256:string}
+	 * @throws InvalidArgumentException  When directory, prefix, bounds, or expected digest arguments are invalid.
+	 * @throws TemporaryArchiveException When staging, exclusive creation, custody, size, reading, or digest checks fail.
+	 */
+	public static function stage_exclusive( string $directory, string $prefix, callable $acquire, int $maximum_artifact_bytes, ?string $expected_sha256 = null, ?int $expected_bytes = null ): array {
+		if ( ! self::is_local_path( $directory ) || 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/D', $prefix ) || str_contains( $prefix, '..' ) ) {
+			throw new InvalidArgumentException( 'The temporary archive staging arguments are invalid.' );
+		}
+		self::assert_bounds_and_digest( $maximum_artifact_bytes, $expected_sha256, $expected_bytes );
+
+		$path   = self::run_silently(
+			static function () use ( $directory, $prefix ): string|false {
+				$trimmed = rtrim( $directory, '/\\' );
+				clearstatcache( true, $directory );
+				clearstatcache( true, '' !== $trimmed ? $trimmed : $directory );
+				$resolved = is_link( $directory ) || ( '' !== $trimmed && is_link( $trimmed ) ) ? false : realpath( $directory );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Verify native staging directory writability before exclusive archive creation.
+				return is_string( $resolved ) && is_dir( $resolved ) && is_writable( $resolved ) ? rtrim( $resolved, '/\\' ) . DIRECTORY_SEPARATOR . $prefix . bin2hex( random_bytes( 16 ) ) : false;
+			}
+		);
+		$staged = is_string( $path ) ? self::create_exclusive_file( $path ) : null;
+		if ( ! is_string( $path ) || null === $staged ) {
+			throw new TemporaryArchiveException( 'allocation_failed' );
+		}
+
+		list( $handle, $created ) = $staged;
+		$owned                    = $created;
+		$owned_sha256             = null;
+		try {
+			$acquire( $path, $maximum_artifact_bytes );
+			$written = self::snapshot_staged_handle( $handle, $path, $created );
+			if ( null === $written ) {
+				throw new TemporaryArchiveException( 'archive_identity_changed' );
+			}
+			list( $owned, $owned_sha256 ) = $written;
+			if ( ! self::close_handle( $handle ) ) {
+				throw new TemporaryArchiveException( 'allocation_failed' );
+			}
+
+			$digest = self::verify_written_file( $path, $owned, $maximum_artifact_bytes, $expected_bytes );
+			if ( null !== $owned_sha256 && ! hash_equals( $owned_sha256, $digest ) ) {
+				throw new TemporaryArchiveException( 'archive_identity_changed' );
+			}
+			if ( null !== $expected_sha256 && ! hash_equals( $expected_sha256, $digest ) ) {
+				throw new TemporaryArchiveException( 'digest_mismatch' );
+			}
+			return array(
+				'path'   => $path,
+				'stat'   => $owned,
+				'sha256' => $digest,
+			);
+		} catch ( Throwable $failure ) {
+			if ( is_resource( $handle ) ) {
+				$current = self::snapshot_staged_handle( $handle, $path, $created );
+				if ( null !== $current ) {
+					list( $owned, $owned_sha256 ) = $current;
+				}
+				self::close_handle( $handle );
+			}
+			self::delete_owned( $path, $owned, $owned_sha256 );
+			throw $failure;
+		}
+	}
+
+	/**
+	 * Verify in O(1) that a local regular file still matches its expected 9-field stat snapshot and single link.
+	 *
+	 * Never throws on filesystem errors; returns the current snapshot when unchanged, or null when
+	 * missing, symlinked, hardlinked (`nlink !== 1`), non-regular, mutated, replaced, or mismatched.
+	 *
+	 * @phpstan-impure
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $expected      Expected 9-field regular-file snapshot.
+	 * @param int|null                                                                               $expected_size Optional exact byte size to enforce alongside `$expected`.
+	 * @return array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null
+	 * @throws InvalidArgumentException When `$expected_size` is supplied and less than 1.
+	 */
+	public static function verify_stat( string $path, array $expected, ?int $expected_size = null ): ?array {
+		if ( null !== $expected_size && $expected_size < 1 ) {
+			throw new InvalidArgumentException( 'The expected archive size is invalid.' );
+		}
+		$current = self::read_stat( $path );
+		return null !== $current && 1 === $current['nlink'] && $current === $expected && ( null === $expected_size || $current['size'] === $expected_size ) ? $current : null;
+	}
+
+	/**
+	 * Verify bounds, optional stat identity, and single-pass SHA-256 digest of a held local archive.
+	 *
+	 * @phpstan-impure
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null $expected_stat Optional 9-field snapshot to enforce (`nlink === 1` and exact stat equality).
+	 * @return array{stat:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int},sha256:string}
+	 * @throws InvalidArgumentException  When path, bounds, or expected digest arguments are invalid.
+	 * @throws TemporaryArchiveException When reading, identity, size, or digest verification fails.
+	 */
+	public static function fingerprint( string $path, int $maximum_artifact_bytes, ?string $expected_sha256 = null, ?int $expected_bytes = null, ?array $expected_stat = null ): array {
+		if ( ! self::is_local_path( $path ) ) {
+			throw new InvalidArgumentException( 'The temporary archive path is invalid.' );
+		}
+		self::assert_bounds_and_digest( $maximum_artifact_bytes, $expected_sha256, $expected_bytes );
+		$stat = self::read_stat( $path );
+		if ( null === $stat ) {
+			throw new TemporaryArchiveException( 'read_failed' );
+		}
+		if ( null !== $expected_stat && ( 1 !== $stat['nlink'] || $stat !== $expected_stat ) ) {
+			throw new TemporaryArchiveException( 'archive_identity_changed' );
+		}
+		$digest = self::verify_written_file( $path, $stat, $maximum_artifact_bytes, $expected_bytes );
+		if ( null !== $expected_sha256 && ! hash_equals( $expected_sha256, $digest ) ) {
+			throw new TemporaryArchiveException( 'digest_mismatch' );
+		}
+		return array(
+			'stat'   => $stat,
+			'sha256' => $digest,
+		);
+	}
+
+	/**
 	 * Copy a verified local regular archive exclusively (`0600`) to a new local path and re-verify SHA-256.
 	 *
 	 * Performs bounded streaming without buffering the archive in memory, verifies the opened source
@@ -124,16 +238,10 @@ final class TemporaryArchive {
 		?array $expected_source_stat = null
 	): array {
 		$limit = $maximum_artifact_bytes ?? $expected_bytes;
-		if (
-			! self::is_local_path( $source )
-			|| ! self::is_local_path( $destination )
-			|| $limit < 1
-			|| $expected_bytes < 1
-			|| $expected_bytes > $limit
-			|| ! self::is_sha256( $expected_sha256 )
-		) {
+		if ( ! self::is_local_path( $source ) || ! self::is_local_path( $destination ) ) {
 			throw new InvalidArgumentException( 'The temporary archive copy arguments are invalid.' );
 		}
+		self::assert_bounds_and_digest( $limit, $expected_sha256, $expected_bytes );
 
 		clearstatcache( true, $destination );
 		if ( false !== self::run_silently( static fn (): array|false => lstat( $destination ) ) ) {
@@ -173,26 +281,11 @@ final class TemporaryArchive {
 				throw new TemporaryArchiveException( 'archive_identity_changed' );
 			}
 
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusive create prevents overwriting an existing path or following a pre-planted symlink.
-			$output = self::run_silently( static fn () => fopen( $destination, 'x+b' ) );
-			if ( ! is_resource( $output ) ) {
+			$staged = self::create_exclusive_file( $destination );
+			if ( null === $staged ) {
 				throw new TemporaryArchiveException( 'copy_failed' );
 			}
-
-			$handle_stat = self::snapshot_from_handle( $output );
-			if ( null === $handle_stat || 0100000 !== ( $handle_stat['mode'] & 0170000 ) ) {
-				throw new TemporaryArchiveException( 'copy_failed' );
-			}
-			$created = $handle_stat;
-			if ( self::read_stat( $destination ) !== $handle_stat ) {
-				throw new TemporaryArchiveException( 'copy_failed' );
-			}
-
-			if ( 0 !== ( $created['mode'] & 0077 ) && self::read_stat( $destination ) === $created ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort private permissions on the verified destination copy.
-				self::run_silently( static fn (): bool => chmod( $destination, 0600 ) );
-				$created = self::snapshot_from_handle( $output ) ?? $created;
-			}
+			list( $output, $created ) = $staged;
 
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_stream_copy_to_stream -- Bounded copy without loading the archive into memory.
 			$copied = self::run_silently( static fn (): int|false => stream_copy_to_stream( $input, $output, $expected_bytes + 1 ) );
@@ -300,15 +393,14 @@ final class TemporaryArchive {
 	 * @throws TemporaryArchiveException When the handle cannot be opened, changes identity or cannot be read in full.
 	 */
 	private static function digest( string $path, array $expected ): string {
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the admitted local file non-blocking for a bounded hash pass.
-		$input = @fopen( $path, 'rbn' );
-		if ( false === $input ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the admitted local file non-blocking for a bounded hash pass.
+		$input = self::run_silently( static fn () => fopen( $path, 'rbn' ) );
+		if ( ! is_resource( $input ) ) {
 			throw new TemporaryArchiveException( 'read_failed' );
 		}
 		try {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify the opened descriptor identity and regular-file mode before streaming.
-			$handle_stat = @fstat( $input );
-			if ( false === $handle_stat ) {
+			$handle_stat = self::run_silently( static fn (): array|false => fstat( $input ) );
+			if ( ! is_array( $handle_stat ) ) {
 				throw new TemporaryArchiveException( 'read_failed' );
 			}
 			if ( ! self::matches_handle( $handle_stat, $expected ) ) {
@@ -316,15 +408,82 @@ final class TemporaryArchive {
 			}
 
 			$hash = hash_init( 'sha256' );
-			$read = hash_update_stream( $hash, $input, $expected['size'] );
+			$read = self::run_silently( static fn (): int => hash_update_stream( $hash, $input, $expected['size'] ) );
 			if ( $read !== $expected['size'] ) {
 				throw new TemporaryArchiveException( 'read_failed' );
 			}
 			return hash_final( $hash );
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the native read handle before handoff or cleanup.
-			fclose( $input );
+			self::close_handle( $input );
 		}
+	}
+
+	private static function assert_bounds_and_digest( int $maximum_artifact_bytes, ?string $expected_sha256, ?int $expected_bytes ): void {
+		if ( $maximum_artifact_bytes < 1 || ( null !== $expected_bytes && ( $expected_bytes < 1 || $expected_bytes > $maximum_artifact_bytes ) ) || ( null !== $expected_sha256 && ! self::is_sha256( $expected_sha256 ) ) ) {
+			throw new InvalidArgumentException( 'The temporary archive bounds or digest are invalid.' );
+		}
+	}
+
+	/**
+	 * Exclusively create an empty local regular file (`x+b`, best-effort `0600`) and return its open handle and stat.
+	 *
+	 * @return array{0:resource,1:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}}|null
+	 */
+	private static function create_exclusive_file( string $path ): ?array {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusively create the file without overwriting an existing entry or following a symlink.
+		$handle      = self::run_silently( static fn () => fopen( $path, 'x+b' ) );
+		$handle_stat = is_resource( $handle ) ? self::snapshot_from_handle( $handle ) : null;
+		$created     = is_resource( $handle ) ? self::read_stat( $path ) : null;
+		if ( ! is_resource( $handle ) || null === $created || 0 !== $created['size'] || 1 !== $created['nlink'] || $handle_stat !== $created ) {
+			self::close_handle( $handle );
+			return null;
+		}
+		if ( 0 !== ( $created['mode'] & 0077 ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort private permissions on the verified created file.
+			self::run_silently( static fn (): bool => chmod( $path, 0600 ) );
+			$created = self::snapshot_from_handle( $handle ) ?? $created;
+			if ( self::read_stat( $path ) !== $created ) {
+				self::close_handle( $handle );
+				self::delete_owned( $path, $created );
+				return null;
+			}
+		}
+		return array( $handle, $created );
+	}
+
+	/**
+	 * Verify size bounds, non-blocking fstat()-checked SHA-256 digest, and post-hash stat stability.
+	 *
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $stat
+	 * @throws TemporaryArchiveException When size bounds, reading, or stat stability checks fail.
+	 */
+	private static function verify_written_file( string $path, array $stat, int $maximum_artifact_bytes, ?int $expected_bytes ): string {
+		self::assert_size_bounds( $stat['size'], $maximum_artifact_bytes, $expected_bytes );
+		$digest = self::digest( $path, $stat );
+		if ( self::read_stat( $path ) !== $stat ) {
+			throw new TemporaryArchiveException( 'archive_identity_changed' );
+		}
+		return $digest;
+	}
+
+	/**
+	 * Re-read an open staged handle and path snapshot, confirming single-linked identity against `$created`.
+	 *
+	 * @param resource                                                                               $handle
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $created
+	 * @return array{0:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int},1:?string}|null
+	 */
+	private static function snapshot_staged_handle( $handle, string $path, array $created ): ?array {
+		$handle_stat = self::snapshot_from_handle( $handle );
+		$current     = self::read_stat( $path );
+		if ( null === $handle_stat || null === $current || 1 !== $current['nlink'] || 1 !== $handle_stat['nlink'] || ! self::matches_handle( $handle_stat, $current ) || $current['dev'] !== $created['dev'] || $current['ino'] !== $created['ino'] || ( 0 === $created['ino'] && ( $current['uid'] !== $created['uid'] || $current['gid'] !== $created['gid'] || $handle_stat['mtime'] !== $current['mtime'] ) ) ) {
+			return null;
+		}
+		if ( 0 === $current['ino'] && $current['size'] > 0 ) {
+			$digest = self::hash_open_handle( $handle, $current['size'] );
+			return null === $digest ? null : array( $current, $digest );
+		}
+		return array( $current, null );
 	}
 
 	/**
