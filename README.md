@@ -1,3 +1,5 @@
+![RAN WP Release Updater — WordPress plugin and theme release updates from GitHub Releases or any release host.](docs/assets/banner-1544x500.png)
+
 # RAN WP Release Updater
 
 **Overview** · Rockets Are Nostalgic
