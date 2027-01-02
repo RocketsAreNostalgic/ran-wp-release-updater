@@ -49,6 +49,18 @@ composer require rocketsarenostalgic/wp-release-updater:^1.0@beta
 
 Include `vendor/rocketsarenostalgic/wp-release-updater` in your release ZIP. Composer's autoloader doesn't load this library; require `bootstrap.php` directly as shown below.
 
+## Choose your release host
+
+| Release host or pattern | Start here |
+| --- | --- |
+| GitHub Releases | [Quick start: GitHub](#releases-on-github) |
+| Bitbucket Cloud (public repository) | [Bitbucket Pipelines](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/recipes/bitbucket-pipelines.md) |
+| GitLab (public project) | [GitLab CI](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/recipes/gitlab-ci.md) |
+| Amazon S3, Cloudflare R2, or static CDN | [S3, R2, and static CDNs](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/recipes/s3-r2-cdn.md) |
+| Private host, custom auth headers, or signed URLs | [Authenticated releases](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/recipes/authenticated-releases.md) |
+
+To render fuller Markdown or add custom tabs, icons, or banners to a plugin's **View details** modal, see [Custom modal and Markdown](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/blob/main/docs/recipes/custom-modal-markdown.md).
+
 ## Quick start: plugin
 
 Give your plugin's main file a `Version` and a canonical `Update URI`:

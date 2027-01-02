@@ -14,6 +14,8 @@ Choose the option that fits your host:
 
 With all three, the updater handles downloading, stripping credentials on redirects to another host, SHA-256 verification when a digest is supplied, ZIP safety checks, header matching, and temporary-file cleanup.
 
+For copy-paste workflows, see the recipes for [Bitbucket Pipelines](recipes/bitbucket-pipelines.md), [GitLab CI](recipes/gitlab-ci.md), [S3, R2, and static CDNs](recipes/s3-r2-cdn.md), [Authenticated releases](recipes/authenticated-releases.md), and [Custom modal and Markdown](recipes/custom-modal-markdown.md).
+
 ## Static JSON manifest (`json_manifest()`)
 
 Publish a `releases.json` file on HTTPS:
@@ -95,18 +97,17 @@ Each object in `releases` uses these fields:
 | `commit_identity` | No | Optional commit ID string, or `null`. |
 | `draft` | No | Boolean. Defaults to `false`; `true` skips the release. |
 | `notes` | No | Optional Markdown release notes (max 16 KiB rendered through the safe subset; no `<img>`). |
-| `changelog_html` | No | Optional pre-rendered changelog HTML (max 16 KiB, sanitized through the strict no-`<img>` allowlist: `h2`, `h3`, `h4`, `p`, `ul`, `ol`, `li`, `code`, `pre`, `strong`, `em`, `blockquote`, `br`, `https://` `a[href]`). When non-empty, takes precedence over `notes`. |
+| `changelog_html` | No | Optional pre-rendered changelog HTML (max 16 KiB, sanitized with the no-`<img>` allowlist: `h2`, `h3`, `h4`, `p`, `ul`, `ol`, `li`, `code`, `pre`, `strong`, `em`, `blockquote`, `br`, `hr`, `https://` `a[href]`). Takes precedence over `notes` when non-empty. |
 
 To get a default, leave the field out. Don't set it to `null`: a release with `null` for `prerelease`, `details_url`, or `draft` is skipped, and one with `null` for `asset_id` is listed but can't be installed.
 
 #### `Update URI`, download hosts, and tokens
 
-- **`Update URI` and custom domains:** Your plugin or theme header's `Update URI` must use the same HTTPS host as `$manifest_url` (cross-domain `Update URI` values aren't supported). By default `repository` is inferred by stripping `<web_origin>/` from `Update URI`; for sub-path-mounted hosts or custom paths on the same host, pass **both** `repository` and `canonical_update_uri`. Put S3 or R2 buckets behind your own custom domain rather than shared `s3.amazonaws.com` or `*.r2.dev` hosts, so `Update URI` stays on a host you control.
-- **`repository_id` rule:** `repository_id` is required for every source except `json_manifest()` (including GitHub, `with_source()`, and `with_release_source()`).
-- **Allowed download hosts:** The manifest's own host is always allowed for ZIP downloads. List any extra download or redirect target hosts (such as a CDN) in `allowed_download_origins`, up to 8 unique HTTPS origins in total; redirects to unlisted origins fail with `redirect_blocked`. Unlike custom sources (`with_source()` and `with_release_source()`), `json_manifest()` always restricts download redirects to these listed origins.
-- **Where your token goes:** If you pass `credentials`, the updater sends `Authorization: Bearer <token>` when fetching `$manifest_url`. For a ZIP, it sends the token **only** when `zip_url` is on the same host as `$manifest_url`, has no port, and isn't a presigned link (one with `X-Amz-*`, `X-Goog-*`, `se`, `Expires`, `Signature`, `sig`, or `AWSAccessKeyId` in its query). The token stays with a redirect to the same host. It's dropped when a redirect goes anywhere else, so it's never sent to a CDN or another host.
-- **Use a read-only token:** Limit it to the files or repository this package needs, and give it an expiry date if your host allows it. The updater can't check what a token is allowed to do.
-- **Default `provider` and automatic updates:** `provider` defaults to `'json_manifest'`. Static manifests never claim immutable releases or verified build provenance, so automatic updates require the opt-in below.
+- **`Update URI` and custom domains:** Your package's `Update URI` must use the same HTTPS host as `$manifest_url`. By default `repository` is inferred by stripping `<web_origin>/` from `Update URI`; for custom paths on the same host, pass **both** `repository` and `canonical_update_uri`. Front S3 or R2 buckets with your own custom domain (see [S3, R2, and static CDNs](recipes/s3-r2-cdn.md)).
+- **`repository_id` rule:** Required for every source except `json_manifest()`.
+- **Allowed download hosts:** The manifest's host is always allowed for ZIP downloads. List any extra download or redirect hosts in `allowed_download_origins` (up to 8 unique HTTPS origins); unlisted origins fail with `redirect_blocked`.
+- **Where your token goes:** If you pass `credentials`, `json_manifest()` sends `Authorization: Bearer <token>` to `$manifest_url`, and to `zip_url` **only** on the same host, with no port, and when not presigned (`X-Amz-*`, `X-Goog-*`, `se`, `Expires`, `Signature`, `sig`, `AWSAccessKeyId`). Off-origin redirects strip the token permanently. Use a read-only, scoped, expiring token (see [Authenticated releases](recipes/authenticated-releases.md)).
+- **Default `provider` and automatic updates:** `provider` defaults to `'json_manifest'`. Static manifests never claim immutable releases or verified provenance, so automatic updates require the opt-in below.
 
 #### Manifest fetches, limits, and `304` caching
 
