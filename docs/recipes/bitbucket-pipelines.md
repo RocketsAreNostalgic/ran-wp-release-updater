@@ -11,7 +11,7 @@ Use this recipe when your plugin or theme lives in a **public** Bitbucket Cloud 
 ## What you need
 
 - A **public** Bitbucket Cloud repository with Pipelines enabled.
-- A Repository Access Token (`repository:write` scope) saved as a **Secured** repository variable `BITBUCKET_ACCESS_TOKEN`.
+- A Repository Access Token with read and write access to the repository (`repository` and `repository:write` scopes), saved as a **Secured** repository variable `BITBUCKET_ACCESS_TOKEN`.
 - `"config": { "platform": { "php": "8.2.0" } }` in `composer.json` matching `Requires PHP`, because `composer:2` runs a newer PHP.
 - `Update URI: https://bitbucket.org/acme/example-plugin` in your plugin header, and `package_id` set to your plugin's folder name (`example-plugin`, the default `repository_id` for `json_manifest()`).
 
@@ -80,6 +80,14 @@ pipelines:
               fi
 
               ZIP_NAME="${PLUGIN_SLUG}-${VERSION}.zip"
+              API_URL="https://api.bitbucket.org/2.0/repositories/${BITBUCKET_WORKSPACE}/${BITBUCKET_REPO_SLUG}/downloads"
+              CODE="$(printf 'header = "Authorization: Bearer %s"\n' "$BITBUCKET_ACCESS_TOKEN" \
+                | curl --silent --show-error --config - --output /dev/null --write-out '%{http_code}' "${API_URL}/${ZIP_NAME}")"
+              if [ "$CODE" != "404" ]; then
+                echo "Expected 404 before upload, got HTTP ${CODE}. If ${ZIP_NAME} is not in releases.json, delete it from Downloads and retry, or tag a new patch release." >&2
+                exit 1
+              fi
+
               composer install --no-dev --no-scripts --prefer-dist --no-interaction --no-progress --optimize-autoloader
               rm -rf vendor/bin
               mkdir -p "$STAGE/$PLUGIN_SLUG" build
@@ -90,14 +98,6 @@ pipelines:
               SHA256="$(php -r 'echo hash_file("sha256", $argv[1]);' "build/$ZIP_NAME")"
               SIZE="$(wc -c < "build/$ZIP_NAME" | tr -d ' ')"
               PRERELEASE=false; case "$VERSION" in *-*) PRERELEASE=true ;; esac
-
-              API_URL="https://api.bitbucket.org/2.0/repositories/${BITBUCKET_WORKSPACE}/${BITBUCKET_REPO_SLUG}/downloads"
-              CODE="$(printf 'header = "Authorization: Bearer %s"\n' "$BITBUCKET_ACCESS_TOKEN" \
-                | curl --silent --show-error --config - --output /dev/null --write-out '%{http_code}' "${API_URL}/${ZIP_NAME}")"
-              if [ "$CODE" != "404" ]; then
-                echo "Expected 404 before upload, got HTTP ${CODE}. If ${ZIP_NAME} is not in releases.json, delete it from Downloads and retry, or tag a new patch release." >&2
-                exit 1
-              fi
 
               printf 'header = "Authorization: Bearer %s"\n' "$BITBUCKET_ACCESS_TOKEN" \
                 | curl --fail --silent --show-error --config - --form "files=@build/${ZIP_NAME}" "$API_URL"
@@ -110,7 +110,7 @@ pipelines:
                 --arg filename "$ZIP_NAME" --argjson size "$SIZE" --arg sha256 "$SHA256" \
                 --arg commit "$BITBUCKET_COMMIT" \
                 --arg zip_url "https://bitbucket.org/${BITBUCKET_WORKSPACE}/${BITBUCKET_REPO_SLUG}/downloads/${ZIP_NAME}" \
-                '{package_id: $package_id, releases: ([{id:$id, tag:$tag, prerelease:$prerelease, published_at:$published_at, details_url:$details_url, filename:$filename, size:$size, sha256:$sha256, commit_identity:$commit, zip_url:$zip_url}] + [.releases[] | select(.tag != $tag)])[:8]}' \
+                '{package_id: $package_id, releases: ([{id:$id, tag:$tag, prerelease:$prerelease, published_at:$published_at, details_url:$details_url, filename:$filename, size:$size, sha256:$sha256, commit_identity:$commit, zip_url:$zip_url}] + [.releases[] | select(.tag != $tag)])[:20]}' \
                 "$STAGE/current.json" > releases.json
 
               git add releases.json
@@ -119,7 +119,7 @@ pipelines:
               SCRIPT
 ```
 
-The token goes to `curl` over stdin (`--config -`) so it never appears in process arguments or echoed logs. Checking `releases.json` and expecting `404` before upload stops re-runs from creating duplicate entries or overwriting a published ZIP (Bitbucket's Downloads API otherwise replaces matching filenames). `[:8]` caps the list at the updater's 8-release limit.
+The token goes to `curl` over stdin (`--config -`) so it never appears in process arguments or echoed logs. Checking `releases.json` and expecting `404` before upload stops re-runs from creating duplicate entries or overwriting a published ZIP (Bitbucket's Downloads API otherwise replaces matching filenames). `[:20]` keeps the file small. The updater offers a site the 8 newest releases on its channel, so raise the number if you often publish more than a dozen prereleases between stable releases.
 
 ## How do I know it worked?
 

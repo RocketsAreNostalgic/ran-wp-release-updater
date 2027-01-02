@@ -36,7 +36,7 @@ For a theme, read `Version` from `style.css` and register with `->theme( __DIR__
 
 Updates install manually by default; see [Automatic updates](../other-hosts.md#automatic-updates) (`with_allow_mutable_automatic_updates( true )`).
 
-**Self-managed GitLab with object storage:** When `proxy_download` is `false`, GitLab returns `302` to object storage. Because `json_manifest()` blocks redirects on `releases.json` (`redirect_blocked`), keep `proxy_download: true` (GitLab's default) for packages, or host `releases.json` without redirects on the same host and list your storage origin in `allowed_download_origins`. To read GitLab's Releases API directly instead, write a provider with `with_source()` or `with_release_source()` (see [Using another release host](../other-hosts.md#custom-api-provider-object-with_source)).
+**Self-managed GitLab with object storage:** GitLab answers with a `302` to object storage unless you turn on `proxy_download`, which is off by default. Because `json_manifest()` blocks redirects on `releases.json` (`redirect_blocked`), set `proxy_download: true` for packages, or host `releases.json` without redirects on the same host and list your storage origin in `allowed_download_origins`. To read GitLab's Releases API directly instead, write a provider with `with_source()` or `with_release_source()` (see [Using another release host](../other-hosts.md#custom-api-provider-object-with_source)).
 
 ## 2. Add `.gitlab-ci.yml`
 
@@ -114,7 +114,7 @@ publish_release:
         --arg details_url "${CI_PROJECT_URL}/-/tags/${TAG}" \
         --arg filename "$ZIP_NAME" --argjson size "$SIZE" --arg sha256 "$SHA256" \
         --arg commit "$CI_COMMIT_SHA" --arg zip_url "$ZIP_URL" \
-        '{package_id: $package_id, releases: ([{id:$id, tag:$tag, prerelease:$prerelease, published_at:$published_at, details_url:$details_url, filename:$filename, size:$size, sha256:$sha256, commit_identity:$commit, zip_url:$zip_url}] + [.releases[] | select(.tag != $tag)])[:8]}' \
+        '{package_id: $package_id, releases: ([{id:$id, tag:$tag, prerelease:$prerelease, published_at:$published_at, details_url:$details_url, filename:$filename, size:$size, sha256:$sha256, commit_identity:$commit, zip_url:$zip_url}] + [.releases[] | select(.tag != $tag)])[:20]}' \
         "$STAGE/current.json" > build/releases.json
 
       printf 'header = "JOB-TOKEN: %s"\n' "$CI_JOB_TOKEN" \
@@ -123,6 +123,8 @@ publish_release:
 ```
 
 By default, GitLab allows duplicate filenames in a Generic Package version and serves the **most recently uploaded file** on download. That lets `manifest/releases.json` update in place (older file revisions remain in the registry until cleaned up). If your group turns off **Allow duplicates** under **Settings → Packages and registries → Duplicate packages**, add an exception regex for the manifest package so `releases.json` uploads still succeed.
+
+`[:20]` keeps `releases.json` small. The updater offers a site the 8 newest releases on its channel, so raise the number if you often publish more than a dozen prereleases between stable releases.
 
 ## How do I know it worked?
 
@@ -136,7 +138,7 @@ By default, GitLab allows duplicate filenames in a Generic Package version and s
 | Code or fault | Likely cause | Fix |
 | --- | --- | --- |
 | `Expected 404 before upload` | A previous run uploaded the ZIP but failed before updating `releases.json`. | Nothing has been offered to sites yet: delete that one ZIP from Package Registry and re-run, or tag a new patch release. Never delete a ZIP listed in `releases.json`. |
-| `redirect_blocked` | Self-managed GitLab redirected to object storage (`proxy_download: false`). | Keep `proxy_download: true` for packages, or serve `releases.json` without redirects and allowlist the storage origin for ZIPs. |
+| `redirect_blocked` | Self-managed GitLab redirected to object storage (`proxy_download: false`). | Set `proxy_download: true` for packages, or serve `releases.json` without redirects and allowlist the storage origin for ZIPs. |
 | `repository_access_unavailable` | Private project/registry or wrong project ID. | Check public visibility and project ID, or use [Authenticated releases](authenticated-releases.md). |
 | `repository_identity_changed` | `package_id` does not match the plugin folder name. | Set `PLUGIN_SLUG` to the exact folder name. |
 | `response_invalid` | Malformed JSON or HTML sign-in page returned. | Confirm `manifest_url` returns `200` JSON anonymously. |

@@ -53,15 +53,21 @@ $token_fn = static function (): ?string {
 	return is_string( $raw ) && '' !== trim( $raw ) ? trim( $raw ) : null;
 };
 
-$fetch = static function ( array $cond ) use ( $token_fn ): array {
+// The one place that decides which header carries the token, for the manifest and the ZIP.
+$auth = static function () use ( $token_fn ): ?array {
 	$token = $token_fn();
-	if ( null === $token ) {
+	return null === $token ? null : array( 'Private-Token' => $token );
+};
+
+$fetch = static function ( array $cond ) use ( $auth ): array {
+	$headers = $auth();
+	if ( null === $headers ) {
 		return array( 'ok' => false, 'code' => 'credential_unavailable', 'fault' => array( 'reason' => 'credential_missing', 'credential_present' => false ) );
 	}
 	$res = wp_safe_remote_get(
 		'https://releases.example.com/acme/example-plugin/releases.json',
 		array(
-			'headers'             => array_filter( array( 'Private-Token' => $token, 'If-None-Match' => $cond['etag'] ?? null ) ),
+			'headers'             => array_filter( $headers + array( 'If-None-Match' => $cond['etag'] ?? null ) ),
 			'timeout'             => 10,
 			'redirection'         => 0,
 			'limit_response_size' => 1048576,
@@ -71,8 +77,11 @@ $fetch = static function ( array $cond ) use ( $token_fn ): array {
 		return array( 'ok' => false, 'code' => 'operation_failed' );
 	}
 	$code = (int) wp_remote_retrieve_response_code( $res );
-	if ( 304 === $code ) {
+	if ( 304 === $code && ! empty( $cond['etag'] ) ) {
 		return array( 'ok' => true, 'not_modified' => true, 'candidates' => array(), 'conditional' => $cond );
+	}
+	if ( in_array( $code, array( 301, 302, 303, 307, 308 ), true ) ) {
+		return array( 'ok' => false, 'code' => 'operation_failed', 'fault' => array( 'reason' => 'redirect_blocked', 'http_status' => $code ) );
 	}
 	if ( in_array( $code, array( 401, 403, 404 ), true ) ) {
 		return array( 'ok' => false, 'code' => 'repository_access_unavailable', 'fault' => array( 'reason' => 'http_' . $code, 'http_status' => $code, 'credential_present' => true ) );
@@ -84,19 +93,22 @@ $fetch = static function ( array $cond ) use ( $token_fn ): array {
 	return array( 'ok' => true, 'data' => $data, 'conditional' => array( 'etag' => wp_remote_retrieve_header( $res, 'etag' ) ?: null ) );
 };
 
-$list = static function ( array $cond ) use ( $fetch ): array {
+// Pass these on only when the manifest sets them, so drafts and prereleases stay off stable sites.
+$flags = static fn ( array $r ): array => array_intersect_key( $r, array( 'draft' => true, 'prerelease' => true ) );
+
+$list = static function ( array $cond ) use ( $fetch, $flags ): array {
 	$res = $fetch( $cond );
 	if ( ! $res['ok'] || ! empty( $res['not_modified'] ) ) {
 		return $res;
 	}
 	$out = array();
 	foreach ( $res['data']['releases'] as $r ) {
-		$out[] = array( 'release_identity' => (string) $r['id'], 'tag' => (string) $r['tag'], 'published_at' => (string) $r['published_at'], 'expected_asset_names' => array( (string) $r['filename'] ), 'artifact_identity' => (string) ( $r['asset_id'] ?? $r['id'] ), 'artifact_sha256' => $r['sha256'] ?? null );
+		$out[] = array( 'release_identity' => (string) $r['id'], 'tag' => (string) $r['tag'], 'published_at' => (string) $r['published_at'], 'expected_asset_names' => array( (string) $r['filename'] ), 'artifact_identity' => (string) ( $r['asset_id'] ?? $r['id'] ), 'artifact_sha256' => $r['sha256'] ?? null ) + $flags( $r );
 	}
 	return array( 'ok' => true, 'conditional' => $res['conditional'], 'candidates' => $out );
 };
 
-$resolve = static function ( string $id ) use ( $fetch, $token_fn ): array {
+$resolve = static function ( string $id ) use ( $fetch, $auth, $flags ): array {
 	$res = $fetch( array() );
 	if ( ! $res['ok'] ) {
 		return $res;
@@ -117,16 +129,15 @@ $resolve = static function ( string $id ) use ( $fetch, $token_fn ): array {
 			'download'            => array(
 				'url'             => (string) $r['zip_url'],
 				'allowed_origins' => array( 'https://releases.example.com', 'https://downloads.example.com' ),
-				'authorize'       => static function ( string $url ) use ( $token_fn ): ?array {
+				'authorize'       => static function ( string $url ) use ( $auth ): ?array {
 					// Never send auth headers to a presigned URL or another origin.
 					if ( ! str_starts_with( $url, 'https://releases.example.com/' ) || 1 === preg_match( '/[?&](?:x-amz-|x-goog-|sig=|signature=|expires=|se=)/i', $url ) ) {
 						return null;
 					}
-					$token = $token_fn();
-					return null === $token ? null : array( 'Private-Token' => $token );
+					return $auth();
 				},
 			),
-		);
+		) + $flags( $r );
 	}
 	return array( 'ok' => false, 'code' => 'release_unavailable' );
 };
@@ -138,7 +149,7 @@ $release_updater = $registrar
 $release_updater->register();
 ```
 
-For HTTP Basic auth, return `array( 'Authorization' => 'Basic ' . base64_encode( $user . ':' . $token ) )` from `authorize`. Keep `credentials: null` on `plugin()` and pass `repository_id`. Updates install manually by default; see [Automatic updates](../other-hosts.md#automatic-updates) (`with_allow_mutable_automatic_updates( true )`).
+For HTTP Basic auth, return `array( 'Authorization' => 'Basic ' . base64_encode( $user . ':' . $token ) )` from `$auth` instead. It covers both the manifest and the ZIP. Keep `credentials: null` on `plugin()` and pass `repository_id`. Updates install manually by default; see [Automatic updates](../other-hosts.md#automatic-updates) (`with_allow_mutable_automatic_updates( true )`).
 
 ## 2. Sign download URLs when answering, not at publish time
 
@@ -148,8 +159,9 @@ Never bake a signed URL into a static file at publish time — it will expire be
 
 ## How do I know it worked?
 
-1. Set the token on the site, run `$release_updater->refresh(); wp_update_plugins();` (or click **Check for updates**), and confirm `status()['native']['failure_code']` is `null` with `offered_version` populated.
-2. Unset the token and refresh again to verify the expected failure (`repository_access_unavailable` for Option A, `credential_unavailable` with `credential_missing` for Option B).
+1. Set the token on the site, run `$release_updater->refresh(); wp_update_plugins();` (or click **Check for updates**), and confirm that `$release_updater->status()['native']` has your new version in `offered_version` and `null` in `candidate_validation_code`.
+2. Unset the token and check again. `candidate_validation_code` should now be `repository_access_unavailable` for Option A, or `credential_unavailable` for Option B.
+3. To see the exact cause (`http_401` or `credential_missing`), read `fault['reason']` from the array passed to the `ran_wp_release_updater_check_completed_v1` action. `status()` doesn't include it.
 
 ## When something goes wrong
 

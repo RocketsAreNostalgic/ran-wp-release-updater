@@ -168,7 +168,8 @@ final class ReadmeExamplesTest extends TestCase {
 		$auth = $this->php_fences( $recipes . '/authenticated-releases.md' );
 		self::assertCount( 2, $auth, 'Authenticated-releases recipe examples changed without updating their executable proof.' );
 		self::assertStringContainsString( 'json_manifest(', $auth[0] );
-		$this->assert_custom_plugin( $auth[0], 'https://releases.example.com/acme/example-plugin', false, false, 'manifest', true );
+		// The shared fixture serves its ZIP from cdn.example.com.
+		$this->assert_custom_plugin( str_replace( 'downloads.example.com', 'cdn.example.com', $auth[0] ), 'https://releases.example.com/acme/example-plugin', true, false, 'manifest', true );
 		self::assertStringContainsString( 'with_release_source(', $auth[1] );
 		self::assertStringContainsString( 'credential_missing', $auth[1] );
 		$this->assert_auth_custom_source_example( $auth[1] );
@@ -187,15 +188,28 @@ final class ReadmeExamplesTest extends TestCase {
 			. 'function wp_remote_retrieve_response_code(array $r): int { return (int) $r["response"]["code"]; }'
 			. 'function wp_remote_retrieve_header(array $r, string $n): mixed { return $r["headers"][strtolower($n)] ?? null; }'
 			. 'function wp_remote_retrieve_body(array $r): string { return $r["body"] ?? ""; }'
+			. 'function get_filesystem_method(): string { return "direct"; }'
+			. 'function wp_tempnam(string $n): string|false { $p = tempnam(sys_get_temp_dir(), "oh-"); if (is_string($p)) { chmod($p, 0600); } return $p; }'
 			. 'function wp_safe_remote_get(string $url, array $args): array {'
-			. '  $GLOBALS["auth_http"][] = $args["headers"] ?? [];'
-			. '  return ["response" => ["code" => 200], "headers" => ["etag" => "\"e1\""], "body" => json_encode(["package_id" => "example-plugin", "releases" => [["id" => "rel-200", "tag" => "v2.0.0", "published_at" => "2026-01-15T12:00:00Z", "filename" => "example-plugin-2.0.0.zip", "zip_url" => "https://releases.example.com/acme/example-plugin-2.0.0.zip"]]], JSON_THROW_ON_ERROR)];'
+			. '  $GLOBALS["auth_http"][] = ["url" => $url, "token" => $args["headers"]["Private-Token"] ?? null];'
+			. '  if (isset($args["filename"])) { file_put_contents($args["filename"], $GLOBALS["auth_zip"]); chmod($args["filename"], 0600); return ["response" => ["code" => 200], "headers" => [], "body" => ""]; }'
+			. '  $row = static fn(string $id, string $version, array $extra = []): array => ["id" => $id, "tag" => "v" . $version, "published_at" => "2026-01-15T12:00:00Z", "filename" => "example-plugin-" . $version . ".zip", "zip_url" => "https://releases.example.com/acme/example-plugin-" . $version . ".zip"] + $extra;'
+			. '  return ["response" => ["code" => $GLOBALS["auth_status"] ?? 200], "headers" => ["etag" => "\"e1\""], "body" => json_encode(["package_id" => "example-plugin", "releases" => [$row("rel-220", "2.2.0", ["draft" => true]), $row("rel-210", "2.1.0", ["prerelease" => true]), $row("rel-200", "2.0.0")]], JSON_THROW_ON_ERROR)];'
 			. '}';
 		$tail   = 'runAfterSetupTheme();'
 			. '$src = $registrar->with_release_source("acme_private", "https://releases.example.com", $list, $resolve)->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "example-plugin");'
 			. 'putenv("EXAMPLE_PRIVATE_TOKEN"); $missing = $src->list(); $http_after_missing = count($GLOBALS["auth_http"] ?? []);'
 			. 'putenv("EXAMPLE_PRIVATE_TOKEN=priv-tok"); $present = $src->list();'
-			. 'echo json_encode(["status" => $release_updater->status()["code"], "missing_code" => $missing["code"], "missing_reason" => $missing["fault"]["reason"] ?? null, "http_after_missing" => $http_after_missing, "present_ok" => $present["ok"], "sent_header" => $GLOBALS["auth_http"][0]["Private-Token"] ?? null]);';
+			. '$zip_path = tempnam(sys_get_temp_dir(), "auth-zip-"); $zip = new ZipArchive(); $zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE);'
+			. '$zip->addFromString("example-plugin/example-plugin.php", "<?php\n/*\nPlugin Name: Example Plugin\nVersion: 2.0.0\nUpdate URI: https://releases.example.com/acme/example-plugin\nRequires at least: 6.5\nRequires PHP: 8.2\n*/");'
+			. '$zip->close(); $GLOBALS["auth_zip"] = file_get_contents($zip_path); unlink($zip_path);'
+			. '$inspected = $src->inspect("rel-200", "v2.0.0");'
+			. '$zip_tokens = array_column(array_filter($GLOBALS["auth_http"], static fn(array $r): bool => str_ends_with($r["url"], ".zip")), "token");'
+			. '$authorize = $resolve("rel-200")["download"]["authorize"];'
+			. '$guarded = [$authorize("https://releases.example.com/acme/a.zip?X-Amz-Signature=x"), $authorize("https://downloads.example.com/a.zip"), $authorize("https://releases.example.com.evil.example/a.zip")];'
+			. '$flags = [$resolve("rel-220")["draft"] ?? null, $resolve("rel-210")["prerelease"] ?? null];'
+			. '$GLOBALS["auth_status"] = 302; $redirected = $src->list(); $GLOBALS["auth_status"] = 304; $unasked_304 = $resolve("rel-200");'
+			. 'echo json_encode(["listed" => array_column($present["value"]["candidates"] ?? [], "release_identity"), "inspected_ok" => $inspected["ok"], "zip_tokens" => $zip_tokens, "guarded" => $guarded, "flags" => $flags, "redirected" => $redirected["fault"]["reason"] ?? null, "unasked_304" => $unasked_304["ok"], "status" => $release_updater->status()["code"], "missing_code" => $missing["code"], "missing_reason" => $missing["fault"]["reason"] ?? null, "http_after_missing" => $http_after_missing, "present_ok" => $present["ok"], "sent_header" => $GLOBALS["auth_http"][0]["token"] ?? null]);';
 		$result = $this->execute_example( 'example-plugin.php', $header . "\n" . $stubs . "\n" . $example . "\n" . $tail, $this->root . '/plugins/example-plugin' );
 		self::assertSame( 'target_active', $result['status'] );
 		self::assertSame( 'credential_unavailable', $result['missing_code'] );
@@ -203,6 +217,13 @@ final class ReadmeExamplesTest extends TestCase {
 		self::assertSame( 0, $result['http_after_missing'] );
 		self::assertTrue( $result['present_ok'] );
 		self::assertSame( 'priv-tok', $result['sent_header'] );
+		self::assertSame( array( 'rel-200' ), $result['listed'], 'Drafts and prereleases must stay off the stable channel.' );
+		self::assertSame( array( true, true ), $result['flags'] );
+		self::assertTrue( $result['inspected_ok'] );
+		self::assertSame( array( 'priv-tok' ), array_values( array_unique( $result['zip_tokens'] ) ) );
+		self::assertSame( array( null, null, null ), $result['guarded'], 'The token must never reach a presigned URL or another host.' );
+		self::assertSame( 'redirect_blocked', $result['redirected'] );
+		self::assertFalse( $result['unasked_304'] );
 	}
 
 	private function assert_recipe_modal_filter_example( string $example ): void {
