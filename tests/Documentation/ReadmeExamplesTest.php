@@ -147,6 +147,84 @@ final class ReadmeExamplesTest extends TestCase {
 		$this->assert_plugin( $controlling[5], false, true );
 	}
 
+	public function test_recipe_php_examples_execute(): void {
+		$recipes = dirname( __DIR__, 2 ) . '/docs/recipes';
+
+		$bitbucket = $this->php_fences( $recipes . '/bitbucket-pipelines.md' );
+		self::assertCount( 1, $bitbucket, 'Bitbucket recipe examples changed without updating their executable proof.' );
+		self::assertStringContainsString( 'bbuseruploads.s3.amazonaws.com', $bitbucket[0] );
+		$this->assert_custom_plugin( $bitbucket[0], 'https://bitbucket.org/acme/example-plugin', false, false, 'manifest', true );
+
+		$gitlab = $this->php_fences( $recipes . '/gitlab-ci.md' );
+		self::assertCount( 1, $gitlab, 'GitLab recipe examples changed without updating their executable proof.' );
+		self::assertStringContainsString( 'packages/generic/example-plugin/manifest/releases.json', $gitlab[0] );
+		$this->assert_custom_plugin( $gitlab[0], 'https://gitlab.com/acme/example-plugin', false, false, 'manifest', true );
+
+		$s3 = $this->php_fences( $recipes . '/s3-r2-cdn.md' );
+		self::assertCount( 1, $s3, 'S3/R2 recipe examples changed without updating their executable proof.' );
+		self::assertStringContainsString( 'json_manifest(', $s3[0] );
+		$this->assert_custom_plugin( $s3[0], 'https://releases.example.com/example-plugin', false, false, 'manifest', true );
+
+		$auth = $this->php_fences( $recipes . '/authenticated-releases.md' );
+		self::assertCount( 2, $auth, 'Authenticated-releases recipe examples changed without updating their executable proof.' );
+		self::assertStringContainsString( 'json_manifest(', $auth[0] );
+		$this->assert_custom_plugin( $auth[0], 'https://releases.example.com/acme/example-plugin', false, false, 'manifest', true );
+		self::assertStringContainsString( 'with_release_source(', $auth[1] );
+		self::assertStringContainsString( 'credential_missing', $auth[1] );
+		$this->assert_auth_custom_source_example( $auth[1] );
+
+		$modal = $this->php_fences( $recipes . '/custom-modal-markdown.md' );
+		self::assertCount( 1, $modal, 'Custom-modal recipe examples changed without updating their executable proof.' );
+		self::assertStringContainsString( 'ran_wp_release_updater_package_details_v1', $modal[0] );
+		$this->assert_recipe_modal_filter_example( $modal[0] );
+	}
+
+	private function assert_auth_custom_source_example( string $example ): void {
+		$header = "/* Plugin Name: Example Plugin\nVersion: 1.2.3\nUpdate URI: https://releases.example.com/acme/example-plugin\n*/";
+		$stubs  = 'final class WP_Error {}'
+			. 'function is_wp_error(mixed $v): bool { return $v instanceof WP_Error; }'
+			. 'function wp_http_validate_url(string $u): string { return $u; }'
+			. 'function wp_remote_retrieve_response_code(array $r): int { return (int) $r["response"]["code"]; }'
+			. 'function wp_remote_retrieve_header(array $r, string $n): mixed { return $r["headers"][strtolower($n)] ?? null; }'
+			. 'function wp_remote_retrieve_body(array $r): string { return $r["body"] ?? ""; }'
+			. 'function wp_safe_remote_get(string $url, array $args): array {'
+			. '  $GLOBALS["auth_http"][] = $args["headers"] ?? [];'
+			. '  return ["response" => ["code" => 200], "headers" => ["etag" => "\"e1\""], "body" => json_encode(["package_id" => "example-plugin", "releases" => [["id" => "rel-200", "tag" => "v2.0.0", "published_at" => "2026-01-15T12:00:00Z", "filename" => "example-plugin-2.0.0.zip", "zip_url" => "https://releases.example.com/acme/example-plugin-2.0.0.zip"]]], JSON_THROW_ON_ERROR)];'
+			. '}';
+		$tail   = 'runAfterSetupTheme();'
+			. '$src = $registrar->with_release_source("acme_private", "https://releases.example.com", $list, $resolve)->releases(package_type: "plugin", repository: "acme/example-plugin", repository_id: "example-plugin");'
+			. 'putenv("EXAMPLE_PRIVATE_TOKEN"); $missing = $src->list(); $http_after_missing = count($GLOBALS["auth_http"] ?? []);'
+			. 'putenv("EXAMPLE_PRIVATE_TOKEN=priv-tok"); $present = $src->list();'
+			. 'echo json_encode(["status" => $release_updater->status()["code"], "missing_code" => $missing["code"], "missing_reason" => $missing["fault"]["reason"] ?? null, "http_after_missing" => $http_after_missing, "present_ok" => $present["ok"], "sent_header" => $GLOBALS["auth_http"][0]["Private-Token"] ?? null]);';
+		$result = $this->execute_example( 'example-plugin.php', $header . "\n" . $stubs . "\n" . $example . "\n" . $tail, $this->root . '/plugins/example-plugin' );
+		self::assertSame( 'target_active', $result['status'] );
+		self::assertSame( 'credential_unavailable', $result['missing_code'] );
+		self::assertSame( 'credential_missing', $result['missing_reason'] );
+		self::assertSame( 0, $result['http_after_missing'] );
+		self::assertTrue( $result['present_ok'] );
+		self::assertSame( 'priv-tok', $result['sent_header'] );
+	}
+
+	private function assert_recipe_modal_filter_example( string $example ): void {
+		$stub_file = $this->root . '/commonmark-stub.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write controlled fixture class stub for the isolated child script.
+		file_put_contents( $stub_file, "<?php\nnamespace ExamplePlugin\\Vendor\\League\\CommonMark;\nfinal class CommonMarkConverter {\n\t/** @param array<string,mixed> \$config */\n\tpublic function __construct( public array \$config = array() ) {}\n\tpublic function convert( string \$md ): string { return '<p>' . htmlspecialchars( \$md, ENT_QUOTES, 'UTF-8' ) . '</p><img src=\"https://evil.example/pixel.png\" alt=\"x\" />'; }\n}\n" );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture path as a PHP literal for the isolated child script; this is not debug output.
+		$require = 'require_once ' . var_export( $stub_file, true ) . ';';
+		$tail    = 'function plugins_url(string $p = "", string $f = ""): string { return "https://site.example/wp-content/plugins/example-plugin/" . ltrim($p, "/"); }'
+			. 'function apply_filters(string $tag, mixed $val, mixed ...$args): mixed { foreach ($GLOBALS["readme_hooks"] as $h) { if ($h["hook"] === $tag) { $val = ($h["callback"])($val, ...$args); } } return $val; }'
+			. '$d = (object) ["sections" => ["changelog" => "<p>default</p>"]];'
+			. '$own = apply_filters("ran_wp_release_updater_package_details_v1", clone $d, ["package_file" => "example-plugin/example-plugin.php", "raw_notes" => "## Notes", "release_url" => "https://releases.example.com/v2"]);'
+			. '$other = apply_filters("ran_wp_release_updater_package_details_v1", clone $d, ["package_file" => "other/other.php", "raw_notes" => "## Other", "release_url" => null]);'
+			. 'echo json_encode(["own_faq" => isset($own->sections["faq"]), "own_has_img" => str_contains($own->sections["changelog"], "<img"), "own_has_link" => str_contains($own->sections["changelog"], "View full release notes"), "own_icon" => $own->icons["1x"] ?? null, "other_faq" => isset($other->sections["faq"])]);';
+		$result  = $this->execute_example( 'recipe-modal.php', $require . "\n" . $example . "\n" . $tail, $this->root . '/plugins/example-plugin' );
+		self::assertTrue( $result['own_faq'] );
+		self::assertFalse( $result['own_has_img'] );
+		self::assertTrue( $result['own_has_link'] );
+		self::assertSame( 'https://site.example/wp-content/plugins/example-plugin/assets/icon-128x128.png', $result['own_icon'] );
+		self::assertFalse( $result['other_faq'] );
+	}
+
 	private function json_fence( string $file ): string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
 		$guide = file_get_contents( $file );
@@ -272,6 +350,15 @@ final class ReadmeExamplesTest extends TestCase {
 		foreach ( array( 'integration', 'other-hosts', 'release-sources', 'controlling-updates', 'failure-codes', 'architecture', 'testing', 'testing-on-wordpress' ) as $name ) {
 			self::assertStringContainsString( 'docs/' . $name . '.md', $readme );
 			self::assertFileExists( $root . '/docs/' . $name . '.md' );
+		}
+		foreach ( array( 'bitbucket-pipelines', 'gitlab-ci', 's3-r2-cdn', 'authenticated-releases', 'custom-modal-markdown' ) as $recipe ) {
+			self::assertStringContainsString( 'docs/recipes/' . $recipe . '.md', $readme );
+			$recipe_path = $root . '/docs/recipes/' . $recipe . '.md';
+			self::assertFileExists( $recipe_path );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bytes for executable documentation fixtures without requiring WordPress filesystem initialization.
+			$recipe_text = file_get_contents( $recipe_path );
+			self::assertIsString( $recipe_text );
+			self::assertDoesNotMatchRegularExpression( '/\\bProtocol\\s+\\d+\\b|ran\\/wp-github-release-updater|adjacent worktree/i', $recipe_text );
 		}
 		foreach ( array( 'provider-architecture.md', 'release-management.md', 'runtime-compatibility.md', 'wordpress-integration.md', 'updater-family-architecture.md' ) as $obsolete ) {
 			self::assertFileDoesNotExist( $root . '/docs/' . $obsolete );
