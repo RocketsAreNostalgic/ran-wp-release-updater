@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.41](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.40...v1.0.0-beta.41) (2027-01-01)
+
+
+### Bug Fixes
+
+* **archive:** adopt updater-support beta.24 custody ([#396](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues/396)) ([174cb6c](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/commit/174cb6cb5b90477389c0a6cfc72577de82cc0989))
+
 ## [1.0.0-beta.40](https://github.com/RocketsAreNostalgic/ran-wp-release-updater/compare/v1.0.0-beta.39...v1.0.0-beta.40) (2026-12-28)
 
 
